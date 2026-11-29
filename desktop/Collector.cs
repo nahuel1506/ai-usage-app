@@ -31,7 +31,7 @@ internal sealed class Collector
         script = FindScript(provider == ProviderKind.Codex ? "codex-poc.mjs" : "antigravity-poc.mjs");
     }
 
-    private static string FindScript(string fileName)
+    internal static string FindScript(string fileName)
     {
         for (DirectoryInfo? directory = new(AppContext.BaseDirectory); directory != null; directory = directory.Parent)
         {
@@ -41,7 +41,7 @@ internal sealed class Collector
         throw new FileNotFoundException($"No se encontró la sonda {fileName} en la carpeta del proyecto.");
     }
 
-    internal async Task<Process> StartAsync(bool watch)
+    internal async Task<Process> StartAsync(bool watch, bool quotaOnly = false, bool benchmarkModels = false)
     {
         var node = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "nodejs", "node.exe");
         var start = new ProcessStartInfo(File.Exists(node) ? node : "node.exe")
@@ -57,9 +57,14 @@ internal sealed class Collector
         };
         start.ArgumentList.Add(script);
         start.ArgumentList.Add("--json");
-        start.ArgumentList.Add("--details");
-        start.ArgumentList.Add("--question-previews");
-        start.ArgumentList.Add("--session-view");
+        if (benchmarkModels) start.ArgumentList.Add("--benchmark-models");
+        else if (quotaOnly) start.ArgumentList.Add("--quota-only");
+        else
+        {
+            start.ArgumentList.Add("--details");
+            start.ArgumentList.Add("--question-previews");
+            start.ArgumentList.Add("--session-view");
+        }
         if (watch)
         {
             start.ArgumentList.Add("--watch");

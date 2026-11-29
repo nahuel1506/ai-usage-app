@@ -125,7 +125,7 @@ public partial class MainWindow : Window
     {
         var tag = (string)((Button)sender).Tag;
         var next = tag == "antigravity" ? ProviderKind.Antigravity : ProviderKind.Codex;
-        if (next == activeProvider) return;
+        if (next == activeProvider || benchmarkSuiteRunning) return;
         SelectProvider(next, refreshView: true);
     }
 
@@ -425,6 +425,13 @@ public partial class MainWindow : Window
 
     private async void CloseDashboard(object? sender, CancelEventArgs e)
     {
+        if (benchmarkSuiteRunning)
+        {
+            e.Cancel = true;
+            SelectPage("benchmarks");
+            StopBenchmarkSuite(sender ?? this, new RoutedEventArgs());
+            return;
+        }
         var running = providers.Values.Where(p => p.Busy || p.Active is not null).ToList();
         if (closeReady || running.Count == 0) return;
         e.Cancel = true;
@@ -1269,6 +1276,7 @@ public partial class MainWindow : Window
             ? TimeSpan.FromMilliseconds(ms).ToString(@"mm\:ss") : "—";
 
         var question = turn.Text("kind") == "question";
+        BenchmarkUsePrompt.IsEnabled = question && turn.Date("sentAt").HasValue && turn.Date("endedAt").HasValue;
         var sent = turn.Date("sentAt");
         var finished = turn.Date("endedAt");
         var steps = turn.Count("observedRequests") ?? 0;
@@ -1612,6 +1620,7 @@ public partial class MainWindow : Window
         {
             "overview" => "Resumen",
             "analytics" => "Análisis",
+            "benchmarks" => "Benchmarks",
             "history" => "Historial de cuota",
             "sources" => "Fuentes",
             _ => "Prompts por chat",
@@ -1619,10 +1628,11 @@ public partial class MainWindow : Window
         OverviewPanel.Visibility = mode == "overview" ? Visibility.Visible : Visibility.Collapsed;
         InteractionsPanel.Visibility = mode == "interactions" ? Visibility.Visible : Visibility.Collapsed;
         AnalyticsPanel.Visibility = mode == "analytics" ? Visibility.Visible : Visibility.Collapsed;
+        BenchmarksPanel.Visibility = mode == "benchmarks" ? Visibility.Visible : Visibility.Collapsed;
         HistoryPanel.Visibility = mode == "history" ? Visibility.Visible : Visibility.Collapsed;
         SourcesPanel.Visibility = mode == "sources" ? Visibility.Visible : Visibility.Collapsed;
 
-        foreach (var button in new[] { OverviewNav, InteractionsNav, AnalyticsNav, HistoryNav, SourcesNav })
+        foreach (var button in new[] { OverviewNav, InteractionsNav, AnalyticsNav, BenchmarksNav, HistoryNav, SourcesNav })
         {
             var selected = Equals(button.Tag, mode);
             button.Background = selected ? FrozenBrush("#1E2A45") : Brushes.Transparent;
@@ -1635,6 +1645,7 @@ public partial class MainWindow : Window
             RenderAnalyticsPage();
         }
         if (mode == "interactions") RenderSessionComparison();
+        if (mode == "benchmarks") RenderBenchmarks();
         if (mode == "history") RefreshHistoryIfVisible();
         DrawVisibleCharts();
     }

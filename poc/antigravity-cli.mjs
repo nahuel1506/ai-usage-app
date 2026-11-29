@@ -43,6 +43,30 @@ function mapMinutes(windowName, bucketId) {
   return null;
 }
 
+export async function readAgyModels(executable) {
+  const { stdout } = await execFileAsync(executable, ['models'], {
+    timeout: 15000, windowsHide: true, maxBuffer: 1024 * 1024,
+  });
+  return parseAgyModels(stdout);
+}
+
+export function parseAgyModels(stdout) {
+  const models = new Map();
+  for (const line of stdout.split(/\r?\n/)) {
+    const match = line.trim().match(/^([a-z0-9][a-z0-9._-]*)\t+(.+)$/i);
+    if (!match) continue;
+    const [, variant, display] = match;
+    const suffix = variant.match(/-(minimal|low|medium|high|xhigh|max)$/i);
+    const id = suffix ? variant.slice(0, -suffix[0].length) : variant;
+    const label = suffix ? display.replace(/\s+\((?:minimal|low|medium|high|xhigh|max)\)$/i, '') : display;
+    const pool = /^(claude|gpt)-/i.test(id) ? 'claude_gpt'
+      : /^gemini-/i.test(id) && !id.includes('orchestrator') ? 'gemini' : null;
+    if (!models.has(id)) models.set(id, { id, label, efforts: [], pool });
+    models.get(id).efforts.push({ id: suffix?.[1]?.toLowerCase() ?? 'default', variant });
+  }
+  return [...models.values()];
+}
+
 export function parseAgyUsageJson(payload, observedAtIso = new Date().toISOString(), readMs = 0) {
   if (!payload || payload.status !== 'SUCCESS') return null;
   const groups = payload.command?.data?.groups;

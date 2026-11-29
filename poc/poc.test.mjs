@@ -222,6 +222,7 @@ test('mide puntos porcentuales por ventana y conserva las lecturas exactas', () 
   assert.equal(short.deltaPp, 2);
   assert.equal(short.before.at, at(8));
   assert.equal(short.after.at, at(21));
+  assert.equal(short.resetsAt, at(600));
   assert.equal(week.deltaPp, 0);
 });
 

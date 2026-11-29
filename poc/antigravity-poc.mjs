@@ -9,7 +9,7 @@ import { isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as wait } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { findAgyExecutable, readAgyUsage } from './antigravity-cli.mjs';
+import { findAgyExecutable, readAgyModels, readAgyUsage } from './antigravity-cli.mjs';
 import { recentAntigravityHistory } from './antigravity-db.mjs';
 import { applyExternalPricing } from './pricing.mjs';
 import { readPricingCache, syncPricingCache } from './pricing-sync.mjs';
@@ -128,6 +128,8 @@ async function main() {
       hours: { type: 'string', default: '24' },
       home: { type: 'string' },
       agy: { type: 'string' },
+      'benchmark-models': { type: 'boolean' },
+      'quota-only': { type: 'boolean' },
     },
   });
 
@@ -144,6 +146,14 @@ async function main() {
 
   const agHome = values.home || process.env.ANTIGRAVITY_HOME || join(homedir(), '.gemini', 'antigravity');
   const agyExecutable = await findAgyExecutable(values.agy);
+  if (values['benchmark-models']) {
+    console.log(JSON.stringify({ models: await readAgyModels(agyExecutable) }));
+    return;
+  }
+  if (values['quota-only']) {
+    console.log(JSON.stringify({ type: 'sample', quota: await readAgyUsage(agyExecutable) }));
+    return;
+  }
   const dataFolder = join(process.env.LOCALAPPDATA || join(homedir(), '.local', 'state'), 'AIUsageIntelligence');
   const recordingsFolder = join(dataFolder, 'poc');
   const manualQuotaFile = join(recordingsFolder, 'antigravity-quota.jsonl');

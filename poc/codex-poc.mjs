@@ -31,6 +31,8 @@ async function main() {
     help: { type: 'boolean' },
     watch: { type: 'boolean' },
     json: { type: 'boolean' },
+    'quota-only': { type: 'boolean' },
+    'benchmark-models': { type: 'boolean' },
     details: { type: 'boolean' },
     'question-previews': { type: 'boolean' },
     'session-view': { type: 'boolean' },
@@ -53,6 +55,23 @@ async function main() {
   const home = process.env.CODEX_HOME || join(homedir(), '.codex');
   const executable = values.codex || (process.platform === 'win32' ? 'codex.exe' : 'codex');
   const dataFolder = join(process.env.LOCALAPPDATA || join(homedir(), '.local', 'state'), 'AIUsageIntelligence');
+  if (values['benchmark-models']) {
+    const client = await openCodex(executable, home, false);
+    try { console.log(JSON.stringify({ models: await client.models() })); }
+    finally { await client.close(); }
+    return;
+  }
+  if (values['quota-only']) {
+    const client = await openCodex(executable, home, false);
+    try {
+      const { accountId, sample } = await client.snapshot();
+      const accountScope = await recordingScope(dataFolder, accountId);
+      console.log(JSON.stringify({ type: 'sample', quota: sample, accountScope }));
+    } finally {
+      await client.close();
+    }
+    return;
+  }
   const recordingsFolder = join(dataFolder, 'poc');
   const pricingCachePath = join(dataFolder, 'pricing-cache.json');
   const cachedPricing = await readPricingCache(pricingCachePath);

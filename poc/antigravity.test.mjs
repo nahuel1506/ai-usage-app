@@ -13,7 +13,7 @@ import {
   parseUserPreview,
 } from './antigravity-proto.mjs';
 import { readConversationDb, recentAntigravityHistory } from './antigravity-db.mjs';
-import { parseAgyUsageJson } from './antigravity-cli.mjs';
+import { parseAgyModels, parseAgyUsageJson } from './antigravity-cli.mjs';
 import { analyticsSummary, interactionSummary } from './report.mjs';
 
 function encodeVarint(num) {
@@ -174,6 +174,23 @@ test('lee SQLite de Antigravity, agrupa turnos por turn_id, deduplica llamadas y
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('agrupa variantes de esfuerzo publicadas por agy y conserva su grupo de cuota', () => {
+  const models = parseAgyModels([
+    'Fetching available models...',
+    'gemini-4-neon-high\tGemini 4 Neon (High)',
+    'gemini-4-neon-low\tGemini 4 Neon (Low)',
+    'claude-sonnet-5-5-medium\tClaude Sonnet 5.5 (Medium)',
+    'gpt-oss-120b-medium\tGPT-OSS 120B (Medium)',
+    'gemini-pro-orchestrator-neon\tOrchestrator (Neon)',
+  ].join('\n'));
+  assert.deepEqual(models.map(model => [model.label, model.pool, model.efforts.map(effort => effort.id)]), [
+    ['Gemini 4 Neon', 'gemini', ['high', 'low']],
+    ['Claude Sonnet 5.5', 'claude_gpt', ['medium']],
+    ['GPT-OSS 120B', 'claude_gpt', ['medium']],
+    ['Orchestrator (Neon)', null, ['default']],
+  ]);
 });
 
 test('parsea salida JSON oficial de agy /usage con 4 ventanas (Gemini y Claude/GPT)', () => {

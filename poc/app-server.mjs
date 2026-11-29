@@ -2,7 +2,7 @@
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
 
-const allowed = new Set(['initialize', 'initialized', 'account/read', 'account/rateLimits/read', 'project/list', 'thread/list']);
+const allowed = new Set(['initialize', 'initialized', 'account/read', 'account/rateLimits/read', 'project/list', 'thread/list', 'model/list']);
 
 function windowAt(pool, slot, row) {
   const used = row?.usedPercent ?? row?.used_percent;
@@ -132,6 +132,15 @@ export async function openCodex(executable, cwd, projects = false) {
     }
     return {
       close,
+      async models() {
+        const { rows } = await list('model/list', { includeHidden: false });
+        return rows.filter(row => !row.hidden && typeof row.model === 'string').map(row => ({
+          id: row.model,
+          label: row.displayName || row.model,
+          efforts: (row.supportedReasoningEfforts ?? []).map(item => ({ id: item.reasoningEffort, variant: row.model })),
+          defaultEffort: row.defaultReasoningEffort,
+        }));
+      },
       async projectIndex() {
         const threadParams = { currentAccountOnly: true, useStateDbOnly: true };
         const [projects, current, archived] = await Promise.all([
