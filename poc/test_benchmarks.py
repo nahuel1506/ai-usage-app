@@ -67,10 +67,11 @@ class BenchmarkAdaptersTests(unittest.TestCase):
             self.assertEqual([name for name, _ in loaded], ["diagnosticar-errores", "pruebas-primero"])
 
             baseline = build_agent_definition([])
-            self.assertNotIn("Active Skills", baseline)
+            self.assertNotIn("Available Skills", baseline)
 
             with_skills = build_agent_definition(loaded)
-            self.assertIn("## Active Skills", with_skills)
+            self.assertIn("## Available Skills", with_skills)
+            self.assertIn("Apply ONLY the skills below", with_skills)
             self.assertIn("### Skill: diagnosticar-errores", with_skills)
             self.assertIn("Rojo, verde, refactor.", with_skills)
 
@@ -87,16 +88,18 @@ class BenchmarkAdaptersTests(unittest.TestCase):
                 json.dumps({"type": "token_usage_record", "payload": {"response_id": "r2", "usage": {
                     "input_tokens": 1000, "cached_input_tokens": 0, "output_tokens": 100,
                 }}}),
+                json.dumps({"type": "response_item", "payload": {"type": "function_call", "arguments": "{\"path\":\"/root/.codex/skills/pruebas-primero/SKILL.md\"}"}}),
             ]
             (logs / "codex.jsonl").write_text("\n".join(lines) + "\n", encoding="utf-8")
-            usage = extract_codex_usage_from_logs(logs, cli_version="0.170.0", skills_loaded=["pruebas-primero"])
+            usage = extract_codex_usage_from_logs(logs, cli_version="0.170.0", skills_loaded=["diagnosticar-errores", "pruebas-primero"])
             self.assertIsNotNone(usage)
             self.assertEqual(usage["calls"], 2)
             self.assertEqual(usage["input_tokens"], 2000)
             self.assertEqual(usage["cached_input_tokens"], 200)
             self.assertEqual(usage["output_tokens"], 250)
             self.assertEqual(usage["cache_hit_rate_pct"], 10.0)
-            self.assertEqual(usage["skills_loaded"], ["pruebas-primero"])
+            self.assertEqual(usage["skills_loaded"], ["diagnosticar-errores", "pruebas-primero"])
+            self.assertEqual(usage["skills_activated"], ["pruebas-primero"])
 
     def test_audit_trace_and_returned_sources_security_guards(self):
         with tempfile.TemporaryDirectory() as tmp:

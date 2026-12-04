@@ -29,7 +29,8 @@ TASK_DIGESTS = {
 NONCE_PATTERN = re.compile(r"^\[benchmark-run: [a-zA-Z0-9._-]{4,80}\]\r?\n\r?\n")
 SAFE_SKILL_NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$")
 MAX_SKILL_BYTES = 128 * 1024
-MAX_SKILLS_COUNT = 16
+MAX_SKILLS_COUNT = 64
+ACTIVATED_SKILL_RE = re.compile(r"(?:/|\\)skills(?:/|\\)([a-zA-Z0-9][a-zA-Z0-9._-]{0,79})(?:/|\\)SKILL\.md", re.IGNORECASE)
 
 SANDBOX_PROBE = """
 const connection = require('node:net').connect(9, '127.0.0.1');
@@ -85,6 +86,7 @@ def normalize_usage_summary(
     cli_version: str | None = None,
     mode: str = "agentic",
     skills_loaded: list[str] | None = None,
+    skills_activated: list[str] | None = None,
 ) -> dict:
     """Compute a consistent, provider-aware telemetry summary including cache hit rate."""
     input_pool = input_tokens if inclusive_input else (input_tokens + cached_input_tokens)
@@ -101,6 +103,7 @@ def normalize_usage_summary(
         "cli_version": cli_version,
         "mode": mode,
         "skills_loaded": list(skills_loaded or []),
+        "skills_activated": list(skills_activated or []),
     }
 
 
@@ -115,6 +118,9 @@ def extract_codex_usage_from_logs(logs_dir: Path, cli_version: str | None = None
     reason_tok = 0
     total_tok = 0
     seen_responses: set[str] = set()
+    loaded_set = {s.lower(): s for s in (skills_loaded or [])}
+    activated: list[str] = []
+    activated_seen: set[str] = set()
 
     candidates = sorted(
         [p for p in logs_dir.rglob("*") if p.is_file() and p.suffix in {".jsonl", ".txt", ".json"} and p.stat().st_size <= 32 * 1024 * 1024],
@@ -127,6 +133,12 @@ def extract_codex_usage_from_logs(logs_dir: Path, cli_version: str | None = None
             text = path.read_text(encoding="utf-8", errors="ignore")
         except OSError:
             continue
+        if loaded_set:
+            for match in ACTIVATED_SKILL_RE.finditer(text):
+                raw_name = match.group(1).lower()
+                if raw_name in loaded_set and raw_name not in activated_seen:
+                    activated_seen.add(raw_name)
+                    activated.append(loaded_set[raw_name])
         for line in text.splitlines():
             line = line.strip()
             if not line.startswith("{"):
@@ -179,6 +191,7 @@ def extract_codex_usage_from_logs(logs_dir: Path, cli_version: str | None = None
         cli_version=cli_version,
         mode="agentic",
         skills_loaded=skills_loaded,
+        skills_activated=activated,
     )
 
 

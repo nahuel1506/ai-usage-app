@@ -21,22 +21,56 @@ public partial class MainWindow
     private CancellationTokenSource? benchmarkCancelCts;
     private int benchmarkCatalogRequest;
     private string? benchmarkSkillsFolder;
+    private SkillCheckItem[] benchmarkSkillItems = [];
+    private bool updatingSkillGroupPicker;
     private readonly Queue<string> benchmarkLogLines = new();
 
     private async void ReloadBenchmarkModels(object sender, RoutedEventArgs e) => await LoadBenchmarkModelsAsync();
     private void SelectBenchmarkEffort(object sender, SelectionChangedEventArgs e) => UpdateBenchmarkControls();
+
+    private SkillOption[] GetSelectedBenchmarkSkills() =>
+        benchmarkSkillItems.Where(item => item.IsSelected).Select(item => item.Skill).ToArray();
 
     private void SelectBenchmarkSkillMode(object sender, SelectionChangedEventArgs e)
     {
         if (BenchmarkSkillPickerPanel is null) return;
         var needsSkill = BenchmarkSkillMode.SelectedIndex is 1 or 2;
         BenchmarkSkillPickerPanel.Visibility = needsSkill ? Visibility.Visible : Visibility.Collapsed;
-        if (needsSkill && (BenchmarkSkillPicker.ItemsSource is null || !((SkillOption[])BenchmarkSkillPicker.ItemsSource).Any()))
+        if (needsSkill && benchmarkSkillItems.Length == 0)
             LoadBenchmarkSkills();
         UpdateBenchmarkControls();
     }
 
-    private void SelectBenchmarkSkill(object sender, SelectionChangedEventArgs e) => UpdateBenchmarkControls();
+    private void ToggleBenchmarkSkillCheck(object sender, RoutedEventArgs e)
+    {
+        UpdateBenchmarkSkillSummary();
+        UpdateBenchmarkControls();
+    }
+
+    private void SelectAllBenchmarkSkills(object sender, RoutedEventArgs e)
+    {
+        foreach (var item in benchmarkSkillItems) item.IsSelected = true;
+        UpdateBenchmarkSkillSummary();
+        UpdateBenchmarkControls();
+    }
+
+    private void ClearBenchmarkSkills(object sender, RoutedEventArgs e)
+    {
+        foreach (var item in benchmarkSkillItems) item.IsSelected = false;
+        UpdateBenchmarkSkillSummary();
+        UpdateBenchmarkControls();
+    }
+
+    private void SelectBenchmarkSkillGroup(object sender, SelectionChangedEventArgs e)
+    {
+        if (updatingSkillGroupPicker || BenchmarkSkillGroupPicker.SelectedItem is not string chosen) return;
+        if (chosen == "Elegir grupo…") return;
+        var groupName = chosen.Split(" (")[0];
+        foreach (var item in benchmarkSkillItems)
+            item.IsSelected = string.Equals(item.Group, groupName, StringComparison.OrdinalIgnoreCase);
+        UpdateBenchmarkSkillSummary();
+        UpdateBenchmarkControls();
+    }
 
     private void ReloadBenchmarkSkills(object sender, RoutedEventArgs e) => LoadBenchmarkSkills();
 
@@ -55,15 +89,56 @@ public partial class MainWindow
 
     private void LoadBenchmarkSkills()
     {
-        if (BenchmarkSkillPicker is null) return;
-        var prevPath = (BenchmarkSkillPicker.SelectedItem as SkillOption)?.FilePath;
+        if (BenchmarkSkillsList is null) return;
+        var prevSelected = new HashSet<string>(
+            benchmarkSkillItems.Where(i => i.IsSelected).Select(i => i.Skill.FilePath),
+            StringComparer.OrdinalIgnoreCase);
         var skills = BenchmarkStore.DiscoverSkills(benchmarkSkillsFolder);
-        BenchmarkSkillPicker.ItemsSource = skills;
-        BenchmarkSkillPicker.SelectedItem = skills.FirstOrDefault(s => s.FilePath == prevPath) ?? skills.FirstOrDefault();
-        BenchmarkSkillStatus.Text = skills.Length == 0
-            ? "No se encontraron archivos SKILL.md. Elegí una carpeta con skills."
-            : $"{skills.Length} {(skills.Length == 1 ? "skill disponible" : "skills disponibles")} para inyección aislada.";
+        // On first load, default to selecting the "ingenieria" group if present, otherwise all discovered skills
+        var hasPrev = prevSelected.Count > 0;
+        var hasIngenieria = skills.Any(s => string.Equals(s.Group, "ingenieria", StringComparison.OrdinalIgnoreCase));
+        benchmarkSkillItems = skills.Select(s => new SkillCheckItem(
+            s,
+            hasPrev ? prevSelected.Contains(s.FilePath)
+                : hasIngenieria ? string.Equals(s.Group, "ingenieria", StringComparison.OrdinalIgnoreCase) : true
+        )).ToArray();
+
+        BenchmarkSkillsList.ItemsSource = benchmarkSkillItems;
+
+        updatingSkillGroupPicker = true;
+        try
+        {
+            var groups = new List<string> { "Elegir grupo…" };
+            groups.AddRange(skills
+                .GroupBy(s => s.Group, StringComparer.OrdinalIgnoreCase)
+                .OrderBy(g => g.Key, TextOrder)
+                .Select(g => $"{g.Key} ({g.Count()})"));
+            BenchmarkSkillGroupPicker.ItemsSource = groups.ToArray();
+            BenchmarkSkillGroupPicker.SelectedIndex = 0;
+        }
+        finally { updatingSkillGroupPicker = false; }
+
+        UpdateBenchmarkSkillSummary();
         UpdateBenchmarkControls();
+    }
+
+    private void UpdateBenchmarkSkillSummary()
+    {
+        if (BenchmarkSkillStatus is null) return;
+        var all = benchmarkSkillItems.Select(i => i.Skill).ToArray();
+        var chosen = GetSelectedBenchmarkSkills();
+        if (all.Length == 0)
+        {
+            BenchmarkSkillStatus.Text = "No se encontraron archivos SKILL.md. Elegí una carpeta con skills.";
+            return;
+        }
+        if (chosen.Length == 0)
+        {
+            BenchmarkSkillStatus.Text = $"0 de {all.Length} seleccionadas · marcá al menos una skill o un grupo.";
+            return;
+        }
+        var label = BenchmarkStore.FormatSkillsLabel(chosen, all);
+        BenchmarkSkillStatus.Text = $"Seleccionadas ({chosen.Length}/{all.Length}): {label} — el modelo activa solo las relevantes para la tarea.";
     }
 
     private void SelectBenchmarkModel(object sender, SelectionChangedEventArgs e)
@@ -113,7 +188,7 @@ public partial class MainWindow
         if (BenchmarkRunButton is null) return;
         var task = BenchmarkTaskPicker.SelectedItem as TaskTemplate;
         var needsSkill = BenchmarkSkillMode?.SelectedIndex is 1 or 2;
-        var hasSkill = !needsSkill || BenchmarkSkillPicker?.SelectedItem is SkillOption;
+        var hasSkill = !needsSkill || GetSelectedBenchmarkSkills().Length > 0;
         BenchmarkRunButton.IsEnabled = !benchmarkSuiteRunning
             && task?.CanRunWith(Current.Kind) == true
             && BenchmarkModel.SelectedItem is BenchmarkModelOption
@@ -152,11 +227,11 @@ public partial class MainWindow
             BenchmarkModel.SelectedItem is not BenchmarkModelOption model ||
             BenchmarkEffort.SelectedItem is not BenchmarkEffortOption variant) return;
 
-        var skillMode = BenchmarkSkillMode.SelectedIndex; // 0 = baseline, 1 = with skill, 2 = A/B interleaved
-        var selectedSkill = skillMode is 1 or 2 ? BenchmarkSkillPicker.SelectedItem as SkillOption : null;
-        if (skillMode is 1 or 2 && selectedSkill is null)
+        var skillMode = BenchmarkSkillMode.SelectedIndex; // 0 = baseline, 1 = with skills, 2 = A/B interleaved
+        var selectedSkills = skillMode is 1 or 2 ? GetSelectedBenchmarkSkills() : [];
+        if (skillMode is 1 or 2 && selectedSkills.Length == 0)
         {
-            BenchmarkRunStatus.Text = "Elegí una skill antes de ejecutar en modo con skills o A/B.";
+            BenchmarkRunStatus.Text = "Marcá al menos una skill (o un grupo) antes de ejecutar en modo con skills o A/B.";
             return;
         }
 
@@ -247,13 +322,14 @@ public partial class MainWindow
             string? stagedSkillsDir = null;
             string? stagedSkillsLabel = null;
             string? stagedSkillsHash = null;
-            if (selectedSkill is not null)
+            if (selectedSkills.Length > 0)
             {
-                var staged = BenchmarkStore.StageSkillsBundle([selectedSkill], Path.Combine(stagedRoot, "skills-bundle"));
+                var allDiscovered = benchmarkSkillItems.Select(i => i.Skill).ToArray();
+                var staged = BenchmarkStore.StageSkillsBundle(selectedSkills, Path.Combine(stagedRoot, "skills-bundle"), allDiscovered);
                 stagedSkillsLabel = staged.SkillsLabel;
                 stagedSkillsHash = staged.SkillsHash;
                 stagedSkillsDir = staged.BundleDir;
-                AppendBenchmarkLog($"Skill aislada lista: {stagedSkillsLabel} (#{stagedSkillsHash})");
+                AppendBenchmarkLog($"Pack de skills aislado ({selectedSkills.Length}): {stagedSkillsLabel} (#{stagedSkillsHash})");
             }
 
             var codexConfig = JsonSerializer.Serialize(new
@@ -365,13 +441,15 @@ public partial class MainWindow
                         CacheHitPct = u?.CacheHitPct,
                         CliVersion = u?.CliVersion ?? measured.CliVersion,
                         ExecutionMode = u?.ExecutionMode ?? measured.ExecutionMode,
+                        SkillsActivated = u?.SkillsActivated,
                     };
                     var methodLabel = codex ? "Harbor · aislado" : "Harbor · entrega de código";
                     BenchmarkStore.Store(new BenchmarkRun(template.Id, grade.Passed, measured,
                         grade.Evaluation with { Method = methodLabel, TaskRef = taskRef }, runId));
                     completed++;
+                    var activatedNote = u?.SkillsActivated is { Length: > 0 } act ? $" · activadas: {string.Join(", ", act)}" : "";
                     AppendBenchmarkLog($"Resultado intento {stepLabel}: {(grade.Passed ? "PASÓ" : "FALLÓ")} · 5 h {ReadingLabel(measured.Short)} · sem {ReadingLabel(measured.Week)}"
-                        + (u?.CacheHitPct is { } ch ? $" · caché {Percent(ch)}" : ""));
+                        + (u?.CacheHitPct is { } ch ? $" · caché {Percent(ch)}" : "") + activatedNote);
                 }
                 else
                 {
@@ -438,7 +516,8 @@ public partial class MainWindow
     {
         benchmarkSuiteRunning = running;
         BenchmarkTaskPicker.IsEnabled = BenchmarkModel.IsEnabled = BenchmarkEffort.IsEnabled = BenchmarkRepetitions.IsEnabled = !running;
-        BenchmarkSkillMode.IsEnabled = BenchmarkSkillPicker.IsEnabled = BenchmarkSkillsBrowseBtn.IsEnabled = !running;
+        BenchmarkSkillMode.IsEnabled = BenchmarkSkillsList.IsEnabled = BenchmarkSkillGroupPicker.IsEnabled
+            = BenchmarkSkillsBrowseBtn.IsEnabled = BenchmarkSkillsAllBtn.IsEnabled = BenchmarkSkillsNoneBtn.IsEnabled = !running;
         CodexProviderButton.IsEnabled = AntigravityProviderButton.IsEnabled = BenchmarkReload.IsEnabled = !running;
         BenchmarkRunButton.IsEnabled = false;
         UpdateBenchmarkControls();

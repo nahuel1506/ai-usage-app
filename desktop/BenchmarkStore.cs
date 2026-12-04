@@ -149,13 +149,13 @@ internal static class BenchmarkStore
         var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var (rootPath, sourceLabel) in roots)
         {
-            ScanSkillsDirectory(rootPath, sourceLabel, depth: 0, found, seenPaths);
+            ScanSkillsDirectory(rootPath, rootPath, sourceLabel, depth: 0, found, seenPaths);
             if (found.Count >= 100) break;
         }
-        return found.OrderBy(s => s.Name, TextOrder).ToArray();
+        return found.OrderBy(s => s.Group, TextOrder).ThenBy(s => s.Name, TextOrder).ToArray();
     }
 
-    private static void ScanSkillsDirectory(string dir, string sourceLabel, int depth, List<SkillOption> found, HashSet<string> seenPaths)
+    private static void ScanSkillsDirectory(string rootPath, string dir, string sourceLabel, int depth, List<SkillOption> found, HashSet<string> seenPaths)
     {
         if (depth > 4 || found.Count >= 100) return;
         try
@@ -175,7 +175,12 @@ internal static class BenchmarkStore
                         if (bytes.Length > 0 && bytes.Length <= 128 * 1024)
                         {
                             var hash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()[..10];
-                            found.Add(new SkillOption(name, full, dir, hash, sourceLabel));
+                            var rel = Path.GetRelativePath(rootPath, dir);
+                            var parts = rel.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                            var group = parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[0]) && parts[0] != "."
+                                ? parts[0]
+                                : sourceLabel;
+                            found.Add(new SkillOption(name, full, dir, hash, sourceLabel, group));
                         }
                     }
                 }
@@ -185,7 +190,7 @@ internal static class BenchmarkStore
             {
                 var leaf = Path.GetFileName(child);
                 if (leaf.StartsWith('.') || leaf is "node_modules" or "bin" or "obj") continue;
-                ScanSkillsDirectory(child, sourceLabel, depth + 1, found, seenPaths);
+                ScanSkillsDirectory(rootPath, child, sourceLabel, depth + 1, found, seenPaths);
                 if (found.Count >= 100) return;
             }
         }
@@ -193,8 +198,30 @@ internal static class BenchmarkStore
         catch (UnauthorizedAccessException) { }
     }
 
+    internal static string FormatSkillsLabel(IReadOnlyList<SkillOption> selected, IReadOnlyList<SkillOption>? allDiscovered = null)
+    {
+        if (selected.Count == 0) return "Sin skills";
+        var ordered = selected.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        if (ordered.Length <= 3)
+            return string.Join(" + ", ordered.Select(s => s.Name));
+
+        if (allDiscovered is { Count: > 0 })
+        {
+            if (ordered.Length == allDiscovered.Count)
+                return $"Todas las skills ({ordered.Length})";
+            var groups = ordered.Select(s => s.Group).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            if (groups.Length == 1)
+            {
+                var groupTotal = allDiscovered.Count(s => string.Equals(s.Group, groups[0], StringComparison.OrdinalIgnoreCase));
+                if (groupTotal == ordered.Length)
+                    return $"Grupo: {groups[0]} ({ordered.Length})";
+            }
+        }
+        return $"{ordered.Length} skills ({ordered[0].Name}, {ordered[1].Name}, …)";
+    }
+
     internal static (string SkillsLabel, string SkillsHash, string BundleDir) StageSkillsBundle(
-        IReadOnlyList<SkillOption> selected, string destinationDir)
+        IReadOnlyList<SkillOption> selected, string destinationDir, IReadOnlyList<SkillOption>? allDiscovered = null)
     {
         Directory.CreateDirectory(destinationDir);
         var ordered = selected.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToArray();
@@ -210,7 +237,7 @@ internal static class BenchmarkStore
             hashInput.Append(safeName).Append(':').Append(Convert.ToHexString(SHA256.HashData(bytes))).Append('\n');
         }
         var combinedHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(hashInput.ToString()))).ToLowerInvariant()[..10];
-        var label = string.Join(" + ", ordered.Select(s => s.Name));
+        var label = FormatSkillsLabel(ordered, allDiscovered);
         return (label, combinedHash, destinationDir);
     }
 
@@ -225,13 +252,19 @@ internal static class BenchmarkStore
             {
                 using var doc = JsonDocument.Parse(File.ReadAllText(normalizedPath));
                 var r = doc.RootElement;
+                var activated = r.Rows("skills_activated")
+                    .Where(v => v.ValueKind == JsonValueKind.String)
+                    .Select(v => v.GetString()!)
+                    .Where(s => !string.IsNullOrWhiteSpace(s))
+                    .ToArray();
                 return new BenchmarkUsageTelemetry(
                     r.Count("calls"),
                     r.Count("total_tokens"),
                     r.Count("cached_input_tokens"),
                     r.Number("cache_hit_rate_pct"),
                     r.Text("cli_version"),
-                    r.Text("mode") switch { "one-shot" => "One-shot", "agentic" => "Agéntico", var m => m });
+                    r.Text("mode") switch { "one-shot" => "One-shot", "agentic" => "Agéntico", var m => m },
+                    activated.Length > 0 ? activated : null);
             }
             catch (Exception error) when (error is IOException or JsonException) { }
         }

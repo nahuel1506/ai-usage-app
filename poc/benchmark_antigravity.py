@@ -65,13 +65,36 @@ def is_supported_cli_version(raw: str) -> bool:
     return parsed is not None and parsed >= MIN_CLI_VERSION
 
 
+MAX_EMBEDDED_SKILLS_CHARS = 96_000
+
+
+def _skill_summary_from_frontmatter(name: str, body: str) -> str:
+    match = re.search(r"(?im)^description:\s*(.+)$", body[:2000])
+    desc = match.group(1).strip() if match else "Skill available for this workflow."
+    return f"### Skill: {name} (resumen)\n{desc}"
+
+
 def build_agent_definition(skills: list[tuple[str, str]] | None = None) -> str:
-    """Build the sealed agent.md definition, optionally embedding selected isolated skills."""
+    """Build the sealed agent.md definition, embedding selected skills with relevance guidance."""
     if not skills:
         return BASE_AGENT
-    sections = [BASE_AGENT.rstrip(), "", "## Active Skills (apply strictly during this task)"]
+    sections = [
+        BASE_AGENT.rstrip(),
+        "",
+        "## Available Skills",
+        "Apply ONLY the skills below that are directly relevant to solving this coding task "
+        "(for example: debugging, testing, implementation, or code review). "
+        "Do NOT execute unrelated workflow skills (such as creating documentation, specs, or retrospectives) "
+        "unless the task explicitly asks for them.",
+    ]
+    used_chars = 0
     for name, body in skills:
-        sections.append(f"### Skill: {name}\n{body.strip()}")
+        cleaned = body.strip()
+        if used_chars + len(cleaned) <= MAX_EMBEDDED_SKILLS_CHARS:
+            sections.append(f"### Skill: {name}\n{cleaned}")
+            used_chars += len(cleaned)
+        else:
+            sections.append(_skill_summary_from_frontmatter(name, cleaned))
     return "\n\n".join(sections) + "\n"
 
 

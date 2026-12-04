@@ -70,9 +70,12 @@ public partial class MainWindow : Window
         ApplyTheme(!isDarkTheme);
         UpdatePeriodButtons();
         UpdateMetricButtons();
+        UpdateVersusPeriodButtons();
+        UpdateVersusMetricButtons();
         RenderCostAnalytics();
         RenderAnalyticsPage();
         RenderSessionComparison();
+        if (activePage == "versus") RenderVersus();
         DrawVisibleCharts();
     }
 
@@ -514,6 +517,7 @@ public partial class MainWindow : Window
             RenderCostAnalytics();
             RenderAnalyticsPage();
         }
+        if (VersusPanel.IsVisible) RenderVersus();
         DisplayInteractions(state, sample.Root);
     }
 
@@ -1623,6 +1627,7 @@ public partial class MainWindow : Window
             "overview" => "Resumen",
             "analytics" => "Análisis",
             "benchmarks" => "Benchmarks",
+            "versus" => "Modo Versus",
             "history" => "Historial de cuota",
             "sources" => "Fuentes",
             _ => "Prompts por chat",
@@ -1631,10 +1636,11 @@ public partial class MainWindow : Window
         InteractionsPanel.Visibility = mode == "interactions" ? Visibility.Visible : Visibility.Collapsed;
         AnalyticsPanel.Visibility = mode == "analytics" ? Visibility.Visible : Visibility.Collapsed;
         BenchmarksPanel.Visibility = mode == "benchmarks" ? Visibility.Visible : Visibility.Collapsed;
+        VersusPanel.Visibility = mode == "versus" ? Visibility.Visible : Visibility.Collapsed;
         HistoryPanel.Visibility = mode == "history" ? Visibility.Visible : Visibility.Collapsed;
         SourcesPanel.Visibility = mode == "sources" ? Visibility.Visible : Visibility.Collapsed;
 
-        foreach (var button in new[] { OverviewNav, InteractionsNav, AnalyticsNav, BenchmarksNav, HistoryNav, SourcesNav })
+        foreach (var button in new[] { OverviewNav, InteractionsNav, AnalyticsNav, BenchmarksNav, VersusNav, HistoryNav, SourcesNav })
         {
             var selected = Equals(button.Tag, mode);
             button.Background = selected ? FrozenBrush("#1E2A45") : Brushes.Transparent;
@@ -1649,6 +1655,7 @@ public partial class MainWindow : Window
         }
         if (mode == "interactions") RenderSessionComparison();
         if (mode == "benchmarks") RenderBenchmarks();
+        if (mode == "versus") RenderVersus();
         if (mode == "history") RefreshHistoryIfVisible();
         DrawVisibleCharts();
     }
@@ -1693,6 +1700,8 @@ public partial class MainWindow : Window
             ChartRenderer.DrawModelComparisonChart(SessionCompChart, SessionCompEmpty, comp,
                 IsCodexWeeklyOnly(Current) ? "dropWeek" : "drop5h");
         }
+        if (VersusChart.IsVisible)
+            ChartRenderer.DrawVersusChart(VersusChart, VersusChartEmpty, currentVersusSnapshots, versusChartMetric);
         DrawVisibleCharts();
     }
 

@@ -51,6 +51,7 @@ public partial class MainWindow
         string Task,
         string Setup,
         string Skills,
+        string? SkillsHint,
         string Result,
         string Criteria,
         string Method,
@@ -450,23 +451,32 @@ public partial class MainWindow
                 ? "Para registrar una prueba hecha a mano, abrí un prompt o chat en Prompts → Benchmark."
                 : "Usá el mismo ID y versión para todas las repeticiones de la tarea.";
 
-            BenchmarkRunsGrid.ItemsSource = rows.OrderByDescending(row => row.Attempt.Sent).Select(row => new BenchmarkRunRow(
-                LocalTime(row.Attempt.Sent),
-                row.RunId ?? "—",
-                row.Attempt.Provider,
-                row.Task,
-                $"{row.Attempt.Model} · {row.Attempt.Effort}",
-                row.Attempt.NormalizedSkills,
-                row.Passed switch { true => "Pasó", false => "Falló", _ => row.RunStatus ?? "Sin evaluar" },
-                CriteriaLabel(row.Evaluation),
-                row.Evaluation?.Method ?? "Registro manual",
-                row.Attempt.ExecutionMode ?? row.Attempt.Scope ?? "Prompt",
-                ReadingLabel(row.Attempt.Short),
-                ReadingLabel(row.Attempt.Week),
-                row.Attempt.Calls.HasValue ? Number(row.Attempt.Calls) : "—",
-                row.Attempt.CacheHitPct.HasValue ? Percent(row.Attempt.CacheHitPct) : "—",
-                DurationLabel(row.Attempt.DurationMs),
-                row)).ToArray();
+            BenchmarkRunsGrid.ItemsSource = rows.OrderByDescending(row => row.Attempt.Sent).Select(row =>
+            {
+                var skillsHint = row.Attempt.SkillsActivated is { Length: > 0 } act
+                    ? $"Disponibles: {row.Attempt.NormalizedSkills}\nActivadas por el modelo: {string.Join(", ", act)}"
+                    : row.Attempt.HasSkills
+                        ? $"Disponibles: {row.Attempt.NormalizedSkills}" + (row.Attempt.SkillsHash is { } h ? $" (#{h})" : "")
+                        : "Sin skills (baseline)";
+                return new BenchmarkRunRow(
+                    LocalTime(row.Attempt.Sent),
+                    row.RunId ?? "—",
+                    row.Attempt.Provider,
+                    row.Task,
+                    $"{row.Attempt.Model} · {row.Attempt.Effort}",
+                    row.Attempt.NormalizedSkills,
+                    skillsHint,
+                    row.Passed switch { true => "Pasó", false => "Falló", _ => row.RunStatus ?? "Sin evaluar" },
+                    CriteriaLabel(row.Evaluation),
+                    row.Evaluation?.Method ?? "Registro manual",
+                    row.Attempt.ExecutionMode ?? row.Attempt.Scope ?? "Prompt",
+                    ReadingLabel(row.Attempt.Short),
+                    ReadingLabel(row.Attempt.Week),
+                    row.Attempt.Calls.HasValue ? Number(row.Attempt.Calls) : "—",
+                    row.Attempt.CacheHitPct.HasValue ? Percent(row.Attempt.CacheHitPct) : "—",
+                    DurationLabel(row.Attempt.DurationMs),
+                    row);
+            }).ToArray();
 
             BenchmarkDailyGrid.ItemsSource = rows.SelectMany(row =>
                     (row.Attempt.ShortReadings ?? [row.Attempt.Short]).Select(reading => (Run: row, Window: "5 horas", Reading: reading))

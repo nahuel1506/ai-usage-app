@@ -427,6 +427,15 @@
                             </StackPanel>
                         </DockPanel>
                     </Button>
+                    <Button x:Name="VersusNav" Style="{StaticResource Nav}" Click="Navigate" Tag="versus" AutomationProperties.Name="Modo Versus">
+                        <StackPanel Orientation="Horizontal">
+                            <Viewbox Width="15" Height="15" Margin="0,0,10,0" VerticalAlignment="Center">
+                                <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4"
+                                      StrokeLineJoin="Round" Data="M1,4 L6,12 L10,4 M11,8 H16 M13.5,5.5 L16,8 L13.5,10.5"/>
+                            </Viewbox>
+                            <TextBlock Text="Versus" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
                     <Button x:Name="HistoryNav" Style="{StaticResource Nav}" Click="Navigate" Tag="history" AutomationProperties.Name="Historial">
                         <StackPanel Orientation="Horizontal">
                             <Viewbox Width="15" Height="15" Margin="0,0,10,0" VerticalAlignment="Center">
@@ -1141,7 +1150,7 @@
                                 <StackPanel>
                                     <Grid>
                                         <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="235"/>
+                                            <ColumnDefinition Width="245"/>
                                             <ColumnDefinition Width="12"/>
                                             <ColumnDefinition/>
                                         </Grid.ColumnDefinitions>
@@ -1150,22 +1159,56 @@
                                             <ComboBox x:Name="BenchmarkSkillMode" SelectedIndex="0" SelectionChanged="SelectBenchmarkSkillMode"
                                                       AutomationProperties.Name="Modo de skills">
                                                 <ComboBoxItem Content="Sin skills (baseline)"/>
-                                                <ComboBoxItem Content="Con skill seleccionada"/>
-                                                <ComboBoxItem Content="A/B · Sin vs Con skill (intercalado)"/>
+                                                <ComboBoxItem Content="Con skills seleccionadas"/>
+                                                <ComboBoxItem Content="A/B · Sin vs Con skills (intercalado)"/>
                                             </ComboBox>
                                         </StackPanel>
                                         <StackPanel x:Name="BenchmarkSkillPickerPanel" Grid.Column="2" Visibility="Collapsed">
-                                            <TextBlock Text="Skill aislada (se inyecta solo esta SKILL.md)" Style="{StaticResource Meta}" FontSize="11" Margin="2,0,0,4"/>
-                                            <DockPanel>
-                                                <Button x:Name="BenchmarkSkillsBrowseBtn" DockPanel.Dock="Right" Content="Carpeta…"
-                                                        Click="SelectBenchmarkSkillsFolder" Padding="10,5" FontSize="12" Margin="6,0,0,0"
-                                                        ToolTip="Elegir otra carpeta de skills (SKILL.md)"/>
-                                                <Button DockPanel.Dock="Right" Content="↻" Click="ReloadBenchmarkSkills"
-                                                        Padding="9,5" FontSize="12" Margin="6,0,0,0" ToolTip="Recargar skills"/>
-                                                <ComboBox x:Name="BenchmarkSkillPicker" DisplayMemberPath="DisplayLabel"
-                                                          SelectionChanged="SelectBenchmarkSkill" AutomationProperties.Name="Skill para benchmark"/>
+                                            <DockPanel Margin="0,0,0,6">
+                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                                    <ComboBox x:Name="BenchmarkSkillGroupPicker" Width="155" MinHeight="28" Padding="8,3" FontSize="11.5"
+                                                              SelectionChanged="SelectBenchmarkSkillGroup" Margin="0,0,6,0"
+                                                              ToolTip="Seleccionar todas las skills de un grupo (ej. ingenieria)"/>
+                                                    <Button x:Name="BenchmarkSkillsAllBtn" Content="Todas" Click="SelectAllBenchmarkSkills"
+                                                            Padding="9,4" FontSize="11.5" Margin="0,0,5,0" ToolTip="Marcar todas las skills disponibles"/>
+                                                    <Button x:Name="BenchmarkSkillsNoneBtn" Content="Ninguna" Click="ClearBenchmarkSkills"
+                                                            Padding="9,4" FontSize="11.5" Margin="0,0,5,0" ToolTip="Desmarcar todas"/>
+                                                    <Button x:Name="BenchmarkSkillsBrowseBtn" Content="Carpeta…" Click="SelectBenchmarkSkillsFolder"
+                                                            Padding="9,4" FontSize="11.5" Margin="0,0,5,0" ToolTip="Elegir otra carpeta raíz de skills"/>
+                                                    <Button Content="↻" Click="ReloadBenchmarkSkills" Padding="8,4" FontSize="11.5" ToolTip="Recargar skills"/>
+                                                </StackPanel>
+                                                <TextBlock Text="Skills inyectadas en el entorno aislado (el modelo decide cuáles usar)"
+                                                           Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center" Margin="2,0,8,0"/>
                                             </DockPanel>
-                                            <TextBlock x:Name="BenchmarkSkillStatus" Style="{StaticResource Meta}" FontSize="11" Margin="2,4,0,0"/>
+                                            <Border Background="{DynamicResource InputBg}" BorderBrush="{DynamicResource BorderSubtle}"
+                                                    BorderThickness="1" CornerRadius="8" Padding="8,6">
+                                                <ScrollViewer MaxHeight="112" VerticalScrollBarVisibility="Auto">
+                                                    <ItemsControl x:Name="BenchmarkSkillsList">
+                                                        <ItemsControl.ItemsPanel>
+                                                            <ItemsPanelTemplate>
+                                                                <WrapPanel/>
+                                                            </ItemsPanelTemplate>
+                                                        </ItemsControl.ItemsPanel>
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <Border Background="{DynamicResource BgSurface}" BorderBrush="{DynamicResource BorderSubtle}"
+                                                                        BorderThickness="1" CornerRadius="6" Padding="8,4" Margin="0,0,6,6"
+                                                                        ToolTip="{Binding Hint}">
+                                                                    <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                                              Checked="ToggleBenchmarkSkillCheck" Unchecked="ToggleBenchmarkSkillCheck"
+                                                                              Foreground="{DynamicResource TextPrimary}" FontSize="11.5" VerticalContentAlignment="Center">
+                                                                        <StackPanel Orientation="Horizontal">
+                                                                            <TextBlock Text="{Binding PillLabel}" Foreground="{DynamicResource TextPrimary}"/>
+                                                                            <TextBlock Text="{Binding Group, StringFormat=' · {0}'}" Foreground="{DynamicResource TextMuted}" FontSize="10.5" Margin="2,0,0,0"/>
+                                                                        </StackPanel>
+                                                                    </CheckBox>
+                                                                </Border>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </ScrollViewer>
+                                            </Border>
+                                            <TextBlock x:Name="BenchmarkSkillStatus" Style="{StaticResource Meta}" FontSize="11" Margin="2,5,0,0" TextWrapping="Wrap"/>
                                         </StackPanel>
                                     </Grid>
                                 </StackPanel>
@@ -1366,7 +1409,15 @@
                                     <DataGridTextColumn Header="Prov." Binding="{Binding Provider}" Width="0.72*"/>
                                     <DataGridTextColumn Header="Tarea" Binding="{Binding Task}" Width="1.35*"/>
                                     <DataGridTextColumn Header="Modelo · esfuerzo" Binding="{Binding Setup}" Width="1.55*"/>
-                                    <DataGridTextColumn Header="Skills" Binding="{Binding Skills}" Width="1.05*"/>
+                                    <DataGridTextColumn Header="Skills" Binding="{Binding Skills}" Width="1.05*">
+                                        <DataGridTextColumn.ElementStyle>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridRow}}"/>
+                                                <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                                                <Setter Property="ToolTip" Value="{Binding SkillsHint}"/>
+                                            </Style>
+                                        </DataGridTextColumn.ElementStyle>
+                                    </DataGridTextColumn>
                                     <DataGridTextColumn Header="Resultado" Binding="{Binding Result}" Width="0.85*" ElementStyle="{StaticResource QuotaValueCell}"/>
                                     <DataGridTextColumn Header="Modo" Binding="{Binding Scope}" Width="0.72*"/>
                                     <DataGridTextColumn Header="Pasos" Binding="{Binding Calls}" Width="0.55*"/>
@@ -1376,6 +1427,96 @@
                                     <DataGridTextColumn Header="Tiempo" Binding="{Binding Duration}" Width="0.75*"/>
                                 </DataGrid.Columns>
                             </DataGrid>
+                        </StackPanel>
+                    </Border>
+                </StackPanel>
+
+                <!-- ======================== VERSUS PANEL ======================== -->
+                <StackPanel x:Name="VersusPanel" Visibility="Collapsed">
+                    <!-- Top Controls: Period, Task filter, Add Contender -->
+                    <DockPanel Margin="0,0,0,14">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                            <Button x:Name="VersusAddContenderBtn" Content="+ Agregar competidor" Click="AddVersusContender"
+                                    Padding="12,5" FontSize="12" Margin="0,0,10,0" ToolTip="Escalá a 3, 4 o más modelos en paralelo"/>
+                            <Border Background="{DynamicResource BgSurface}" BorderBrush="{DynamicResource BorderSubtle}"
+                                    BorderThickness="1" CornerRadius="9" Padding="3">
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="VersusPeriod24hBtn" Style="{StaticResource SegmentButton}" Content="24 h" Tag="24h" Click="SelectVersusPeriod"/>
+                                    <Button x:Name="VersusPeriod7dBtn" Style="{StaticResource SegmentButton}" Content="7 días" Tag="7d" Click="SelectVersusPeriod"/>
+                                    <Button x:Name="VersusPeriod30dBtn" Style="{StaticResource SegmentButton}" Content="30 días" Tag="30d" Click="SelectVersusPeriod"/>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="Tarea (benchmarks):" Style="{StaticResource Meta}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                            <ComboBox x:Name="VersusTaskFilter" Width="250" SelectionChanged="FilterVersusTask"/>
+                        </StackPanel>
+                    </DockPanel>
+
+                    <!-- Dynamic Contender Pickers (starts with A & B, scales to N) -->
+                    <UniformGrid x:Name="VersusPickersGrid" Columns="2" Margin="-6,0,-6,4"/>
+
+                    <!-- Side-by-Side Contender Cards -->
+                    <TextBlock x:Name="VersusEmptyNotice" Text="Todavía no hay modelos registrados para comparar." Style="{StaticResource Meta}" Visibility="Collapsed" Margin="2,8"/>
+                    <UniformGrid x:Name="VersusCardsGrid" Columns="2" Margin="-6,0,-6,4"/>
+
+                    <!-- Visual Bar Comparison Chart -->
+                    <Border Style="{StaticResource Card}" Padding="16" Margin="0,0,0,14">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,10">
+                                <Border DockPanel.Dock="Right" Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
+                                        BorderThickness="1" CornerRadius="8" Padding="2">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Button x:Name="VersusMet5hBtn" Style="{StaticResource SegmentButton}" Content="5 h (uso)" Tag="usage5h" Click="SelectVersusChartMetric" Padding="10,4"/>
+                                        <Button x:Name="VersusMetWeekBtn" Style="{StaticResource SegmentButton}" Content="Sem. (uso)" Tag="usageWeek" Click="SelectVersusChartMetric" Padding="10,4"/>
+                                        <Button x:Name="VersusMetUsdBtn" Style="{StaticResource SegmentButton}" Content="$/prompt" Tag="usageUsd" Click="SelectVersusChartMetric" Padding="10,4"/>
+                                        <Button x:Name="VersusMetBmPassBtn" Style="{StaticResource SegmentButton}" Content="Aprob. (bm)" Tag="bmPass" Click="SelectVersusChartMetric" Padding="10,4"/>
+                                        <Button x:Name="VersusMetBm5hBtn" Style="{StaticResource SegmentButton}" Content="5 h (bm)" Tag="bm5h" Click="SelectVersusChartMetric" Padding="10,4"/>
+                                        <Button x:Name="VersusMetBmTimeBtn" Style="{StaticResource SegmentButton}" Content="Tiempo (bm)" Tag="bmTime" Click="SelectVersusChartMetric" Padding="10,4"/>
+                                    </StackPanel>
+                                </Border>
+                                <TextBlock Text="Comparativa visual" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <Grid Height="130">
+                                <Canvas x:Name="VersusChart" SizeChanged="ChartSizeChanged" ClipToBounds="True"/>
+                                <TextBlock x:Name="VersusChartEmpty" Text="Sin datos medidos para esta métrica entre los competidores elegidos."
+                                           Style="{StaticResource Meta}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Grid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Dynamic Matrix Table (Metrics x N Contenders + Delta/Winner) -->
+                    <Border Style="{StaticResource Card}" Padding="16" Margin="0,0,0,14">
+                        <StackPanel>
+                            <TextBlock Text="Matriz cara a cara (Uso real + Benchmarks)" Style="{StaticResource CardTitle}"/>
+                            <TextBlock Text="Incluye consumo real de cuota, caché, equivalente API y desempeño en benchmarks aislados." Style="{StaticResource Meta}" FontSize="11.5" Margin="0,3,0,10"/>
+                            <DataGrid x:Name="VersusMatrixGrid" Style="{StaticResource ChatQuotaGrid}" MaxHeight="380"/>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Interleaved Versus Benchmark Launcher -->
+                    <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}" Padding="16">
+                        <StackPanel>
+                            <TextBlock Text="Lanzar Benchmark Versus (rondas intercaladas A → B → …)" Style="{StaticResource CardTitle}"/>
+                            <TextBlock x:Name="VersusRunHint" Style="{StaticResource Meta}" FontSize="11.5" Margin="0,3,0,10" TextWrapping="Wrap"/>
+                            <WrapPanel VerticalAlignment="Center">
+                                <ComboBox x:Name="VersusRunTaskPicker" Width="280" DisplayMemberPath="Label" Margin="0,0,8,0"/>
+                                <ComboBox x:Name="VersusRunSkillsMode" Width="210" SelectedIndex="0" Margin="0,0,8,0">
+                                    <ComboBoxItem Content="Sin skills (baseline)"/>
+                                    <ComboBoxItem Content="Con skills marcadas en Benchmarks"/>
+                                </ComboBox>
+                                <ComboBox x:Name="VersusRunRounds" Width="110" SelectedIndex="0" Margin="0,0,10,0">
+                                    <ComboBoxItem Content="1 ronda"/>
+                                    <ComboBoxItem Content="2 rondas"/>
+                                    <ComboBoxItem Content="3 rondas"/>
+                                </ComboBox>
+                                <Button x:Name="VersusRunButton" Content="Ejecutar Versus" Click="RunVersusBenchmark"
+                                        Style="{StaticResource PrimaryButton}" IsEnabled="False" Margin="0,0,8,0"/>
+                                <Button x:Name="VersusCancelButton" Content="Cancelar" Click="CancelBenchmarkAttempt"
+                                        Style="{StaticResource DangerButton}" Visibility="Collapsed"/>
+                            </WrapPanel>
+                            <ProgressBar x:Name="VersusRunProgress" IsIndeterminate="True" Height="5" Margin="0,10,0,0" Visibility="Collapsed"/>
+                            <TextBlock x:Name="VersusRunStatus" Style="{StaticResource Meta}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
                         </StackPanel>
                     </Border>
                 </StackPanel>

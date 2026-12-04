@@ -21,9 +21,34 @@ internal sealed record SkillOption(
     string FilePath,
     string FolderPath,
     string ShortHash,
-    string SourceLabel)
+    string SourceLabel,
+    string Group)
 {
-    public string DisplayLabel => $"{Name}  ({SourceLabel} · #{ShortHash[..Math.Min(6, ShortHash.Length)]})";
+    public string DisplayLabel => $"{Name}";
+    public string DetailHint => $"Grupo: {Group} · Origen: {SourceLabel} · #{ShortHash[..Math.Min(6, ShortHash.Length)]}\n{FilePath}";
+}
+
+internal sealed class SkillCheckItem(SkillOption skill, bool isSelected) : System.ComponentModel.INotifyPropertyChanged
+{
+    private bool selected = isSelected;
+    public SkillOption Skill { get; } = skill;
+    public string Name => skill.Name;
+    public string Group => skill.Group;
+    public string PillLabel => $"{skill.Name}";
+    public string Hint => skill.DetailHint;
+
+    public bool IsSelected
+    {
+        get => selected;
+        set
+        {
+            if (selected == value) return;
+            selected = value;
+            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(IsSelected)));
+        }
+    }
+
+    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
 }
 
 internal sealed record BenchmarkModelOption(
@@ -72,7 +97,8 @@ internal sealed record BenchmarkCandidate(
     long? CachedTokens = null,
     double? CacheHitPct = null,
     string? CacheNonce = null,
-    string? ExecutionMode = null)
+    string? ExecutionMode = null,
+    string[]? SkillsActivated = null)
 {
     internal string NormalizedSkills => string.IsNullOrWhiteSpace(SkillsLabel) ? "Sin skills" : SkillsLabel;
     internal bool HasSkills => !string.Equals(NormalizedSkills, "Sin skills", StringComparison.OrdinalIgnoreCase);
@@ -109,7 +135,8 @@ internal sealed record BenchmarkUsageTelemetry(
     long? CachedTokens,
     double? CacheHitPct,
     string? CliVersion,
-    string? ExecutionMode);
+    string? ExecutionMode,
+    string[]? SkillsActivated = null);
 
 internal sealed record SkillDeltaRow(
     string Task,
