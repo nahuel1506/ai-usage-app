@@ -165,19 +165,6 @@ public partial class MainWindow
         }
     }
 
-    private void OpenSelectedBenchmarkArtifact(object sender, RoutedEventArgs e)
-    {
-        if (BenchmarkRunsGrid.SelectedItem is not BenchmarkRunRow row)
-        {
-            BenchmarkStatus.Text = "Seleccioná un intento en la tabla para abrir su resultado.";
-            return;
-        }
-        OpenBenchmarkArtifact(row.Raw.Evaluation?.ArtifactsDir, row.Raw.Evaluation?.EntryFile);
-    }
-
-    private void MarkSelectedBenchmarkPassed(object sender, RoutedEventArgs e) => GradeSelectedBenchmark(true);
-    private void MarkSelectedBenchmarkFailed(object sender, RoutedEventArgs e) => GradeSelectedBenchmark(false);
-
     private void GradeSelectedBenchmark(bool passed)
     {
         if (BenchmarkRunsGrid.SelectedItem is not BenchmarkRunRow row)
@@ -564,35 +551,44 @@ public partial class MainWindow
 
             var rows = GetFilteredBenchmarkRuns(allRows);
 
-            // Top KPI strip
+            // Top KPI strip (4 clear, directly useful metrics)
             var evaluatedTotal = rows.Count(r => r.Passed.HasValue);
             var passedTotal = rows.Count(r => r.Passed == true);
             var deltas = BenchmarkStore.ComputeSkillDeltas(rows);
-            var cacheValues = rows.Where(r => r.Attempt.CacheHitPct.HasValue).Select(r => r.Attempt.CacheHitPct!.Value).ToArray();
+            var scoredRuns = rows.Where(r => r.Evaluation is { Completed: not null, Total: > 0 }).ToArray();
+            var sumTestsPassed = scoredRuns.Sum(r => r.Evaluation!.Completed!.Value);
+            var sumTestsTotal = scoredRuns.Sum(r => r.Evaluation!.Total!.Value);
+            var med5h = BenchmarkStore.MedianObserved(rows.Select(r => r.Attempt.Short));
+            var obs5hCount = rows.Count(r => r.Attempt.Short.Status == "observed" && r.Attempt.Short.Drop.HasValue);
 
             BmKpiRunsValue.Text = Number(rows.Length);
-            BmKpiRunsSub.Text = evaluatedTotal == 0 ? "Sin intentos evaluados" : $"{Number(evaluatedTotal)} evaluados · {rows.Select(r => r.Attempt.Provider).Distinct().Count()} prov.";
+            BmKpiRunsSub.Text = evaluatedTotal == 0 ? "Sin intentos evaluados" : $"{Number(evaluatedTotal)} evaluadas · {rows.Select(r => r.Attempt.Provider).Distinct().Count()} prov.";
             BmKpiPassValue.Text = evaluatedTotal > 0 ? Percent(100.0 * passedTotal / evaluatedTotal) : "—";
-            BmKpiPassSub.Text = evaluatedTotal > 0 ? $"{Number(passedTotal)} de {Number(evaluatedTotal)} aprobados" : "Sin veredicto todavía";
-            BmKpiPairsValue.Text = Number(deltas.Length);
-            BmKpiPairsSub.Text = deltas.Length > 0 ? "Comparativas Sin vs Con skills" : "Usá modo A/B para medir skills";
-            BmKpiCacheValue.Text = cacheValues.Length == 0 ? "—"
-                : cacheValues.Max() <= 1.0 ? "0 % (Limpia)"
-                : Percent(cacheValues.Average());
-            BmKpiCacheSub.Text = cacheValues.Length == 0
-                ? "Se audita en cada corrida nueva"
-                : $"Máx. {Percent(cacheValues.Max())} en {Number(cacheValues.Length)} corridas";
+            BmKpiPassSub.Text = evaluatedTotal > 0 ? $"{Number(passedTotal)} de {Number(evaluatedTotal)} aprobadas" : "Sin veredicto todavía";
+            BmKpiPairsValue.Text = sumTestsTotal > 0 ? Percent(100.0 * sumTestsPassed / sumTestsTotal) : "—";
+            BmKpiPairsSub.Text = sumTestsTotal > 0 ? $"{Number(sumTestsPassed)} de {Number(sumTestsTotal)} tests" : "Sin tests registrados";
+            BmKpiCacheValue.Text = med5h.HasValue ? Percent(med5h) : "—";
+            BmKpiCacheSub.Text = obs5hCount > 0 ? $"Mediana en {Number(obs5hCount)} corridas medidas" : "Sin lecturas de 5 h todavía";
 
             // Skill A/B Delta table
             BenchmarkSkillDeltaCard.Visibility = deltas.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             BenchmarkSkillDeltaGrid.ItemsSource = deltas;
 
             BenchmarkStatus.Text = benchmarkCandidate?.Provider != providerName
-                ? "Para registrar una prueba hecha a mano, abrí un prompt o chat en Prompts → Benchmark."
+                ? ""
                 : "Usá el mismo ID y versión para todas las repeticiones de la tarea.";
+            BenchmarkStatus.Visibility = string.IsNullOrEmpty(BenchmarkStatus.Text) ? Visibility.Collapsed : Visibility.Visible;
 
-            BenchmarkRunsGrid.ItemsSource = rows.OrderByDescending(row => row.Attempt.Sent).Select(row =>
+            var prevRunId = (BenchmarkRunsGrid.SelectedItem as BenchmarkRunRow)?.RunId;
+            var gridRows = rows.OrderByDescending(row => row.Attempt.Sent).Select(row =>
             {
+                var skillsShort = !row.Attempt.HasSkills
+                    ? "Sin skills"
+                    : row.Attempt.SkillsActivated is { Length: > 0 } actShort
+                        ? $"{actShort.Length} usadas"
+                        : row.Attempt.NormalizedSkills.Length > 22
+                            ? row.Attempt.NormalizedSkills[..20] + "…"
+                            : row.Attempt.NormalizedSkills;
                 var skillsHint = row.Attempt.SkillsActivated is { Length: > 0 } act
                     ? $"Disponibles: {row.Attempt.NormalizedSkills}\nActivadas por el modelo: {string.Join(", ", act)}"
                     : row.Attempt.HasSkills
@@ -601,8 +597,8 @@ public partial class MainWindow
                 var scoreSuffix = row.Evaluation is { Completed: { } c, Total: > 0 } ? $" ({c}/{row.Evaluation.Total})" : "";
                 var resultText = row.Passed switch
                 {
-                    true => "Pasó" + scoreSuffix,
-                    false => "Falló" + scoreSuffix,
+                    true => "✓ Pasó" + scoreSuffix,
+                    false => "✗ Falló" + scoreSuffix,
                     _ => row.Evaluation?.ArtifactsDir is not null ? "Revisar visual" : (row.RunStatus ?? "Sin evaluar"),
                 };
                 var failedList = BenchmarkStore.ExtractFailedTests(row.Evaluation);
@@ -616,9 +612,9 @@ public partial class MainWindow
                     LocalTime(row.Attempt.Sent),
                     row.RunId ?? "—",
                     row.Attempt.Provider,
-                    row.Task,
+                    VersusEngine.ShortTaskName(row.Task),
                     $"{row.Attempt.Model} · {row.Attempt.Effort}",
-                    row.Attempt.NormalizedSkills,
+                    skillsShort,
                     skillsHint,
                     resultText,
                     resultHint,
@@ -632,6 +628,10 @@ public partial class MainWindow
                     DurationLabel(row.Attempt.DurationMs),
                     row);
             }).ToArray();
+            BenchmarkRunsGrid.ItemsSource = gridRows;
+            BenchmarkRunsGrid.SelectedItem = (prevRunId is not null ? gridRows.FirstOrDefault(r => r.RunId == prevRunId) : null)
+                ?? gridRows.FirstOrDefault();
+            RenderSelectedBenchmarkRunDetail();
 
             BenchmarkDailyGrid.ItemsSource = rows.SelectMany(row =>
                     (row.Attempt.ShortReadings ?? [row.Attempt.Short]).Select(reading => (Run: row, Window: "5 horas", Reading: reading))
@@ -709,6 +709,159 @@ public partial class MainWindow
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
             BenchmarkStatus.Text = "No se pudo leer el registro local de benchmarks.";
+        }
+    }
+
+    private void SelectBenchmarkRun(object sender, SelectionChangedEventArgs e) => RenderSelectedBenchmarkRunDetail();
+
+    private void RenderSelectedBenchmarkRunDetail()
+    {
+        if (BenchmarkRunDetailCard is null || BenchmarkRunDetailPanel is null) return;
+        BenchmarkRunDetailPanel.Children.Clear();
+        if (BenchmarkRunsGrid.SelectedItem is not BenchmarkRunRow row)
+        {
+            BenchmarkRunDetailCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+        BenchmarkRunDetailCard.Visibility = Visibility.Visible;
+        var run = row.Raw;
+        var att = run.Attempt;
+
+        var surfaceAlt = (System.Windows.Media.Brush)Application.Current.Resources["BgSurfaceAlt"];
+        var border = (System.Windows.Media.Brush)Application.Current.Resources["BorderSubtle"];
+        var muted = (System.Windows.Media.Brush)Application.Current.Resources["TextMuted"];
+        var primary = (System.Windows.Media.Brush)Application.Current.Resources["TextPrimary"];
+        var success = (System.Windows.Media.Brush)Application.Current.Resources["AccentSuccess"];
+        var danger = (System.Windows.Media.Brush)Application.Current.Resources["AccentDanger"];
+        var amber = (System.Windows.Media.Brush)Application.Current.Resources["AccentAmber"];
+
+        // Header + contextual action buttons
+        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
+        var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        if (run.Evaluation?.ArtifactsDir is { } artDir && Directory.Exists(artDir))
+        {
+            var openBtn = new Button { Content = "Abrir resultado", Padding = new Thickness(9, 4, 9, 4), FontSize = 11.5, Margin = new Thickness(0, 0, 6, 0) };
+            openBtn.Click += (_, _) => OpenBenchmarkArtifact(artDir, run.Evaluation?.EntryFile);
+            actions.Children.Add(openBtn);
+        }
+        if (run.Evaluation?.ArtifactsDir is not null || run.Passed is null)
+        {
+            var passBtn = new Button { Content = "✓ Pasó", Padding = new Thickness(8, 4, 8, 4), FontSize = 11.5, Margin = new Thickness(0, 0, 5, 0) };
+            passBtn.Click += (_, _) => GradeSelectedBenchmark(true);
+            var failBtn = new Button { Content = "✗ Falló", Padding = new Thickness(8, 4, 8, 4), FontSize = 11.5, Margin = new Thickness(0, 0, 6, 0) };
+            failBtn.Click += (_, _) => GradeSelectedBenchmark(false);
+            actions.Children.Add(passBtn);
+            actions.Children.Add(failBtn);
+        }
+        var delBtn = new Button { Content = "Eliminar intento", Style = (Style)Resources["DangerButton"], Padding = new Thickness(9, 4, 9, 4), FontSize = 11.5 };
+        delBtn.Click += DeleteSelectedBenchmarkRun;
+        actions.Children.Add(delBtn);
+        DockPanel.SetDock(actions, Dock.Right);
+        header.Children.Add(actions);
+
+        var titleCol = new StackPanel();
+        titleCol.Children.Add(new TextBlock
+        {
+            Text = $"{VersusEngine.ShortTaskName(run.Task)}  ·  {att.Model} ({att.Effort})  ·  {att.Provider}",
+            FontWeight = FontWeights.SemiBold,
+            FontSize = 14,
+            Foreground = primary,
+        });
+        titleCol.Children.Add(new TextBlock
+        {
+            Text = $"{LocalTime(att.Sent)} · {run.Evaluation?.Method ?? "Manual"} · {att.ExecutionMode ?? "Agéntico"}" + (att.CliVersion is { } cv ? $" · CLI {cv}" : ""),
+            Foreground = muted,
+            FontSize = 11,
+            Margin = new Thickness(0, 2, 0, 0),
+        });
+        header.Children.Add(titleCol);
+        BenchmarkRunDetailPanel.Children.Add(header);
+
+        // 5 clean metric tiles
+        var tiles = new System.Windows.Controls.Primitives.UniformGrid { Columns = 5, Margin = new Thickness(-3, 0, -3, 10) };
+        AddMiniMetricTile(tiles, "Cuota 5 h", ReadingLabel(att.Short), surfaceAlt, border, muted, primary);
+        AddMiniMetricTile(tiles, "Cuota semanal", ReadingLabel(att.Week), surfaceAlt, border, muted, primary);
+        AddMiniMetricTile(tiles, "Tiempo", DurationLabel(att.DurationMs), surfaceAlt, border, muted, primary);
+        AddMiniMetricTile(tiles, "Pasos · tokens",
+            (att.Calls.HasValue ? $"{Number(att.Calls)} p." : "—") + (att.TokensTotal.HasValue ? $" · {VersusEngine.CompactTokens(att.TokensTotal.Value)}" : ""),
+            surfaceAlt, border, muted, primary);
+        AddMiniMetricTile(tiles, "Caché intra-corrida",
+            att.CacheHitPct.HasValue ? Percent(att.CacheHitPct) : "—",
+            surfaceAlt, border, muted, primary);
+        BenchmarkRunDetailPanel.Children.Add(tiles);
+
+        // Skills line
+        var skillLine = !att.HasSkills
+            ? "Skills: Sin skills (baseline)"
+            : att.SkillsActivated is { Length: > 0 } act
+                ? $"Skills activadas: {string.Join(", ", act)}  (de {att.NormalizedSkills})"
+                : $"Skills disponibles: {att.NormalizedSkills} (sin activación registrada)";
+        BenchmarkRunDetailPanel.Children.Add(new TextBlock
+        {
+            Text = skillLine,
+            Foreground = muted,
+            FontSize = 11.5,
+            Margin = new Thickness(2, 0, 0, 8),
+            TextWrapping = TextWrapping.Wrap,
+        });
+
+        // Readable test breakdown
+        var failed = BenchmarkStore.ExtractFailedTests(run.Evaluation);
+        var passed = run.Evaluation?.PassedTests ?? [];
+        if (failed.Length > 0)
+        {
+            BenchmarkRunDetailPanel.Children.Add(new TextBlock
+            {
+                Text = $"TESTS FALLIDOS ({failed.Length})",
+                Foreground = danger,
+                FontSize = 10,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(2, 2, 0, 4),
+            });
+            foreach (var t in failed)
+            {
+                BenchmarkRunDetailPanel.Children.Add(new TextBlock
+                {
+                    Text = "✗  " + BenchmarkStore.HumanizeTestName(t),
+                    Foreground = primary,
+                    FontSize = 11.5,
+                    Margin = new Thickness(4, 0, 0, 2),
+                    ToolTip = t,
+                });
+            }
+        }
+        else if (run.Passed == true)
+        {
+            BenchmarkRunDetailPanel.Children.Add(new TextBlock
+            {
+                Text = run.Evaluation is { Completed: { } c, Total: > 0 }
+                    ? $"✓  Todos los tests aprobados ({c}/{run.Evaluation.Total})"
+                    : "✓  Intento aprobado",
+                Foreground = success,
+                FontSize = 12,
+                FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(2, 2, 0, 4),
+            });
+        }
+        else if (!string.IsNullOrWhiteSpace(run.RunStatus))
+        {
+            BenchmarkRunDetailPanel.Children.Add(new TextBlock
+            {
+                Text = "⚠  " + run.RunStatus,
+                Foreground = amber,
+                FontSize = 11.5,
+                Margin = new Thickness(2, 2, 0, 4),
+            });
+        }
+
+        if (passed.Length > 0)
+        {
+            var exp = new Expander { Header = $"Ver {passed.Length} tests aprobados", Foreground = muted, FontSize = 11, Margin = new Thickness(0, 4, 0, 0) };
+            var sp = new StackPanel { Margin = new Thickness(8, 4, 0, 0) };
+            foreach (var t in passed)
+                sp.Children.Add(new TextBlock { Text = "✓  " + BenchmarkStore.HumanizeTestName(t), Foreground = muted, FontSize = 11, Margin = new Thickness(0, 0, 0, 2), ToolTip = t });
+            exp.Content = sp;
+            BenchmarkRunDetailPanel.Children.Add(exp);
         }
     }
 

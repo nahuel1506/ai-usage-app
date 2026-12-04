@@ -1608,46 +1608,38 @@
                                 <UniformGrid Columns="4" Margin="-6,0,-6,14">
                                     <Border Style="{StaticResource Card}" Padding="14" Margin="6,0">
                                         <StackPanel>
-                                            <TextBlock Text="Corridas registradas" Style="{StaticResource Meta}" FontSize="11.5"/>
+                                            <TextBlock Text="Corridas" Style="{StaticResource Meta}" FontSize="11.5"/>
                                             <TextBlock x:Name="BmKpiRunsValue" Text="0" Style="{StaticResource KpiValue}"/>
                                             <TextBlock x:Name="BmKpiRunsSub" Text="Sin intentos evaluados" Style="{StaticResource Meta}" FontSize="11"/>
                                         </StackPanel>
                                     </Border>
                                     <Border Style="{StaticResource Card}" Background="{DynamicResource BgSuccessTint}" BorderBrush="{DynamicResource BorderSuccess}" Padding="14" Margin="6,0">
                                         <StackPanel>
-                                            <TextBlock Text="Tasa de aprobación" Style="{StaticResource Meta}" FontSize="11.5"/>
+                                            <TextBlock Text="Corridas aprobadas" Style="{StaticResource Meta}" FontSize="11.5"/>
                                             <TextBlock x:Name="BmKpiPassValue" Text="—" Style="{StaticResource KpiValue}" Foreground="{DynamicResource AccentSuccess}"/>
                                             <TextBlock x:Name="BmKpiPassSub" Text="Sin veredicto todavía" Style="{StaticResource Meta}" FontSize="11"/>
                                         </StackPanel>
                                     </Border>
                                     <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}" Padding="14" Margin="6,0">
                                         <StackPanel>
-                                            <TextBlock Text="Pares A/B de skills" Style="{StaticResource Meta}" FontSize="11.5"/>
-                                            <TextBlock x:Name="BmKpiPairsValue" Text="0" Style="{StaticResource KpiValue}" Foreground="{DynamicResource AccentPrimary}"/>
-                                            <TextBlock x:Name="BmKpiPairsSub" Text="Usá modo A/B para medir skills" Style="{StaticResource Meta}" FontSize="11"/>
+                                            <TextBlock Text="Tests aprobados" Style="{StaticResource Meta}" FontSize="11.5"/>
+                                            <TextBlock x:Name="BmKpiPairsValue" Text="—" Style="{StaticResource KpiValue}" Foreground="{DynamicResource AccentPrimary}"/>
+                                            <TextBlock x:Name="BmKpiPairsSub" Text="Sin tests registrados" Style="{StaticResource Meta}" FontSize="11"/>
                                         </StackPanel>
                                     </Border>
-                                    <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceMint}" BorderBrush="{DynamicResource BorderMint}" Padding="14" Margin="6,0"
-                                            ToolTip="Porcentaje de tokens leídos desde caché entre los pasos internos de cada corrida agéntica. Es normal que sea alto (70–95 %) en corridas multi-paso; cada intento usa un nonce único para no compartir caché entre corridas distintas.">
+                                    <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceMint}" BorderBrush="{DynamicResource BorderMint}" Padding="14" Margin="6,0">
                                         <StackPanel>
-                                            <TextBlock Text="Caché intra-corrida" Style="{StaticResource Meta}" FontSize="11.5"/>
+                                            <TextBlock Text="Mediana cuota 5 h" Style="{StaticResource Meta}" FontSize="11.5"/>
                                             <TextBlock x:Name="BmKpiCacheValue" Text="—" Style="{StaticResource KpiValue}" Foreground="{DynamicResource AccentSecondary}"/>
-                                            <TextBlock x:Name="BmKpiCacheSub" Text="Promedio entre pasos de cada intento" Style="{StaticResource Meta}" FontSize="11"/>
+                                            <TextBlock x:Name="BmKpiCacheSub" Text="Consumo típico por corrida" Style="{StaticResource Meta}" FontSize="11"/>
                                         </StackPanel>
                                     </Border>
                                 </UniformGrid>
 
-                                <!-- Cross-Provider Filter Bar + Actions -->
-                                <DockPanel Margin="0,0,0,12">
+                                <!-- Clean Cross-Provider Filter Bar + Global Actions -->
+                                <DockPanel Margin="0,0,0,10">
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                        <Button Content="Abrir resultado" Click="OpenSelectedBenchmarkArtifact" Padding="10,5" FontSize="12" Margin="0,0,6,0"
-                                                ToolTip="Abre index.html o la carpeta de artefactos del intento seleccionado"/>
-                                        <Button Content="✓ Pasó" Click="MarkSelectedBenchmarkPassed" Padding="9,5" FontSize="12" Margin="0,0,5,0"
-                                                ToolTip="Calificar el intento seleccionado como aprobado"/>
-                                        <Button Content="✗ Falló" Click="MarkSelectedBenchmarkFailed" Padding="9,5" FontSize="12" Margin="0,0,8,0"
-                                                ToolTip="Calificar el intento seleccionado como fallido"/>
                                         <Button Content="Exportar CSV" Click="ExportBenchmarksCsv" Padding="10,5" FontSize="12" Margin="0,0,6,0"/>
-                                        <Button Content="Eliminar" Click="DeleteSelectedBenchmarkRun" Style="{StaticResource DangerButton}" Padding="10,5" FontSize="12" Margin="0,0,6,0"/>
                                         <Button Content="Limpiar todo" Click="ClearAllBenchmarks" Style="{StaticResource DangerButton}" Padding="10,5" FontSize="12" ToolTip="Borra todas las corridas guardadas para empezar de cero"/>
                                     </StackPanel>
                                     <WrapPanel VerticalAlignment="Center">
@@ -1666,58 +1658,96 @@
                                 </DockPanel>
                                 <TextBlock x:Name="BenchmarkStatus" Style="{StaticResource Meta}" FontSize="11.5" TextWrapping="Wrap" Margin="2,0,0,10"/>
 
-                                <!-- A/B Skill Impact Delta Card -->
+                                <!-- Primary Clean Runs Table (8 spacious columns) -->
+                                <Border Style="{StaticResource Card}" Padding="16" Margin="0,0,0,12">
+                                    <StackPanel>
+                                        <TextBlock Text="Historial de intentos" Style="{StaticResource CardTitle}" Margin="0,0,0,4"/>
+                                        <TextBlock Text="Hacé clic en cualquier intento para ver sus tests, skills activadas, tokens y acciones." Style="{StaticResource Meta}" FontSize="11.5" Margin="0,0,0,10"/>
+                                        <DataGrid x:Name="BenchmarkRunsGrid" Style="{StaticResource ChatQuotaGrid}" SelectionMode="Single"
+                                                  SelectionChanged="SelectBenchmarkRun" MaxHeight="300">
+                                            <DataGrid.Columns>
+                                                <DataGridTextColumn Header="Fecha" Binding="{Binding Date}" Width="1.05*"/>
+                                                <DataGridTextColumn Header="Prov." Binding="{Binding Provider}" Width="0.78*"/>
+                                                <DataGridTextColumn Header="Tarea" Binding="{Binding Task}" Width="1.45*"/>
+                                                <DataGridTextColumn Header="Modelo · esfuerzo" Binding="{Binding Setup}" Width="1.5*"/>
+                                                <DataGridTextColumn Header="Skills" Binding="{Binding Skills}" Width="1.0*">
+                                                    <DataGridTextColumn.ElementStyle>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridRow}}"/>
+                                                            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                                                            <Setter Property="ToolTip" Value="{Binding SkillsHint}"/>
+                                                        </Style>
+                                                    </DataGridTextColumn.ElementStyle>
+                                                </DataGridTextColumn>
+                                                <DataGridTextColumn Header="Resultado" Binding="{Binding Result}" Width="1.15*">
+                                                    <DataGridTextColumn.ElementStyle>
+                                                        <Style TargetType="TextBlock" BasedOn="{StaticResource QuotaValueCell}">
+                                                            <Setter Property="ToolTip" Value="{Binding ResultHint}"/>
+                                                        </Style>
+                                                    </DataGridTextColumn.ElementStyle>
+                                                </DataGridTextColumn>
+                                                <DataGridTextColumn Header="Cuota 5 h" Binding="{Binding Short}" Width="0.88*"/>
+                                                <DataGridTextColumn Header="Tiempo" Binding="{Binding Duration}" Width="0.72*"/>
+                                            </DataGrid.Columns>
+                                        </DataGrid>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Visual Selected Run Inspector (auto-updates when clicking any row) -->
+                                <Border x:Name="BenchmarkRunDetailCard" Style="{StaticResource Card}" Padding="16" Margin="0,0,0,12" Visibility="Collapsed">
+                                    <StackPanel x:Name="BenchmarkRunDetailPanel"/>
+                                </Border>
+
+                                <!-- A/B Skill Impact Delta Card (auto-shown only when A/B pairs exist) -->
                                 <Border x:Name="BenchmarkSkillDeltaCard" Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceTint}"
-                                        BorderBrush="{DynamicResource BorderTint}" Padding="16" Margin="0,0,0,14" Visibility="Collapsed">
+                                        BorderBrush="{DynamicResource BorderTint}" Padding="16" Margin="0,0,0,12" Visibility="Collapsed">
                                     <StackPanel>
                                         <TextBlock Text="Impacto real de skills (A/B · Sin vs Con)" Style="{StaticResource CardTitle}"/>
                                         <TextBlock Text="Compara la misma tarea, modelo, esfuerzo y método con y sin skills aisladas." Style="{StaticResource Meta}" FontSize="11.5" Margin="0,3,0,10"/>
-                                        <DataGrid x:Name="BenchmarkSkillDeltaGrid" Style="{StaticResource ChatQuotaGrid}" MaxHeight="240">
+                                        <DataGrid x:Name="BenchmarkSkillDeltaGrid" Style="{StaticResource ChatQuotaGrid}" MaxHeight="220">
                                             <DataGrid.Columns>
                                                 <DataGridTextColumn Header="Tarea" Binding="{Binding Task}" Width="1.4*"/>
                                                 <DataGridTextColumn Header="Modelo · esfuerzo" Binding="{Binding Setup}" Width="1.6*"/>
-                                                <DataGridTextColumn Header="Skill" Binding="{Binding Skills}" Width="1.3*"/>
+                                                <DataGridTextColumn Header="Skills" Binding="{Binding Skills}" Width="1.2*"/>
                                                 <DataGridTextColumn Header="Sin → Con" Binding="{Binding PassComparison}" Width="0.9*"/>
                                                 <DataGridTextColumn Header="Δ Aprob." Binding="{Binding PassDelta}" Width="0.8*" ElementStyle="{StaticResource QuotaValueCell}"/>
                                                 <DataGridTextColumn Header="Δ 5 h" Binding="{Binding ShortDelta}" Width="0.8*"/>
                                                 <DataGridTextColumn Header="Δ Sem." Binding="{Binding WeekDelta}" Width="0.8*"/>
                                                 <DataGridTextColumn Header="Δ Pasos" Binding="{Binding CallsDelta}" Width="0.7*"/>
                                                 <DataGridTextColumn Header="Δ Tiempo" Binding="{Binding TimeDelta}" Width="0.8*"/>
-                                                <DataGridTextColumn Header="Caché" Binding="{Binding CacheAudit}" Width="1*"/>
                                             </DataGrid.Columns>
                                         </DataGrid>
                                     </StackPanel>
                                 </Border>
 
-                                <!-- Comparison Summary Table -->
-                                <Border Style="{StaticResource Card}" Padding="16" Margin="0,0,0,14">
-                                    <StackPanel>
-                                        <TextBlock Text="Comparación por tarea, modelo y skills" Style="{StaticResource CardTitle}"/>
-                                        <TextBlock Text="Medianas de lecturas completas. Podés comparar Codex y Antigravity lado a lado usando los filtros de arriba." Style="{StaticResource Meta}" FontSize="11.5" TextWrapping="Wrap" Margin="0,3,0,10"/>
-                                        <DataGrid x:Name="BenchmarkSummaryGrid" Style="{StaticResource ChatQuotaGrid}" MaxHeight="300">
-                                            <DataGrid.Columns>
-                                                <DataGridTextColumn Header="Tarea" Binding="{Binding Task}" Width="1.35*"/>
-                                                <DataGridTextColumn Header="Modelo · esfuerzo" Binding="{Binding Setup}" Width="1.65*"/>
-                                                <DataGridTextColumn Header="Skills" Binding="{Binding Skills}" Width="1.15*"/>
-                                                <DataGridTextColumn Header="Proveedor · plan" Binding="{Binding Scope}" Width="1.35*"/>
-                                                <DataGridTextColumn Header="Aprobados" Binding="{Binding Passed}" Width="0.95*" ElementStyle="{StaticResource QuotaValueCell}"/>
-                                                <DataGridTextColumn Header="Pasos" Binding="{Binding Calls}" Width="0.58*"/>
-                                                <DataGridTextColumn Header="Caché" Binding="{Binding Cache}" Width="0.65*"/>
-                                                <DataGridTextColumn Header="Mediana 5 h" Binding="{Binding Short}" Width="0.95*"/>
-                                                <DataGridTextColumn Header="Mediana sem." Binding="{Binding Week}" Width="0.95*"/>
-                                                <DataGridTextColumn Header="Tiempo" Binding="{Binding Time}" Width="0.78*"/>
-                                                <DataGridTextColumn Header="Método" Binding="{Binding Method}" Width="1.1*"/>
-                                            </DataGrid.Columns>
-                                        </DataGrid>
-                                    </StackPanel>
+                                <!-- Secondary Grouped Summary (collapsed by default to keep screen clean) -->
+                                <Border Style="{StaticResource Card}" Padding="14" Margin="0,0,0,12">
+                                    <Expander Header="Resumen agrupado por tarea, modelo y skills">
+                                        <StackPanel Margin="0,8,0,0">
+                                            <TextBlock Text="Medianas agrupadas de todas las repeticiones para cada configuración." Style="{StaticResource Meta}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                            <DataGrid x:Name="BenchmarkSummaryGrid" Style="{StaticResource ChatQuotaGrid}" MaxHeight="280">
+                                                <DataGrid.Columns>
+                                                    <DataGridTextColumn Header="Tarea" Binding="{Binding Task}" Width="1.35*"/>
+                                                    <DataGridTextColumn Header="Modelo · esfuerzo" Binding="{Binding Setup}" Width="1.65*"/>
+                                                    <DataGridTextColumn Header="Skills" Binding="{Binding Skills}" Width="1.15*"/>
+                                                    <DataGridTextColumn Header="Proveedor · plan" Binding="{Binding Scope}" Width="1.35*"/>
+                                                    <DataGridTextColumn Header="Aprobados" Binding="{Binding Passed}" Width="0.95*" ElementStyle="{StaticResource QuotaValueCell}"/>
+                                                    <DataGridTextColumn Header="Pasos" Binding="{Binding Calls}" Width="0.58*"/>
+                                                    <DataGridTextColumn Header="Mediana 5 h" Binding="{Binding Short}" Width="0.95*"/>
+                                                    <DataGridTextColumn Header="Mediana sem." Binding="{Binding Week}" Width="0.95*"/>
+                                                    <DataGridTextColumn Header="Tiempo" Binding="{Binding Time}" Width="0.78*"/>
+                                                </DataGrid.Columns>
+                                            </DataGrid>
+                                        </StackPanel>
+                                    </Expander>
                                 </Border>
 
-                                <!-- Quota per Day & Reset -->
-                                <Border Style="{StaticResource Card}" Padding="14" Margin="0,0,0,14">
+                                <!-- Quota per Day & Reset (collapsed by default) -->
+                                <Border Style="{StaticResource Card}" Padding="14">
                                     <Expander Header="Cuota consumida en benchmarks por día y reinicio">
                                         <StackPanel Margin="0,8,0,0">
                                             <TextBlock Text="Suma de bajas independientes por fecha y reinicio real de ventana." Style="{StaticResource Meta}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                                            <DataGrid x:Name="BenchmarkDailyGrid" Style="{StaticResource ChatQuotaGrid}" MaxHeight="270">
+                                            <DataGrid x:Name="BenchmarkDailyGrid" Style="{StaticResource ChatQuotaGrid}" MaxHeight="250">
                                                 <DataGrid.Columns>
                                                     <DataGridTextColumn Header="Día" Binding="{Binding Date}" Width="*"/>
                                                     <DataGridTextColumn Header="Ventana" Binding="{Binding Window}" Width="*"/>
@@ -1729,43 +1759,6 @@
                                             </DataGrid>
                                         </StackPanel>
                                     </Expander>
-                                </Border>
-
-                                <!-- Full Individual Runs Log -->
-                                <Border Style="{StaticResource Card}" Padding="16">
-                                    <StackPanel>
-                                        <TextBlock Text="Intentos registrados" Style="{StaticResource CardTitle}" Margin="0,0,0,8"/>
-                                        <DataGrid x:Name="BenchmarkRunsGrid" Style="{StaticResource ChatQuotaGrid}" SelectionMode="Single" MaxHeight="340">
-                                            <DataGrid.Columns>
-                                                <DataGridTextColumn Header="Fecha" Binding="{Binding Date}" Width="1.05*"/>
-                                                <DataGridTextColumn Header="Prov." Binding="{Binding Provider}" Width="0.72*"/>
-                                                <DataGridTextColumn Header="Tarea" Binding="{Binding Task}" Width="1.35*"/>
-                                                <DataGridTextColumn Header="Modelo · esfuerzo" Binding="{Binding Setup}" Width="1.55*"/>
-                                                <DataGridTextColumn Header="Skills" Binding="{Binding Skills}" Width="1.05*">
-                                                    <DataGridTextColumn.ElementStyle>
-                                                        <Style TargetType="TextBlock">
-                                                            <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridRow}}"/>
-                                                            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
-                                                            <Setter Property="ToolTip" Value="{Binding SkillsHint}"/>
-                                                        </Style>
-                                                    </DataGridTextColumn.ElementStyle>
-                                                </DataGridTextColumn>
-                                                <DataGridTextColumn Header="Resultado" Binding="{Binding Result}" Width="1.05*">
-                                                    <DataGridTextColumn.ElementStyle>
-                                                        <Style TargetType="TextBlock" BasedOn="{StaticResource QuotaValueCell}">
-                                                            <Setter Property="ToolTip" Value="{Binding ResultHint}"/>
-                                                        </Style>
-                                                    </DataGridTextColumn.ElementStyle>
-                                                </DataGridTextColumn>
-                                                <DataGridTextColumn Header="Modo" Binding="{Binding Scope}" Width="0.72*"/>
-                                                <DataGridTextColumn Header="Pasos" Binding="{Binding Calls}" Width="0.55*"/>
-                                                <DataGridTextColumn Header="Caché" Binding="{Binding Cache}" Width="0.62*"/>
-                                                <DataGridTextColumn Header="Bajó 5 h" Binding="{Binding Short}" Width="0.92*"/>
-                                                <DataGridTextColumn Header="Bajó sem." Binding="{Binding Week}" Width="0.92*"/>
-                                                <DataGridTextColumn Header="Tiempo" Binding="{Binding Duration}" Width="0.75*"/>
-                                            </DataGrid.Columns>
-                                        </DataGrid>
-                                    </StackPanel>
                                 </Border>
                             </StackPanel>
                         </TabItem>
