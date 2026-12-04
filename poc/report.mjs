@@ -379,6 +379,7 @@ function buildPeriodAnalytics(sameRequests, history, since, until, provider, buc
         model: rootModel,
         effort: rootEffort,
         steps: 0,
+        tokens: 0,
         usd: 0,
         pricedSteps: 0,
         maxContextTokens: 0,
@@ -388,6 +389,7 @@ function buildPeriodAnalytics(sameRequests, history, since, until, provider, buc
       turnAggs.set(rootTurnKey, tAgg);
     }
     tAgg.steps++;
+    tAgg.tokens += totalTok;
     if (priced.available) {
       tAgg.usd += usd;
       tAgg.pricedSteps++;
@@ -509,6 +511,7 @@ function buildPeriodAnalytics(sameRequests, history, since, until, provider, buc
     return list;
   };
 
+  const rawBlocksByWindow = new Map();
   const quotaBlocks = [300, 10080].map(minutes => {
     const windowMs = minutes * 60_000;
     const blocks = new Map();
@@ -541,10 +544,16 @@ function buildPeriodAnalytics(sameRequests, history, since, until, provider, buc
       return entry;
     };
 
-    // 1. Seed real blocks and peak server-reported usage from raw quota snapshots
+    // 1. Seed real blocks ONLY from snapshots with usedPercent > 0.
+    //    (When idle at 0%, Codex rolls resetsAt = now + 5h on every poll — creating phantom 0% blocks if included.)
+    const latestByPool = new Map();
     for (const s of samplesForWindow(minutes)) {
       if (s.time <= since || s.time > until || !s.resetsAt || !Number.isFinite(s.usedPercent)) continue;
-      const entry = ensureBlock(s.pool ?? 'codex', s.resetsAt);
+      const pool = s.pool ?? 'codex';
+      const prevLatest = latestByPool.get(pool);
+      if (!prevLatest || s.time >= prevLatest.time) latestByPool.set(pool, s);
+      if (s.usedPercent <= 0) continue;
+      const entry = ensureBlock(pool, s.resetsAt);
       if (!entry) continue;
       const used = Math.max(0, Math.min(100, s.usedPercent));
       if (entry.peakUsedPct === null || used > entry.peakUsedPct) entry.peakUsedPct = used;
@@ -571,9 +580,28 @@ function buildPeriodAnalytics(sameRequests, history, since, until, provider, buc
       }
     }
 
-    const ordered = [...blocks.values()]
+    // 3. Ensure AT MOST ONE current active block per pool (the one matching the latest live snapshot)
+    for (const b of blocks.values()) b.active = false;
+    for (const [pool, latest] of latestByPool.entries()) {
+      const resetMs = Date.parse(latest.resetsAt);
+      if (!Number.isFinite(resetMs) || resetMs <= until) continue;
+      const latestKey = `${pool}|${Math.round(resetMs / blockBucketMs)}`;
+      let entry = blocks.get(latestKey);
+      if (!entry) {
+        entry = ensureBlock(pool, latest.resetsAt);
+        if (entry && entry.peakUsedPct === null) {
+          entry.peakUsedPct = Math.max(0, Math.min(100, latest.usedPercent));
+        }
+      }
+      if (entry) entry.active = true;
+    }
+
+    const activeOrUsed = [...blocks.values()]
       .filter(b => (b.peakUsedPct !== null && b.peakUsedPct > 0) || b.attributedDropPp > 0 || b.active)
-      .sort((a, b) => a.startsAtMs - b.startsAtMs || a.pool.localeCompare(b.pool))
+      .sort((a, b) => a.startsAtMs - b.startsAtMs || a.pool.localeCompare(b.pool));
+    rawBlocksByWindow.set(minutes, activeOrUsed);
+
+    const ordered = activeOrUsed
       .slice(-24)
       .map(b => {
         const chatList = [...b.chats.values()]
@@ -598,6 +626,213 @@ function buildPeriodAnalytics(sameRequests, history, since, until, provider, buc
 
     return { minutes, blocks: ordered };
   });
+
+  // Build progressive drill-down hierarchy: Weekly Block -> 5h Blocks -> Projects -> Chats -> Prompts
+  const buildProjectTree = turnsInBlock => {
+    const projMap = new Map();
+    for (const item of turnsInBlock) {
+      const pName = item.project || 'Sin proyecto';
+      let pNode = projMap.get(pName);
+      if (!pNode) {
+        pNode = { project: pName, drop5h: 0, dropWeek: 0, prompts: 0, measured5h: 0, measuredWeek: 0, chats: new Map() };
+        projMap.set(pName, pNode);
+      }
+      pNode.prompts++;
+      if (item.drop5h !== null) { pNode.drop5h += item.drop5h; pNode.measured5h++; }
+      if (item.dropWeek !== null) { pNode.dropWeek += item.dropWeek; pNode.measuredWeek++; }
+
+      const chatKey = item.session || '__no_session__';
+      let cNode = pNode.chats.get(chatKey);
+      if (!cNode) {
+        cNode = {
+          session: item.session || null,
+          title: item.chatTitle || 'Chat local',
+          drop5h: 0,
+          dropWeek: 0,
+          prompts: 0,
+          measured5h: 0,
+          measuredWeek: 0,
+          items: [],
+        };
+        pNode.chats.set(chatKey, cNode);
+      }
+      cNode.prompts++;
+      if (item.drop5h !== null) { cNode.drop5h += item.drop5h; cNode.measured5h++; }
+      if (item.dropWeek !== null) { cNode.dropWeek += item.dropWeek; cNode.measuredWeek++; }
+      cNode.items.push({
+        at: new Date(item.time).toISOString(),
+        preview: item.preview ? item.preview.slice(0, 120) : 'Prompt sin vista previa',
+        model: item.model,
+        effort: item.effort,
+        steps: item.steps,
+        tokens: item.tokens,
+        drop5h: item.drop5h !== null ? Number(item.drop5h.toFixed(2)) : null,
+        dropWeek: item.dropWeek !== null ? Number(item.dropWeek.toFixed(2)) : null,
+        status5h: item.status5h,
+        statusWeek: item.statusWeek,
+      });
+    }
+
+    return [...projMap.values()]
+      .map(p => ({
+        project: p.project,
+        drop5h: p.measured5h > 0 ? Number(Math.min(100, p.drop5h).toFixed(2)) : null,
+        dropWeek: p.measuredWeek > 0 ? Number(Math.min(100, p.dropWeek).toFixed(2)) : null,
+        prompts: p.prompts,
+        chats: [...p.chats.values()]
+          .map(c => ({
+            session: c.session,
+            title: c.title,
+            drop5h: c.measured5h > 0 ? Number(Math.min(100, c.drop5h).toFixed(2)) : null,
+            dropWeek: c.measuredWeek > 0 ? Number(Math.min(100, c.dropWeek).toFixed(2)) : null,
+            prompts: c.prompts,
+            items: c.items
+              .sort((a, b) => (b.drop5h ?? -1) - (a.drop5h ?? -1) || (b.dropWeek ?? -1) - (a.dropWeek ?? -1) || b.at.localeCompare(a.at))
+              .slice(0, 35),
+          }))
+          .sort((a, b) => (b.drop5h ?? -1) - (a.drop5h ?? -1) || (b.dropWeek ?? -1) - (a.dropWeek ?? -1) || b.prompts - a.prompts),
+      }))
+      .sort((a, b) => (b.drop5h ?? -1) - (a.drop5h ?? -1) || (b.dropWeek ?? -1) - (a.dropWeek ?? -1) || b.prompts - a.prompts);
+  };
+
+  const hierarchyTurns = [];
+  for (const turn of turnAggs.values()) {
+    if (turn.time <= since || turn.time > until || !isQuestion(history.turns.get(turn.reference) ?? {})) continue;
+    const impacts = turnQuotaMap?.get(turn.reference) ?? [];
+    const imp5 = impacts.find(q => q.minutes === 300);
+    const impW = impacts.find(q => q.minutes === 10080);
+    const pool = imp5?.pool ?? impW?.pool ?? (provider === 'antigravity'
+      ? (/claude|gpt/i.test(turn.model || '') ? 'claude_gpt' : 'gemini')
+      : 'codex');
+    hierarchyTurns.push({
+      reference: turn.reference,
+      session: turn.session,
+      chatTitle: turn.session ? (sessionTitles.get(turn.session) || 'Chat local') : 'Chat local',
+      project: turn.project || 'Sin proyecto',
+      time: turn.time,
+      preview: turn.preview,
+      model: turn.model,
+      effort: turn.effort,
+      steps: turn.steps,
+      tokens: turn.tokens,
+      pool,
+      drop5h: imp5?.status === 'observed' && Number.isFinite(imp5.deltaPp) ? imp5.deltaPp : null,
+      dropWeek: impW?.status === 'observed' && Number.isFinite(impW.deltaPp) ? impW.deltaPp : null,
+      status5h: imp5?.status ?? 'unavailable',
+      statusWeek: impW?.status ?? 'unavailable',
+      key5h: imp5?.resetsAt ? resetBucketKey(pool, imp5.resetsAt) : null,
+      keyWeek: impW?.resetsAt ? resetBucketKey(pool, impW.resetsAt) : null,
+    });
+  }
+
+  const weekNodes = (rawBlocksByWindow.get(10080) ?? []).map(w => ({
+    key: w.key,
+    pool: w.pool,
+    startsAtMs: w.startsAtMs,
+    endsAtMs: w.endsAtMs,
+    active: w.active,
+    hasOfficialWeek: true,
+    usedPct: w.peakUsedPct !== null ? Number(w.peakUsedPct.toFixed(2)) : Number(Math.min(100, w.attributedDropPp).toFixed(2)),
+    attributedWeekPp: Number(Math.min(100, w.attributedDropPp).toFixed(2)),
+    blocks5h: [],
+    directTurns: [],
+  }));
+
+  const findOrCreateWeek = (pool, tsMs, keyWeek) => {
+    let match = keyWeek ? weekNodes.find(w => w.key === keyWeek) : null;
+    if (!match) {
+      // If overlapping weekly windows exist (e.g. mid-week reset/plan change), pick the latest started window covering tsMs
+      const candidates = weekNodes
+        .filter(w => w.pool === pool && tsMs >= w.startsAtMs - 60_000 && tsMs <= w.endsAtMs)
+        .sort((a, b) => b.startsAtMs - a.startsAtMs);
+      match = candidates[0] ?? null;
+    }
+    if (!match) {
+      // Calendar-aligned fallback week (Monday 00:00 -> +7d) when weekly snapshot was unavailable
+      const d = new Date(tsMs);
+      const day = (d.getDay() + 6) % 7;
+      d.setHours(0, 0, 0, 0);
+      const startMs = d.getTime() - day * 86_400_000;
+      const endMs = startMs + 7 * 86_400_000;
+      const fallbackKey = `${pool}|cal|${startMs}`;
+      match = weekNodes.find(w => w.key === fallbackKey);
+      if (!match) {
+        match = {
+          key: fallbackKey,
+          pool,
+          startsAtMs: startMs,
+          endsAtMs: endMs,
+          active: endMs > until,
+          hasOfficialWeek: false,
+          usedPct: null,
+          attributedWeekPp: 0,
+          blocks5h: [],
+          directTurns: [],
+        };
+        weekNodes.push(match);
+      }
+    }
+    return match;
+  };
+
+  const assignedTurnRefs = new Set();
+  const blocks5hRaw = (rawBlocksByWindow.get(300) ?? []).slice(-32);
+  for (const b5 of blocks5hRaw) {
+    const turnsHere = hierarchyTurns.filter(t =>
+      t.pool === b5.pool && (t.key5h === b5.key || (!t.key5h && t.time > b5.startsAtMs && t.time <= b5.endsAtMs)));
+    for (const t of turnsHere) assignedTurnRefs.add(t.reference);
+
+    const projects = buildProjectTree(turnsHere);
+    const weekDropInBlock = turnsHere.reduce((sum, t) => sum + (t.dropWeek ?? 0), 0);
+    const hasWeekDrop = turnsHere.some(t => t.dropWeek !== null);
+    const attributed5h = Number(Math.min(100, turnsHere.reduce((sum, t) => sum + (t.drop5h ?? 0), 0)).toFixed(2));
+    const usedPct5h = b5.peakUsedPct !== null ? Number(b5.peakUsedPct.toFixed(2)) : attributed5h;
+
+    const firstKeyWeek = turnsHere.find(t => t.keyWeek)?.keyWeek ?? null;
+    const midMs = Math.min(until, (b5.startsAtMs + b5.endsAtMs) / 2);
+    const parentWeek = findOrCreateWeek(b5.pool, midMs, firstKeyWeek);
+    parentWeek.blocks5h.push({
+      pool: b5.pool,
+      startsAt: new Date(b5.startsAtMs).toISOString(),
+      endsAt: new Date(b5.endsAtMs).toISOString(),
+      active: b5.active,
+      usedPct: usedPct5h,
+      attributedDropPp: attributed5h,
+      weekDropPp: hasWeekDrop ? Number(Math.min(100, weekDropInBlock).toFixed(2)) : null,
+      prompts: turnsHere.length,
+      projects,
+    });
+  }
+
+  // Remaining turns without a 5h block (e.g. Codex weekly-only plan or weekly-only measured turns)
+  for (const t of hierarchyTurns) {
+    if (assignedTurnRefs.has(t.reference)) continue;
+    if (t.dropWeek === null && t.drop5h === null) continue;
+    const parentWeek = findOrCreateWeek(t.pool, t.time, t.keyWeek);
+    parentWeek.directTurns.push(t);
+  }
+
+  const quotaHierarchy = weekNodes
+    .filter(w => w.blocks5h.length > 0 || w.directTurns.length > 0 || (w.usedPct !== null && w.usedPct > 0) || w.active)
+    .sort((a, b) => b.endsAtMs - a.endsAtMs || a.pool.localeCompare(b.pool))
+    .slice(0, 8)
+    .map(w => {
+      const sortedBlocks = w.blocks5h.sort((a, b) => b.endsAt.localeCompare(a.endsAt));
+      const directProjects = w.directTurns.length > 0 ? buildProjectTree(w.directTurns) : [];
+      const totalPrompts = sortedBlocks.reduce((s, b) => s + b.prompts, 0) + w.directTurns.length;
+      return {
+        pool: w.pool,
+        startsAt: new Date(w.startsAtMs).toISOString(),
+        endsAt: new Date(w.endsAtMs).toISOString(),
+        active: w.active,
+        hasOfficialWeek: w.hasOfficialWeek,
+        usedPct: w.usedPct,
+        attributedWeekPp: w.attributedWeekPp,
+        prompts: totalPrompts,
+        blocks5h: sortedBlocks,
+        directProjects,
+      };
+    });
 
   const quotaRankings = [300, 10080].map(minutes => {
     const metric = minutes === 300 ? 'drop5hPp' : 'dropWeekPp';
@@ -827,6 +1062,7 @@ function buildPeriodAnalytics(sameRequests, history, since, until, provider, buc
     topPrompts,
     quotaRankings,
     quotaBlocks,
+    quotaHierarchy,
     contextBuckets,
     topChats,
     series,

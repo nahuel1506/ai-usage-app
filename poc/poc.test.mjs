@@ -154,6 +154,60 @@ test('separa bloques reales de 5 horas sin sumar reinicios por encima de 100 %',
   assert.ok(chatRow.drop <= 100, 'El consumo por chat en un bloque nunca debe superar 100 %');
 });
 
+test('ignora sondeos ociosos al 0 % de Codex y arma jerarquía semana → 5 h → proyecto → chat → prompt', () => {
+  const base = Date.parse('2026-12-01T10:00:00Z');
+  const iso = offsetMin => new Date(base + offsetMin * 60_000).toISOString();
+  const ts = offsetMin => base + offsetMin * 60_000;
+  const reset5h = iso(300);
+  const resetWeek = iso(10080);
+  const idleSnapshots = Array.from({ length: 12 }, (_, i) => ({
+    ...row(0, iso(360 + i * 10)),
+    source: 'app-server',
+    scope: 'same',
+    time: ts(60 + i * 10),
+  }));
+  const history = {
+    projects: [{ reference: 'proj-a', name: 'Proyecto Alpha' }],
+    sessionCatalog: [{ reference: 'chat-1', title: 'Feature Login', projectReference: 'proj-a' }],
+    turns: new Map([
+      ['t1', {
+        key: 't1', session: 'chat-1', scope: 'same', composer: true,
+        started: ts(10), first: ts(11), last: ts(12), ended: ts(13),
+        models: ['gpt-6.2-sol'], efforts: ['high'],
+        messages: new Map([[1, { time: ts(10), preview: 'Implementar OAuth' }]]),
+      }],
+    ]),
+    requests: new Map([
+      ['r1', { turn: 't1', model: 'gpt-6.2-sol', time: ts(11), scope: 'same', usage: { input_tokens: 5000, output_tokens: 500 } }],
+    ]),
+    snapshots: [
+      { ...row(5, reset5h), source: 'app-server', scope: 'same', time: ts(9) },
+      { ...row(45, reset5h), source: 'app-server', scope: 'same', time: ts(14) },
+      { pool: 'codex', minutes: 10080, usedPercent: 10, resetsAt: resetWeek, plan: 'plus', source: 'app-server', scope: 'same', time: ts(9) },
+      { pool: 'codex', minutes: 10080, usedPercent: 18, resetsAt: resetWeek, plan: 'plus', source: 'app-server', scope: 'same', time: ts(14) },
+      ...idleSnapshots,
+    ],
+  };
+  const period = analyticsSummary(history, ts(200)).periods['24h'];
+  const blocks5h = period.quotaBlocks.find(b => b.minutes === 300).blocks;
+  // Should have ONLY 1 real used block (45%) + at most 1 current active idle block (0%), NOT 12 idle polls!
+  assert.ok(blocks5h.length <= 2, `Demasiados bloques 5h: ${blocks5h.length}`);
+  assert.equal(blocks5h[0].usedPct, 45);
+  assert.equal(blocks5h.filter(b => b.active).length, 1);
+
+  assert.equal(period.quotaHierarchy.length, 1);
+  const wk = period.quotaHierarchy[0];
+  assert.equal(wk.usedPct, 18);
+  assert.ok(wk.blocks5h.length >= 1);
+  const b5 = wk.blocks5h.find(b => b.usedPct === 45);
+  assert.ok(b5);
+  assert.equal(b5.projects[0].project, 'Proyecto Alpha');
+  assert.equal(b5.projects[0].chats[0].title, 'Feature Login');
+  assert.equal(b5.projects[0].chats[0].items[0].preview, 'Implementar OAuth');
+  assert.equal(b5.projects[0].chats[0].items[0].drop5h, 40);
+  assert.equal(b5.projects[0].chats[0].items[0].dropWeek, 8);
+});
+
 test('cuotas por pool deduplican la copia principal y mantienen las ventanas devueltas', () => {
   const primary = { usedPercent: 0, windowDurationMins: 10080, resetsAt: 1767225660 };
   const limit = { limitId: 'codex', primary };

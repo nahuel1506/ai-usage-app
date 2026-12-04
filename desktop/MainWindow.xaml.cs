@@ -23,11 +23,12 @@ public partial class MainWindow : Window
     };
 
     private readonly DispatcherTimer resizeDebounce;
+    private readonly HashSet<string> expandedHierarchyKeys = new(StringComparer.Ordinal);
     private ProviderKind activeProvider = ProviderKind.Codex;
     private string activePage = "overview";
     private string activePeriod = "24h";
     private int analyticsBlockMinutes = 300;
-    private string analyticsRankMode = "chats";
+    private string analyticsRankMode = "tree";
     private long sessionSelectionSequence;
     private string activeComparisonMetric = "drop5h";
     private bool isDarkTheme;
@@ -314,10 +315,10 @@ public partial class MainWindow : Window
 
     private void UpdateUsageRankingModeButtons()
     {
-        if (RankModeChatsBtn is null) return;
+        if (RankModeTreeBtn is null) return;
         var activeBg = (Brush)Application.Current.Resources["AccentPrimary"];
         var mutedFg = (Brush)Application.Current.Resources["TextMuted"];
-        foreach (var btn in new[] { RankModeChatsBtn, RankModePromptsBtn, RankModeBlocksBtn })
+        foreach (var btn in new[] { RankModeTreeBtn, RankModeChatsBtn, RankModePromptsBtn })
         {
             var selected = Equals(btn.Tag, analyticsRankMode);
             btn.Background = selected ? activeBg : Brushes.Transparent;
@@ -760,39 +761,19 @@ public partial class MainWindow : Window
         var winLabel = minutes == 10080 ? "semanal" : "de 5 horas";
         var period = Current.CurrentAnalytics.Get("periods").Get(activePeriod);
 
-        if (analyticsRankMode == "blocks")
+        if (analyticsRankMode == "tree")
         {
-            var blocks = period.Rows("quotaBlocks")
-                .FirstOrDefault(row => row.Count("minutes") == minutes)
-                .Rows("blocks")
-                .OrderByDescending(b => b.Date("startsAt") ?? DateTimeOffset.MinValue)
-                .ToArray();
-            UsageRankingTitle.Text = $"Bloques reales ({winLabel})";
-            UsageRankingTitleCol.Header = "Bloque (hora local)";
-            UsageRankingDrop.Header = "Uso del bloque";
-            UsageRankingDetailCol.Header = "Chat principal";
-            UsageRankingDate.Header = "Prompts";
-            UsageRankingDate.Visibility = Visibility.Visible;
-            UsageRankingGrid.Visibility = blocks.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            UsageRankingHint.Text = blocks.Length == 0
-                ? $"Todavía no hay bloques {winLabel} medidos en este período."
-                : "Cada fila es una ventana real hasta su reinicio (0 % a 100 %, sin mezclar reinicios).";
-            UsageRankingGrid.ItemsSource = blocks.Select(b =>
-            {
-                var pCount = b.Count("prompts") ?? 0;
-                var topChat = b.Text("topChat") ?? (b.Get("active").ValueKind == JsonValueKind.True ? "Bloque en curso" : "Sin chat aislado");
-                return new
-                {
-                    Title = SessionQuotaRange(b),
-                    Pool = SessionQuotaPool(b),
-                    Drop = Percent(b.Number("usedPct")),
-                    Detail = topChat,
-                    Time = pCount > 0 ? $"{Number(pCount)} medidos" : "—",
-                };
-            }).ToArray();
+            UsageRankingTitle.Text = "Desglose por semana y bloque de 5 h";
+            UsageRankingHint.Text = "Desplegá cualquier semana para ver sus bloques de 5 h, proyectos, chats y prompts (cada bloque va de 0 % a 100 %, sin sumar reinicios).";
+            UsageRankingGrid.Visibility = Visibility.Collapsed;
+            UsageHierarchyContainer.Visibility = Visibility.Visible;
+            var weeks = period.ValueKind == JsonValueKind.Object ? period.Rows("quotaHierarchy") : [];
+            HierarchyRenderer.Render(UsageHierarchyPanel, UsageHierarchyEmpty, weeks, expandedHierarchyKeys,
+                showPoolBadge: activeProvider == ProviderKind.Antigravity);
             return;
         }
 
+        UsageHierarchyContainer.Visibility = Visibility.Collapsed;
         var summary = period.Rows("quotaRankings").FirstOrDefault(row => row.Count("minutes") == minutes);
         var rows = summary.Rows(analyticsRankMode).ToArray();
         var isChats = analyticsRankMode == "chats";

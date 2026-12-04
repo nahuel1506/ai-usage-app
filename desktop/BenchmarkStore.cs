@@ -97,6 +97,17 @@ internal static class BenchmarkStore
         }
     }
 
+    internal static void ClearAll()
+    {
+        lock (StoreSync)
+        {
+            using var updateLock = AcquireFileLock();
+            WriteLocked([]);
+        }
+        try { if (Directory.Exists(BenchmarkArtifacts)) Directory.Delete(BenchmarkArtifacts, recursive: true); }
+        catch { }
+    }
+
     internal static bool UpdateVerdict(BenchmarkRun target, bool? passed, int? completed = null, int? total = null, string? detail = null)
     {
         lock (StoreSync)

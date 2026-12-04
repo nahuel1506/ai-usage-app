@@ -453,6 +453,26 @@ public partial class MainWindow
         }
     }
 
+    private void ClearAllBenchmarks(object sender, RoutedEventArgs e)
+    {
+        var confirm = MessageBox.Show(this,
+            "¿Borrar todo el historial de benchmarks y artefactos locales para empezar de cero?",
+            "Limpiar historial de benchmarks", MessageBoxButton.YesNo, MessageBoxImage.Warning);
+        if (confirm != MessageBoxResult.Yes) return;
+        try
+        {
+            BenchmarkStore.ClearAll();
+            selectedVersusBatchId = null;
+            RenderBenchmarks();
+            if (IsVersusVisible) RenderVersus();
+            BenchmarkStatus.Text = "Historial de benchmarks limpiado.";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            BenchmarkStatus.Text = "No se pudo limpiar el historial.";
+        }
+    }
+
     private void ExportBenchmarksCsv(object sender, RoutedEventArgs e)
     {
         try
