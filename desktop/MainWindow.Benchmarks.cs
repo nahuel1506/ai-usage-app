@@ -585,10 +585,13 @@ public partial class MainWindow
                     false => "Falló" + scoreSuffix,
                     _ => row.Evaluation?.ArtifactsDir is not null ? "Revisar visual" : (row.RunStatus ?? "Sin evaluar"),
                 };
-                var resultHint = row.Evaluation?.Detail
-                    ?? (row.Evaluation?.ArtifactsDir is not null
-                        ? $"Artefactos guardados en {row.Evaluation.ArtifactsDir}\nUsá 'Abrir resultado' y luego '✓ Pasó' o '✗ Falló'."
-                        : row.RunStatus);
+                var failedList = BenchmarkStore.ExtractFailedTests(row.Evaluation);
+                var resultHint = failedList.Length > 0
+                    ? $"{row.Evaluation?.Completed}/{row.Evaluation?.Total} tests aprobados\nFallaron:\n" + string.Join("\n", failedList.Take(8).Select(t => "• " + BenchmarkStore.HumanizeTestName(t)))
+                    : row.Evaluation?.Detail
+                        ?? (row.Evaluation?.ArtifactsDir is not null
+                            ? $"Artefactos guardados en {row.Evaluation.ArtifactsDir}\nUsá 'Abrir resultado' y luego '✓ Pasó' o '✗ Falló'."
+                            : row.RunStatus);
                 return new BenchmarkRunRow(
                     LocalTime(row.Attempt.Sent),
                     row.RunId ?? "—",

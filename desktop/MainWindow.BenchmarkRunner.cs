@@ -127,21 +127,18 @@ public partial class MainWindow
 
     private void UpdateBenchmarkSkillSummary()
     {
-        if (BenchmarkSkillStatus is null) return;
         var all = benchmarkSkillItems.Select(i => i.Skill).ToArray();
         var chosen = GetSelectedBenchmarkSkills();
-        if (all.Length == 0)
+        var label = chosen.Length > 0 ? BenchmarkStore.FormatSkillsLabel(chosen, all) : "Ninguna";
+        if (BenchmarkSkillStatus is not null)
         {
-            BenchmarkSkillStatus.Text = "No se encontraron archivos SKILL.md. Elegí una carpeta con skills.";
-            return;
+            BenchmarkSkillStatus.Text = all.Length == 0
+                ? "No se encontraron archivos SKILL.md. Elegí una carpeta con skills."
+                : chosen.Length == 0
+                    ? $"0 de {all.Length} seleccionadas · marcá al menos una skill o un grupo."
+                    : $"Seleccionadas ({chosen.Length}/{all.Length}): {label} — el modelo activa solo las relevantes para la tarea.";
         }
-        if (chosen.Length == 0)
-        {
-            BenchmarkSkillStatus.Text = $"0 de {all.Length} seleccionadas · marcá al menos una skill o un grupo.";
-            return;
-        }
-        var label = BenchmarkStore.FormatSkillsLabel(chosen, all);
-        BenchmarkSkillStatus.Text = $"Seleccionadas ({chosen.Length}/{all.Length}): {label} — el modelo activa solo las relevantes para la tarea.";
+        UpdateVersusSkillsUi();
     }
 
     private void SelectBenchmarkModel(object sender, SelectionChangedEventArgs e)
@@ -174,7 +171,10 @@ public partial class MainWindow
                 .ToArray();
             return new BenchmarkModelOption(id, model.Text("label") ?? id, model.Text("pool"),
                 model.Text("defaultEffort"), efforts);
-        }).Where(option => IsModelId(option.Id) && option.Efforts.Length > 0).ToArray();
+        }).Where(option => IsModelId(option.Id) && option.Efforts.Length > 0)
+            .OrderBy(option => VersusEngine.ModelFamilyOrder(option.Label))
+            .ThenBy(option => option.Label, TextOrder)
+            .ToArray();
         BenchmarkModel.ItemsSource = options;
         BenchmarkModel.SelectedItem = options.FirstOrDefault(model => model.Id == previous) ?? options.FirstOrDefault();
         BenchmarkModelStatus.Text = options.Length == 0
@@ -237,23 +237,26 @@ public partial class MainWindow
         }
     }
 
-    private void AppendBenchmarkLog(string line)
+    private void AppendBenchmarkLog(string line, string? prefix = null, Action<string>? onPhase = null)
     {
         if (string.IsNullOrWhiteSpace(line)) return;
         var trimmed = line.TrimEnd();
-        if (trimmed.StartsWith("[FASE]", StringComparison.Ordinal)
+        var isPhase = trimmed.StartsWith("[FASE]", StringComparison.Ordinal)
             || trimmed.StartsWith("[PASO", StringComparison.Ordinal)
             || trimmed.StartsWith("[TURNO", StringComparison.Ordinal)
             || trimmed.StartsWith("[EVAL]", StringComparison.Ordinal)
-            || trimmed.StartsWith("[SKILL]", StringComparison.Ordinal))
+            || trimmed.StartsWith("[SKILL]", StringComparison.Ordinal);
+        var display = string.IsNullOrEmpty(prefix) ? trimmed : $"{prefix} {trimmed}";
+        if (isPhase)
         {
-            benchmarkLivePhase = trimmed;
+            benchmarkLivePhase = display;
+            onPhase?.Invoke(trimmed);
         }
-        var stamped = $"[{DateTime.Now:HH:mm:ss}] {trimmed}";
+        var stamped = $"[{DateTime.Now:HH:mm:ss}] {display}";
         Dispatcher.InvokeAsync(() =>
         {
             benchmarkLogLines.Enqueue(stamped);
-            while (benchmarkLogLines.Count > 160) benchmarkLogLines.Dequeue();
+            while (benchmarkLogLines.Count > 180) benchmarkLogLines.Dequeue();
             var joined = string.Join("\n", benchmarkLogLines);
             if (BenchmarkLogBox is not null)
             {
@@ -298,7 +301,56 @@ public partial class MainWindow
         string? CodexBinary,
         string? CodexAuthPath,
         string? AgyBinary,
-        string? AgyVersion);
+        string? AgyVersion,
+        string? BatchId = null,
+        string? LogPrefix = null,
+        Action<string>? OnLivePhase = null);
+
+    private async Task<QuotaSample?> ReadAfterQuotaWithRetryAsync(
+        ProviderKind provider, QuotaSample before, string pool, long durationMs, int initialDelaySec, CancellationToken token)
+    {
+        await Task.Delay(TimeSpan.FromSeconds(initialDelaySec), token);
+        var after = await ReadBenchmarkQuotaAsync(provider);
+        // If quota backend hasn't settled yet (0 pp delta after a real multi-second run), wait 5s and retry once
+        if (after is not null && durationMs >= 3000)
+        {
+            var old5 = before.Window(300, pool).Number("usedPercent");
+            var new5 = after.Window(300, pool).Number("usedPercent");
+            var oldW = before.Window(10080, pool).Number("usedPercent");
+            var newW = after.Window(10080, pool).Number("usedPercent");
+            if (old5.HasValue && new5.HasValue && Math.Abs(new5.Value - old5.Value) < 0.0001
+                && (!oldW.HasValue || !newW.HasValue || Math.Abs(newW.Value - oldW.Value) < 0.0001))
+            {
+                await Task.Delay(TimeSpan.FromSeconds(5), token);
+                var retried = await ReadBenchmarkQuotaAsync(provider);
+                if (retried is not null) after = retried;
+            }
+        }
+        if (after is not null)
+            ApplyFreshQuotaAfterBenchmark(provider, after);
+        return after;
+    }
+
+    private void ApplyFreshQuotaAfterBenchmark(ProviderKind provider, QuotaSample sample)
+    {
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (!providers.TryGetValue(provider, out var state)) return;
+            UpdateSidebarSummary(state, sample);
+            if (state.Recording && state.Active is { } proc && !state.Stopping && !state.ManualRefreshPending)
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        await proc.StandardInput.WriteLineAsync("sample");
+                        await proc.StandardInput.FlushAsync();
+                    }
+                    catch { }
+                });
+            }
+        });
+    }
 
     private async Task<BenchmarkRun> ExecuteSingleAttemptAsync(BenchmarkAttemptContext ctx, CancellationToken token)
     {
@@ -306,6 +358,7 @@ public partial class MainWindow
         var taskId = ctx.CustomSpec?.TaskId ?? ctx.Template.Id;
         var runId = "aiusage-" + Guid.NewGuid().ToString("N");
 
+        ctx.OnLivePhase?.Invoke("Midiendo cuota inicial…");
         SetBenchmarkLivePhase($"{ctx.StepTag} · midiendo cuota inicial…");
         var before = await ReadBenchmarkQuotaAsync(ctx.Provider);
         if (before is null)
@@ -319,10 +372,15 @@ public partial class MainWindow
             BenchmarkReading.Unavailable, BenchmarkReading.Unavailable, ctx.ScopeLabel,
             SkillsLabel: ctx.SkillsLabel, SkillsHash: ctx.SkillsHash,
             CliVersion: isCodex ? null : ctx.AgyVersion, CacheNonce: ctx.CacheNonce, ExecutionMode: execMode);
-        BenchmarkStore.Store(new BenchmarkRun(taskId, null, initial, null, runId, "En ejecución"));
-        await Dispatcher.InvokeAsync(() => { if (activePage == "benchmarks") RenderBenchmarks(); });
+        BenchmarkStore.Store(new BenchmarkRun(taskId, null, initial, null, runId, "En ejecución", ctx.BatchId));
+        await Dispatcher.InvokeAsync(() =>
+        {
+            if (activePage == "benchmarks") RenderBenchmarks();
+            if (IsVersusVisible) RenderVersus();
+        });
 
-        AppendBenchmarkLog($"--- {ctx.StepTag} ({runId}) · {ctx.SkillsLabel} · nonce {ctx.CacheNonce} ---");
+        AppendBenchmarkLog($"--- {ctx.StepTag} ({runId}) · {ctx.SkillsLabel} ---", ctx.LogPrefix);
+        ctx.OnLivePhase?.Invoke("Ejecutando en harness real…");
         SetBenchmarkLivePhase($"{ctx.StepTag} · ejecutando en harness real…");
 
         if (ctx.Template.UsesDocker && ctx.Template.HarborTask is { } harborTask)
@@ -368,17 +426,19 @@ public partial class MainWindow
             if (ctx.SkillsDir is not null) { agentArgs.Add("--ak"); agentArgs.Add("skills_bundle=" + ctx.SkillsDir); }
 
             var exec = await RunBenchmarkProcessAsync(ctx.UvxPath!, [.. sharedArgs, .. agentArgs],
-                captureOutput: false, BenchmarkAttemptTimeout, token, adapterDir, streamToLog: true);
+                captureOutput: false, BenchmarkAttemptTimeout, token, adapterDir, streamToLog: true,
+                logPrefix: ctx.LogPrefix, onLivePhase: ctx.OnLivePhase);
             var ended = DateTimeOffset.UtcNow;
+            var elapsedMs = (long)Math.Max(0, (ended - start).TotalMilliseconds);
+            ctx.OnLivePhase?.Invoke("Midiendo cuota final…");
             SetBenchmarkLivePhase($"{ctx.StepTag} · midiendo cuota final…");
-            await Task.Delay(TimeSpan.FromSeconds(8), token);
-            var after = await ReadBenchmarkQuotaAsync(ctx.Provider);
+            var after = await ReadAfterQuotaWithRetryAsync(ctx.Provider, before, ctx.Pool, elapsedMs, 8, token);
             var concurrent = HasConcurrentLocalActivity(ctx.Provider, before.At, after?.At ?? ended);
 
             var measured = initial with
             {
                 Ended = ended,
-                DurationMs = (long)Math.Max(0, (ended - start).TotalMilliseconds),
+                DurationMs = elapsedMs,
                 Short = SuiteReading(before, after, 300, ctx.Pool, concurrent),
                 Week = SuiteReading(before, after, 10080, ctx.Pool, concurrent),
             };
@@ -400,12 +460,12 @@ public partial class MainWindow
                 };
                 var methodLabel = isCodex ? "Terminal-Bench · Docker" : "Terminal-Bench · entrega";
                 finalRun = new BenchmarkRun(taskId, grade.Passed, measured,
-                    grade.Evaluation with { Method = methodLabel, TaskRef = ctx.HarborTaskRef }, runId);
+                    grade.Evaluation with { Method = methodLabel, TaskRef = ctx.HarborTaskRef }, runId, null, ctx.BatchId);
             }
             else
             {
                 var failStatus = exec.ExitCode == 0 ? "Evaluación no disponible" : $"Error de Harbor ({exec.ExitCode})";
-                finalRun = new BenchmarkRun(taskId, null, measured, null, runId, failStatus);
+                finalRun = new BenchmarkRun(taskId, null, measured, null, runId, failStatus, ctx.BatchId);
             }
             BenchmarkStore.Store(finalRun);
             return finalRun;
@@ -451,17 +511,19 @@ public partial class MainWindow
             }
 
             var exec = await RunBenchmarkProcessAsync("python", [.. args],
-                captureOutput: false, BenchmarkAttemptTimeout, token, adapterDir, streamToLog: true);
+                captureOutput: false, BenchmarkAttemptTimeout, token, adapterDir, streamToLog: true,
+                logPrefix: ctx.LogPrefix, onLivePhase: ctx.OnLivePhase);
             var ended = DateTimeOffset.UtcNow;
+            var elapsedMs = (long)Math.Max(0, (ended - start).TotalMilliseconds);
+            ctx.OnLivePhase?.Invoke("Midiendo cuota final…");
             SetBenchmarkLivePhase($"{ctx.StepTag} · midiendo cuota final…");
-            await Task.Delay(TimeSpan.FromSeconds(6), token);
-            var after = await ReadBenchmarkQuotaAsync(ctx.Provider);
+            var after = await ReadAfterQuotaWithRetryAsync(ctx.Provider, before, ctx.Pool, elapsedMs, 6, token);
             var concurrent = HasConcurrentLocalActivity(ctx.Provider, before.At, after?.At ?? ended);
 
             var measured = initial with
             {
                 Ended = ended,
-                DurationMs = (long)Math.Max(0, (ended - start).TotalMilliseconds),
+                DurationMs = elapsedMs,
                 Short = SuiteReading(before, after, 300, ctx.Pool, concurrent),
                 Week = SuiteReading(before, after, 10080, ctx.Pool, concurrent),
             };
@@ -491,6 +553,7 @@ public partial class MainWindow
                 bool? passed = r.Get("passed").ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => null };
                 var tPass = (int?)r.Count("tests_passed");
                 var tTotal = (int?)r.Count("tests_total");
+                var passedList = r.Rows("passed_tests").Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToArray();
                 var failedList = r.Rows("failed_tests").Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToArray();
                 var evalDetail = failedList.Length > 0
                     ? $"{r.Text("eval_summary")}\nFallaron: {string.Join(", ", failedList)}"
@@ -503,13 +566,15 @@ public partial class MainWindow
                     null,
                     evalDetail,
                     r.Text("artifacts_dir"),
-                    r.Text("entry_file"));
+                    r.Text("entry_file"),
+                    passedList.Length > 0 ? passedList : null,
+                    failedList.Length > 0 ? failedList : null);
                 var runStatus = statusOk ? (passed is null ? "Revisar visual" : null) : (r.Text("error") ?? $"Error ({exec.ExitCode})");
-                finalRun = new BenchmarkRun(taskId, passed, measured, eval, runId, runStatus);
+                finalRun = new BenchmarkRun(taskId, passed, measured, eval, runId, runStatus, ctx.BatchId);
             }
             else
             {
-                finalRun = new BenchmarkRun(taskId, null, measured, null, runId, $"Error de ejecución ({exec.ExitCode})");
+                finalRun = new BenchmarkRun(taskId, null, measured, null, runId, $"Error de ejecución ({exec.ExitCode})", ctx.BatchId);
             }
             BenchmarkStore.Store(finalRun);
             return finalRun;
@@ -753,7 +818,9 @@ public partial class MainWindow
         TimeSpan? timeout,
         CancellationToken externalCancellation,
         string? adapterDirectory = null,
-        bool streamToLog = false)
+        bool streamToLog = false,
+        string? logPrefix = null,
+        Action<string>? onLivePhase = null)
     {
         var start = new ProcessStartInfo(executable)
         {
@@ -790,14 +857,14 @@ public partial class MainWindow
             while (await process.StandardOutput.ReadLineAsync(token).ConfigureAwait(false) is { } line)
             {
                 if (captureOutput) stdoutBuilder.AppendLine(line);
-                if (streamToLog) AppendBenchmarkLog(line);
+                if (streamToLog) AppendBenchmarkLog(line, logPrefix, onLivePhase);
             }
         }, token);
         var stderrTask = Task.Run(async () =>
         {
             while (await process.StandardError.ReadLineAsync(token).ConfigureAwait(false) is { } line)
             {
-                if (streamToLog || !captureOutput) AppendBenchmarkLog("[stderr] " + line);
+                if (streamToLog || !captureOutput) AppendBenchmarkLog("[stderr] " + line, logPrefix);
             }
         }, token);
 

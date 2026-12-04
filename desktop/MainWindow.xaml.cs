@@ -71,7 +71,7 @@ public partial class MainWindow : Window
         UpdatePeriodButtons();
         UpdateMetricButtons();
         UpdateVersusPeriodButtons();
-        UpdateVersusMetricButtons();
+        UpdateVersusScopeButtons();
         RenderCostAnalytics();
         RenderAnalyticsPage();
         RenderSessionComparison();
@@ -1701,8 +1701,6 @@ public partial class MainWindow : Window
             ChartRenderer.DrawModelComparisonChart(SessionCompChart, SessionCompEmpty, comp,
                 IsCodexWeeklyOnly(Current) ? "dropWeek" : "drop5h");
         }
-        if (VersusChart.IsVisible)
-            ChartRenderer.DrawVersusChart(VersusChart, VersusChartEmpty, currentVersusSnapshots, versusChartMetric);
         DrawVisibleCharts();
     }
 

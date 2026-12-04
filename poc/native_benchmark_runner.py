@@ -35,8 +35,9 @@ def log_line(msg: str) -> None:
     print(msg, flush=True)
 
 
-def parse_test_output(output: str, return_code: int) -> tuple[bool, int | None, int | None, list[str]]:
-    """Parse Python unittest -v, Node TAP, or pytest output into (passed, passed_count, total_count, failed_names)."""
+def parse_test_output(output: str, return_code: int) -> tuple[bool, int | None, int | None, list[str], list[str]]:
+    """Parse Python unittest -v, Node TAP, or pytest output into (passed, passed_count, total_count, passed_names, failed_names)."""
+    passed_names: list[str] = []
     failed_names: list[str] = []
 
     # 1. Node TAP (`# tests N`, `# pass M`, `# fail K`)
@@ -45,23 +46,31 @@ def parse_test_output(output: str, return_code: int) -> tuple[bool, int | None, 
     if tap_tests and tap_pass:
         total = int(tap_tests.group(1))
         passed = int(tap_pass.group(1))
+        for m in re.finditer(r"(?m)^ok\s+\d+\s+-\s+(.+)$", output):
+            name = m.group(1).strip()
+            if name and not name.startswith("#"):
+                passed_names.append(name)
         for m in re.finditer(r"(?m)^not ok\s+\d+\s+-\s+(.+)$", output):
             failed_names.append(m.group(1).strip())
-        return (return_code == 0 and passed == total and total > 0), passed, total, failed_names[:20]
+        return (return_code == 0 and passed == total and total > 0), passed, total, passed_names[:40], failed_names[:40]
 
-    # 2. Python unittest -v (`Ran N tests in ...` + `FAIL:` / `ERROR:`)
+    # 2. Python unittest -v (`test_foo (mod.Cls.test_foo) ... ok` + `Ran N tests in ...` + `FAIL:` / `ERROR:`)
     ran_m = re.search(r"(?m)^Ran\s+(\d+)\s+tests?\s+in\b", output)
     if ran_m:
         total = int(ran_m.group(1))
+        for m in re.finditer(r"(?m)^([^\s(]+)\s+\([^)]+\)\s+\.\.\.\s+ok\s*$", output):
+            passed_names.append(m.group(1).strip())
         for m in re.finditer(r"(?m)^(?:FAIL|ERROR):\s+([^\s]+)", output):
-            failed_names.append(m.group(1).strip())
+            name = m.group(1).strip()
+            if name not in failed_names:
+                failed_names.append(name)
         fail_m = re.search(r"failures=(\d+)", output)
         err_m = re.search(r"errors=(\d+)", output)
         bad = (int(fail_m.group(1)) if fail_m else 0) + (int(err_m.group(1)) if err_m else 0)
         if bad == 0 and failed_names:
             bad = len(failed_names)
         passed = max(0, total - bad)
-        return (return_code == 0 and bad == 0 and total > 0), passed, total, failed_names[:20]
+        return (return_code == 0 and bad == 0 and total > 0), passed, total, passed_names[:40], failed_names[:40]
 
     # 3. Pytest summary (`14 passed, 2 failed`)
     pt_pass = re.search(r"(\d+)\s+passed", output)
@@ -71,11 +80,13 @@ def parse_test_output(output: str, return_code: int) -> tuple[bool, int | None, 
         p = int(pt_pass.group(1)) if pt_pass else 0
         f = (int(pt_fail.group(1)) if pt_fail else 0) + (int(pt_err.group(1)) if pt_err else 0)
         total = p + f
+        for m in re.finditer(r"(?m)^([^\s]+::[^\s]+)\s+PASSED\b", output):
+            passed_names.append(m.group(1).strip())
         for m in re.finditer(r"(?m)^FAILED\s+([^\s]+)", output):
             failed_names.append(m.group(1).strip())
-        return (return_code == 0 and f == 0 and total > 0), p, total, failed_names[:20]
+        return (return_code == 0 and f == 0 and total > 0), p, total, passed_names[:40], failed_names[:40]
 
-    return (return_code == 0), None, None, failed_names
+    return (return_code == 0), None, None, passed_names, failed_names
 
 
 def stage_skills_into_workspace(skills_bundle: Path | None, profile_dir: Path, work_dir: Path, provider: str) -> list[str]:
@@ -237,6 +248,7 @@ def run_codex_native(
     calls = 0
     in_tok = cached_tok = out_tok = reason_tok = total_tok = 0
     seen_resp: set[str] = set()
+    seen_items: set[str] = set()
     step_num = 0
     error_lines: list[str] = []
 
@@ -266,21 +278,32 @@ def run_codex_native(
         elif ev_type == "item.started":
             item = ev.get("item") or {}
             itype = item.get("type", "")
-            if itype == "command_execution":
+            item_id = str(item.get("id") or "")
+            if itype in {"command_execution", "file_change", "mcp_tool_call"}:
+                if item_id:
+                    seen_items.add(item_id)
                 step_num += 1
-                cmd_str = str(item.get("command") or "")[:110]
-                log_line(f"[PASO {step_num}] Comando: {cmd_str}")
-            elif itype == "file_change":
-                step_num += 1
-                log_line(f"[PASO {step_num}] Editando archivos...")
+                if itype == "command_execution":
+                    cmd_str = str(item.get("command") or "")[:110]
+                    log_line(f"[PASO {step_num}] Comando: {cmd_str}")
+                elif itype == "file_change":
+                    log_line(f"[PASO {step_num}] Editando archivos...")
+                else:
+                    log_line(f"[PASO {step_num}] Herramienta: {item.get('name') or itype}")
         elif ev_type == "item.completed":
             item = ev.get("item") or {}
-            if item.get("type") == "file_change":
+            itype = item.get("type", "")
+            item_id = str(item.get("id") or "")
+            if itype in {"command_execution", "file_change", "mcp_tool_call"} and (not item_id or item_id not in seen_items):
+                if item_id:
+                    seen_items.add(item_id)
+                step_num += 1
+            if itype == "file_change":
                 changes = item.get("changes") or []
                 paths = [c.get("path", "") for c in changes if isinstance(c, dict)]
                 if paths:
                     log_line(f"[ARCHIVO] {', '.join(paths[:5])}")
-            elif item.get("type") == "agent_message":
+            elif itype == "agent_message":
                 txt = str(item.get("text") or "").strip().splitlines()[0][:140] if item.get("text") else ""
                 if txt:
                     log_line(f"[CODEX] {txt}")
@@ -390,6 +413,7 @@ def run_antigravity_native(
     loaded_map = {s.lower(): s for s in skills_loaded}
     activated: list[str] = []
     activated_seen: set[str] = set()
+    seen_ag_steps: set[str] = set()
     step_num = 0
     result_obj: dict | None = None
     error_lines: list[str] = []
@@ -418,8 +442,13 @@ def run_antigravity_native(
             st = step.get("step_type", "")
             tool_name = step.get("tool_name") or (step.get("tool_info") or {}).get("name")
             if tool_name:
-                step_num += 1
-                log_line(f"[PASO {step_num}] Herramienta: {tool_name}")
+                step_key = step.get("step_index") or step.get("id") or step.get("tool_call_id") or step.get("call_id")
+                key_str = f"{step_key}:{tool_name}" if step_key is not None else None
+                if key_str is None or key_str not in seen_ag_steps:
+                    if key_str is not None:
+                        seen_ag_steps.add(key_str)
+                    step_num += 1
+                    log_line(f"[PASO {step_num}] Herramienta: {tool_name}")
             elif st in {"agent_response", "finish"}:
                 log_line(f"[PASO] {st}")
         elif kind == "result":
@@ -525,8 +554,8 @@ def main() -> int:
             full_prompt = f"[benchmark-run: {args.nonce}]\n\n{base_prompt}"
             if skills_loaded:
                 full_prompt += (
-                    "\n\nNote: Optional workflow skills are installed in this workspace's skills folder. "
-                    "Use only skills that are directly relevant to solving and verifying this task."
+                    "\n\nNote: Optional workflow skills are installed in `.agents/skills/` inside this workspace. "
+                    "Read and apply only skills that are directly relevant to solving and verifying this task."
                 )
 
             if args.provider == "codex":
@@ -594,7 +623,7 @@ def main() -> int:
                     creationflags=0x08000000,
                 )
                 combined_out = (ev_proc.stdout or "") + "\n" + (ev_proc.stderr or "")
-                passed, t_pass, t_total, failed_names = parse_test_output(combined_out, ev_proc.returncode)
+                passed, t_pass, t_total, passed_names, failed_names = parse_test_output(combined_out, ev_proc.returncode)
                 summary = (
                     f"{t_pass}/{t_total} tests aprobados"
                     if t_pass is not None and t_total is not None
@@ -628,7 +657,7 @@ def main() -> int:
                     creationflags=0x08000000,
                 )
                 combined_out = (ev_proc.stdout or "") + "\n" + (ev_proc.stderr or "")
-                passed, t_pass, t_total, failed_names = parse_test_output(combined_out, ev_proc.returncode)
+                passed, t_pass, t_total, passed_names, failed_names = parse_test_output(combined_out, ev_proc.returncode)
                 summary = (
                     f"{t_pass}/{t_total} tests aprobados"
                     if t_pass is not None and t_total is not None
@@ -641,6 +670,7 @@ def main() -> int:
                 passed = None
                 t_pass = None
                 t_total = None
+                passed_names = []
                 failed_names = []
                 combined_out = ""
                 summary = f"Pendiente de revisión visual" + (f" ({entry_file})" if entry_file else "")
@@ -653,6 +683,7 @@ def main() -> int:
                 "passed": passed,
                 "tests_passed": t_pass,
                 "tests_total": t_total,
+                "passed_tests": passed_names,
                 "failed_tests": failed_names,
                 "eval_summary": summary,
                 "eval_output": combined_out[-4000:] if combined_out else "",

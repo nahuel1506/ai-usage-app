@@ -21,6 +21,25 @@ internal static class BenchmarkStore
 
     private static readonly Regex SemverPattern = new(@"(\d+)\.(\d+)\.(\d+)", RegexOptions.Compiled);
     private static readonly Regex SafeSkillDirPattern = new(@"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$", RegexOptions.Compiled);
+    private static readonly object StoreSync = new();
+
+    private static FileStream AcquireFileLock()
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(BenchmarkFile)!);
+        var lockPath = BenchmarkFile + ".lock";
+        for (var attempt = 0; attempt < 25; attempt++)
+        {
+            try
+            {
+                return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+            }
+            catch (IOException) when (attempt < 24)
+            {
+                Thread.Sleep(40);
+            }
+        }
+        return new FileStream(lockPath, FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+    }
 
     internal static bool IsSupportedAgyVersion(string? raw)
     {
@@ -33,61 +52,106 @@ internal static class BenchmarkStore
         return new Version(major, minor, patch) >= new Version(1, 5, 19);
     }
 
-    internal static List<BenchmarkRun> Read() => File.Exists(BenchmarkFile)
+    internal static List<BenchmarkRun> Read()
+    {
+        lock (StoreSync)
+        {
+            return ReadUnlocked();
+        }
+    }
+
+    private static List<BenchmarkRun> ReadUnlocked() => File.Exists(BenchmarkFile)
         ? JsonSerializer.Deserialize<List<BenchmarkRun>>(File.ReadAllText(BenchmarkFile)) ?? []
         : [];
 
     internal static void Store(BenchmarkRun run)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(BenchmarkFile)!);
-        using var updateLock = new FileStream(BenchmarkFile + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
-        var rows = Read();
-        var attempt = run.Attempt;
-        rows.RemoveAll(row => run.RunId is not null
-            ? row.RunId == run.RunId
-            : row.RunId is null && row.Attempt.Provider == attempt.Provider && row.Attempt.Sent == attempt.Sent &&
-              (row.Attempt.Scope ?? "Prompt") == attempt.Scope && row.Attempt.Pool == attempt.Pool);
-        rows.Add(run);
-        WriteLocked(rows);
+        lock (StoreSync)
+        {
+            using var updateLock = AcquireFileLock();
+            var rows = ReadUnlocked();
+            var attempt = run.Attempt;
+            rows.RemoveAll(row => run.RunId is not null
+                ? row.RunId == run.RunId
+                : row.RunId is null && row.Attempt.Provider == attempt.Provider && row.Attempt.Sent == attempt.Sent &&
+                  (row.Attempt.Scope ?? "Prompt") == attempt.Scope && row.Attempt.Pool == attempt.Pool);
+            rows.Add(run);
+            WriteLocked(rows);
+        }
     }
 
     internal static bool Delete(BenchmarkRun target)
     {
-        if (!File.Exists(BenchmarkFile)) return false;
-        Directory.CreateDirectory(Path.GetDirectoryName(BenchmarkFile)!);
-        using var updateLock = new FileStream(BenchmarkFile + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
-        var rows = Read();
-        var removed = rows.RemoveAll(row => target.RunId is not null
-            ? row.RunId == target.RunId
-            : row.RunId is null && row.Task == target.Task && row.Attempt.Provider == target.Attempt.Provider &&
-              row.Attempt.Sent == target.Attempt.Sent && (row.Attempt.Scope ?? "Prompt") == (target.Attempt.Scope ?? "Prompt"));
-        if (removed == 0) return false;
-        WriteLocked(rows);
-        return true;
+        lock (StoreSync)
+        {
+            if (!File.Exists(BenchmarkFile)) return false;
+            using var updateLock = AcquireFileLock();
+            var rows = ReadUnlocked();
+            var removed = rows.RemoveAll(row => target.RunId is not null
+                ? row.RunId == target.RunId
+                : row.RunId is null && row.Task == target.Task && row.Attempt.Provider == target.Attempt.Provider &&
+                  row.Attempt.Sent == target.Attempt.Sent && (row.Attempt.Scope ?? "Prompt") == (target.Attempt.Scope ?? "Prompt"));
+            if (removed == 0) return false;
+            WriteLocked(rows);
+            return true;
+        }
     }
 
     internal static bool UpdateVerdict(BenchmarkRun target, bool? passed, int? completed = null, int? total = null, string? detail = null)
     {
-        if (!File.Exists(BenchmarkFile)) return false;
-        Directory.CreateDirectory(Path.GetDirectoryName(BenchmarkFile)!);
-        using var updateLock = new FileStream(BenchmarkFile + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
-        var rows = Read();
-        var idx = rows.FindIndex(row => target.RunId is not null
-            ? row.RunId == target.RunId
-            : row.RunId is null && row.Task == target.Task && row.Attempt.Provider == target.Attempt.Provider &&
-              row.Attempt.Sent == target.Attempt.Sent);
-        if (idx < 0) return false;
-        var current = rows[idx];
-        var eval = current.Evaluation ?? new BenchmarkEvaluation("Revisión manual", null, null, null, null);
-        var updatedEval = eval with
+        lock (StoreSync)
         {
-            Completed = completed ?? eval.Completed,
-            Total = total ?? eval.Total,
-            Detail = detail ?? (passed switch { true => "Aprobado en revisión visual", false => "Rechazado en revisión visual", _ => eval.Detail }),
-        };
-        rows[idx] = current with { Passed = passed, Evaluation = updatedEval, RunStatus = null };
-        WriteLocked(rows);
-        return true;
+            if (!File.Exists(BenchmarkFile)) return false;
+            using var updateLock = AcquireFileLock();
+            var rows = ReadUnlocked();
+            var idx = rows.FindIndex(row => target.RunId is not null
+                ? row.RunId == target.RunId
+                : row.RunId is null && row.Task == target.Task && row.Attempt.Provider == target.Attempt.Provider &&
+                  row.Attempt.Sent == target.Attempt.Sent);
+            if (idx < 0) return false;
+            var current = rows[idx];
+            var eval = current.Evaluation ?? new BenchmarkEvaluation("Revisión manual", null, null, null, null);
+            var updatedEval = eval with
+            {
+                Completed = completed ?? eval.Completed,
+                Total = total ?? eval.Total,
+                Detail = detail ?? (passed switch { true => "Aprobado en revisión visual", false => "Rechazado en revisión visual", _ => eval.Detail }),
+            };
+            rows[idx] = current with { Passed = passed, Evaluation = updatedEval, RunStatus = null };
+            WriteLocked(rows);
+            return true;
+        }
+    }
+
+    internal static string HumanizeTestName(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        var name = raw.Trim();
+        if (name.Contains("::", StringComparison.Ordinal))
+            name = name.Split("::").Last();
+        var numMatch = Regex.Match(name, @"^test_(\d+)_(.+)$", RegexOptions.IgnoreCase);
+        if (numMatch.Success)
+        {
+            var body = numMatch.Groups[2].Value.Replace('_', ' ').Trim();
+            if (body.Length > 0) body = char.ToUpper(body[0], Locale) + body[1..];
+            return $"#{numMatch.Groups[1].Value} · {body}";
+        }
+        if (name.StartsWith("test_", StringComparison.OrdinalIgnoreCase))
+            name = name[5..];
+        var clean = name.Replace('_', ' ').Trim();
+        return clean.Length > 0 ? char.ToUpper(clean[0], Locale) + clean[1..] : raw;
+    }
+
+    internal static string[] ExtractFailedTests(BenchmarkEvaluation? eval)
+    {
+        if (eval is null) return [];
+        if (eval.FailedTests is { Length: > 0 } explicitList) return explicitList;
+        if (string.IsNullOrWhiteSpace(eval.Detail)) return [];
+        var marker = "Fallaron:";
+        var idx = eval.Detail.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+        if (idx < 0) return [];
+        var rest = eval.Detail[(idx + marker.Length)..].Trim();
+        return rest.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 
     internal static (int? Passed, int? Total, string? Detail) ReadHarborCtrfSummary(string trialDirectory)

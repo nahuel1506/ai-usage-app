@@ -84,7 +84,8 @@ internal sealed record BenchmarkRun(
     BenchmarkCandidate Attempt,
     BenchmarkEvaluation? Evaluation = null,
     string? RunId = null,
-    string? RunStatus = null);
+    string? RunStatus = null,
+    string? BatchId = null);
 
 internal sealed record BenchmarkEvaluation(
     string Method,
@@ -94,7 +95,9 @@ internal sealed record BenchmarkEvaluation(
     string? TaskChecksum,
     string? Detail = null,
     string? ArtifactsDir = null,
-    string? EntryFile = null);
+    string? EntryFile = null,
+    string[]? PassedTests = null,
+    string[]? FailedTests = null);
 
 internal sealed record BenchmarkCandidate(
     DateTimeOffset Sent,

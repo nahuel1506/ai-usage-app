@@ -162,23 +162,25 @@ class BenchmarkAdaptersTests(unittest.TestCase):
                     timeout=30,
                 )
                 combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
-                passed, t_pass, t_total, failed = parse_test_output(combined, proc.returncode)
+                passed, t_pass, t_total, passed_list, failed = parse_test_output(combined, proc.returncode)
                 self.assertFalse(passed, f"Starter code for {key} unexpectedly passed hidden tests!")
                 self.assertIsNotNone(t_total, f"Could not parse test count for {key}: {combined[:300]}")
                 self.assertGreater(t_total or 0, 0)
                 self.assertLess(t_pass or 0, t_total or 0)
+                self.assertGreater(len(failed), 0)
+                self.assertIsInstance(passed_list, list)
 
     def test_parse_test_output_formats_and_skills_staging(self):
         from native_benchmark_runner import detect_entry_file, parse_test_output, stage_skills_into_workspace
 
         tap = "TAP version 13\nok 1 - a\nnot ok 2 - b\n# tests 2\n# pass 1\n# fail 1\n"
-        self.assertEqual(parse_test_output(tap, 1), (False, 1, 2, ["b"]))
+        self.assertEqual(parse_test_output(tap, 1), (False, 1, 2, ["a"], ["b"]))
 
         ut = "test_a (m.T.test_a) ... ok\nFAIL: test_b (m.T.test_b)\nRan 2 tests in 0.01s\nFAILED (failures=1)\n"
-        self.assertEqual(parse_test_output(ut, 1), (False, 1, 2, ["test_b"]))
+        self.assertEqual(parse_test_output(ut, 1), (False, 1, 2, ["test_a"], ["test_b"]))
 
-        pt = "FAILED tests/t.py::test_speed\n59 passed, 1 failed in 41.4s\n"
-        self.assertEqual(parse_test_output(pt, 1), (False, 59, 60, ["tests/t.py::test_speed"]))
+        pt = "tests/t.py::test_ok PASSED\nFAILED tests/t.py::test_speed\n59 passed, 1 failed in 41.4s\n"
+        self.assertEqual(parse_test_output(pt, 1), (False, 59, 60, ["tests/t.py::test_ok"], ["tests/t.py::test_speed"]))
 
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
