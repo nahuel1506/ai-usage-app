@@ -995,7 +995,7 @@ class HiddenGraphEval(unittest.TestCase):
         sccs = {frozenset(c) for c in g.strongly_connected_components()}
         self.assertEqual(sccs, {frozenset({"1", "2", "3"}), frozenset({"4", "5"}), frozenset({"6"})})
 
-    def test_06_batch_distances_and_speed_on_400_nodes(self):
+    def test_06_batch_distances_and_speed_on_180_nodes(self):
         # 120 batch queries from 20 repeated sources + SCC computation must finish well under 0.15s!
         # (Naive baseline takes > 2s; Dijkstra with per-source caching + Tarjan SCC takes ~0.01s)
         rng = random.Random(42)

@@ -39,6 +39,8 @@ internal sealed record VersusContenderSnapshot(
     int BmEvaluated,
     int BmPassed,
     double? BmPassRatePct,
+    double? BmAvgTestScorePct,
+    string? BmTestScoreLabel,
     double? BmMed5hDrop,
     double? BmMedWeekDrop,
     double? BmMedDurationSec,
@@ -168,6 +170,15 @@ internal static class VersusEngine
         var bmEval = matchedBm.Count(r => r.Passed.HasValue);
         var bmPass = matchedBm.Count(r => r.Passed == true);
         double? bmPassRate = bmEval > 0 ? 100.0 * bmPass / bmEval : null;
+        var scored = matchedBm.Where(r => r.Evaluation is { Completed: not null, Total: > 0 }).ToArray();
+        double? bmTestPct = scored.Length > 0
+            ? scored.Average(r => 100.0 * r.Evaluation!.Completed!.Value / r.Evaluation.Total!.Value)
+            : null;
+        string? bmTestLabel = scored.Length == 1
+            ? $"{Percent(bmTestPct)} ({scored[0].Evaluation!.Completed}/{scored[0].Evaluation!.Total})"
+            : scored.Length > 1
+                ? $"{Percent(bmTestPct)} ({scored.Sum(r => r.Evaluation!.Completed!.Value)}/{scored.Sum(r => r.Evaluation!.Total!.Value)})"
+                : null;
         var bmMed5h = BenchmarkStore.MedianObserved(matchedBm.Select(r => r.Attempt.Short));
         var bmMedW = BenchmarkStore.MedianObserved(matchedBm.Select(r => r.Attempt.Week));
         double? bmMedSec = matchedBm.Length > 0 ? BenchmarkStore.Median(matchedBm.Select(r => r.Attempt.DurationMs / 1000.0)) : null;
@@ -179,7 +190,7 @@ internal static class VersusEngine
         return new VersusContenderSnapshot(
             letter, slotIndex, option, skillsFilter,
             turns, avgSteps, d5, m5, dw, mw, cache, avgUsd, totalUsd,
-            matchedBm.Length, bmEval, bmPass, bmPassRate, bmMed5h, bmMedW, bmMedSec, bmMedCalls, bmMaxCache);
+            matchedBm.Length, bmEval, bmPass, bmPassRate, bmTestPct, bmTestLabel, bmMed5h, bmMedW, bmMedSec, bmMedCalls, bmMaxCache);
     }
 
     internal static VersusMatrixRow[] BuildMatrix(IReadOnlyList<VersusContenderSnapshot> snapshots)
@@ -243,6 +254,8 @@ internal static class VersusEngine
         // Benchmark rows first (primary Versus focus)
         AddRow("Aprobación (benchmarks)", "Benchmark", s => s.BmPassRatePct,
             s => s.BmEvaluated > 0 ? $"{Percent(s.BmPassRatePct)} ({s.BmPassed}/{s.BmEvaluated})" : "—", lowerIsBetter: false, isPercentPoint: true);
+        AddRow("Tests aprobados (bm)", "Benchmark", s => s.BmAvgTestScorePct,
+            s => s.BmTestScoreLabel ?? "—", lowerIsBetter: false, isPercentPoint: true);
         AddRow("Mediana cuota 5 h (bm)", "Benchmark", s => s.BmMed5hDrop,
             s => Percent(s.BmMed5hDrop), lowerIsBetter: true, isPercentPoint: true);
         AddRow("Mediana cuota sem. (bm)", "Benchmark", s => s.BmMedWeekDrop,

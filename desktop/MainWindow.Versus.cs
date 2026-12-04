@@ -424,6 +424,8 @@ public partial class MainWindow
             AddVersusMetricLine(stack, "Aprobación",
                 snap.BmEvaluated > 0 ? $"{Percent(snap.BmPassRatePct)} ({snap.BmPassed}/{snap.BmEvaluated})" : "Sin corridas",
                 snap.SlotLabel == bestPass && snapshots.Count(s => s.BmPassRatePct.HasValue) >= 2 ? success : null, muted);
+            if (snap.BmTestScoreLabel is not null)
+                AddVersusMetricLine(stack, "Tests aprobados", snap.BmTestScoreLabel, null, muted);
             AddVersusMetricLine(stack, "Mediana 5 h · sem.", $"{Percent(snap.BmMed5hDrop)} · {Percent(snap.BmMedWeekDrop)}", null, muted);
             AddVersusMetricLine(stack, "Tiempo · pasos",
                 $"{(snap.BmMedDurationSec.HasValue ? TimeSpan.FromSeconds(snap.BmMedDurationSec.Value).ToString(@"m\:ss") : "—")} · {(snap.BmMedCalls.HasValue ? snap.BmMedCalls.Value.ToString("0.#", Locale) : "—")}",

@@ -869,11 +869,17 @@ public partial class MainWindow
         var nextReset = newWindow.Date("resetsAt");
         var oldPlan = before.Quota.Text("plan");
         var newPlan = after.Quota.Text("plan");
-        if (reset is null || nextReset is null || reset <= after.At || (reset.Value - nextReset.Value).Duration() > TimeSpan.FromSeconds(2) ||
-            newUsed < oldUsed || oldPlan != newPlan)
+        if (reset is null || nextReset is null || oldPlan != newPlan || newUsed < oldUsed)
+            return new BenchmarkReading("discontinuity", null, before.At, after.At, reset);
+        var resetDrift = nextReset.Value - reset.Value;
+        var freshWindowStart = oldUsed == 0
+            && nextReset > after.At
+            && (reset.Value.Year <= 1971
+                || (resetDrift >= TimeSpan.Zero && resetDrift <= (after.At - before.At) + TimeSpan.FromMinutes(2)));
+        if (!freshWindowStart && (reset <= after.At || resetDrift.Duration() > TimeSpan.FromSeconds(2)))
             return new BenchmarkReading("discontinuity", null, before.At, after.At, reset);
         var status = concurrentLocal ? "shared" : "observed";
-        return new BenchmarkReading(status, newUsed - oldUsed, before.At, after.At, reset);
+        return new BenchmarkReading(status, newUsed - oldUsed, before.At, after.At, freshWindowStart ? nextReset : reset);
     }
 
     private sealed record SuiteGrade(BenchmarkEvaluation Evaluation, bool Passed, long? DurationMs, BenchmarkUsageTelemetry? Usage);

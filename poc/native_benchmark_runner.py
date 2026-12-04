@@ -294,7 +294,7 @@ def run_codex_native(
             log_line(f"[stderr] {l}")
 
     usage = normalize_usage_summary(
-        calls=max(calls, step_num if calls == 0 and rc == 0 else calls),
+        calls=max(calls, step_num),
         input_tokens=in_tok,
         cached_input_tokens=cached_tok,
         output_tokens=out_tok,
@@ -417,7 +417,7 @@ def run_antigravity_native(
     out_tok = int(u.get("output_tokens") or u.get("completion_tokens") or 0)
     reason_tok = int(u.get("thinking_tokens") or u.get("reasoning_output_tokens") or 0)
     total_tok = int(u.get("total_tokens") or 0)
-    num_turns = int((result_obj or {}).get("num_turns") or max(1, step_num))
+    num_turns = max(int((result_obj or {}).get("num_turns") or 1), step_num)
 
     if result_obj and result_obj.get("status") not in {None, "SUCCESS"}:
         error_lines.append(f"Antigravity terminó con estado {result_obj.get('status')}")

@@ -99,7 +99,7 @@ def normalize_usage_summary(
     """Compute a consistent, provider-aware telemetry summary including cache hit rate."""
     input_pool = input_tokens if inclusive_input else (input_tokens + cached_input_tokens)
     cache_hit = round((cached_input_tokens / input_pool) * 100.0, 2) if input_pool > 0 else 0.0
-    computed_total = total_tokens if total_tokens > 0 else (input_pool + output_tokens)
+    computed_total = max(total_tokens, input_pool + output_tokens)
     return {
         "calls": max(0, int(calls)),
         "input_tokens": max(0, int(input_tokens)),
