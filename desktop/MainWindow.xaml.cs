@@ -23,7 +23,11 @@ public partial class MainWindow : Window
     };
 
     private readonly DispatcherTimer resizeDebounce;
-    private readonly HashSet<string> expandedHierarchyKeys = new(StringComparer.Ordinal);
+    private readonly Dictionary<ProviderKind, HierarchySelectionState> hierarchySelections = new()
+    {
+        [ProviderKind.Codex] = new(),
+        [ProviderKind.Antigravity] = new(),
+    };
     private ProviderKind activeProvider = ProviderKind.Codex;
     private string activePage = "overview";
     private string activePeriod = "24h";
@@ -763,13 +767,15 @@ public partial class MainWindow : Window
 
         if (analyticsRankMode == "tree")
         {
-            UsageRankingTitle.Text = "Desglose por semana y bloque de 5 h";
-            UsageRankingHint.Text = "Desplegá cualquier semana para ver sus bloques de 5 h, proyectos, chats y prompts (cada bloque va de 0 % a 100 %, sin sumar reinicios).";
+            UsageRankingTitle.Text = "Explorador de consumo";
+            UsageRankingHint.Text = "Elegí una semana arriba, seleccioná un bloque de 5 h a la izquierda y explorá sus proyectos, chats y prompts a la derecha.";
             UsageRankingGrid.Visibility = Visibility.Collapsed;
             UsageHierarchyContainer.Visibility = Visibility.Visible;
             var weeks = period.ValueKind == JsonValueKind.Object ? period.Rows("quotaHierarchy") : [];
-            HierarchyRenderer.Render(UsageHierarchyPanel, UsageHierarchyEmpty, weeks, expandedHierarchyKeys,
-                showPoolBadge: activeProvider == ProviderKind.Antigravity);
+            var sel = hierarchySelections[activeProvider];
+            HierarchyRenderer.Render(UsageHierarchyPanel, UsageHierarchyEmpty, weeks, sel,
+                showPoolBadge: activeProvider == ProviderKind.Antigravity,
+                onSelectionChanged: RenderUsageRanking);
             return;
         }
 
@@ -867,13 +873,53 @@ public partial class MainWindow : Window
             .FirstOrDefault(row => row.Count("minutes") == activeMinutes)
             .Rows("blocks");
         if (QuotaBlocksChart.IsVisible)
-            ChartRenderer.DrawQuotaBlocksChart(QuotaBlocksChart, QuotaBlocksEmpty, QuotaBlocksSubtitle, blockRows, activeMinutes);
+            ChartRenderer.DrawQuotaBlocksChart(QuotaBlocksChart, QuotaBlocksEmpty, QuotaBlocksSubtitle, blockRows, activeMinutes,
+                block => SelectBlockFromChart(block, activeMinutes));
         if (ContextImpactChart.IsVisible)
             ChartRenderer.DrawContextImpactChart(ContextImpactChart, ContextImpactEmpty, ContextImpactInsight, period.Rows("contextBuckets"));
         if (EffortImpactChart.IsVisible)
             ChartRenderer.DrawEffortComparisonChart(EffortImpactChart, EffortImpactEmpty, EffortImpactInsight, period.Rows("byEffort"));
         if (ModelComparisonChart.IsVisible)
             ChartRenderer.DrawModelComparisonChart(ModelComparisonChart, ModelComparisonEmpty, rows, activeComparisonMetric);
+    }
+
+    private void SelectBlockFromChart(JsonElement clickedBlock, int minutes)
+    {
+        var period = Current.CurrentAnalytics.Get("periods").Get(activePeriod);
+        if (period.ValueKind != JsonValueKind.Object) return;
+        var weeks = period.Rows("quotaHierarchy").ToArray();
+        var sel = hierarchySelections[activeProvider];
+        var pool = clickedBlock.Text("pool");
+        var endsAt = clickedBlock.Text("endsAt");
+
+        if (minutes == 10080)
+        {
+            var targetKey = $"wk:{pool}:{endsAt}";
+            if (weeks.Any(w => HierarchyRenderer.WeekKey(w) == targetKey))
+            {
+                sel.WeekKey = targetKey;
+                sel.BlockKey = null;
+                sel.ChatFilterKey = null;
+            }
+        }
+        else
+        {
+            var targetBlockKey = $"b5:{pool}:{endsAt}";
+            foreach (var wk in weeks)
+            {
+                if (wk.Rows("blocks5h").Any(b => HierarchyRenderer.BlockKey(b) == targetBlockKey))
+                {
+                    sel.WeekKey = HierarchyRenderer.WeekKey(wk);
+                    sel.BlockKey = targetBlockKey;
+                    sel.ChatFilterKey = null;
+                    break;
+                }
+            }
+        }
+
+        analyticsRankMode = "tree";
+        UpdateUsageRankingModeButtons();
+        RenderUsageRanking();
     }
 
     private void RenderSessionComparison()
@@ -1782,7 +1828,8 @@ public partial class MainWindow : Window
                     var blockRows = period.Rows("quotaBlocks")
                         .FirstOrDefault(row => row.Count("minutes") == activeMinutes)
                         .Rows("blocks");
-                    ChartRenderer.DrawQuotaBlocksChart(QuotaBlocksChart, QuotaBlocksEmpty, QuotaBlocksSubtitle, blockRows, activeMinutes);
+                    ChartRenderer.DrawQuotaBlocksChart(QuotaBlocksChart, QuotaBlocksEmpty, QuotaBlocksSubtitle, blockRows, activeMinutes,
+                        block => SelectBlockFromChart(block, activeMinutes));
                 }
                 if (ContextImpactChart.IsVisible)
                     ChartRenderer.DrawContextImpactChart(ContextImpactChart, ContextImpactEmpty, ContextImpactInsight, period.Rows("contextBuckets"));

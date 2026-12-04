@@ -286,7 +286,8 @@ internal static class ChartRenderer
         TextBlock emptyLabel,
         TextBlock subtitle,
         IEnumerable<JsonElement> blocks,
-        int minutes)
+        int minutes,
+        Action<JsonElement>? onSelectBlock = null)
     {
         canvas.Children.Clear();
         var list = blocks.ToArray();
@@ -299,7 +300,7 @@ internal static class ChartRenderer
         }
 
         var maxPeak = list.Max(b => b.Number("usedPct") ?? 0);
-        subtitle.Text = $"{list.Length} {(list.Length == 1 ? "bloque real" : "bloques reales")} · cada barra va de 0 % a 100 % sin sumar reinicios (pico: {Formatters.Percent(maxPeak)}).";
+        subtitle.Text = $"{list.Length} {(list.Length == 1 ? "bloque real" : "bloques reales")} (0 % a 100 %, pico: {Formatters.Percent(maxPeak)}) · hacé clic en una barra para inspeccionar su detalle abajo.";
 
         var width = canvas.ActualWidth;
         var height = canvas.ActualHeight;
@@ -394,8 +395,14 @@ internal static class ChartRenderer
                 BorderBrush = active ? primary : null,
                 BorderThickness = active ? new Thickness(1.5) : new Thickness(0),
                 CornerRadius = new CornerRadius(5, 5, 2, 2),
+                Cursor = onSelectBlock is not null ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.Arrow,
                 ToolTip = tooltip,
             };
+            if (onSelectBlock is not null)
+            {
+                var captured = b.Clone();
+                rect.MouseLeftButtonUp += (_, _) => onSelectBlock(captured);
+            }
             Canvas.SetLeft(rect, cx - barW / 2);
             Canvas.SetTop(rect, yBar);
             canvas.Children.Add(rect);
