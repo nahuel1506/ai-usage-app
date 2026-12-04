@@ -38,7 +38,7 @@ NONCE_PATTERN = re.compile(r"^\[benchmark-run: [a-zA-Z0-9._-]{4,80}\]\r?\n\r?\n"
 SAFE_SKILL_NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$")
 MAX_SKILL_BYTES = 128 * 1024
 MAX_SKILLS_COUNT = 64
-ACTIVATED_SKILL_RE = re.compile(r"(?:/|\\)skills(?:/|\\)([a-zA-Z0-9][a-zA-Z0-9._-]{0,79})(?:/|\\)SKILL\.md", re.IGNORECASE)
+ACTIVATED_SKILL_RE = re.compile(r"(?:/|\\+)skills(?:/|\\+)([a-zA-Z0-9][a-zA-Z0-9._-]{0,79})(?:/|\\+)SKILL\.md", re.IGNORECASE)
 
 SANDBOX_PROBE = """
 const connection = require('node:net').connect(9, '127.0.0.1');

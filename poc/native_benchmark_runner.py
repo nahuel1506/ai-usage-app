@@ -27,7 +27,7 @@ from benchmark_isolation import (
 )
 from native_tasks import NATIVE_TASKS, inject_hidden_tests, stage_native_workspace
 
-SKILL_NAME_RE = re.compile(r"(?:^|[/\\])skills[/\\]([a-zA-Z0-9][a-zA-Z0-9._-]{0,79})(?:[/\\]SKILL\.md)?", re.IGNORECASE)
+SKILL_NAME_RE = re.compile(r"(?:^|[/\\]+)skills[/\\]+([a-zA-Z0-9][a-zA-Z0-9._-]{0,79})(?:[/\\]+SKILL\.md)?", re.IGNORECASE)
 IGNORED_COPY_NAMES = {".git", "node_modules", "__pycache__", ".venv", "venv", ".pytest_cache", "_hidden_eval"}
 
 
@@ -449,7 +449,7 @@ def run_antigravity_native(
                         seen_ag_steps.add(key_str)
                     step_num += 1
                     log_line(f"[PASO {step_num}] Herramienta: {tool_name}")
-            elif st in {"agent_response", "finish"}:
+            elif st in {"agent_response", "finish"} and step.get("state") == "DONE":
                 log_line(f"[PASO] {st}")
         elif kind == "result":
             result_obj = ev.get("result") if isinstance(ev.get("result"), dict) else ev

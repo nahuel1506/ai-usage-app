@@ -197,6 +197,20 @@ class BenchmarkAdaptersTests(unittest.TestCase):
             (work / "index.html").write_text("<html></html>", encoding="utf-8")
             self.assertEqual(detect_entry_file(work), "index.html")
 
+        # Verify Windows JSON-escaped backslashes in Antigravity stream-json detect activated skills
+        from native_benchmark_runner import detect_activated_skills
+        win_json_line = json.dumps({
+            "event": "step_update",
+            "step_update": {
+                "step_index": 2,
+                "tool_name": "read_file",
+                "tool_info": {"parameters": {"Path": r"C:\Users\demo\work\.agents\skills\implementar\SKILL.md"}},
+            },
+        })
+        seen, activated = set(), []
+        detect_activated_skills(win_json_line, {"implementar": "implementar"}, seen, activated)
+        self.assertEqual(activated, ["implementar"])
+
 
 if __name__ == "__main__":
     unittest.main()

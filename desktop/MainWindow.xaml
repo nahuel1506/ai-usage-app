@@ -1627,11 +1627,12 @@
                                             <TextBlock x:Name="BmKpiPairsSub" Text="Usá modo A/B para medir skills" Style="{StaticResource Meta}" FontSize="11"/>
                                         </StackPanel>
                                     </Border>
-                                    <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceMint}" BorderBrush="{DynamicResource BorderMint}" Padding="14" Margin="6,0">
+                                    <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceMint}" BorderBrush="{DynamicResource BorderMint}" Padding="14" Margin="6,0"
+                                            ToolTip="Porcentaje de tokens leídos desde caché entre los pasos internos de cada corrida agéntica. Es normal que sea alto (70–95 %) en corridas multi-paso; cada intento usa un nonce único para no compartir caché entre corridas distintas.">
                                         <StackPanel>
-                                            <TextBlock Text="Auditoría anti-caché" Style="{StaticResource Meta}" FontSize="11.5"/>
+                                            <TextBlock Text="Caché intra-corrida" Style="{StaticResource Meta}" FontSize="11.5"/>
                                             <TextBlock x:Name="BmKpiCacheValue" Text="—" Style="{StaticResource KpiValue}" Foreground="{DynamicResource AccentSecondary}"/>
-                                            <TextBlock x:Name="BmKpiCacheSub" Text="Se audita en cada corrida nueva" Style="{StaticResource Meta}" FontSize="11"/>
+                                            <TextBlock x:Name="BmKpiCacheSub" Text="Promedio entre pasos de cada intento" Style="{StaticResource Meta}" FontSize="11"/>
                                         </StackPanel>
                                     </Border>
                                 </UniformGrid>
