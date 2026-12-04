@@ -149,6 +149,20 @@ def save_artifacts(work_dir: Path, artifacts_dir: Path) -> str | None:
     return detect_entry_file(artifacts_dir)
 
 
+def detect_codex_windows_sandbox(codex_home: Path) -> str:
+    """Read [windows] sandbox = '...' from user's ~/.codex/config.toml without loading any other settings."""
+    cfg = codex_home / "config.toml"
+    if cfg.is_file():
+        try:
+            text = cfg.read_text(encoding="utf-8", errors="ignore")
+            m = re.search(r'(?ms)^\[windows\]\s*(?:[^\[]*?)^sandbox\s*=\s*"([^"]+)"', text)
+            if m and m.group(1) in {"elevated", "unelevated"}:
+                return m.group(1)
+        except OSError:
+            pass
+    return "elevated"
+
+
 def run_codex_native(
     *,
     binary: str,
@@ -161,10 +175,13 @@ def run_codex_native(
     skills_loaded: list[str],
     timeout_sec: int,
 ) -> tuple[int, dict, str]:
-    if not auth_json.is_file():
-        raise RuntimeError(f"Falta auth.json de Codex en {auth_json}")
-    shutil.copy2(auth_json, profile_dir / "auth.json")
+    real_codex_home = auth_json.parent if auth_json and auth_json.is_file() else (
+        Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex"))
+    )
+    if not (real_codex_home / "auth.json").is_file():
+        raise RuntimeError(f"Falta auth.json de Codex en {real_codex_home}")
 
+    win_sandbox = detect_codex_windows_sandbox(real_codex_home)
     cmd = [
         binary, "exec",
         "-m", model,
@@ -175,9 +192,11 @@ def run_codex_native(
         "--ignore-rules",
         "--skip-git-repo-check",
         "--json",
+        "-c", f'windows.sandbox="{win_sandbox}"',
         "-c", "approval_policy=never",
         "-c", "sandbox_workspace_write.network_access=false",
         "-c", "web_search=disabled",
+        "--enable", "skip_host_skill_discovery",
         "--disable", "apps",
         "--disable", "in_app_browser",
         "--disable", "plugins",
@@ -190,7 +209,7 @@ def run_codex_native(
     env = dict(os.environ)
     for k in ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"):
         env.pop(k, None)
-    env["CODEX_HOME"] = str(profile_dir)
+    env["CODEX_HOME"] = str(real_codex_home)
 
     ver_out = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=15, creationflags=0x08000000)
     cli_version = ver_out.stdout.strip().splitlines()[0] if ver_out.stdout.strip() else None
@@ -261,6 +280,10 @@ def run_codex_native(
                 paths = [c.get("path", "") for c in changes if isinstance(c, dict)]
                 if paths:
                     log_line(f"[ARCHIVO] {', '.join(paths[:5])}")
+            elif item.get("type") == "agent_message":
+                txt = str(item.get("text") or "").strip().splitlines()[0][:140] if item.get("text") else ""
+                if txt:
+                    log_line(f"[CODEX] {txt}")
         elif ev_type == "turn.completed" and isinstance(ev.get("usage"), dict):
             u = ev["usage"]
             key = f"turn:{calls}:{u.get('input_tokens')}:{u.get('output_tokens')}"
@@ -462,7 +485,11 @@ def main() -> int:
     result_path.parent.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
 
-    with tempfile.TemporaryDirectory(prefix="aiusage-native-") as tmp:
+    # Place workspaces under %LOCALAPPDATA%\AIUsageIntelligence\benchmark-work (NOT %TEMP%,
+    # because Codex Windows sandbox refuses helper binaries under %TEMP%).
+    work_parent = Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "AIUsageIntelligence" / "benchmark-work"
+    work_parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="run-", dir=str(work_parent)) as tmp:
         root = Path(tmp).resolve()
         work_dir = root / "work"
         profile_dir = root / "profile"
