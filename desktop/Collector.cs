@@ -84,7 +84,7 @@ internal sealed class Collector
         return Process.Start(start) ?? throw new InvalidOperationException("No se pudo iniciar el colector.");
     }
 
-    private static async Task<string?> GetCodexPathAsync()
+    internal static async Task<string?> GetCodexPathAsync()
     {
         if (cachedCodexPath is not null) return cachedCodexPath;
         await CodexPathLock.WaitAsync().ConfigureAwait(false);

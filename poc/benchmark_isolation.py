@@ -10,13 +10,21 @@ import sys
 import tomllib
 
 try:
-    from harbor.agents.installed.codex import Codex
+    from harbor.agents.installed.codex import Codex, CodexOptions
     from harbor.models.task.id import PackageTaskId
     from harbor.tasks.client import TaskClient
 except ImportError:  # Allows running unit tests without Harbor installed globally
     Codex = object
+    CodexOptions = None
     PackageTaskId = None
     TaskClient = None
+
+
+if CodexOptions is not None:
+    class IsolatedCodexOptions(CodexOptions):
+        skills_bundle: str | None = None
+else:
+    IsolatedCodexOptions = None
 
 
 TASK_DIGESTS = {
@@ -227,6 +235,9 @@ async def prepare_task(name: str, destination: Path, nonce: str | None = None) -
 
 
 class IsolatedCodex(Codex):
+    if IsolatedCodexOptions is not None:
+        options_model = IsolatedCodexOptions
+
     def __init__(self, *, skills_bundle: str | None = None, **kwargs):
         super().__init__(**kwargs)
         self.skills_bundle = Path(skills_bundle) if skills_bundle else None

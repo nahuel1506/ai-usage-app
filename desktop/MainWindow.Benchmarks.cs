@@ -12,31 +12,59 @@ public partial class MainWindow
     private const string AtlasRevision = "1f28d51b6e191e9f2bfdc22b09d92eecdab6654e";
     private static readonly TaskTemplate[] BenchmarkTasks =
     [
-        TerminalTask("session-window-debug", "Depuración · sesiones y eventos tardíos",
-            "Corrige pérdida y fusión de sesiones, resultados tardíos y fuentes que progresan a ritmos distintos."),
-        TerminalTask("vf2-speedup-networkx", "Rendimiento · grafos compatibles con NetworkX",
-            "Comprueba correctitud del isomorfismo y aceleración en conjuntos de grafos del evaluador."),
-        TerminalTask("mvcc-lsm-compaction", "Persistencia · recuperación y compactación",
-            "Reproduce un fallo de visibilidad después de una caída y exige una regresión determinista."),
-        TerminalTask("risk-scorer-replay", "Integración · reconstrucción de un pipeline de datos",
-            "Comprueba paridad con un sistema legado en varias salidas y procesamiento determinista de paquetes distintos."),
-        TerminalTask("distributed-dedup", "Implementación · deduplicación distribuida en Spark",
+        // Tier 1: Serious Native Engineering Suite (real harness, no Docker, hidden tests, <1s startup)
+        NativeTask("session-replay-engine", "[Nativo] Debugging · eventos tardíos, splits y watermarks (Python)",
+            "15 tests ocultos: deduplicación, eventos fuera de orden, merges/splits por logout, watermarks multi-fuente, heartbeats y snapshot JSON."),
+        NativeTask("billing-proration-engine", "[Nativo] Feature · facturación, prorrateo y cupones (Node.js)",
+            "14 tests ocultos: centavos enteros half-up, stacking/topes de cupones, prorrateo upgrade/downgrade, notas de crédito e idempotencia."),
+        NativeTask("legacy-pipeline-refactor", "[Nativo] Refactor · pipeline legado con bugs latentes (Python)",
+            "12 tests ocultos: atomicidad/rollback de stock, aislamiento mutable, precisión Decimal half-up, prioridad FIFO, idempotencia y validación."),
+        NativeTask("graph-index-speedup", "[Nativo] Optimización · motor de grafos ≥30× en Python puro",
+            "6 suites ocultas: ciclos, cero-peso, multi-aristas, borrado dinámico, SCC y benchmark de 180 nodos (< 0,15 s)."),
+        NativeTask("mini-api-bugfix", "[Nativo] Debugging multi-archivo · API con caché LRU y router (Node.js)",
+            "10 tests ocultos: precedencia de rutas estáticas, TTL/LRU, invalidación de caché, decoding URI, filtros numéricos y mutación defensiva."),
+        NativeTask("cron-dsl-compiler", "[Nativo] Parser & TDD · compilador Cron y scheduler estricto (Python)",
+            "11 suites ocultas: macros, nombres de mes/día, unión DOM/DOW de Vixie-cron, años bisiestos (29 feb), fin de mes, tzinfo y 17 casos inválidos."),
+
+        // Tier 2: Custom Benchmark (user prompt + optional folder + hidden tests OR visual review)
+        new TaskTemplate(
+            "custom/user-task",
+            "[Personalizado] Tu prompt + tests ocultos o revisión visual (Frontend / 3D / UI)",
+            "",
+            "Corré tu propio escenario en el harness real de Codex o Antigravity. Elegí tests ocultos automáticos o revisión visual guardando los artefactos.",
+            IsCustom: true),
+
+        // Tier 3: Official Terminal-Bench 4.1 Frontier Stress Tests (Docker / Harbor)
+        TerminalTask("session-window-debug", "[Terminal-Bench · Docker] Depuración · sesiones y eventos tardíos",
+            "Terminal-Bench 4.1 oficial (Docker): corrige pérdida y fusión de sesiones, resultados tardíos y fuentes a ritmos distintos."),
+        TerminalTask("vf2-speedup-networkx", "[Terminal-Bench · Docker] Rendimiento · grafos NetworkX (5000×)",
+            "Terminal-Bench 4.1 oficial (Docker): correctitud de isomorfismo VF2++ y aceleración ≥5000× en C/C++/Rust/Cython."),
+        TerminalTask("mvcc-lsm-compaction", "[Terminal-Bench · Docker] Persistencia · recuperación MVCC y LSM",
+            "Terminal-Bench 4.1 oficial (Docker): reproduce fallo de visibilidad tras caída y exige regresión determinista."),
+        TerminalTask("risk-scorer-replay", "[Terminal-Bench · Docker] Integración · paridad de pipeline legado",
+            "Terminal-Bench 4.1 oficial (Docker): paridad exacta con sistema legado y procesamiento determinista."),
+
+        // Manual-only references (available only in manual capture picker)
+        TerminalTask("distributed-dedup", "[Manual] Deduplicación distribuida en Spark",
             "Compara exactitud con una referencia y exige límites de latencia, memoria, filas de joins y shuffle.", needsLocalNetwork: true),
-        TerminalTask("live-database-cutover", "Base de datos · migración MySQL a PostgreSQL",
+        TerminalTask("live-database-cutover", "[Manual] Migración MySQL a PostgreSQL",
             "Mantiene lecturas y escrituras activas, paridad de API, consistencia y latencia p95 durante el cambio.", needsLocalNetwork: true),
-        TerminalTask("payments-pipeline-fix", "Servicios · eventos durante reinicios de workers",
+        TerminalTask("payments-pipeline-fix", "[Manual] Eventos durante reinicios de workers",
             "Verifica latencia y entrega de notificaciones durante reinicios y despliegues, con control de duplicados.", needsLocalNetwork: true),
-        TerminalTask("kv-live-surgery", "Rendimiento · servicio bajo carga",
+        TerminalTask("kv-live-surgery", "[Manual] Servicio bajo carga",
             "Evalúa el aumento de throughput con conexiones activas, consistencia de datos y latencia de respuestas.", needsLocalNetwork: true),
-        AtlasTask("6905333b74f22949d97baa1b", "Diagnóstico · disponibilidad y tolerancia a fallas en MinIO",
+        AtlasTask("6905333b74f22949d97baa1b", "[Manual] Diagnóstico · MinIO (SWE-Atlas)",
             "Evalúa observaciones de MinIO con el servicio en ejecución."),
-        AtlasTask("6905333b74f22949d97ba99d", "Análisis de código · navegación en WordPress Calypso",
+        AtlasTask("6905333b74f22949d97ba99d", "[Manual] Análisis · WordPress Calypso (SWE-Atlas)",
             "Evalúa el rastreo de navegación en varios componentes."),
     ];
 
+    private static TaskTemplate NativeTask(string key, string label, string checks) =>
+        new($"native/{key}", label, "", checks, NativeTask: key);
+
     private static TaskTemplate TerminalTask(string task, string label, string checks, bool needsLocalNetwork = false) =>
         new($"terminal-bench@4.1.0/{task}", label,
-            $"https://github.com/harbor-framework/terminal-bench/tree/v4.1.0/tasks/{task}", checks, task,
+            $"https://github.com/harbor-framework/terminal-bench/tree/v4.1.0/tasks/{task}", checks, HarborTask: task,
             NeedsLocalNetwork: needsLocalNetwork);
 
     private static TaskTemplate AtlasTask(string task, string label, string checks) =>
@@ -53,6 +81,7 @@ public partial class MainWindow
         string Skills,
         string? SkillsHint,
         string Result,
+        string? ResultHint,
         string Criteria,
         string Method,
         string Scope,
@@ -72,7 +101,96 @@ public partial class MainWindow
     {
         var template = BenchmarkTaskPicker.SelectedItem as TaskTemplate;
         BenchmarkTaskHint.Text = template?.Checks ?? "";
+        if (BenchmarkCustomPanel is not null)
+            BenchmarkCustomPanel.Visibility = template?.IsCustom == true ? Visibility.Visible : Visibility.Collapsed;
         UpdateBenchmarkControls();
+    }
+
+    private void SelectCustomEvalMode(object sender, SelectionChangedEventArgs e)
+    {
+        if (CustomEvalAutoPanel is null) return;
+        CustomEvalAutoPanel.Visibility = CustomEvalModePicker.SelectedIndex == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void BrowseCustomBaseDir(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Elegí la carpeta base del proyecto (se copiará sin modificar tus archivos)" };
+        if (dialog.ShowDialog(this) == true) CustomBaseDirBox.Text = dialog.FolderName;
+    }
+
+    private void BrowseCustomEvalDir(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Elegí la carpeta con los tests ocultos (se inyectan al terminar el agente)" };
+        if (dialog.ShowDialog(this) == true) CustomEvalDirBox.Text = dialog.FolderName;
+    }
+
+    private CustomBenchmarkSpec ReadCustomBenchmarkSpec()
+    {
+        var rawId = (CustomTaskIdBox?.Text ?? "").Trim();
+        var cleanId = System.Text.RegularExpressions.Regex.Replace(rawId.ToLowerInvariant(), @"[^a-z0-9._-]", "-").Trim('-');
+        if (string.IsNullOrWhiteSpace(cleanId)) cleanId = $"custom-{DateTime.Now:MMdd-HHmm}";
+        var prompt = (CustomPromptBox?.Text ?? "").Trim();
+        if (string.IsNullOrWhiteSpace(prompt))
+            throw new InvalidOperationException("Escribí el prompt / consigna del benchmark personalizado en la pestaña Ejecutar.");
+        var baseDir = (CustomBaseDirBox?.Text ?? "").Trim();
+        var evalMode = CustomEvalModePicker?.SelectedIndex == 1 ? "visual" : "auto";
+        var evalDir = (CustomEvalDirBox?.Text ?? "").Trim();
+        var evalCmd = (CustomEvalCmdBox?.Text ?? "").Trim();
+        return new CustomBenchmarkSpec(
+            $"custom/{cleanId}",
+            prompt,
+            string.IsNullOrWhiteSpace(baseDir) ? null : baseDir,
+            evalMode,
+            string.IsNullOrWhiteSpace(evalDir) ? null : evalDir,
+            string.IsNullOrWhiteSpace(evalCmd) ? null : evalCmd);
+    }
+
+    private void OpenBenchmarkArtifact(string? artifactsDir, string? entryFile)
+    {
+        if (string.IsNullOrWhiteSpace(artifactsDir) || !Directory.Exists(artifactsDir))
+        {
+            BenchmarkStatus.Text = "Este intento no tiene artefactos guardados en disco.";
+            return;
+        }
+        try
+        {
+            var target = !string.IsNullOrWhiteSpace(entryFile) && File.Exists(Path.Combine(artifactsDir, entryFile))
+                ? Path.Combine(artifactsDir, entryFile)
+                : artifactsDir;
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(target) { UseShellExecute = true });
+        }
+        catch (Exception error) when (error is System.ComponentModel.Win32Exception or IOException)
+        {
+            BenchmarkStatus.Text = $"No se pudo abrir {artifactsDir}.";
+        }
+    }
+
+    private void OpenSelectedBenchmarkArtifact(object sender, RoutedEventArgs e)
+    {
+        if (BenchmarkRunsGrid.SelectedItem is not BenchmarkRunRow row)
+        {
+            BenchmarkStatus.Text = "Seleccioná un intento en la tabla para abrir su resultado.";
+            return;
+        }
+        OpenBenchmarkArtifact(row.Raw.Evaluation?.ArtifactsDir, row.Raw.Evaluation?.EntryFile);
+    }
+
+    private void MarkSelectedBenchmarkPassed(object sender, RoutedEventArgs e) => GradeSelectedBenchmark(true);
+    private void MarkSelectedBenchmarkFailed(object sender, RoutedEventArgs e) => GradeSelectedBenchmark(false);
+
+    private void GradeSelectedBenchmark(bool passed)
+    {
+        if (BenchmarkRunsGrid.SelectedItem is not BenchmarkRunRow row)
+        {
+            BenchmarkStatus.Text = "Seleccioná un intento en la tabla para calificarlo.";
+            return;
+        }
+        if (BenchmarkStore.UpdateVerdict(row.Raw, passed))
+        {
+            RenderBenchmarks();
+            if (IsVersusVisible) RenderVersus();
+            BenchmarkStatus.Text = passed ? "Intento marcado como Pasó." : "Intento marcado como Falló.";
+        }
     }
 
     private void SelectManualBenchmarkTask(object sender, SelectionChangedEventArgs e)
@@ -384,12 +502,12 @@ public partial class MainWindow
         if (benchmarkPageProvider != provider)
         {
             benchmarkPageProvider = provider;
-            BenchmarkRunnerTitle.Text = $"Ejecutar benchmark aislado · {provider}";
+            BenchmarkRunnerTitle.Text = $"Ejecutar benchmark · {provider}";
             BenchmarkManualTaskPicker.ItemsSource = BenchmarkTasks;
             BenchmarkManualTaskPicker.SelectedIndex = -1;
             BenchmarkAvailability.Text = provider == ProviderKind.Codex
-                ? "Entorno Docker nuevo por intento con nonce anti-caché, sandbox sin red e inyección limpia de skills (0 fugas del host)."
-                : "Perfil aislado por intento con nonce anti-caché, entrega estructurada sin acceso a host y verificación Docker sin red (Antigravity CLI >= 1.5.19).";
+                ? "Harness nativo de Codex (perfil temporal limpio, sin red, tests ocultos inyectados al final). Terminal-Bench 4.1 opcional en Docker."
+                : "Harness nativo de Antigravity (herramientas reales en sandbox temporal, sin acceso web/host, tests ocultos al final). Terminal-Bench 4.1 opcional en Docker.";
             BenchmarkTaskPicker.ItemsSource = BenchmarkTasks.Where(task => task.CanRunWith(provider)).ToArray();
             BenchmarkTaskPicker.SelectedIndex = 0;
             BenchmarkRunStatus.Text = "";
@@ -460,6 +578,17 @@ public partial class MainWindow
                     : row.Attempt.HasSkills
                         ? $"Disponibles: {row.Attempt.NormalizedSkills}" + (row.Attempt.SkillsHash is { } h ? $" (#{h})" : "")
                         : "Sin skills (baseline)";
+                var scoreSuffix = row.Evaluation is { Completed: { } c, Total: > 0 } ? $" ({c}/{row.Evaluation.Total})" : "";
+                var resultText = row.Passed switch
+                {
+                    true => "Pasó" + scoreSuffix,
+                    false => "Falló" + scoreSuffix,
+                    _ => row.Evaluation?.ArtifactsDir is not null ? "Revisar visual" : (row.RunStatus ?? "Sin evaluar"),
+                };
+                var resultHint = row.Evaluation?.Detail
+                    ?? (row.Evaluation?.ArtifactsDir is not null
+                        ? $"Artefactos guardados en {row.Evaluation.ArtifactsDir}\nUsá 'Abrir resultado' y luego '✓ Pasó' o '✗ Falló'."
+                        : row.RunStatus);
                 return new BenchmarkRunRow(
                     LocalTime(row.Attempt.Sent),
                     row.RunId ?? "—",
@@ -468,7 +597,8 @@ public partial class MainWindow
                     $"{row.Attempt.Model} · {row.Attempt.Effort}",
                     row.Attempt.NormalizedSkills,
                     skillsHint,
-                    row.Passed switch { true => "Pasó", false => "Falló", _ => row.RunStatus ?? "Sin evaluar" },
+                    resultText,
+                    resultHint,
                     CriteriaLabel(row.Evaluation),
                     row.Evaluation?.Method ?? "Registro manual",
                     row.Attempt.ExecutionMode ?? row.Attempt.Scope ?? "Prompt",

@@ -9,12 +9,23 @@ internal sealed record TaskTemplate(
     string Checks,
     string? HarborTask = null,
     int? Criteria = null,
-    bool NeedsLocalNetwork = false)
+    bool NeedsLocalNetwork = false,
+    string? NativeTask = null,
+    bool IsCustom = false)
 {
-    internal bool CanRunIsolated => HarborTask is not null && !NeedsLocalNetwork;
+    internal bool CanRunIsolated => NativeTask is not null || IsCustom || (HarborTask is not null && !NeedsLocalNetwork);
+    internal bool UsesDocker => HarborTask is not null && NativeTask is null && !IsCustom;
 
     internal bool CanRunWith(ProviderKind provider) => CanRunIsolated;
 }
+
+internal sealed record CustomBenchmarkSpec(
+    string TaskId,
+    string Prompt,
+    string? BaseDir,
+    string EvalMode, // "auto" | "visual"
+    string? EvalDir,
+    string? EvalCmd);
 
 internal sealed record SkillOption(
     string Name,
@@ -80,7 +91,10 @@ internal sealed record BenchmarkEvaluation(
     int? Completed,
     int? Total,
     string? TaskRef,
-    string? TaskChecksum);
+    string? TaskChecksum,
+    string? Detail = null,
+    string? ArtifactsDir = null,
+    string? EntryFile = null);
 
 internal sealed record BenchmarkCandidate(
     DateTimeOffset Sent,

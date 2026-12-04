@@ -142,6 +142,59 @@ class BenchmarkAdaptersTests(unittest.TestCase):
         self.assertEqual(ag["cache_hit_rate_pct"], 50.0)
         self.assertEqual(ag["total_tokens"], 1100)
 
+    def test_native_tasks_starter_code_fails_hidden_eval_cleanly(self):
+        import subprocess
+        from native_tasks import NATIVE_TASKS, inject_hidden_tests, stage_native_workspace
+        from native_benchmark_runner import parse_test_output
+
+        self.assertEqual(len(NATIVE_TASKS), 6)
+        for key, task in NATIVE_TASKS.items():
+            with self.subTest(task=key), tempfile.TemporaryDirectory() as tmp:
+                work = Path(tmp)
+                stage_native_workspace(key, work)
+                self.assertFalse((work / "_hidden_eval").exists())
+                inject_hidden_tests(task, work)
+                proc = subprocess.run(
+                    list(task.test_command),
+                    cwd=str(work),
+                    capture_output=True,
+                    text=True,
+                    timeout=30,
+                )
+                combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
+                passed, t_pass, t_total, failed = parse_test_output(combined, proc.returncode)
+                self.assertFalse(passed, f"Starter code for {key} unexpectedly passed hidden tests!")
+                self.assertIsNotNone(t_total, f"Could not parse test count for {key}: {combined[:300]}")
+                self.assertGreater(t_total or 0, 0)
+                self.assertLess(t_pass or 0, t_total or 0)
+
+    def test_parse_test_output_formats_and_skills_staging(self):
+        from native_benchmark_runner import detect_entry_file, parse_test_output, stage_skills_into_workspace
+
+        tap = "TAP version 13\nok 1 - a\nnot ok 2 - b\n# tests 2\n# pass 1\n# fail 1\n"
+        self.assertEqual(parse_test_output(tap, 1), (False, 1, 2, ["b"]))
+
+        ut = "test_a (m.T.test_a) ... ok\nFAIL: test_b (m.T.test_b)\nRan 2 tests in 0.01s\nFAILED (failures=1)\n"
+        self.assertEqual(parse_test_output(ut, 1), (False, 1, 2, ["test_b"]))
+
+        pt = "FAILED tests/t.py::test_speed\n59 passed, 1 failed in 41.4s\n"
+        self.assertEqual(parse_test_output(pt, 1), (False, 59, 60, ["tests/t.py::test_speed"]))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            bundle = root / "bundle"
+            (bundle / "implementar").mkdir(parents=True)
+            (bundle / "implementar" / "SKILL.md").write_text("# Implementar", encoding="utf-8")
+            profile, work = root / "prof", root / "work"
+            profile.mkdir()
+            work.mkdir()
+            loaded = stage_skills_into_workspace(bundle, profile, work, "antigravity")
+            self.assertEqual(loaded, ["implementar"])
+            self.assertTrue((work / ".agents" / "skills" / "implementar" / "SKILL.md").is_file())
+            self.assertTrue((profile / ".gemini" / "config" / "skills" / "implementar" / "SKILL.md").is_file())
+            (work / "index.html").write_text("<html></html>", encoding="utf-8")
+            self.assertEqual(detect_entry_file(work), "index.html")
+
 
 if __name__ == "__main__":
     unittest.main()

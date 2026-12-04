@@ -16,6 +16,9 @@ internal static class BenchmarkStore
     internal static readonly string BenchmarkJobs = Path.Combine(
         Path.GetDirectoryName(Collector.Recordings)!, "benchmark-jobs");
 
+    internal static readonly string BenchmarkArtifacts = Path.Combine(
+        Path.GetDirectoryName(Collector.Recordings)!, "benchmark-artifacts");
+
     private static readonly Regex SemverPattern = new(@"(\d+)\.(\d+)\.(\d+)", RegexOptions.Compiled);
     private static readonly Regex SafeSkillDirPattern = new(@"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$", RegexOptions.Compiled);
 
@@ -61,6 +64,60 @@ internal static class BenchmarkStore
         if (removed == 0) return false;
         WriteLocked(rows);
         return true;
+    }
+
+    internal static bool UpdateVerdict(BenchmarkRun target, bool? passed, int? completed = null, int? total = null, string? detail = null)
+    {
+        if (!File.Exists(BenchmarkFile)) return false;
+        Directory.CreateDirectory(Path.GetDirectoryName(BenchmarkFile)!);
+        using var updateLock = new FileStream(BenchmarkFile + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
+        var rows = Read();
+        var idx = rows.FindIndex(row => target.RunId is not null
+            ? row.RunId == target.RunId
+            : row.RunId is null && row.Task == target.Task && row.Attempt.Provider == target.Attempt.Provider &&
+              row.Attempt.Sent == target.Attempt.Sent);
+        if (idx < 0) return false;
+        var current = rows[idx];
+        var eval = current.Evaluation ?? new BenchmarkEvaluation("Revisión manual", null, null, null, null);
+        var updatedEval = eval with
+        {
+            Completed = completed ?? eval.Completed,
+            Total = total ?? eval.Total,
+            Detail = detail ?? (passed switch { true => "Aprobado en revisión visual", false => "Rechazado en revisión visual", _ => eval.Detail }),
+        };
+        rows[idx] = current with { Passed = passed, Evaluation = updatedEval, RunStatus = null };
+        WriteLocked(rows);
+        return true;
+    }
+
+    internal static (int? Passed, int? Total, string? Detail) ReadHarborCtrfSummary(string trialDirectory)
+    {
+        var ctrf = Path.Combine(trialDirectory, "verifier", "ctrf.json");
+        if (!File.Exists(ctrf)) return (null, null, null);
+        try
+        {
+            using var doc = JsonDocument.Parse(File.ReadAllText(ctrf));
+            var results = doc.RootElement.Get("results");
+            var summary = results.Get("summary");
+            var total = (int?)(summary.Count("tests"));
+            var passed = (int?)(summary.Count("passed"));
+            var failedNames = results.Rows("tests")
+                .Where(t => !string.Equals(t.Text("status"), "passed", StringComparison.OrdinalIgnoreCase))
+                .Select(t =>
+                {
+                    var name = t.Text("name")?.Split("::").LastOrDefault() ?? "test";
+                    var trace = t.Text("trace") ?? "";
+                    var reason = trace.Split('\n').LastOrDefault(l => l.TrimStart().StartsWith("E ", StringComparison.Ordinal))?.Trim();
+                    return string.IsNullOrEmpty(reason) ? name : $"{name}: {reason[2..].Trim()}";
+                })
+                .Take(4)
+                .ToArray();
+            string? detail = failedNames.Length > 0
+                ? string.Join(" | ", failedNames)
+                : total is > 0 ? $"{passed ?? 0}/{total} tests aprobados" : null;
+            return (passed, total, detail);
+        }
+        catch { return (null, null, null); }
     }
 
     private static void WriteLocked(List<BenchmarkRun> rows)

@@ -13,7 +13,6 @@ namespace AIUsage;
 public partial class MainWindow
 {
     private const string HarborPackage = "harbor==0.27.0";
-    private const string DefaultCodexContainerVersion = "0.170.0";
     private static readonly TimeSpan BenchmarkAttemptTimeout = TimeSpan.FromMinutes(25);
 
     private bool benchmarkSuiteRunning;
@@ -24,6 +23,10 @@ public partial class MainWindow
     private SkillCheckItem[] benchmarkSkillItems = [];
     private bool updatingSkillGroupPicker;
     private readonly Queue<string> benchmarkLogLines = new();
+    private System.Windows.Threading.DispatcherTimer? benchmarkElapsedTimer;
+    private DateTimeOffset benchmarkRunStartedAt;
+    private string benchmarkLivePhase = "";
+    private bool benchmarkActiveInVersus;
 
     private async void ReloadBenchmarkModels(object sender, RoutedEventArgs e) => await LoadBenchmarkModelsAsync();
     private void SelectBenchmarkEffort(object sender, SelectionChangedEventArgs e) => UpdateBenchmarkControls();
@@ -196,19 +199,73 @@ public partial class MainWindow
             && hasSkill;
     }
 
+    private void StartBenchmarkClock(bool inVersus, string initialPhase)
+    {
+        benchmarkActiveInVersus = inVersus;
+        benchmarkRunStartedAt = DateTimeOffset.UtcNow;
+        benchmarkLivePhase = initialPhase;
+        benchmarkElapsedTimer ??= new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        benchmarkElapsedTimer.Tick -= UpdateBenchmarkClockTick;
+        benchmarkElapsedTimer.Tick += UpdateBenchmarkClockTick;
+        benchmarkElapsedTimer.Start();
+        UpdateBenchmarkClockTick(null, EventArgs.Empty);
+    }
+
+    private void StopBenchmarkClock()
+    {
+        benchmarkElapsedTimer?.Stop();
+    }
+
+    private void SetBenchmarkLivePhase(string phase)
+    {
+        benchmarkLivePhase = phase;
+        Dispatcher.InvokeAsync(() => UpdateBenchmarkClockTick(null, EventArgs.Empty));
+    }
+
+    private void UpdateBenchmarkClockTick(object? sender, EventArgs e)
+    {
+        if (!benchmarkSuiteRunning) return;
+        var elapsed = DateTimeOffset.UtcNow - benchmarkRunStartedAt;
+        var text = $"[{elapsed:mm\\:ss}] {benchmarkLivePhase}";
+        if (benchmarkActiveInVersus)
+        {
+            if (VersusRunStatus is not null) VersusRunStatus.Text = text;
+        }
+        else if (BenchmarkRunStatus is not null)
+        {
+            BenchmarkRunStatus.Text = text;
+        }
+    }
+
     private void AppendBenchmarkLog(string line)
     {
         if (string.IsNullOrWhiteSpace(line)) return;
-        var stamped = $"[{DateTime.Now:HH:mm:ss}] {line.TrimEnd()}";
+        var trimmed = line.TrimEnd();
+        if (trimmed.StartsWith("[FASE]", StringComparison.Ordinal)
+            || trimmed.StartsWith("[PASO", StringComparison.Ordinal)
+            || trimmed.StartsWith("[TURNO", StringComparison.Ordinal)
+            || trimmed.StartsWith("[EVAL]", StringComparison.Ordinal)
+            || trimmed.StartsWith("[SKILL]", StringComparison.Ordinal))
+        {
+            benchmarkLivePhase = trimmed;
+        }
+        var stamped = $"[{DateTime.Now:HH:mm:ss}] {trimmed}";
         Dispatcher.InvokeAsync(() =>
         {
             benchmarkLogLines.Enqueue(stamped);
-            while (benchmarkLogLines.Count > 120) benchmarkLogLines.Dequeue();
+            while (benchmarkLogLines.Count > 160) benchmarkLogLines.Dequeue();
+            var joined = string.Join("\n", benchmarkLogLines);
             if (BenchmarkLogBox is not null)
             {
-                BenchmarkLogBox.Text = string.Join("\n", benchmarkLogLines);
+                BenchmarkLogBox.Text = joined;
                 BenchmarkLogBox.ScrollToEnd();
             }
+            if (VersusLogBox is not null)
+            {
+                VersusLogBox.Text = joined;
+                VersusLogBox.ScrollToEnd();
+            }
+            UpdateBenchmarkClockTick(null, EventArgs.Empty);
         });
     }
 
@@ -216,13 +273,312 @@ public partial class MainWindow
     {
         benchmarkLogLines.Clear();
         if (BenchmarkLogBox is not null) BenchmarkLogBox.Text = "";
+        if (VersusLogBox is not null) VersusLogBox.Text = "";
+    }
+
+    private sealed record BenchmarkAttemptContext(
+        ProviderKind Provider,
+        string Pool,
+        string ModelLabel,
+        string EffortRaw,
+        string EffortLabel,
+        string VariantId,
+        string ScopeLabel,
+        TaskTemplate Template,
+        CustomBenchmarkSpec? CustomSpec,
+        string? SkillsDir,
+        string SkillsLabel,
+        string? SkillsHash,
+        string CacheNonce,
+        string StepTag,
+        string StagedRoot,
+        string? HarborTaskDir,
+        string? HarborTaskRef,
+        string? UvxPath,
+        string? CodexBinary,
+        string? CodexAuthPath,
+        string? AgyBinary,
+        string? AgyVersion);
+
+    private async Task<BenchmarkRun> ExecuteSingleAttemptAsync(BenchmarkAttemptContext ctx, CancellationToken token)
+    {
+        var isCodex = ctx.Provider == ProviderKind.Codex;
+        var taskId = ctx.CustomSpec?.TaskId ?? ctx.Template.Id;
+        var runId = "aiusage-" + Guid.NewGuid().ToString("N");
+
+        SetBenchmarkLivePhase($"{ctx.StepTag} · midiendo cuota inicial…");
+        var before = await ReadBenchmarkQuotaAsync(ctx.Provider);
+        if (before is null)
+            throw new InvalidOperationException($"{ctx.Provider} no devolvió la cuota de tu sesión. Revisá el inicio de sesión.");
+
+        var start = DateTimeOffset.UtcNow;
+        var execMode = ctx.Template.UsesDocker && !isCodex ? "One-shot" : "Agéntico";
+        var initial = new BenchmarkCandidate(
+            start, start, ctx.Provider.ToString(), before.Quota.Text("plan"), ctx.Pool,
+            ctx.ModelLabel, ctx.EffortLabel, 0, null,
+            BenchmarkReading.Unavailable, BenchmarkReading.Unavailable, ctx.ScopeLabel,
+            SkillsLabel: ctx.SkillsLabel, SkillsHash: ctx.SkillsHash,
+            CliVersion: isCodex ? null : ctx.AgyVersion, CacheNonce: ctx.CacheNonce, ExecutionMode: execMode);
+        BenchmarkStore.Store(new BenchmarkRun(taskId, null, initial, null, runId, "En ejecución"));
+        await Dispatcher.InvokeAsync(() => { if (activePage == "benchmarks") RenderBenchmarks(); });
+
+        AppendBenchmarkLog($"--- {ctx.StepTag} ({runId}) · {ctx.SkillsLabel} · nonce {ctx.CacheNonce} ---");
+        SetBenchmarkLivePhase($"{ctx.StepTag} · ejecutando en harness real…");
+
+        if (ctx.Template.UsesDocker && ctx.Template.HarborTask is { } harborTask)
+        {
+            var isolationScript = Collector.FindScript("benchmark_isolation.py");
+            var adapterDir = Path.GetDirectoryName(isolationScript)!;
+            var nonceRes = await RunBenchmarkProcessAsync(ctx.UvxPath!,
+                ["--from", HarborPackage, "python", "-B", isolationScript, "--nonce", ctx.HarborTaskDir!, ctx.CacheNonce],
+                captureOutput: true, TimeSpan.FromSeconds(30), token);
+            if (nonceRes.ExitCode != 0)
+                throw new InvalidOperationException("No se pudo aplicar el nonce anti-caché a la consigna.");
+
+            var sharedArgs = new[]
+            {
+                "--from", HarborPackage, "harbor", "run", "--path", ctx.HarborTaskDir!,
+                "--env", "docker", "--job-name", runId,
+                "--extra-docker-compose", Path.Combine(ctx.StagedRoot, isCodex ? "sandbox-compose.json" : "offline-compose.json"),
+                "--jobs-dir", BenchmarkStore.BenchmarkJobs, "--n-attempts", "1", "--n-concurrent", "1", "--max-retries", "0",
+            };
+            var agentArgs = isCodex
+                ? new List<string>
+                {
+                    "--agent", "benchmark_isolation:IsolatedCodex", "--model", "openai/" + ctx.VariantId,
+                    "--ak", "config=" + JsonSerializer.Serialize(new
+                    {
+                        model_reasoning_effort = ctx.EffortRaw is "default" or "unspecified" ? "medium" : ctx.EffortRaw,
+                        approval_policy = "never",
+                        sandbox_workspace_write = new { network_access = false },
+                        web_search = "disabled",
+                        features = new Dictionary<string, bool> { ["apps"] = false, ["in_app_browser"] = false, ["plugins"] = false, ["multi_agent"] = false, ["multi_agent_v2"] = false, ["memories"] = false },
+                    }),
+                    "--ak", "web_search=disabled",
+                    "--ae", "CODEX_AUTH_JSON_PATH=" + ctx.CodexAuthPath!,
+                }
+                : new List<string>
+                {
+                    "--agent", "benchmark_antigravity:IsolatedAntigravity", "--model", ctx.VariantId,
+                    "--skip-model-parsing-and-provider-mapping",
+                    "--ak", "benchmark_task=" + harborTask,
+                    "--ak", "agy_binary=" + ctx.AgyBinary!,
+                    "--ak", "cache_nonce=" + ctx.CacheNonce,
+                };
+            if (ctx.SkillsDir is not null) { agentArgs.Add("--ak"); agentArgs.Add("skills_bundle=" + ctx.SkillsDir); }
+
+            var exec = await RunBenchmarkProcessAsync(ctx.UvxPath!, [.. sharedArgs, .. agentArgs],
+                captureOutput: false, BenchmarkAttemptTimeout, token, adapterDir, streamToLog: true);
+            var ended = DateTimeOffset.UtcNow;
+            SetBenchmarkLivePhase($"{ctx.StepTag} · midiendo cuota final…");
+            await Task.Delay(TimeSpan.FromSeconds(8), token);
+            var after = await ReadBenchmarkQuotaAsync(ctx.Provider);
+            var concurrent = HasConcurrentLocalActivity(ctx.Provider, before.At, after?.At ?? ended);
+
+            var measured = initial with
+            {
+                Ended = ended,
+                DurationMs = (long)Math.Max(0, (ended - start).TotalMilliseconds),
+                Short = SuiteReading(before, after, 300, ctx.Pool, concurrent),
+                Week = SuiteReading(before, after, 10080, ctx.Pool, concurrent),
+            };
+            var grade = ReadSuiteGrade(runId, harborTask);
+            BenchmarkRun finalRun;
+            if (grade is not null)
+            {
+                var u = grade.Usage;
+                measured = measured with
+                {
+                    DurationMs = grade.DurationMs ?? measured.DurationMs,
+                    Calls = u?.Calls ?? measured.Calls,
+                    TokensTotal = u?.TokensTotal,
+                    CachedTokens = u?.CachedTokens,
+                    CacheHitPct = u?.CacheHitPct,
+                    CliVersion = u?.CliVersion ?? measured.CliVersion,
+                    ExecutionMode = u?.ExecutionMode ?? measured.ExecutionMode,
+                    SkillsActivated = u?.SkillsActivated,
+                };
+                var methodLabel = isCodex ? "Terminal-Bench · Docker" : "Terminal-Bench · entrega";
+                finalRun = new BenchmarkRun(taskId, grade.Passed, measured,
+                    grade.Evaluation with { Method = methodLabel, TaskRef = ctx.HarborTaskRef }, runId);
+            }
+            else
+            {
+                var failStatus = exec.ExitCode == 0 ? "Evaluación no disponible" : $"Error de Harbor ({exec.ExitCode})";
+                finalRun = new BenchmarkRun(taskId, null, measured, null, runId, failStatus);
+            }
+            BenchmarkStore.Store(finalRun);
+            return finalRun;
+        }
+        else
+        {
+            // Native Harness Runner (Tier 1 built-in engineering tasks + Tier 2 Custom / Visual tasks)
+            var runnerScript = Collector.FindScript("native_benchmark_runner.py");
+            var adapterDir = Path.GetDirectoryName(runnerScript)!;
+            var resultOut = Path.Combine(ctx.StagedRoot, $"result-{runId}.json");
+            var args = new List<string>
+            {
+                "-B", runnerScript,
+                "--provider", isCodex ? "codex" : "antigravity",
+                "--binary", isCodex ? ctx.CodexBinary! : ctx.AgyBinary!,
+                "--model", ctx.VariantId,
+                "--effort", ctx.EffortRaw,
+                "--nonce", ctx.CacheNonce,
+                "--timeout", "1200",
+                "--result-out", resultOut,
+            };
+            if (isCodex && ctx.CodexAuthPath is not null) { args.Add("--auth-json"); args.Add(ctx.CodexAuthPath); }
+            if (ctx.SkillsDir is not null) { args.Add("--skills-bundle"); args.Add(ctx.SkillsDir); }
+            if (ctx.Template.NativeTask is { } nativeKey)
+            {
+                args.Add("--task");
+                args.Add(nativeKey);
+            }
+            else if (ctx.CustomSpec is { } custom)
+            {
+                var promptFile = Path.Combine(ctx.StagedRoot, $"prompt-{runId}.txt");
+                File.WriteAllText(promptFile, custom.Prompt, Encoding.UTF8);
+                args.Add("--custom-prompt-file");
+                args.Add(promptFile);
+                args.Add("--eval-mode");
+                args.Add(custom.EvalMode);
+                if (!string.IsNullOrWhiteSpace(custom.BaseDir)) { args.Add("--base-dir"); args.Add(custom.BaseDir); }
+                if (!string.IsNullOrWhiteSpace(custom.EvalDir)) { args.Add("--eval-dir"); args.Add(custom.EvalDir); }
+                if (!string.IsNullOrWhiteSpace(custom.EvalCmd)) { args.Add("--eval-cmd"); args.Add(custom.EvalCmd); }
+                var artifactsDir = Path.Combine(BenchmarkStore.BenchmarkArtifacts, runId);
+                args.Add("--artifacts-dir");
+                args.Add(artifactsDir);
+            }
+
+            var exec = await RunBenchmarkProcessAsync("python", [.. args],
+                captureOutput: false, BenchmarkAttemptTimeout, token, adapterDir, streamToLog: true);
+            var ended = DateTimeOffset.UtcNow;
+            SetBenchmarkLivePhase($"{ctx.StepTag} · midiendo cuota final…");
+            await Task.Delay(TimeSpan.FromSeconds(6), token);
+            var after = await ReadBenchmarkQuotaAsync(ctx.Provider);
+            var concurrent = HasConcurrentLocalActivity(ctx.Provider, before.At, after?.At ?? ended);
+
+            var measured = initial with
+            {
+                Ended = ended,
+                DurationMs = (long)Math.Max(0, (ended - start).TotalMilliseconds),
+                Short = SuiteReading(before, after, 300, ctx.Pool, concurrent),
+                Week = SuiteReading(before, after, 10080, ctx.Pool, concurrent),
+            };
+
+            BenchmarkRun finalRun;
+            if (File.Exists(resultOut))
+            {
+                using var doc = JsonDocument.Parse(File.ReadAllText(resultOut));
+                var r = doc.RootElement;
+                var u = r.Get("usage");
+                if (u.ValueKind == JsonValueKind.Object)
+                {
+                    var activated = u.Rows("skills_activated").Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToArray();
+                    measured = measured with
+                    {
+                        DurationMs = r.Count("duration_ms") ?? measured.DurationMs,
+                        Calls = u.Count("calls"),
+                        TokensTotal = u.Count("total_tokens"),
+                        CachedTokens = u.Count("cached_input_tokens"),
+                        CacheHitPct = u.Number("cache_hit_rate_pct"),
+                        CliVersion = u.Text("cli_version") ?? measured.CliVersion,
+                        ExecutionMode = u.Text("mode") ?? "Agéntico",
+                        SkillsActivated = activated.Length > 0 ? activated : null,
+                    };
+                }
+                var statusOk = r.Text("status") == "ok";
+                bool? passed = r.Get("passed").ValueKind switch { JsonValueKind.True => true, JsonValueKind.False => false, _ => null };
+                var tPass = (int?)r.Count("tests_passed");
+                var tTotal = (int?)r.Count("tests_total");
+                var failedList = r.Rows("failed_tests").Where(x => x.ValueKind == JsonValueKind.String).Select(x => x.GetString()!).ToArray();
+                var evalDetail = failedList.Length > 0
+                    ? $"{r.Text("eval_summary")}\nFallaron: {string.Join(", ", failedList)}"
+                    : r.Text("eval_summary") ?? r.Text("error");
+                var eval = new BenchmarkEvaluation(
+                    r.Text("method") ?? "Nativo",
+                    tPass,
+                    tTotal,
+                    r.Text("task_ref"),
+                    null,
+                    evalDetail,
+                    r.Text("artifacts_dir"),
+                    r.Text("entry_file"));
+                var runStatus = statusOk ? (passed is null ? "Revisar visual" : null) : (r.Text("error") ?? $"Error ({exec.ExitCode})");
+                finalRun = new BenchmarkRun(taskId, passed, measured, eval, runId, runStatus);
+            }
+            else
+            {
+                finalRun = new BenchmarkRun(taskId, null, measured, null, runId, $"Error de ejecución ({exec.ExitCode})");
+            }
+            BenchmarkStore.Store(finalRun);
+            return finalRun;
+        }
+    }
+
+    private async Task<(string? CodexBinary, string? CodexAuthPath, string? AgyBinary, string? AgyVersion, string? UvxPath, string? HarborTaskDir, string? HarborTaskRef)>
+        PrepareBenchmarkPrereqsAsync(bool needsCodex, bool needsAgy, TaskTemplate template, string stagedRoot, CancellationToken token)
+    {
+        string? codexBin = null, codexAuth = null, agyBin = null, agyVer = null, uvx = null, harborDir = null, harborRef = null;
+
+        if (needsCodex)
+        {
+            var home = Environment.GetEnvironmentVariable("CODEX_HOME");
+            if (string.IsNullOrWhiteSpace(home))
+                home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+            codexAuth = Path.GetFullPath(Path.Combine(home, "auth.json"));
+            if (!File.Exists(codexAuth))
+                throw new InvalidOperationException("Falta el inicio de sesión de Codex en ~/.codex/auth.json.");
+            if (!template.UsesDocker)
+            {
+                codexBin = await Collector.GetCodexPathAsync();
+                if (string.IsNullOrWhiteSpace(codexBin) || !File.Exists(codexBin))
+                    throw new InvalidOperationException("No se encontró codex.exe instalado en el sistema.");
+            }
+        }
+
+        if (needsAgy)
+        {
+            agyBin = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy", "bin", "agy.exe");
+            if (!File.Exists(agyBin))
+                throw new InvalidOperationException("No se encontró la instalación local de Antigravity CLI (agy.exe).");
+            var ver = await RunBenchmarkProcessAsync(agyBin, ["--version"], captureOutput: true, TimeSpan.FromSeconds(15), token);
+            agyVer = ver.Output.Trim();
+            if (ver.ExitCode != 0 || !BenchmarkStore.IsSupportedAgyVersion(agyVer))
+                throw new InvalidOperationException($"Se requiere Antigravity CLI >= 1.5.19 (detectado: {agyVer}).");
+        }
+
+        if (template.UsesDocker && template.HarborTask is { } harborTask)
+        {
+            SetBenchmarkLivePhase("Verificando Docker Desktop y Harbor 0.27.0…");
+            var docker = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Docker", "Docker", "resources", "bin", "docker.exe");
+            if (!File.Exists(docker))
+                throw new InvalidOperationException("Las tareas Terminal-Bench 4.1 requieren Docker Desktop. Usá una tarea [Nativo] o [Personalizado] para correr sin Docker.");
+            var dockerInfo = await RunBenchmarkProcessAsync(docker, ["--context", "desktop-linux", "info", "--format", "{{.OSType}}"],
+                captureOutput: true, TimeSpan.FromSeconds(15), token);
+            if (dockerInfo.ExitCode != 0 || dockerInfo.Output.Trim() != "linux")
+                throw new InvalidOperationException("Abrí Docker Desktop en modo Linux para tareas Terminal-Bench (o elegí una tarea [Nativo] sin Docker).");
+
+            uvx = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin", "uvx.exe");
+            if (!File.Exists(uvx)) uvx = "uvx.exe";
+            var isolationScript = Collector.FindScript("benchmark_isolation.py");
+            harborDir = Path.Combine(stagedRoot, harborTask);
+            SetBenchmarkLivePhase("Preparando tarea oficial de Terminal-Bench 4.1…");
+            var prepared = await RunBenchmarkProcessAsync(uvx, ["--from", HarborPackage, "python", "-B", isolationScript, harborTask, harborDir],
+                captureOutput: true, TimeSpan.FromMinutes(3), token);
+            if (prepared.ExitCode != 0 || !Regex.IsMatch(prepared.Output.Trim(), "^sha256:[a-f0-9]{64}$"))
+                throw new InvalidOperationException("No se pudo preparar la tarea oficial de Terminal-Bench.");
+            harborRef = prepared.Output.Trim();
+        }
+
+        return (codexBin, codexAuth, agyBin, agyVer, uvx, harborDir, harborRef);
     }
 
     private async void RunBenchmarkSuite(object sender, RoutedEventArgs e)
     {
         var provider = Current.Kind;
         if (benchmarkSuiteRunning ||
-            BenchmarkTaskPicker.SelectedItem is not TaskTemplate { HarborTask: { } task } template ||
+            BenchmarkTaskPicker.SelectedItem is not TaskTemplate template ||
             !template.CanRunWith(provider) ||
             BenchmarkModel.SelectedItem is not BenchmarkModelOption model ||
             BenchmarkEffort.SelectedItem is not BenchmarkEffortOption variant) return;
@@ -235,32 +591,23 @@ public partial class MainWindow
             return;
         }
 
-        var home = Environment.GetEnvironmentVariable("CODEX_HOME");
-        if (string.IsNullOrWhiteSpace(home))
-            home = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
-        var authPath = Path.GetFullPath(Path.Combine(home, "auth.json"));
-        var codex = provider == ProviderKind.Codex;
-        if (codex && !File.Exists(authPath))
+        CustomBenchmarkSpec? customSpec = null;
+        if (template.IsCustom)
         {
-            BenchmarkRunStatus.Text = "Harbor necesita el inicio de sesión de Codex guardado en auth.json.";
-            return;
+            try { customSpec = ReadCustomBenchmarkSpec(); }
+            catch (InvalidOperationException ex) { BenchmarkRunStatus.Text = ex.Message; return; }
         }
 
-        var agyPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "agy", "bin", "agy.exe");
-        var pool = codex ? "codex" : model.Pool ?? "desconocido";
+        var codex = provider == ProviderKind.Codex;
+        var pool = codex ? "codex" : model.Pool ?? "gemini";
         var repetitions = BenchmarkRepetitions.SelectedIndex + 1;
 
-        // Build execution schedule: baseline only, with skill only, or interleaved A/B pairs (Sin -> Con -> Sin -> Con)
         var schedule = new List<(int Rep, bool UseSkill)>();
         for (var rep = 1; rep <= repetitions; rep++)
         {
             if (skillMode == 0) schedule.Add((rep, false));
             else if (skillMode == 1) schedule.Add((rep, true));
-            else
-            {
-                schedule.Add((rep, false));
-                schedule.Add((rep, true));
-            }
+            else { schedule.Add((rep, false)); schedule.Add((rep, true)); }
         }
 
         stopBenchmarkSuite = false;
@@ -270,224 +617,80 @@ public partial class MainWindow
 
         ClearBenchmarkLog();
         SetBenchmarkRunnerState(true);
+        StartBenchmarkClock(inVersus: false, $"Preparando {provider} · {model.Label}…");
         var stagedRoot = Path.Combine(Path.GetTempPath(), "aiusage-benchmark-" + Guid.NewGuid().ToString("N"));
-        var stagedTask = Path.Combine(stagedRoot, task);
+        Directory.CreateDirectory(stagedRoot);
         try
         {
-            AppendBenchmarkLog($"Iniciando suite · {provider} · {task} · {model.Label} ({variant.Label}) · {schedule.Count} corridas");
+            AppendBenchmarkLog($"Iniciando suite · {provider} · {customSpec?.TaskId ?? template.Id} · {model.Label} ({variant.Label}) · {schedule.Count} corridas");
+            var prereqs = await PrepareBenchmarkPrereqsAsync(codex, !codex, template, stagedRoot, suiteToken);
 
-            BenchmarkRunStatus.Text = "Verificando Docker Desktop en modo Linux…";
-            var docker = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "Docker", "Docker",
-                "resources", "bin", "docker.exe");
-            if (!File.Exists(docker))
-                throw new InvalidOperationException("Se necesita Docker Desktop para crear los entornos de prueba.");
-            var dockerInfo = await RunBenchmarkProcessAsync(docker,
-                ["--context", "desktop-linux", "info", "--format", "{{.OSType}}"], captureOutput: true,
-                TimeSpan.FromSeconds(15), suiteToken);
-            if (dockerInfo.ExitCode != 0 || dockerInfo.Output.Trim() != "linux")
-                throw new InvalidOperationException("Abrí Docker Desktop en modo Linux y volvé a ejecutar.");
-
-            BenchmarkRunStatus.Text = "Preparando Harbor 0.27.0…";
-            var uvx = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".local", "bin", "uvx.exe");
-            if (!File.Exists(uvx)) uvx = "uvx.exe";
-            var harborInfo = await RunBenchmarkProcessAsync(uvx, ["--from", HarborPackage, "harbor", "--version"],
-                captureOutput: true, TimeSpan.FromMinutes(3), suiteToken);
-            if (harborInfo.ExitCode != 0)
-                throw new InvalidOperationException("No se pudo preparar Harbor 0.27.0 con uvx.");
-
-            string detectedCliVersion = DefaultCodexContainerVersion;
-            if (!codex)
-            {
-                if (!File.Exists(agyPath))
-                    throw new InvalidOperationException("No se encontró la instalación local de Antigravity CLI.");
-                var version = await RunBenchmarkProcessAsync(agyPath, ["--version"], captureOutput: true, TimeSpan.FromSeconds(15), suiteToken);
-                detectedCliVersion = version.Output.Trim();
-                if (version.ExitCode != 0 || !BenchmarkStore.IsSupportedAgyVersion(detectedCliVersion))
-                    throw new InvalidOperationException($"Esta suite requiere Antigravity CLI >= 1.5.19 (detectado: {detectedCliVersion}).");
-                AppendBenchmarkLog($"Antigravity CLI detectado: {detectedCliVersion}");
-            }
-
-            BenchmarkRunStatus.Text = "Preparando la tarea oficial y sus restricciones de aislamiento…";
-            var isolationScript = Collector.FindScript("benchmark_isolation.py");
-            var adapterDirectory = Path.GetDirectoryName(isolationScript)!;
-            var prepared = await RunBenchmarkProcessAsync(uvx,
-                ["--from", HarborPackage, "python", "-B", isolationScript, task, stagedTask],
-                captureOutput: true, TimeSpan.FromMinutes(3), suiteToken);
-            if (prepared.ExitCode != 0 || !Regex.IsMatch(prepared.Output.Trim(), "^sha256:[a-f0-9]{64}$"))
-                throw new InvalidOperationException("La tarea no se pudo preparar con el aislamiento requerido.");
-            var taskRef = prepared.Output.Trim();
-            AppendBenchmarkLog($"Tarea preparada: {taskRef[..Math.Min(24, taskRef.Length)]}…");
-
-            // Pre-stage isolated skills bundle once if needed
-            string? stagedSkillsDir = null;
-            string? stagedSkillsLabel = null;
-            string? stagedSkillsHash = null;
+            string? stagedSkillsDir = null, stagedSkillsLabel = null, stagedSkillsHash = null;
             if (selectedSkills.Length > 0)
             {
-                var allDiscovered = benchmarkSkillItems.Select(i => i.Skill).ToArray();
-                var staged = BenchmarkStore.StageSkillsBundle(selectedSkills, Path.Combine(stagedRoot, "skills-bundle"), allDiscovered);
+                var staged = BenchmarkStore.StageSkillsBundle(selectedSkills, Path.Combine(stagedRoot, "skills-bundle"), benchmarkSkillItems.Select(i => i.Skill).ToArray());
                 stagedSkillsLabel = staged.SkillsLabel;
                 stagedSkillsHash = staged.SkillsHash;
                 stagedSkillsDir = staged.BundleDir;
-                AppendBenchmarkLog($"Pack de skills aislado ({selectedSkills.Length}): {stagedSkillsLabel} (#{stagedSkillsHash})");
+                AppendBenchmarkLog($"Pack de skills ({selectedSkills.Length}): {stagedSkillsLabel} (#{stagedSkillsHash})");
             }
-
-            var codexConfig = JsonSerializer.Serialize(new
-            {
-                model_reasoning_effort = variant.Id,
-                approval_policy = "never",
-                sandbox_workspace_write = new { network_access = false },
-                web_search = "disabled",
-                features = new Dictionary<string, bool>
-                {
-                    ["apps"] = false, ["in_app_browser"] = false, ["plugins"] = false,
-                    ["multi_agent"] = false, ["multi_agent_v2"] = false, ["memories"] = false,
-                },
-            });
 
             var completed = 0;
             for (var step = 0; step < schedule.Count && !stopBenchmarkSuite && !suiteToken.IsCancellationRequested; step++)
             {
                 var (rep, useSkill) = schedule[step];
-                var stepLabel = $"{step + 1}/{schedule.Count}" + (skillMode == 2 ? (useSkill ? " · Con skill" : " · Sin skills") : "");
-                var armSkillsLabel = useSkill ? stagedSkillsLabel : "Sin skills";
-                var armSkillsHash = useSkill ? stagedSkillsHash : null;
+                var stepTag = $"Intento {step + 1}/{schedule.Count}" + (skillMode == 2 ? (useSkill ? " · Con skills" : " · Sin skills") : "");
+                var nonce = $"bm-{Guid.NewGuid().ToString("N")[..12]}-r{rep}";
+                var ctx = new BenchmarkAttemptContext(
+                    provider, pool, model.Label, variant.Id, variant.Label, variant.Variant, "Suite",
+                    template, customSpec,
+                    useSkill ? stagedSkillsDir : null,
+                    useSkill ? stagedSkillsLabel ?? "Con skills" : "Sin skills",
+                    useSkill ? stagedSkillsHash : null,
+                    nonce, stepTag, stagedRoot,
+                    prereqs.HarborTaskDir, prereqs.HarborTaskRef, prereqs.UvxPath,
+                    prereqs.CodexBinary, prereqs.CodexAuthPath, prereqs.AgyBinary, prereqs.AgyVersion);
 
-                // Fresh anti-cache nonce per attempt to invalidate server-side prefix prompt caching
-                var cacheNonce = $"bm-{Guid.NewGuid().ToString("N")[..12]}-r{rep}";
-                var nonceApplied = await RunBenchmarkProcessAsync(uvx,
-                    ["--from", HarborPackage, "python", "-B", isolationScript, "--nonce", stagedTask, cacheNonce],
-                    captureOutput: true, TimeSpan.FromSeconds(30), suiteToken);
-                if (nonceApplied.ExitCode != 0)
-                    throw new InvalidOperationException("No se pudo aplicar el nonce anti-caché a la consigna.");
-
-                BenchmarkRunStatus.Text = $"Intento {stepLabel} · midiendo cuota inicial…";
-                var before = await ReadBenchmarkQuotaAsync(provider);
-                if (before is null)
-                    throw new InvalidOperationException($"{provider} no devolvió la cuota de tu sesión. Revisá el inicio de sesión.");
-                if (stopBenchmarkSuite || suiteToken.IsCancellationRequested) break;
-
-                var runId = "aiusage-" + Guid.NewGuid().ToString("N");
-                var start = DateTimeOffset.UtcNow;
-                var execMode = codex ? "Agéntico" : "One-shot";
-                var initial = new BenchmarkCandidate(
-                    start, start, provider.ToString(), before.Quota.Text("plan"), pool,
-                    model.Label, variant.Label, 0, null,
-                    BenchmarkReading.Unavailable, BenchmarkReading.Unavailable, "Suite",
-                    SkillsLabel: armSkillsLabel, SkillsHash: armSkillsHash,
-                    CliVersion: detectedCliVersion, CacheNonce: cacheNonce, ExecutionMode: execMode);
-                BenchmarkStore.Store(new BenchmarkRun(template.Id, null, initial, null, runId, "En ejecución"));
-                if (activePage == "benchmarks") RenderBenchmarks();
-
-                AppendBenchmarkLog($"--- Intento {stepLabel} ({runId}) · nonce {cacheNonce} · {armSkillsLabel} ---");
-                BenchmarkRunStatus.Text = $"Intento {stepLabel} · ejecutando y evaluando en entorno aislado…";
-
-                var sharedArgs = new[]
-                {
-                    "--from", HarborPackage, "harbor", "run", "--path", stagedTask,
-                    "--env", "docker", "--job-name", runId,
-                    "--extra-docker-compose", Path.Combine(stagedRoot, codex ? "sandbox-compose.json" : "offline-compose.json"),
-                    "--jobs-dir", BenchmarkStore.BenchmarkJobs, "--n-attempts", "1", "--n-concurrent", "1", "--max-retries", "0", "--quiet",
-                };
-                var agentArgsList = codex
-                    ? new List<string>
-                    {
-                        "--agent", "benchmark_isolation:IsolatedCodex", "--model", "openai/" + variant.Variant,
-                        "--ak", "version=" + DefaultCodexContainerVersion,
-                        "--ak", "config=" + codexConfig, "--ak", "web_search=disabled",
-                        "--ae", "CODEX_AUTH_JSON_PATH=" + authPath,
-                    }
-                    : new List<string>
-                    {
-                        "--agent", "benchmark_antigravity:IsolatedAntigravity", "--model", variant.Variant,
-                        "--skip-model-parsing-and-provider-mapping",
-                        "--ak", "benchmark_task=" + task,
-                        "--ak", "agy_binary=" + agyPath,
-                        "--ak", "cache_nonce=" + cacheNonce,
-                    };
-                if (useSkill && stagedSkillsDir is not null)
-                {
-                    agentArgsList.Add("--ak");
-                    agentArgsList.Add("skills_bundle=" + stagedSkillsDir);
-                }
-
-                var execution = await RunBenchmarkProcessAsync(uvx, [.. sharedArgs, .. agentArgsList],
-                    captureOutput: false, BenchmarkAttemptTimeout, suiteToken, adapterDirectory, streamToLog: true);
-
-                var ended = DateTimeOffset.UtcNow;
-                BenchmarkRunStatus.Text = $"Intento {stepLabel} · guardando evaluación, telemetría y cuota final…";
-                await Task.Delay(TimeSpan.FromSeconds(8), suiteToken);
-                var after = await ReadBenchmarkQuotaAsync(provider);
-                var concurrentLocal = HasConcurrentLocalActivity(provider, before.At, after?.At ?? ended);
-
-                var measured = initial with
-                {
-                    Ended = ended,
-                    DurationMs = (long)Math.Max(0, (ended - start).TotalMilliseconds),
-                    Short = SuiteReading(before, after, 300, pool, concurrentLocal),
-                    Week = SuiteReading(before, after, 10080, pool, concurrentLocal),
-                };
-
-                var grade = ReadSuiteGrade(runId, task);
-                if (grade is not null)
-                {
-                    var u = grade.Usage;
-                    measured = measured with
-                    {
-                        DurationMs = grade.DurationMs ?? measured.DurationMs,
-                        Calls = u?.Calls ?? measured.Calls,
-                        TokensTotal = u?.TokensTotal,
-                        CachedTokens = u?.CachedTokens,
-                        CacheHitPct = u?.CacheHitPct,
-                        CliVersion = u?.CliVersion ?? measured.CliVersion,
-                        ExecutionMode = u?.ExecutionMode ?? measured.ExecutionMode,
-                        SkillsActivated = u?.SkillsActivated,
-                    };
-                    var methodLabel = codex ? "Harbor · aislado" : "Harbor · entrega de código";
-                    BenchmarkStore.Store(new BenchmarkRun(template.Id, grade.Passed, measured,
-                        grade.Evaluation with { Method = methodLabel, TaskRef = taskRef }, runId));
-                    completed++;
-                    var activatedNote = u?.SkillsActivated is { Length: > 0 } act ? $" · activadas: {string.Join(", ", act)}" : "";
-                    AppendBenchmarkLog($"Resultado intento {stepLabel}: {(grade.Passed ? "PASÓ" : "FALLÓ")} · 5 h {ReadingLabel(measured.Short)} · sem {ReadingLabel(measured.Week)}"
-                        + (u?.CacheHitPct is { } ch ? $" · caché {Percent(ch)}" : "") + activatedNote);
-                }
-                else
-                {
-                    var failStatus = execution.ExitCode == 0 ? "Evaluación no disponible" : $"Error de Harbor ({execution.ExitCode})";
-                    BenchmarkStore.Store(new BenchmarkRun(template.Id, null, measured, null, runId, failStatus));
-                    AppendBenchmarkLog($"Intento {stepLabel} sin evaluación: {failStatus}");
-                    BenchmarkRunStatus.Text = $"El intento quedó registrado sin evaluación ({failStatus}). Revisá el log abajo.";
-                    if (activePage == "benchmarks") RenderBenchmarks();
-                    return;
-                }
+                var finalRun = await ExecuteSingleAttemptAsync(ctx, suiteToken);
+                if (finalRun.Passed.HasValue || finalRun.Evaluation?.ArtifactsDir is not null) completed++;
+                var outcomeText = finalRun.Passed switch { true => "PASÓ", false => "FALLÓ", _ => finalRun.RunStatus ?? "VISUAL" };
+                var scoreText = finalRun.Evaluation is { Completed: { } c, Total: > 0 } ? $" ({c}/{finalRun.Evaluation.Total})" : "";
+                AppendBenchmarkLog($"Resultado {stepTag}: {outcomeText}{scoreText} · 5 h {ReadingLabel(finalRun.Attempt.Short)} · sem {ReadingLabel(finalRun.Attempt.Week)}");
                 if (activePage == "benchmarks") RenderBenchmarks();
             }
 
+            StopBenchmarkClock();
             BenchmarkRunStatus.Text = stopBenchmarkSuite
                 ? $"Serie detenida. {completed} de {schedule.Count} corridas guardadas."
-                : $"{completed} {(completed == 1 ? "corrida evaluada y guardada" : "corridas evaluadas y guardadas")}.";
+                : $"{completed} de {schedule.Count} {(completed == 1 ? "corrida completada y guardada" : "corridas completadas y guardadas")}.";
         }
         catch (OperationCanceledException)
         {
+            StopBenchmarkClock();
             AppendBenchmarkLog("Ejecución cancelada por el usuario o por tiempo límite.");
             BenchmarkRunStatus.Text = "Intento cancelado. Los intentos previos ya quedaron guardados.";
         }
         catch (InvalidOperationException error)
         {
+            StopBenchmarkClock();
             AppendBenchmarkLog("Error: " + error.Message);
             BenchmarkRunStatus.Text = error.Message;
         }
-        catch (Win32Exception)
+        catch (Win32Exception error)
         {
-            BenchmarkRunStatus.Text = "No se pudo iniciar Docker o uvx. Verificá que ambas herramientas estén instaladas.";
+            StopBenchmarkClock();
+            AppendBenchmarkLog("Error al iniciar subproceso: " + error.Message);
+            BenchmarkRunStatus.Text = $"No se pudo iniciar el subproceso ({error.Message}). Verificá Python / CLI instalado.";
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
+            StopBenchmarkClock();
             AppendBenchmarkLog("Error de E/S: " + error.Message);
-            BenchmarkRunStatus.Text = "La serie se interrumpió. Revisá Docker, el log y el registro local antes de reintentar.";
+            BenchmarkRunStatus.Text = $"La serie se interrumpió: {error.Message}";
         }
         finally
         {
+            StopBenchmarkClock();
             try { if (Directory.Exists(stagedRoot)) Directory.Delete(stagedRoot, recursive: true); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
@@ -690,6 +893,16 @@ public partial class MainWindow
                 if (file.Length > 4 * 1024 * 1024) continue;
                 using var doc = JsonDocument.Parse(file);
                 var (evaluation, passed) = ReadHarborResult(doc.RootElement, task);
+                var (ctrfPassed, ctrfTotal, ctrfDetail) = BenchmarkStore.ReadHarborCtrfSummary(directory);
+                if (ctrfTotal is > 0 || ctrfDetail is not null)
+                {
+                    evaluation = evaluation with
+                    {
+                        Completed = ctrfPassed ?? evaluation.Completed,
+                        Total = ctrfTotal ?? evaluation.Total,
+                        Detail = ctrfDetail ?? evaluation.Detail,
+                    };
+                }
                 var execution = doc.RootElement.Get("agent_execution");
                 var start = execution.Date("started_at");
                 var end = execution.Date("finished_at");
