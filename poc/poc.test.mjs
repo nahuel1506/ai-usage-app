@@ -110,6 +110,50 @@ test('excluye de la cuota por modelo una pregunta mixta con un subagente a ambos
   assert.equal(periods['7d'].quotaRankings[0].prompts[0].drop, 7);
 });
 
+test('separa bloques reales de 5 horas sin sumar reinicios por encima de 100 %', () => {
+  const base = Date.parse('2026-12-01T10:00:00Z');
+  const iso = offsetMin => new Date(base + offsetMin * 60_000).toISOString();
+  const ts = offsetMin => base + offsetMin * 60_000;
+  const reset1 = iso(300);  // Block 1 ends at +5h
+  const reset2 = iso(660);  // Block 2 ends at +11h (different real 5h block)
+  const history = {
+    turns: new Map([
+      ['t1', { key: 't1', session: 'heavy-chat', scope: 'same', composer: true,
+        started: ts(10), first: ts(11), last: ts(12), ended: ts(13),
+        messages: new Map([[1, { time: ts(10), preview: 'bloque 1' }]]) }],
+      ['t2', { key: 't2', session: 'heavy-chat', scope: 'same', composer: true,
+        started: ts(370), first: ts(371), last: ts(372), ended: ts(373),
+        messages: new Map([[1, { time: ts(370), preview: 'bloque 2' }]]) }],
+    ]),
+    requests: new Map([
+      ['r1', { turn: 't1', model: 'gpt-6.2-sol', time: ts(11), scope: 'same', usage: { input_tokens: 100 } }],
+      ['r2', { turn: 't2', model: 'gpt-6.2-sol', time: ts(371), scope: 'same', usage: { input_tokens: 100 } }],
+    ]),
+    snapshots: [
+      { ...row(10, reset1), source: 'app-server', scope: 'same', time: ts(9) },
+      { ...row(72, reset1), source: 'app-server', scope: 'same', time: ts(14) },
+      { ...row(5, reset2), source: 'app-server', scope: 'same', time: ts(369) },
+      { ...row(65, reset2), source: 'app-server', scope: 'same', time: ts(374) },
+    ],
+    sessionCatalog: [{ reference: 'heavy-chat', title: 'Chat Multi-Bloque' }],
+  };
+  const period = analyticsSummary(history, ts(400)).periods['24h'];
+  const blocks5h = period.quotaBlocks.find(b => b.minutes === 300).blocks;
+  assert.equal(blocks5h.length, 2);
+  assert.equal(blocks5h[0].usedPct, 72);
+  assert.equal(blocks5h[0].attributedDropPp, 62);
+  assert.equal(blocks5h[0].topChat, 'Chat Multi-Bloque');
+  assert.equal(blocks5h[1].usedPct, 65);
+  assert.equal(blocks5h[1].attributedDropPp, 60);
+
+  const chatRow = period.quotaRankings.find(r => r.minutes === 300).chats[0];
+  assert.equal(chatRow.title, 'Chat Multi-Bloque');
+  assert.equal(chatRow.blocks, 2);
+  assert.equal(chatRow.maxBlockDrop, 62);
+  assert.equal(chatRow.avgBlockDrop, 61);
+  assert.ok(chatRow.drop <= 100, 'El consumo por chat en un bloque nunca debe superar 100 %');
+});
+
 test('cuotas por pool deduplican la copia principal y mantienen las ventanas devueltas', () => {
   const primary = { usedPercent: 0, windowDurationMins: 10080, resetsAt: 1767225660 };
   const limit = { limitId: 'codex', primary };

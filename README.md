@@ -16,11 +16,10 @@ Aplicación de escritorio **local-first** para Windows que monitorea en vivo el 
   - **Sincronización automática cada 24 h** del catálogo público de precios en segundo plano, con tarifas oficiales fechadas como base prioritaria.
 - **Dashboard orientado a decisiones (sin métricas de relleno):**
   - **Terminología unificada (`Chat → Prompt → Pasos del modelo`):** distingue claramente un chat, tus prompts (y ejecuciones automáticas) y cada paso del modelo (`1.º paso`, `Iteración`, `Subagente`), con glosario integrado.
-  - **Resumen:** cuota disponible en vivo, reinicios, autonomía estimada, gráfico de evolución y registro desplegable de lecturas de cuota.
-  - **Prompts:** selectores de proyecto y chat compartidos por tres pestañas (`Preguntas`, `Cuota del chat` y `Modelos`).
-  - **Análisis:** filtro de `24 h / 7 días / 30 días`, promedios de cuota, rankings de consumo medido, comparativa por modelo/esfuerzo, impacto del tamaño del chat y calibración empírica de `1 %` de cuota para tu plan.
-  - **Benchmarks & Versus:** hub unificado con tres sub-pestañas: **Ejecutar** (tareas aisladas Harbor/Docker con nonce anti-caché, packs multi-skill y pruebas A/B intercaladas), **Versus** (comparativa escalable para 2..N modelos priorizando benchmarks y consumo real) y **Resultados** (KPIs, delta A/B de skills, medianas cross-provider y exportación CSV).
-  - **Fuentes:** estado de cobertura de cuota oficial y archivos locales, sincronización de tarifas API, acceso a grabaciones y glosario.
+  - **Resumen:** cuota disponible en vivo, reinicios, autonomía estimada, gráfico de evolución, historial desplegable de lecturas y panel unificado de fuentes, privacidad y glosario.
+  - **Chats:** selectores de proyecto y chat con dos vistas limpias: **Prompts** (tabla despejada + detalle desplegado automáticamente) y **Resumen del chat** (bloques reales de 5 h/semanales y modelos usados).
+  - **Análisis:** filtro de `24 h / 7 días / 30 días`, promedios por chat en un bloque, **gráfico histórico por bloques reales de 5 h o semana (0–100 %, sin sumar reinicios)**, desglose `Chats / Prompts / Bloques`, comparativa de modelos/esfuerzo/tamaño del chat y equivalente API con calibración empírica de `1 %` para tu plan.
+  - **Benchmarks & Versus:** hub unificado con tres sub-pestañas: **Ejecutar** (harness nativo real sin Docker + benchmarks personalizados/visuales + Terminal-Bench 4.1 opcional en Docker), **Versus** (selectores en cascada Familia → Modelo → Esfuerzo, carreras concretas vs histórico, desglose legible de tests y ejecución paralela entre pools independientes) y **Resultados** (KPIs, delta A/B de skills y exportación CSV).
   - **Tema claro y oscuro:** detecta automáticamente la preferencia de Windows y permite alternar con un clic.
 
 ## Requisitos

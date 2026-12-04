@@ -29,283 +29,6 @@ internal static class ChartRenderer
         return dash;
     }
 
-    internal static void RenderTopPrompts(StackPanel container, TextBlock emptyLabel, IEnumerable<JsonElement> rows)
-    {
-        container.Children.Clear();
-        var list = rows.ToList();
-        emptyLabel.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (list.Count == 0) return;
-
-        var surfaceAlt = (Brush)Application.Current.Resources["BgSurfaceAlt"];
-        var borderSubtle = (Brush)Application.Current.Resources["BorderSubtle"];
-        var muted = (Brush)Application.Current.Resources["TextMuted"];
-        var accent = (Brush)Application.Current.Resources["AccentPrimary"];
-        var teal = (Brush)Application.Current.Resources["AccentSecondary"];
-
-        for (var i = 0; i < list.Count; i++)
-        {
-            var row = list[i];
-            var preview = row.Text("preview") ?? "Prompt sin vista previa";
-            var project = row.Text("project") ?? "Sin proyecto";
-            var model = row.Text("model") ?? "—";
-            var effRaw = row.Text("effort");
-            var eff = effRaw is null or "" or "unspecified" ? "" : $" ({Formatters.EffortLabel(effRaw)})";
-            var steps = row.Count("steps") ?? 0;
-            var maxCtx = row.Count("maxContextTokens") ?? 0;
-            var usd = row.Number("usd");
-            var drop5h = row.Number("drop5hPp");
-
-            var card = new Border
-            {
-                Background = surfaceAlt,
-                BorderBrush = borderSubtle,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(9),
-                Padding = new Thickness(11, 8, 11, 8),
-                Margin = new Thickness(0, 0, 0, 7),
-                ToolTip = $"{preview}\nProyecto: {project} · Modelo: {model}{eff}\n{Formatters.Number(steps)} pasos del modelo · Contexto máx.: {Formatters.ShortNumber(maxCtx)}",
-            };
-
-            var stack = new StackPanel();
-            var top = new DockPanel();
-            var right = new TextBlock
-            {
-                Text = Formatters.Money(usd) + (drop5h is > 0 ? $"  ·  -{Formatters.Percent(drop5h)}" : ""),
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = i == 0 ? accent : teal,
-                Margin = new Thickness(8, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            DockPanel.SetDock(right, Dock.Right);
-            top.Children.Add(right);
-
-            top.Children.Add(new TextBlock
-            {
-                Text = $"{i + 1}. {preview}",
-                FontSize = 12,
-                FontWeight = FontWeights.Medium,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            });
-            stack.Children.Add(top);
-
-            var meta = $"{model}{eff} · {project} · {Formatters.Number(steps)} {(steps == 1 ? "paso" : "pasos")}"
-                + (maxCtx > 0 ? $" · ctx {Formatters.ShortNumber(maxCtx)}" : "");
-            stack.Children.Add(new TextBlock
-            {
-                Text = meta,
-                FontSize = 11,
-                Foreground = muted,
-                Margin = new Thickness(0, 3, 0, 0),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            });
-
-            card.Child = stack;
-            container.Children.Add(card);
-        }
-    }
-
-    internal static void RenderHeavyChats(StackPanel container, TextBlock emptyLabel, IEnumerable<JsonElement> rows)
-    {
-        container.Children.Clear();
-        var list = rows.ToList();
-        emptyLabel.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (list.Count == 0) return;
-
-        var maxUsd = list.Max(r => r.Number("usd") ?? 0);
-        var trackBg = (Brush)Application.Current.Resources["TrackBg"];
-        var muted = (Brush)Application.Current.Resources["TextMuted"];
-
-        for (var i = 0; i < list.Count; i++)
-        {
-            var row = list[i];
-            var title = row.Text("title") ?? "Chat local";
-            var project = row.Text("project") ?? "Sin proyecto";
-            var prompts = row.Count("prompts") ?? 0;
-            var steps = row.Count("steps") ?? 0;
-            var maxCtx = row.Count("maxContextTokens") ?? 0;
-            var usd = row.Number("usd") ?? 0;
-            var drop5h = row.Number("drop5hPp");
-            var ratio = maxUsd > 0 ? Math.Clamp(usd / maxUsd, 0.04, 1.0) : 0.2;
-            var isInflated = maxCtx >= 200_000;
-            var color = isInflated ? WarnBrush : Palette[i % Palette.Length];
-
-            var item = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
-            var top = new DockPanel { Margin = new Thickness(0, 0, 0, 3) };
-            var right = new TextBlock
-            {
-                Text = Formatters.Money(usd) + (drop5h is > 0 ? $" · -{Formatters.Percent(drop5h)}" : ""),
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-                Margin = new Thickness(8, 0, 0, 0),
-            };
-            DockPanel.SetDock(right, Dock.Right);
-            top.Children.Add(right);
-
-            top.Children.Add(new TextBlock
-            {
-                Text = title,
-                FontSize = 12,
-                FontWeight = FontWeights.Medium,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                ToolTip = $"{title}\nProyecto: {project} · {Formatters.Number(prompts)} prompts · {Formatters.Number(steps)} pasos · Pico ctx: {Formatters.ShortNumber(maxCtx)}",
-            });
-            item.Children.Add(top);
-
-            var sub = new TextBlock
-            {
-                Text = $"{project} · {Formatters.Number(prompts)} prompts · {Formatters.Number(steps)} pasos · pico {Formatters.ShortNumber(maxCtx)}"
-                    + (isInflated ? " (chat pesado)" : ""),
-                FontSize = 10.5,
-                Foreground = isInflated ? WarnBrush : muted,
-                Margin = new Thickness(0, 0, 0, 4),
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            };
-            item.Children.Add(sub);
-            item.Children.Add(MakeProgressStrip(ratio, color, trackBg, 5));
-            container.Children.Add(item);
-        }
-    }
-
-    internal static void RenderExpandableModelBreakdown(
-        StackPanel container,
-        TextBlock emptyLabel,
-        IEnumerable<JsonElement> rows,
-        HashSet<string> expandedModels,
-        Action onToggle)
-    {
-        container.Children.Clear();
-        var list = rows.ToList();
-        emptyLabel.Visibility = list.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (list.Count == 0) return;
-
-        var maxUsd = list.Max(r => r.Number("usd") ?? 0);
-        var maxReqs = list.Max(r => r.Count("requests") ?? 1);
-        var trackBg = (Brush)Application.Current.Resources["TrackBg"];
-        var surfaceAlt = (Brush)Application.Current.Resources["BgSurfaceAlt"];
-        var borderSubtle = (Brush)Application.Current.Resources["BorderSubtle"];
-        var muted = (Brush)Application.Current.Resources["TextMuted"];
-
-        for (var i = 0; i < list.Count; i++)
-        {
-            var row = list[i];
-            var name = row.Text("model") ?? "—";
-            var usd = row.Number("usd");
-            var turns = row.Count("turns") ?? 0;
-            var avgSteps = row.Number("avgStepsPerTurn");
-            var share = row.Number("sharePct");
-            var efforts = row.Rows("efforts").ToList();
-            var hasEfforts = efforts.Count > 0;
-            var isExpanded = expandedModels.Contains(name);
-            var ratio = maxUsd > 0 && usd.HasValue
-                ? Math.Clamp(usd.Value / maxUsd, 0.03, 1.0)
-                : Math.Clamp((double)(row.Count("requests") ?? 0) / Math.Max(1, maxReqs), 0.03, 1.0);
-            var barColor = Palette[i % Palette.Length];
-
-            var wrapper = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
-            var headerBorder = new Border
-            {
-                Background = Brushes.Transparent,
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(2, 2, 2, 4),
-                Cursor = hasEfforts ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.Arrow,
-                ToolTip = hasEfforts ? "Hacé clic para ver el desglose por nivel de razonamiento." : null,
-            };
-            if (hasEfforts)
-            {
-                var captured = name;
-                headerBorder.MouseLeftButtonUp += (_, _) =>
-                {
-                    if (!expandedModels.Add(captured)) expandedModels.Remove(captured);
-                    onToggle();
-                };
-            }
-
-            var headerContent = new StackPanel();
-            var topRow = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
-            var rightText = new TextBlock
-            {
-                Text = usd.HasValue ? $"{Formatters.Money(usd)}  ({share?.ToString("0.#", Formatters.Locale) ?? "0"} %)" : $"{Formatters.Number(turns)} prompts",
-                FontSize = 12,
-                FontWeight = FontWeights.SemiBold,
-            };
-            DockPanel.SetDock(rightText, Dock.Right);
-            topRow.Children.Add(rightText);
-
-            var chevron = hasEfforts ? (isExpanded ? "▾ " : "▸ ") : "";
-            var subMeta = avgSteps.HasValue ? $" · {avgSteps.Value.ToString("0.#", Formatters.Locale)} pasos/prompt" : "";
-            topRow.Children.Add(new TextBlock
-            {
-                Text = $"{chevron}{name}  ·  {Formatters.Number(turns)} prompts{subMeta}",
-                FontSize = 12,
-                FontWeight = FontWeights.Medium,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            });
-            headerContent.Children.Add(topRow);
-            headerContent.Children.Add(MakeProgressStrip(ratio, barColor, trackBg, 6));
-            headerBorder.Child = headerContent;
-            wrapper.Children.Add(headerBorder);
-
-            if (isExpanded && hasEfforts)
-            {
-                var subBox = new Border
-                {
-                    Background = surfaceAlt,
-                    BorderBrush = borderSubtle,
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(8),
-                    Padding = new Thickness(10, 8, 10, 4),
-                    Margin = new Thickness(14, 4, 0, 2),
-                };
-                var subStack = new StackPanel();
-                var maxSubUsd = efforts.Max(e => e.Number("usd") ?? 0);
-                var maxSubTurns = efforts.Max(e => e.Count("turns") ?? 1);
-
-                foreach (var eff in efforts)
-                {
-                    var effRaw = eff.Text("effort");
-                    var effName = effRaw == "unspecified" ? "Sin especificar" : Formatters.EffortLabel(effRaw);
-                    var eUsd = eff.Number("usd");
-                    var eTurns = eff.Count("turns") ?? 0;
-                    var eAvgSteps = eff.Number("avgStepsPerTurn");
-                    var eAvgCost = eff.Number("avgCostPerTurnUsd");
-                    var eRatio = maxSubUsd > 0 && eUsd.HasValue
-                        ? Math.Clamp(eUsd.Value / maxSubUsd, 0.04, 1.0)
-                        : Math.Clamp((double)eTurns / Math.Max(1, maxSubTurns), 0.04, 1.0);
-
-                    var effRow = new StackPanel { Margin = new Thickness(0, 0, 0, 7) };
-                    var line = new DockPanel { Margin = new Thickness(0, 0, 0, 3) };
-                    var eRight = new TextBlock
-                    {
-                        Text = (eUsd.HasValue ? Formatters.Money(eUsd) : "—")
-                            + (eAvgCost.HasValue ? $" · {Formatters.Money(eAvgCost)}/prompt" : ""),
-                        FontSize = 11,
-                        FontWeight = FontWeights.SemiBold,
-                    };
-                    DockPanel.SetDock(eRight, Dock.Right);
-                    line.Children.Add(eRight);
-
-                    line.Children.Add(new TextBlock
-                    {
-                        Text = $"{effName}  ·  {Formatters.Number(eTurns)} prompts"
-                            + (eAvgSteps.HasValue ? $" · {eAvgSteps.Value.ToString("0.#", Formatters.Locale)} pasos/prompt" : ""),
-                        FontSize = 11,
-                        Foreground = muted,
-                        TextTrimming = TextTrimming.CharacterEllipsis,
-                    });
-                    effRow.Children.Add(line);
-                    effRow.Children.Add(MakeProgressStrip(eRatio, barColor, trackBg, 4));
-                    subStack.Children.Add(effRow);
-                }
-
-                subBox.Child = subStack;
-                wrapper.Children.Add(subBox);
-            }
-
-            container.Children.Add(wrapper);
-        }
-    }
-
     internal static void DrawContextImpactChart(Canvas canvas, TextBlock emptyLabel, TextBlock insightLabel, IEnumerable<JsonElement> buckets)
     {
         canvas.Children.Clear();
@@ -558,6 +281,166 @@ internal static class ChartRenderer
         }
     }
 
+    internal static void DrawQuotaBlocksChart(
+        Canvas canvas,
+        TextBlock emptyLabel,
+        TextBlock subtitle,
+        IEnumerable<JsonElement> blocks,
+        int minutes)
+    {
+        canvas.Children.Clear();
+        var list = blocks.ToArray();
+        emptyLabel.Visibility = list.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        var windowName = minutes == 10080 ? "bloques semanales" : "bloques de 5 horas";
+        if (list.Length == 0)
+        {
+            subtitle.Text = $"Sin {windowName} medidos en este período.";
+            return;
+        }
+
+        var maxPeak = list.Max(b => b.Number("usedPct") ?? 0);
+        subtitle.Text = $"{list.Length} {(list.Length == 1 ? "bloque real" : "bloques reales")} · cada barra va de 0 % a 100 % sin sumar reinicios (pico: {Formatters.Percent(maxPeak)}).";
+
+        var width = canvas.ActualWidth;
+        var height = canvas.ActualHeight;
+        if (width < 140 || height < 80) return;
+
+        var gridBrush = (Brush)Application.Current.Resources["GridLine"];
+        var muted = (Brush)Application.Current.Resources["TextMuted"];
+        var primary = (Brush)Application.Current.Resources["TextPrimary"];
+        var accent = (Brush)Application.Current.Resources["AccentPrimary"];
+        var teal = (Brush)Application.Current.Resources["AccentSecondary"];
+        var purple = (Brush)Application.Current.Resources["AccentPurple"];
+
+        const double left = 42, right = 14, top = 24, bottom = 36;
+        var plotW = Math.Max(40, width - left - right);
+        var plotH = Math.Max(40, height - top - bottom);
+
+        // Fixed 0..100% scale so every block is directly comparable to the real 100% quota cap
+        foreach (var pct in new[] { 0, 25, 50, 75, 100 })
+        {
+            var y = top + plotH * (1.0 - pct / 100.0);
+            canvas.Children.Add(new Line
+            {
+                X1 = left, X2 = left + plotW, Y1 = y, Y2 = y,
+                Stroke = gridBrush,
+                StrokeThickness = pct == 100 ? 1.2 : 1,
+                StrokeDashArray = pct is 0 or 100 ? null : DashedStroke,
+            });
+            if (pct is 0 or 50 or 100)
+            {
+                var yLbl = new TextBlock { Text = $"{pct} %", FontSize = 10, Foreground = muted, Width = left - 6, TextAlignment = TextAlignment.Right };
+                Canvas.SetLeft(yLbl, 0);
+                Canvas.SetTop(yLbl, y - 7);
+                canvas.Children.Add(yLbl);
+            }
+        }
+
+        var count = list.Length;
+        var slotW = plotW / count;
+        var barW = Math.Clamp(slotW * 0.56, 12, 46);
+        var labelStep = count <= 10 ? 1 : count <= 18 ? 2 : 3;
+
+        for (var i = 0; i < count; i++)
+        {
+            var b = list[i];
+            var used = Math.Clamp(b.Number("usedPct") ?? 0, 0, 100);
+            var attr = b.Number("attributedDropPp") ?? 0;
+            var active = b.Get("active").ValueKind == JsonValueKind.True;
+            var pool = b.Text("pool") ?? "codex";
+            var starts = b.Date("startsAt")?.ToLocalTime();
+            var ends = b.Date("endsAt")?.ToLocalTime();
+            var prompts = b.Count("prompts") ?? 0;
+            var chats = b.Rows("chats").ToArray();
+
+            var rangeText = starts.HasValue && ends.HasValue
+                ? (starts.Value.Date == ends.Value.Date
+                    ? $"{starts.Value:dd/MM HH:mm} → {ends.Value:HH:mm}"
+                    : $"{starts.Value:dd/MM HH:mm} → {ends.Value:dd/MM HH:mm}")
+                : "Bloque";
+            var poolText = pool == "gemini" ? "Gemini" : pool == "claude_gpt" ? "Claude/GPT" : "Codex";
+
+            var tipLines = new List<string>
+            {
+                $"{rangeText}{(active ? " (En curso)" : "")} · {poolText}",
+                $"Uso del bloque: {Formatters.Percent(used)} (de 100 %)",
+            };
+            if (prompts > 0)
+                tipLines.Add($"Baja atribuida a chats aislados: {Formatters.Percent(attr)} ({Formatters.Number(prompts)} prompts)");
+            if (chats.Length > 0)
+            {
+                tipLines.Add("");
+                tipLines.Add("Chats en este bloque:");
+                foreach (var c in chats)
+                    tipLines.Add($"• {c.Text("title") ?? "Chat"}: {Formatters.Percent(c.Number("drop"))} ({c.Count("prompts") ?? 0} prompts)");
+            }
+            var tooltip = string.Join("\n", tipLines);
+
+            var fill = used >= 90 ? DangerBrush
+                : used >= 70 ? WarnBrush
+                : pool == "claude_gpt" ? purple
+                : minutes == 10080 ? teal
+                : accent;
+
+            var cx = left + slotW * i + slotW / 2;
+            var bh = used > 0 ? Math.Max(4, plotH * (used / 100.0)) : 3;
+            var yBar = top + plotH - bh;
+
+            var rect = new Border
+            {
+                Width = barW,
+                Height = bh,
+                Background = used > 0 ? fill : gridBrush,
+                BorderBrush = active ? primary : null,
+                BorderThickness = active ? new Thickness(1.5) : new Thickness(0),
+                CornerRadius = new CornerRadius(5, 5, 2, 2),
+                ToolTip = tooltip,
+            };
+            Canvas.SetLeft(rect, cx - barW / 2);
+            Canvas.SetTop(rect, yBar);
+            canvas.Children.Add(rect);
+
+            if (count <= 14 || used >= 20 || active)
+            {
+                var topLbl = new TextBlock
+                {
+                    Text = $"{Math.Round(used):0} %",
+                    FontSize = 10,
+                    FontWeight = active ? FontWeights.Bold : FontWeights.SemiBold,
+                    Foreground = used >= 70 ? fill : primary,
+                    Width = Math.Max(34, slotW),
+                    TextAlignment = TextAlignment.Center,
+                    ToolTip = tooltip,
+                };
+                Canvas.SetLeft(topLbl, cx - topLbl.Width / 2);
+                Canvas.SetTop(topLbl, Math.Max(2, yBar - 16));
+                canvas.Children.Add(topLbl);
+            }
+
+            if (i % labelStep == 0 || i == count - 1)
+            {
+                var xText = active
+                    ? "En curso"
+                    : starts.HasValue
+                        ? (minutes == 10080 ? $"Sem.\n{starts.Value:dd/MM}" : $"{starts.Value:dd/MM}\n{starts.Value:HH:mm}")
+                        : $"#{i + 1}";
+                var xLbl = new TextBlock
+                {
+                    Text = xText,
+                    FontSize = 9.5,
+                    FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
+                    Foreground = active ? accent : muted,
+                    Width = Math.Max(42, slotW * labelStep),
+                    TextAlignment = TextAlignment.Center,
+                    ToolTip = tooltip,
+                };
+                Canvas.SetLeft(xLbl, cx - xLbl.Width / 2);
+                Canvas.SetTop(xLbl, top + plotH + 4);
+                canvas.Children.Add(xLbl);
+            }
+        }
+    }
+
     internal static void DrawCostBarChart(Canvas canvas, TextBlock emptyLabel, JsonElement period)
     {
         canvas.Children.Clear();
@@ -719,20 +602,6 @@ internal static class ChartRenderer
                 prior = (row, y, reset);
             }
         }
-    }
-
-    private static Grid MakeProgressStrip(double ratio, Brush fillColor, Brush trackBg, double height)
-    {
-        var host = new Grid { Height = height };
-        host.Children.Add(new Border { Background = trackBg, CornerRadius = new CornerRadius(height / 2) });
-        var fillGrid = new Grid();
-        fillGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(ratio, GridUnitType.Star) });
-        fillGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0, 1 - ratio), GridUnitType.Star) });
-        var fill = new Border { Background = fillColor, CornerRadius = new CornerRadius(height / 2) };
-        Grid.SetColumn(fill, 0);
-        fillGrid.Children.Add(fill);
-        host.Children.Add(fillGrid);
-        return host;
     }
 
     private static LinearGradientBrush MakeAreaGradient(Color baseColor)

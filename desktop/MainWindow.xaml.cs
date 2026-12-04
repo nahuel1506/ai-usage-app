@@ -23,10 +23,11 @@ public partial class MainWindow : Window
     };
 
     private readonly DispatcherTimer resizeDebounce;
-    private readonly HashSet<string> expandedModels = new(StringComparer.OrdinalIgnoreCase);
     private ProviderKind activeProvider = ProviderKind.Codex;
     private string activePage = "overview";
     private string activePeriod = "24h";
+    private int analyticsBlockMinutes = 300;
+    private string analyticsRankMode = "chats";
     private long sessionSelectionSequence;
     private string activeComparisonMetric = "drop5h";
     private bool isDarkTheme;
@@ -59,6 +60,8 @@ public partial class MainWindow : Window
         ShowInteractionSort();
         UpdatePeriodButtons();
         UpdateMetricButtons();
+        UpdateAnalyticsBlockWindowButtons();
+        UpdateUsageRankingModeButtons();
         SelectProvider(ProviderKind.Codex, refreshView: false);
         SelectPage("overview");
         Loaded += LoadDashboard;
@@ -70,6 +73,8 @@ public partial class MainWindow : Window
         ApplyTheme(!isDarkTheme);
         UpdatePeriodButtons();
         UpdateMetricButtons();
+        UpdateAnalyticsBlockWindowButtons();
+        UpdateUsageRankingModeButtons();
         UpdateVersusPeriodButtons();
         UpdateVersusScopeButtons();
         RenderCostAnalytics();
@@ -271,6 +276,53 @@ public partial class MainWindow : Window
         activeComparisonMetric = metric;
         UpdateMetricButtons();
         RenderAnalyticsPage();
+    }
+
+    private void SelectAnalyticsBlockWindow(object sender, RoutedEventArgs e)
+    {
+        var minutes = int.Parse((string)((Button)sender).Tag, System.Globalization.CultureInfo.InvariantCulture);
+        if (minutes == analyticsBlockMinutes) return;
+        analyticsBlockMinutes = minutes;
+        UpdateAnalyticsBlockWindowButtons();
+        RenderAnalyticsPage();
+    }
+
+    private void UpdateAnalyticsBlockWindowButtons()
+    {
+        if (BlockWin5hBtn is null) return;
+        var activeBg = (Brush)Application.Current.Resources["AccentPrimary"];
+        var mutedFg = (Brush)Application.Current.Resources["TextMuted"];
+        var weeklyOnly = IsCodexWeeklyOnly(Current);
+        BlockWin5hBtn.Visibility = weeklyOnly ? Visibility.Collapsed : Visibility.Visible;
+        if (weeklyOnly && analyticsBlockMinutes != 10080) analyticsBlockMinutes = 10080;
+        foreach (var btn in new[] { BlockWin5hBtn, BlockWinWeekBtn })
+        {
+            var selected = Equals(btn.Tag, analyticsBlockMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            btn.Background = selected ? activeBg : Brushes.Transparent;
+            btn.Foreground = selected ? Brushes.White : mutedFg;
+        }
+    }
+
+    private void SelectUsageRankingMode(object sender, RoutedEventArgs e)
+    {
+        var mode = (string)((Button)sender).Tag;
+        if (mode == analyticsRankMode) return;
+        analyticsRankMode = mode;
+        UpdateUsageRankingModeButtons();
+        RenderUsageRanking();
+    }
+
+    private void UpdateUsageRankingModeButtons()
+    {
+        if (RankModeChatsBtn is null) return;
+        var activeBg = (Brush)Application.Current.Resources["AccentPrimary"];
+        var mutedFg = (Brush)Application.Current.Resources["TextMuted"];
+        foreach (var btn in new[] { RankModeChatsBtn, RankModePromptsBtn, RankModeBlocksBtn })
+        {
+            var selected = Equals(btn.Tag, analyticsRankMode);
+            btn.Background = selected ? activeBg : Brushes.Transparent;
+            btn.Foreground = selected ? Brushes.White : mutedFg;
+        }
     }
 
     private void UpdateMetricButtons()
@@ -623,9 +675,6 @@ public partial class MainWindow : Window
         if (period.ValueKind != JsonValueKind.Object)
         {
             ApiCostValue.Text = QuotaRateValue.Text = CacheSavingsValue.Text = PaceValue.Text = "—";
-            TopPromptsPanel.Children.Clear();
-            ModelBreakdownPanel.Children.Clear();
-            HeavyChatsPanel.Children.Clear();
             CostBarChart.Children.Clear();
             CostBarEmpty.Visibility = Visibility.Visible;
             return;
@@ -692,10 +741,6 @@ public partial class MainWindow : Window
         PaceValue.Text = avgPrompt.HasValue ? $"{Money(avgPrompt)} / prompt" : $"{Number(prompts)} prompts";
         PaceSub.Text = $"{Number(prompts)} prompts · {avgSteps?.ToString("0.#", Locale) ?? "—"} pasos/prompt ({Number(steps)} pasos)";
 
-        ChartRenderer.RenderTopPrompts(TopPromptsPanel, TopPromptsEmpty, period.Rows("topPrompts"));
-        ChartRenderer.RenderExpandableModelBreakdown(ModelBreakdownPanel, ModelBreakdownEmpty, period.Rows("byModel"), expandedModels, RenderCostAnalytics);
-        ChartRenderer.RenderHeavyChats(HeavyChatsPanel, HeavyChatsEmpty, period.Rows("topChats"));
-
         // Daily spend chart: show clean daily bars for 7d/30d; in 24h show 7d daily trend so it's always useful and never noisy
         var trendPeriodKey = activePeriod == "24h" ? "7d" : activePeriod;
         var trendPeriod = Current.CurrentAnalytics.Get("periods").Get(trendPeriodKey);
@@ -706,32 +751,88 @@ public partial class MainWindow : Window
             ChartRenderer.DrawCostBarChart(CostBarChart, CostBarEmpty, trendPeriod);
     }
 
-    private void SelectUsageRanking(object sender, SelectionChangedEventArgs e) => RenderUsageRanking();
-
     private void RenderUsageRanking()
     {
         if (UsageRankingGrid is null) return;
-        var weeklyOnly = IsCodexWeeklyOnly(Current);
-        UsageWindowPicker.IsEnabled = !weeklyOnly;
-        var minutes = weeklyOnly || UsageWindowPicker.SelectedIndex == 1 ? 10080 : 300;
-        if (weeklyOnly && UsageWindowPicker.SelectedIndex != 1) UsageWindowPicker.SelectedIndex = 1;
-        var mode = UsageRankingPicker.SelectedIndex switch { 1 => "chats", 2 => "timeline", _ => "prompts" };
-        var summary = Current.CurrentAnalytics.Get("periods").Get(activePeriod).Rows("quotaRankings")
-            .FirstOrDefault(row => row.Count("minutes") == minutes);
-        var rows = summary.Rows(mode).ToArray();
-        UsageRankingDate.Visibility = mode == "timeline" ? Visibility.Collapsed : Visibility.Visible;
-        UsageRankingDate.Header = mode == "chats" ? "Último envío medido" : "Enviado";
-        UsageRankingDrop.Header = mode == "prompts" ? "Bajó" : "Bajas acumuladas";
-        UsageRankingGrid.Visibility = rows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        UsageRankingHint.Text = rows.Length == 0 ? "Todavía no hay bajas asignables en este período."
-            : mode == "prompts" ? "Mayores bajas observadas por prompt."
-            : "Suma de bajas observadas en el período, incluso si hubo reinicios.";
-        UsageRankingGrid.ItemsSource = rows.Select(row => new
+        UpdateAnalyticsBlockWindowButtons();
+        UpdateUsageRankingModeButtons();
+        var minutes = IsCodexWeeklyOnly(Current) ? 10080 : analyticsBlockMinutes;
+        var winLabel = minutes == 10080 ? "semanal" : "de 5 horas";
+        var period = Current.CurrentAnalytics.Get("periods").Get(activePeriod);
+
+        if (analyticsRankMode == "blocks")
         {
-            Time = row.Date("at") is { } at ? LocalTime(at) : "—",
-            Title = row.Text("title") ?? "—",
-            Pool = SessionQuotaPool(row),
-            Drop = Percent(row.Number("drop")),
+            var blocks = period.Rows("quotaBlocks")
+                .FirstOrDefault(row => row.Count("minutes") == minutes)
+                .Rows("blocks")
+                .OrderByDescending(b => b.Date("startsAt") ?? DateTimeOffset.MinValue)
+                .ToArray();
+            UsageRankingTitle.Text = $"Bloques reales ({winLabel})";
+            UsageRankingTitleCol.Header = "Bloque (hora local)";
+            UsageRankingDrop.Header = "Uso del bloque";
+            UsageRankingDetailCol.Header = "Chat principal";
+            UsageRankingDate.Header = "Prompts";
+            UsageRankingDate.Visibility = Visibility.Visible;
+            UsageRankingGrid.Visibility = blocks.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            UsageRankingHint.Text = blocks.Length == 0
+                ? $"Todavía no hay bloques {winLabel} medidos en este período."
+                : "Cada fila es una ventana real hasta su reinicio (0 % a 100 %, sin mezclar reinicios).";
+            UsageRankingGrid.ItemsSource = blocks.Select(b =>
+            {
+                var pCount = b.Count("prompts") ?? 0;
+                var topChat = b.Text("topChat") ?? (b.Get("active").ValueKind == JsonValueKind.True ? "Bloque en curso" : "Sin chat aislado");
+                return new
+                {
+                    Title = SessionQuotaRange(b),
+                    Pool = SessionQuotaPool(b),
+                    Drop = Percent(b.Number("usedPct")),
+                    Detail = topChat,
+                    Time = pCount > 0 ? $"{Number(pCount)} medidos" : "—",
+                };
+            }).ToArray();
+            return;
+        }
+
+        var summary = period.Rows("quotaRankings").FirstOrDefault(row => row.Count("minutes") == minutes);
+        var rows = summary.Rows(analyticsRankMode).ToArray();
+        var isChats = analyticsRankMode == "chats";
+        UsageRankingTitle.Text = isChats ? $"Consumo por chat ({winLabel})" : $"Prompts de mayor baja ({winLabel})";
+        UsageRankingTitleCol.Header = isChats ? "Chat" : "Prompt";
+        UsageRankingDrop.Header = isChats ? "Máx. en 1 bloque" : "Bajó";
+        UsageRankingDetailCol.Header = isChats ? "Bloques activos" : "Modelo";
+        UsageRankingDate.Header = isChats ? "Último envío" : "Enviado";
+        UsageRankingDate.Visibility = Visibility.Visible;
+        UsageRankingGrid.Visibility = rows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        UsageRankingHint.Text = rows.Length == 0
+            ? $"Todavía no hay bajas medibles en la ventana {winLabel} para este período."
+            : isChats
+                ? "Ordenado por el pico máximo consumido dentro de un único bloque real (siempre 0–100 %, sin sumar reinicios)."
+                : "Prompts individuales con mayor baja aislada observada en este período.";
+
+        UsageRankingGrid.ItemsSource = rows.Select(row =>
+        {
+            string detail;
+            if (isChats)
+            {
+                var blks = row.Count("blocks") ?? 1;
+                var avgBlk = row.Number("avgBlockDrop");
+                var prm = row.Count("prompts") ?? 0;
+                detail = blks > 1
+                    ? $"{blks} bloques · prom. {Percent(avgBlk)} ({Number(prm)} pr.)"
+                    : $"1 bloque · {Number(prm)} {(prm == 1 ? "prompt" : "prompts")}";
+            }
+            else
+            {
+                detail = row.Text("model") ?? "—";
+            }
+            return new
+            {
+                Time = row.Date("at") is { } at ? LocalTime(at) : "—",
+                Title = row.Text("title") ?? "—",
+                Pool = SessionQuotaPool(row),
+                Drop = Percent(row.Number("drop")),
+                Detail = detail,
+            };
         }).ToArray();
     }
 
@@ -744,6 +845,8 @@ public partial class MainWindow : Window
             Avg5hSessionValue.Text = AvgWeekSessionValue.Text = "—";
             Avg5hTurnSub.Text = AvgWeekTurnSub.Text = "";
             ModelEffortGrid.ItemsSource = null;
+            QuotaBlocksChart.Children.Clear();
+            QuotaBlocksEmpty.Visibility = Visibility.Visible;
             ModelComparisonChart.Children.Clear();
             ContextImpactChart.Children.Clear();
             EffortImpactChart.Children.Clear();
@@ -751,22 +854,22 @@ public partial class MainWindow : Window
         }
 
         var qa = period.Get("quotaAverages");
-        var avg5hSess = qa.Number("avg5hPerSessionPp");
+        var avg5hChat = qa.Number("avg5hPerChatBlockPp") ?? qa.Number("avg5hPerSessionPp");
         var avg5hTurn = qa.Number("avg5hPerTurnPp");
-        var m5hSess = qa.Count("measured5hSessions") ?? 0;
+        var m5hBlocks = qa.Count("measured5hChatBlocks") ?? qa.Count("measured5hSessions") ?? 0;
         var m5hTurns = qa.Count("measured5hTurns") ?? 0;
-        Avg5hSessionValue.Text = avg5hSess.HasValue ? Percent(avg5hSess) : "—";
+        Avg5hSessionValue.Text = avg5hChat.HasValue ? Percent(avg5hChat) : "—";
         Avg5hTurnSub.Text = m5hTurns > 0
-            ? $"{Percent(avg5hTurn)} / prompt · {Number(m5hTurns)} prompts ({Number(m5hSess)} chats)"
+            ? $"{Percent(avg5hTurn)} / prompt · {Number(m5hTurns)} prompts en {Number(m5hBlocks)} {(m5hBlocks == 1 ? "bloque de chat" : "bloques de chat")}"
             : "Dejá el monitor abierto para medir bajas";
 
-        var avgWSess = qa.Number("avgWeekPerSessionPp");
+        var avgWChat = qa.Number("avgWeekPerChatBlockPp") ?? qa.Number("avgWeekPerSessionPp");
         var avgWTurn = qa.Number("avgWeekPerTurnPp");
-        var mWSess = qa.Count("measuredWeekSessions") ?? 0;
+        var mWBlocks = qa.Count("measuredWeekChatBlocks") ?? qa.Count("measuredWeekSessions") ?? 0;
         var mWTurns = qa.Count("measuredWeekTurns") ?? 0;
-        AvgWeekSessionValue.Text = avgWSess.HasValue ? Percent(avgWSess) : "—";
+        AvgWeekSessionValue.Text = avgWChat.HasValue ? Percent(avgWChat) : "—";
         AvgWeekTurnSub.Text = mWTurns > 0
-            ? $"{Percent(avgWTurn)} / prompt · {Number(mWTurns)} prompts ({Number(mWSess)} chats)"
+            ? $"{Percent(avgWTurn)} / prompt · {Number(mWTurns)} prompts en {Number(mWBlocks)} {(mWBlocks == 1 ? "semana de chat" : "semanas de chat")}"
             : "Sin muestras semanales medidas";
 
         var chatCount = qa.Count("sessionCount") ?? 0;
@@ -778,6 +881,12 @@ public partial class MainWindow : Window
         AnalyticsCoverage.ToolTip = $"{Number(measuredTokens)} de {Number(period.Count("observedRequests"))} pasos con total de tokens";
         ModelEffortGrid.ItemsSource = FormatComparisonRows(rows);
 
+        var activeMinutes = IsCodexWeeklyOnly(Current) ? 10080 : analyticsBlockMinutes;
+        var blockRows = period.Rows("quotaBlocks")
+            .FirstOrDefault(row => row.Count("minutes") == activeMinutes)
+            .Rows("blocks");
+        if (QuotaBlocksChart.IsVisible)
+            ChartRenderer.DrawQuotaBlocksChart(QuotaBlocksChart, QuotaBlocksEmpty, QuotaBlocksSubtitle, blockRows, activeMinutes);
         if (ContextImpactChart.IsVisible)
             ChartRenderer.DrawContextImpactChart(ContextImpactChart, ContextImpactEmpty, ContextImpactInsight, period.Rows("contextBuckets"));
         if (EffortImpactChart.IsVisible)
@@ -1629,16 +1738,14 @@ public partial class MainWindow : Window
             "overview" => "Resumen",
             "analytics" => "Análisis",
             "benchmarks" => "Benchmarks & Versus",
-            "sources" => "Fuentes",
-            _ => "Prompts por chat",
+            _ => "Chats",
         };
         OverviewPanel.Visibility = mode == "overview" ? Visibility.Visible : Visibility.Collapsed;
         InteractionsPanel.Visibility = mode == "interactions" ? Visibility.Visible : Visibility.Collapsed;
         AnalyticsPanel.Visibility = mode == "analytics" ? Visibility.Visible : Visibility.Collapsed;
         BenchmarksPanel.Visibility = mode == "benchmarks" ? Visibility.Visible : Visibility.Collapsed;
-        SourcesPanel.Visibility = mode == "sources" ? Visibility.Visible : Visibility.Collapsed;
 
-        foreach (var button in new[] { OverviewNav, InteractionsNav, AnalyticsNav, BenchmarksNav, SourcesNav })
+        foreach (var button in new[] { OverviewNav, InteractionsNav, AnalyticsNav, BenchmarksNav })
         {
             var selected = Equals(button.Tag, mode);
             button.Background = selected ? FrozenBrush("#1E2A45") : Brushes.Transparent;
@@ -1651,6 +1758,7 @@ public partial class MainWindow : Window
         {
             RenderCostAnalytics();
             RenderAnalyticsPage();
+            _ = Dispatcher.InvokeAsync(RedrawActiveCharts, DispatcherPriority.Loaded);
         }
         if (mode == "interactions") RenderSessionComparison();
         if (mode == "benchmarks")
@@ -1687,6 +1795,14 @@ public partial class MainWindow : Window
             var period = Current.CurrentAnalytics.Get("periods").Get(activePeriod);
             if (period.ValueKind == JsonValueKind.Object)
             {
+                if (QuotaBlocksChart.IsVisible)
+                {
+                    var activeMinutes = IsCodexWeeklyOnly(Current) ? 10080 : analyticsBlockMinutes;
+                    var blockRows = period.Rows("quotaBlocks")
+                        .FirstOrDefault(row => row.Count("minutes") == activeMinutes)
+                        .Rows("blocks");
+                    ChartRenderer.DrawQuotaBlocksChart(QuotaBlocksChart, QuotaBlocksEmpty, QuotaBlocksSubtitle, blockRows, activeMinutes);
+                }
                 if (ContextImpactChart.IsVisible)
                     ChartRenderer.DrawContextImpactChart(ContextImpactChart, ContextImpactEmpty, ContextImpactInsight, period.Rows("contextBuckets"));
                 if (EffortImpactChart.IsVisible)

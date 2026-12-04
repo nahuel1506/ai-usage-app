@@ -310,7 +310,7 @@ const CONTEXT_BUCKET_DEFS = [
 
 const EFFORT_SORT_ORDER = { none: 0, minimal: 1, low: 2, medium: 3, high: 4, xhigh: 5, max: 6, ultra: 7, unspecified: 99 };
 
-function buildPeriodAnalytics(sameRequests, history, since, until, provider, bucketMode, projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot = k => k) {
+function buildPeriodAnalytics(sameRequests, history, since, until, provider, bucketMode, projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot = k => k, quotaSeries = null) {
   const filtered = sameRequests.filter(req => req.time > since && req.time <= until);
   const turnIds = new Set();
   const sessionIds = new Set();
@@ -489,6 +489,116 @@ function buildPeriodAnalytics(sameRequests, history, since, until, provider, buc
       dropWeekPp: t.dropWeekPp,
     }));
 
+  const blockBucketMs = 120_000;
+  const resetBucketKey = (pool, resetsAt) => {
+    const ms = Date.parse(resetsAt);
+    return Number.isFinite(ms) ? `${pool}|${Math.round(ms / blockBucketMs)}` : null;
+  };
+
+  // Extract raw quota samples per (minutes) for real block peak tracking
+  const samplesForWindow = minutes => {
+    const list = [];
+    if (!quotaSeries) return list;
+    for (const [k, v] of quotaSeries.entries()) {
+      if (Array.isArray(v)) {
+        if (k === minutes) list.push(...v);
+      } else if (v?.minutes === minutes && Array.isArray(v.samples)) {
+        list.push(...v.samples);
+      }
+    }
+    return list;
+  };
+
+  const quotaBlocks = [300, 10080].map(minutes => {
+    const windowMs = minutes * 60_000;
+    const blocks = new Map();
+    const ensureBlock = (pool, resetsAtIso) => {
+      const resetMs = Date.parse(resetsAtIso);
+      if (!Number.isFinite(resetMs) || resetMs <= 86_400_000) return null;
+      const startMs = resetMs - windowMs;
+      if (resetMs <= since || startMs > until) return null;
+      const key = `${pool}|${Math.round(resetMs / blockBucketMs)}`;
+      let entry = blocks.get(key);
+      if (!entry) {
+        entry = {
+          key,
+          pool,
+          minutes,
+          startsAtMs: startMs,
+          endsAtMs: resetMs,
+          active: resetMs > until,
+          peakUsedPct: null,
+          attributedDropPp: 0,
+          prompts: 0,
+          chats: new Map(),
+        };
+        blocks.set(key, entry);
+      } else if (resetMs > entry.endsAtMs) {
+        entry.endsAtMs = resetMs;
+        entry.startsAtMs = resetMs - windowMs;
+        entry.active = resetMs > until;
+      }
+      return entry;
+    };
+
+    // 1. Seed real blocks and peak server-reported usage from raw quota snapshots
+    for (const s of samplesForWindow(minutes)) {
+      if (s.time <= since || s.time > until || !s.resetsAt || !Number.isFinite(s.usedPercent)) continue;
+      const entry = ensureBlock(s.pool ?? 'codex', s.resetsAt);
+      if (!entry) continue;
+      const used = Math.max(0, Math.min(100, s.usedPercent));
+      if (entry.peakUsedPct === null || used > entry.peakUsedPct) entry.peakUsedPct = used;
+    }
+
+    // 2. Attribute isolated prompt drops to their exact real reset block and chat
+    const metric = minutes === 300 ? 'drop5hPp' : 'dropWeekPp';
+    for (const turn of turnAggs.values()) {
+      if (turn.time <= since || turn.time > until || !(turn[metric] > 0) || !isQuestion(history.turns.get(turn.reference) ?? {})) continue;
+      const impact = turnQuotaMap?.get(turn.reference)?.find(q => q.minutes === minutes && q.status === 'observed');
+      if (!impact?.resetsAt) continue;
+      const pool = impact.pool ?? 'codex';
+      const entry = ensureBlock(pool, impact.resetsAt);
+      if (!entry) continue;
+      const drop = turn[metric];
+      entry.attributedDropPp += drop;
+      entry.prompts++;
+      if (turn.session) {
+        const title = sessionTitles.get(turn.session) || 'Chat local';
+        const cRow = entry.chats.get(turn.session) ?? { title, drop: 0, prompts: 0 };
+        cRow.drop += drop;
+        cRow.prompts++;
+        entry.chats.set(turn.session, cRow);
+      }
+    }
+
+    const ordered = [...blocks.values()]
+      .filter(b => (b.peakUsedPct !== null && b.peakUsedPct > 0) || b.attributedDropPp > 0 || b.active)
+      .sort((a, b) => a.startsAtMs - b.startsAtMs || a.pool.localeCompare(b.pool))
+      .slice(-24)
+      .map(b => {
+        const chatList = [...b.chats.values()]
+          .sort((a, c) => c.drop - a.drop)
+          .slice(0, 6)
+          .map(c => ({ title: c.title, drop: Number(Math.min(100, c.drop).toFixed(2)), prompts: c.prompts }));
+        const attributed = Number(Math.min(100, b.attributedDropPp).toFixed(2));
+        const usedPct = b.peakUsedPct !== null ? Number(b.peakUsedPct.toFixed(2)) : attributed;
+        return {
+          pool: b.pool,
+          minutes: b.minutes,
+          startsAt: new Date(b.startsAtMs).toISOString(),
+          endsAt: new Date(b.endsAtMs).toISOString(),
+          active: b.active,
+          usedPct,
+          attributedDropPp: attributed,
+          prompts: b.prompts,
+          topChat: chatList[0]?.title ?? null,
+          chats: chatList,
+        };
+      });
+
+    return { minutes, blocks: ordered };
+  });
+
   const quotaRankings = [300, 10080].map(minutes => {
     const metric = minutes === 300 ? 'drop5hPp' : 'dropWeekPp';
     const prompts = [];
@@ -500,11 +610,19 @@ function buildPeriodAnalytics(sameRequests, history, since, until, provider, buc
       const pool = impact?.pool ?? 'codex';
       const at = new Date(turn.time).toISOString();
       const drop = turn[metric];
-      prompts.push({ title: turn.preview || 'Prompt sin vista previa', at, drop, pool, model: turn.model });
+      prompts.push({ title: turn.preview || 'Prompt sin vista previa', at, drop: Number(drop.toFixed(2)), pool, model: turn.model });
       if (turn.session) {
         const key = JSON.stringify([pool, turn.session]);
-        const row = chats.get(key) ?? { title: sessionTitles.get(turn.session) || 'Chat local', pool, drop: 0, at };
-        row.drop += drop;
+        const row = chats.get(key) ?? {
+          title: sessionTitles.get(turn.session) || 'Chat local',
+          pool,
+          at,
+          prompts: 0,
+          byBlock: new Map(),
+        };
+        const blkKey = impact?.resetsAt ? resetBucketKey(pool, impact.resetsAt) : localDayKey(turn.time);
+        row.byBlock.set(blkKey, (row.byBlock.get(blkKey) ?? 0) + drop);
+        row.prompts++;
         if (at > row.at) row.at = at;
         chats.set(key, row);
       }
@@ -514,8 +632,23 @@ function buildPeriodAnalytics(sameRequests, history, since, until, provider, buc
       point.drop += drop;
       timeline.set(key, point);
     }
-    const rank = rows => [...rows].sort((a, b) => b.drop - a.drop || b.at.localeCompare(a.at)).slice(0, 8);
-    return { minutes, prompts: rank(prompts), chats: rank(chats.values()),
+    const chatRows = [...chats.values()].map(c => {
+      const blockDrops = [...c.byBlock.values()].map(v => Math.min(100, v));
+      const maxBlock = blockDrops.length > 0 ? Math.max(...blockDrops) : 0;
+      const avgBlock = blockDrops.length > 0 ? blockDrops.reduce((a, b) => a + b, 0) / blockDrops.length : 0;
+      return {
+        title: c.title,
+        pool: c.pool,
+        at: c.at,
+        drop: Number(maxBlock.toFixed(2)),
+        maxBlockDrop: Number(maxBlock.toFixed(2)),
+        avgBlockDrop: Number(avgBlock.toFixed(2)),
+        blocks: blockDrops.length,
+        prompts: c.prompts,
+      };
+    });
+    const rank = rows => [...rows].sort((a, b) => b.drop - a.drop || b.at.localeCompare(a.at)).slice(0, 10);
+    return { minutes, prompts: rank(prompts), chats: rank(chatRows),
       timeline: [...timeline.values()].sort((a, b) => b.title.localeCompare(a.title) || a.pool.localeCompare(b.pool)) };
   });
 
@@ -635,6 +768,20 @@ function buildPeriodAnalytics(sameRequests, history, since, until, provider, buc
     if (obsW !== null && obsW > 0) { calWUsd += t.usd; calWDrop += obsW; calWCount++; }
   }
 
+  const avgChatBlock = minutes => {
+    const entry = quotaBlocks.find(b => b.minutes === minutes);
+    if (!entry) return { avg: null, count: 0 };
+    const vals = [];
+    for (const b of entry.blocks) {
+      for (const c of b.chats) vals.push(c.drop);
+    }
+    return vals.length > 0
+      ? { avg: Number((vals.reduce((a, b) => a + b, 0) / vals.length).toFixed(2)), count: vals.length }
+      : { avg: null, count: 0 };
+  };
+  const chatBlk5h = avgChatBlock(300);
+  const chatBlkW = avgChatBlock(10080);
+
   const activeDays = activeDayKeys.size;
   const quotaAverages = {
     avg5hPerTurnPp: avg(turnDrops5h),
@@ -645,6 +792,10 @@ function buildPeriodAnalytics(sameRequests, history, since, until, provider, buc
     measured5hSessions: sessionDrops5h.size,
     avgWeekPerSessionPp: avg(sessionDropsWeek),
     measuredWeekSessions: sessionDropsWeek.size,
+    avg5hPerChatBlockPp: chatBlk5h.avg,
+    measured5hChatBlocks: chatBlk5h.count,
+    avgWeekPerChatBlockPp: chatBlkW.avg,
+    measuredWeekChatBlocks: chatBlkW.count,
     avgCostPerSessionUsd: sessionCount > 0 && apiCost.usd !== null ? Number((apiCost.usd / sessionCount).toFixed(4)) : null,
     avgStepsPerTurn: turnCount > 0 ? Number((summary.observedRequests / turnCount).toFixed(1)) : null,
     sessionCount,
@@ -675,6 +826,7 @@ function buildPeriodAnalytics(sameRequests, history, since, until, provider, buc
     byProject: projects,
     topPrompts,
     quotaRankings,
+    quotaBlocks,
     contextBuckets,
     topChats,
     series,
@@ -765,9 +917,9 @@ export function analyticsSummary(history, until, provider = 'codex', live = [], 
     catalog: pricingCatalogStatus(),
     promptQuota: hasAnyQuota ? promptQuotaProfile(series, history, until, provider) : [],
     periods: {
-      '24h': buildPeriodAnalytics(sameRequests, history, until - 24 * 3_600_000, until, provider, 'hour', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot),
-      '7d': buildPeriodAnalytics(sameRequests, history, until - 7 * 86_400_000, until, provider, '7d', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot),
-      '30d': buildPeriodAnalytics(sameRequests, history, until - 30 * 86_400_000, until, provider, '30d', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot),
+      '24h': buildPeriodAnalytics(sameRequests, history, until - 24 * 3_600_000, until, provider, 'hour', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot, series),
+      '7d': buildPeriodAnalytics(sameRequests, history, until - 7 * 86_400_000, until, provider, '7d', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot, series),
+      '30d': buildPeriodAnalytics(sameRequests, history, until - 30 * 86_400_000, until, provider, '30d', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot, series),
     },
   };
 }
