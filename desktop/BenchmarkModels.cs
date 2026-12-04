@@ -1,0 +1,125 @@
+using System.Text.Json;
+
+namespace AIUsage;
+
+internal sealed record TaskTemplate(
+    string Id,
+    string Label,
+    string Source,
+    string Checks,
+    string? HarborTask = null,
+    int? Criteria = null,
+    bool NeedsLocalNetwork = false)
+{
+    internal bool CanRunIsolated => HarborTask is not null && !NeedsLocalNetwork;
+
+    internal bool CanRunWith(ProviderKind provider) => CanRunIsolated;
+}
+
+internal sealed record SkillOption(
+    string Name,
+    string FilePath,
+    string FolderPath,
+    string ShortHash,
+    string SourceLabel)
+{
+    public string DisplayLabel => $"{Name}  ({SourceLabel} · #{ShortHash[..Math.Min(6, ShortHash.Length)]})";
+}
+
+internal sealed record BenchmarkModelOption(
+    string Id,
+    string Label,
+    string? Pool,
+    string? DefaultEffort,
+    BenchmarkEffortOption[] Efforts);
+
+internal sealed record BenchmarkEffortOption(string Id, string Label, string Variant);
+
+internal sealed record BenchmarkRun(
+    string Task,
+    bool? Passed,
+    BenchmarkCandidate Attempt,
+    BenchmarkEvaluation? Evaluation = null,
+    string? RunId = null,
+    string? RunStatus = null);
+
+internal sealed record BenchmarkEvaluation(
+    string Method,
+    int? Completed,
+    int? Total,
+    string? TaskRef,
+    string? TaskChecksum);
+
+internal sealed record BenchmarkCandidate(
+    DateTimeOffset Sent,
+    DateTimeOffset Ended,
+    string Provider,
+    string? Plan,
+    string Pool,
+    string Model,
+    string Effort,
+    long DurationMs,
+    long? Calls,
+    BenchmarkReading Short,
+    BenchmarkReading Week,
+    string? Scope = null,
+    BenchmarkReading[]? ShortReadings = null,
+    BenchmarkReading[]? WeekReadings = null,
+    string? SkillsLabel = null,
+    string? SkillsHash = null,
+    string? CliVersion = null,
+    long? TokensTotal = null,
+    long? CachedTokens = null,
+    double? CacheHitPct = null,
+    string? CacheNonce = null,
+    string? ExecutionMode = null)
+{
+    internal string NormalizedSkills => string.IsNullOrWhiteSpace(SkillsLabel) ? "Sin skills" : SkillsLabel;
+    internal bool HasSkills => !string.Equals(NormalizedSkills, "Sin skills", StringComparison.OrdinalIgnoreCase);
+}
+
+internal sealed record BenchmarkReading(
+    string Status,
+    double? Drop,
+    DateTimeOffset? Before,
+    DateTimeOffset? After,
+    DateTimeOffset? Reset)
+{
+    internal static BenchmarkReading Unavailable { get; } = new("unavailable", null, null, null, null);
+
+    internal static BenchmarkReading From(JsonElement impact, DateTimeOffset sent, DateTimeOffset ended, bool combined)
+    {
+        var before = impact.Get("before").Date("at");
+        var after = impact.Get("after").Date("at");
+        var drop = impact.Number("deltaPp");
+        var status = impact.Text("status") ?? "unavailable";
+        if (combined) status = "combined";
+        else if (impact.Count("otherTurns") is > 0) status = "shared";
+        else if (status == "observed" && (before is null || after is null ||
+            before > sent || after < ended || sent - before > TimeSpan.FromMinutes(1) || after - ended > TimeSpan.FromMinutes(1) ||
+            impact.Get("fluctuated").ValueKind == JsonValueKind.True))
+            status = "partial";
+        return new BenchmarkReading(status, drop, before, after, impact.Date("resetsAt"));
+    }
+}
+
+internal sealed record BenchmarkUsageTelemetry(
+    long? Calls,
+    long? TokensTotal,
+    long? CachedTokens,
+    double? CacheHitPct,
+    string? CliVersion,
+    string? ExecutionMode);
+
+internal sealed record SkillDeltaRow(
+    string Task,
+    string Setup,
+    string Scope,
+    string Skills,
+    string PassComparison,
+    string PassDelta,
+    string ShortDelta,
+    string WeekDelta,
+    string CallsDelta,
+    string TimeDelta,
+    string CacheAudit);

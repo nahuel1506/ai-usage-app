@@ -496,15 +496,15 @@ public partial class MainWindow : Window
 
         if (isCodex)
         {
-            SetQuota(sample, 300, null, ShortQuota, ShortBar, ShortReset);
-            SetQuota(sample, 10080, null, WeekQuota, WeekBar, WeekReset);
+            SetQuota(sample, 300, null, ShortQuota, ShortBar, ShortReset, "AccentPrimary");
+            SetQuota(sample, 10080, null, WeekQuota, WeekBar, WeekReset, "AccentSecondary");
         }
         else
         {
-            SetQuota(sample, 300, "gemini", ShortQuota, ShortBar, ShortReset);
-            SetQuota(sample, 10080, "gemini", WeekQuota, WeekBar, WeekReset);
-            SetQuota(sample, 300, "claude_gpt", AltShortQuota, AltShortBar, AltShortReset);
-            SetQuota(sample, 10080, "claude_gpt", AltWeekQuota, AltWeekBar, AltWeekReset);
+            SetQuota(sample, 300, "gemini", ShortQuota, ShortBar, ShortReset, "AccentPrimary");
+            SetQuota(sample, 10080, "gemini", WeekQuota, WeekBar, WeekReset, "AccentSecondary");
+            SetQuota(sample, 300, "claude_gpt", AltShortQuota, AltShortBar, AltShortReset, "AccentPurple");
+            SetQuota(sample, 10080, "claude_gpt", AltWeekQuota, AltWeekBar, AltWeekReset, "AccentAmber");
         }
 
         UpdateAutonomyEstimates(state, sample);
@@ -1541,11 +1541,13 @@ public partial class MainWindow : Window
         return values.Length == 0 ? "—" : string.Join(", ", values);
     }
 
-    private static void SetQuota(QuotaSample sample, int minutes, string? pool, TextBlock text, ProgressBar bar, TextBlock reset)
+    private static void SetQuota(QuotaSample sample, int minutes, string? pool, TextBlock text, ProgressBar bar, TextBlock reset, string defaultBrushKey)
     {
         var left = sample.Left(minutes, pool);
         text.Text = Percent(left);
         bar.Value = left ?? 0;
+        var brushKey = left is < 15 ? "AccentDanger" : left is < 30 ? "AccentAmber" : defaultBrushKey;
+        bar.SetResourceReference(ProgressBar.ForegroundProperty, brushKey);
         if (sample.Window(minutes, pool).Date("resetsAt") is { } time)
         {
             reset.Text = FormatCountdown(time);
@@ -1636,6 +1638,7 @@ public partial class MainWindow : Window
         {
             var selected = Equals(button.Tag, mode);
             button.Background = selected ? FrozenBrush("#1E2A45") : Brushes.Transparent;
+            button.BorderBrush = selected ? FrozenBrush("#3B4D7A") : Brushes.Transparent;
             button.Foreground = selected ? Brushes.White : FrozenBrush("#9FB0CC");
         }
         MainScroll.ScrollToTop();

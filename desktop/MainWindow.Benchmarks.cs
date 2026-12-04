@@ -9,32 +9,25 @@ namespace AIUsage;
 
 public partial class MainWindow
 {
-    private sealed record TaskTemplate(string Id, string Label, string Source, string Checks, string? HarborTask = null,
-        int? Criteria = null, bool NeedsLocalNetwork = false)
-    {
-        internal bool CanRunIsolated => HarborTask is not null && !NeedsLocalNetwork;
-        internal bool CanRunWith(ProviderKind provider) => CanRunIsolated &&
-            (provider == ProviderKind.Codex || HarborTask is "session-window-debug" or "vf2-speedup-networkx");
-    }
     private const string AtlasRevision = "1f28d51b6e191e9f2bfdc22b09d92eecdab6654e";
     private static readonly TaskTemplate[] BenchmarkTasks =
     [
         TerminalTask("session-window-debug", "Depuración · sesiones y eventos tardíos",
             "Corrige pérdida y fusión de sesiones, resultados tardíos y fuentes que progresan a ritmos distintos."),
+        TerminalTask("vf2-speedup-networkx", "Rendimiento · grafos compatibles con NetworkX",
+            "Comprueba correctitud del isomorfismo y aceleración en conjuntos de grafos del evaluador."),
+        TerminalTask("mvcc-lsm-compaction", "Persistencia · recuperación y compactación",
+            "Reproduce un fallo de visibilidad después de una caída y exige una regresión determinista."),
+        TerminalTask("risk-scorer-replay", "Integración · reconstrucción de un pipeline de datos",
+            "Comprueba paridad con un sistema legado en varias salidas y procesamiento determinista de paquetes distintos."),
         TerminalTask("distributed-dedup", "Implementación · deduplicación distribuida en Spark",
             "Compara exactitud con una referencia y exige límites de latencia, memoria, filas de joins y shuffle.", needsLocalNetwork: true),
         TerminalTask("live-database-cutover", "Base de datos · migración MySQL a PostgreSQL",
             "Mantiene lecturas y escrituras activas, paridad de API, consistencia y latencia p95 durante el cambio.", needsLocalNetwork: true),
         TerminalTask("payments-pipeline-fix", "Servicios · eventos durante reinicios de workers",
             "Verifica latencia y entrega de notificaciones durante reinicios y despliegues, con control de duplicados.", needsLocalNetwork: true),
-        TerminalTask("vf2-speedup-networkx", "Rendimiento · grafos compatibles con NetworkX",
-            "Comprueba correctitud del isomorfismo y aceleración en conjuntos de grafos del evaluador."),
         TerminalTask("kv-live-surgery", "Rendimiento · servicio bajo carga",
             "Evalúa el aumento de throughput con conexiones activas, consistencia de datos y latencia de respuestas.", needsLocalNetwork: true),
-        TerminalTask("mvcc-lsm-compaction", "Persistencia · recuperación y compactación",
-            "Reproduce un fallo de visibilidad después de una caída y exige una regresión determinista."),
-        TerminalTask("risk-scorer-replay", "Integración · reconstrucción de un pipeline de datos",
-            "Comprueba paridad con un sistema legado en varias salidas y procesamiento determinista de paquetes distintos."),
         AtlasTask("6905333b74f22949d97baa1b", "Diagnóstico · disponibilidad y tolerancia a fallas en MinIO",
             "Evalúa observaciones de MinIO con el servicio en ejecución."),
         AtlasTask("6905333b74f22949d97ba99d", "Análisis de código · navegación en WordPress Calypso",
@@ -51,10 +44,28 @@ public partial class MainWindow
             $"https://huggingface.co/datasets/ArtificialAnalysis/SWE-Atlas-QnA-AA/tree/{AtlasRevision}",
             $"Buscá la fila {task} y usá su commit fijado. {checks} Rúbrica oficial de 9 criterios.", Criteria: 9);
 
-    private static readonly string BenchmarkFile = Path.Combine(Path.GetDirectoryName(Collector.Recordings)!, "benchmarks.json");
+    private sealed record BenchmarkRunRow(
+        string Date,
+        string RunId,
+        string Provider,
+        string Task,
+        string Setup,
+        string Skills,
+        string Result,
+        string Criteria,
+        string Method,
+        string Scope,
+        string Short,
+        string Week,
+        string Calls,
+        string Cache,
+        string Duration,
+        BenchmarkRun Raw);
+
     private BenchmarkCandidate? benchmarkCandidate;
     private ProviderKind? benchmarkPageProvider;
     private BenchmarkEvaluation? harborEvaluation;
+    private bool updatingBenchmarkFilters;
 
     private void SelectBenchmarkTask(object sender, SelectionChangedEventArgs e)
     {
@@ -92,6 +103,7 @@ public partial class MainWindow
         BenchmarkOutcome.SelectedIndex = -1;
         BenchmarkCriteriaPassed.Clear();
         BenchmarkCriteriaTotal.Clear();
+        BenchmarkManualSkills?.Clear();
         BenchmarkAssessment.Text = "";
         BenchmarkImport.IsEnabled = benchmarkCandidate is not null &&
             BenchmarkManualTaskPicker.SelectedItem is TaskTemplate { HarborTask: not null };
@@ -195,12 +207,20 @@ public partial class MainWindow
             scope == "Prompt" && (turn.Count("messageCount") ?? 0) > 1)).ToArray();
         var shortReadings = ReadWindow(300);
         var weekReadings = ReadWindow(10080);
+
+        long totalTok = turns.Sum(t => t.Count("tokensObserved") ?? 0);
+        long cachedTok = turns.Sum(t => t.Get("observedCounts").Count("cached_input_tokens") ?? 0);
+        long inputTok = turns.Sum(t => t.Get("observedCounts").Count("input_tokens") ?? 0);
+        long inputPool = provider == ProviderKind.Codex ? inputTok : (inputTok + cachedTok);
+        double? cachePct = inputPool > 0 ? Math.Round(100.0 * cachedTok / inputPool, 2) : null;
+
         benchmarkCandidate = new BenchmarkCandidate(sent, ended, provider.ToString(), plans.Length == 1 ? plans[0] : null,
             pool ?? "codex", models.Length == 1 ? models[0] : $"Mixto ({string.Join(", ", models)})",
             efforts.Length == 1 ? EffortLabel(efforts[0]) : $"Mixto ({string.Join(", ", efforts)})",
             (long)Math.Max(0, (ended - sent).TotalMilliseconds), turns.Sum(turn => turn.Count("observedRequests") ?? 0),
             CombineReadings(shortReadings, plans.Length > 1), CombineReadings(weekReadings, plans.Length > 1), scope,
-            shortReadings, weekReadings);
+            shortReadings, weekReadings,
+            TokensTotal: totalTok > 0 ? totalTok : null, CachedTokens: cachedTok > 0 ? cachedTok : null, CacheHitPct: cachePct);
         BenchmarkManualTaskPicker.SelectedIndex = -1;
         BenchmarkTaskId.Clear();
         ResetBenchmarkEvaluation();
@@ -211,7 +231,7 @@ public partial class MainWindow
     {
         if (readings.Length == 1) return readings[0];
         if (readings.All(reading => reading.Status == "unavailable"))
-            return new BenchmarkReading("unavailable", null, null, null, null);
+            return BenchmarkReading.Unavailable;
         var ordered = readings.OrderBy(reading => reading.Before).ToArray();
         var complete = ordered.All(reading => reading.Status == "observed" && reading.Reset.HasValue && reading.Drop.HasValue &&
             reading.Before.HasValue && reading.After.HasValue);
@@ -264,9 +284,14 @@ public partial class MainWindow
             evaluation = evaluation is null ? new BenchmarkEvaluation("Rúbrica manual", completed, total, null, null)
                 : evaluation with { Completed = completed, Total = total };
         }
+        var manualSkills = BenchmarkManualSkills?.Text.Trim();
+        var taggedAttempt = attempt with
+        {
+            SkillsLabel = string.IsNullOrWhiteSpace(manualSkills) ? "Sin skills" : manualSkills,
+        };
         try
         {
-            StoreBenchmarkRun(new BenchmarkRun(task, passed, attempt, evaluation));
+            BenchmarkStore.Store(new BenchmarkRun(task, passed, taggedAttempt, evaluation));
             benchmarkCandidate = null;
             RenderBenchmarks();
             BenchmarkStatus.Text = "Intento guardado. Podés volver a Prompts para registrar otra repetición.";
@@ -277,24 +302,78 @@ public partial class MainWindow
         }
     }
 
-    private static void StoreBenchmarkRun(BenchmarkRun run)
+    private void FilterBenchmarks(object sender, SelectionChangedEventArgs e)
     {
-        Directory.CreateDirectory(Path.GetDirectoryName(BenchmarkFile)!);
-        using var updateLock = new FileStream(BenchmarkFile + ".lock", FileMode.OpenOrCreate, FileAccess.Write, FileShare.None);
-        var rows = ReadBenchmarks();
-        var attempt = run.Attempt;
-        rows.RemoveAll(row => run.RunId is not null ? row.RunId == run.RunId
-            : row.RunId is null && row.Attempt.Provider == attempt.Provider && row.Attempt.Sent == attempt.Sent &&
-              (row.Attempt.Scope ?? "Prompt") == attempt.Scope && row.Attempt.Pool == attempt.Pool);
-        rows.Add(run);
-        var temp = BenchmarkFile + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(rows));
-        File.Move(temp, BenchmarkFile, overwrite: true);
+        if (!updatingBenchmarkFilters && BenchmarkSummaryGrid is not null) RenderBenchmarks();
     }
 
-    private static List<BenchmarkRun> ReadBenchmarks() => File.Exists(BenchmarkFile)
-        ? JsonSerializer.Deserialize<List<BenchmarkRun>>(File.ReadAllText(BenchmarkFile)) ?? []
-        : [];
+    private void DeleteSelectedBenchmarkRun(object sender, RoutedEventArgs e)
+    {
+        if (BenchmarkRunsGrid.SelectedItem is not BenchmarkRunRow row)
+        {
+            BenchmarkStatus.Text = "Seleccioná un intento en la tabla para eliminarlo.";
+            return;
+        }
+        var confirm = MessageBox.Show(this,
+            $"¿Eliminar el intento '{row.Task}' ({row.Setup} · {row.Date}) del registro local?",
+            "Eliminar intento de benchmark", MessageBoxButton.YesNo, MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes) return;
+        try
+        {
+            if (BenchmarkStore.Delete(row.Raw))
+            {
+                RenderBenchmarks();
+                BenchmarkStatus.Text = "Intento eliminado del registro local.";
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            BenchmarkStatus.Text = "No se pudo eliminar el registro.";
+        }
+    }
+
+    private void ExportBenchmarksCsv(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var rows = GetFilteredBenchmarkRuns(BenchmarkStore.Read());
+            if (rows.Length == 0)
+            {
+                BenchmarkStatus.Text = "No hay intentos visibles para exportar.";
+                return;
+            }
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Exportar benchmarks a CSV",
+                Filter = "CSV (*.csv)|*.csv",
+                FileName = $"benchmarks-{DateTime.Now:yyyyMMdd-HHmm}.csv",
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            BenchmarkStore.ExportCsv(rows, dialog.FileName);
+            BenchmarkStatus.Text = $"Exportados {Number(rows.Length)} intentos a {Path.GetFileName(dialog.FileName)}.";
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            BenchmarkStatus.Text = "No se pudo exportar el archivo CSV.";
+        }
+    }
+
+    private BenchmarkRun[] GetFilteredBenchmarkRuns(IReadOnlyList<BenchmarkRun> all)
+    {
+        IEnumerable<BenchmarkRun> query = all;
+        var providerFilter = BenchmarkFilterProvider?.SelectedIndex ?? 0;
+        if (providerFilter == 1) query = query.Where(r => r.Attempt.Provider == "Codex");
+        else if (providerFilter == 2) query = query.Where(r => r.Attempt.Provider == "Antigravity");
+
+        if (BenchmarkFilterTask?.SelectedItem is string taskFilter && taskFilter != "Todas las tareas")
+            query = query.Where(r => r.Task == taskFilter);
+
+        var skillFilter = BenchmarkFilterSkill?.SelectedIndex ?? 0;
+        if (skillFilter == 1) query = query.Where(r => !r.Attempt.HasSkills);
+        else if (skillFilter == 2) query = query.Where(r => r.Attempt.HasSkills);
+
+        return query.ToArray();
+    }
 
     private void RenderBenchmarks()
     {
@@ -302,50 +381,106 @@ public partial class MainWindow
         if (benchmarkPageProvider != provider)
         {
             benchmarkPageProvider = provider;
-            BenchmarkRunnerTitle.Text = $"Benchmarks de {provider}";
+            BenchmarkRunnerTitle.Text = $"Ejecutar benchmark aislado · {provider}";
             BenchmarkManualTaskPicker.ItemsSource = BenchmarkTasks;
             BenchmarkManualTaskPicker.SelectedIndex = -1;
             BenchmarkAvailability.Text = provider == ProviderKind.Codex
-                ? "Cada intento abre un entorno nuevo y guarda la cuota de 5 horas y semanal."
-                : "Antigravity entrega código en una sola respuesta, sin terminal ni acceso a archivos. Harbor lo evalúa sin red.";
+                ? "Entorno Docker nuevo por intento con nonce anti-caché, sandbox sin red e inyección limpia de skills (0 fugas del host)."
+                : "Perfil aislado por intento con nonce anti-caché, entrega estructurada sin acceso a host y verificación Docker sin red (Antigravity CLI >= 1.5.19).";
             BenchmarkTaskPicker.ItemsSource = BenchmarkTasks.Where(task => task.CanRunWith(provider)).ToArray();
             BenchmarkTaskPicker.SelectedIndex = 0;
             BenchmarkRunStatus.Text = "";
+            LoadBenchmarkSkills();
             _ = LoadBenchmarkModelsAsync();
         }
+
         var providerName = provider.ToString();
         BenchmarkCapture.Visibility = benchmarkCandidate?.Provider == providerName ? Visibility.Visible : Visibility.Collapsed;
         if (benchmarkCandidate is { } candidate)
         {
             BenchmarkCandidateText.Text = $"{candidate.Scope ?? "Prompt"} · {LocalTime(candidate.Sent)} · {candidate.Model} · {candidate.Effort}";
-            BenchmarkCandidateQuota.Text = $"5 horas {ReadingLabel(candidate.Short)} · semanal {ReadingLabel(candidate.Week)}";
+            BenchmarkCandidateQuota.Text = $"5 horas {ReadingLabel(candidate.Short)} · semanal {ReadingLabel(candidate.Week)}"
+                + (candidate.CacheHitPct is { } cp ? $" · caché {Percent(cp)}" : "");
         }
+
         try
         {
-            var rows = ReadBenchmarks().Where(row => row.Attempt.Provider == providerName).ToArray();
-            BenchmarkStatus.Text = benchmarkCandidate?.Provider != providerName
-                ? "Para registrar una prueba por fuera de la suite, abrí el detalle en Prompts."
-                : "Usá el mismo ID y versión para todas las repeticiones de la tarea.";
-            BenchmarkRunsGrid.ItemsSource = rows.OrderByDescending(row => row.Attempt.Sent).Select(row => new
+            var allRows = BenchmarkStore.Read();
+
+            // Refresh dynamic task filter preserving selection
+            updatingBenchmarkFilters = true;
+            try
             {
-                Date = LocalTime(row.Attempt.Sent),
-                RunId = row.RunId ?? "—",
+                var prevTask = BenchmarkFilterTask.SelectedItem as string;
+                var taskOptions = new[] { "Todas las tareas" }
+                    .Concat(allRows.Select(r => r.Task).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(t => t, TextOrder))
+                    .ToArray();
+                if (BenchmarkFilterTask.ItemsSource is not string[] cur || !cur.SequenceEqual(taskOptions))
+                    BenchmarkFilterTask.ItemsSource = taskOptions;
+                BenchmarkFilterTask.SelectedItem = prevTask is not null && taskOptions.Contains(prevTask) ? prevTask : taskOptions[0];
+            }
+            finally { updatingBenchmarkFilters = false; }
+
+            var rows = GetFilteredBenchmarkRuns(allRows);
+
+            // Top KPI strip
+            var evaluatedTotal = rows.Count(r => r.Passed.HasValue);
+            var passedTotal = rows.Count(r => r.Passed == true);
+            var deltas = BenchmarkStore.ComputeSkillDeltas(rows);
+            var cacheValues = rows.Where(r => r.Attempt.CacheHitPct.HasValue).Select(r => r.Attempt.CacheHitPct!.Value).ToArray();
+
+            BmKpiRunsValue.Text = Number(rows.Length);
+            BmKpiRunsSub.Text = evaluatedTotal == 0 ? "Sin intentos evaluados" : $"{Number(evaluatedTotal)} evaluados · {rows.Select(r => r.Attempt.Provider).Distinct().Count()} prov.";
+            BmKpiPassValue.Text = evaluatedTotal > 0 ? Percent(100.0 * passedTotal / evaluatedTotal) : "—";
+            BmKpiPassSub.Text = evaluatedTotal > 0 ? $"{Number(passedTotal)} de {Number(evaluatedTotal)} aprobados" : "Sin veredicto todavía";
+            BmKpiPairsValue.Text = Number(deltas.Length);
+            BmKpiPairsSub.Text = deltas.Length > 0 ? "Comparativas Sin vs Con skills" : "Usá modo A/B para medir skills";
+            BmKpiCacheValue.Text = cacheValues.Length == 0 ? "—"
+                : cacheValues.Max() <= 1.0 ? "0 % (Limpia)"
+                : Percent(cacheValues.Average());
+            BmKpiCacheSub.Text = cacheValues.Length == 0
+                ? "Se audita en cada corrida nueva"
+                : $"Máx. {Percent(cacheValues.Max())} en {Number(cacheValues.Length)} corridas";
+
+            // Skill A/B Delta table
+            BenchmarkSkillDeltaCard.Visibility = deltas.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            BenchmarkSkillDeltaGrid.ItemsSource = deltas;
+
+            BenchmarkStatus.Text = benchmarkCandidate?.Provider != providerName
+                ? "Para registrar una prueba hecha a mano, abrí un prompt o chat en Prompts → Benchmark."
+                : "Usá el mismo ID y versión para todas las repeticiones de la tarea.";
+
+            BenchmarkRunsGrid.ItemsSource = rows.OrderByDescending(row => row.Attempt.Sent).Select(row => new BenchmarkRunRow(
+                LocalTime(row.Attempt.Sent),
+                row.RunId ?? "—",
+                row.Attempt.Provider,
                 row.Task,
-                Setup = $"{row.Attempt.Model} · {row.Attempt.Effort}",
-                Result = row.Passed switch { true => "Pasó", false => "Falló", _ => row.RunStatus ?? "Sin evaluar" },
-                Criteria = CriteriaLabel(row.Evaluation),
-                Method = row.Evaluation?.Method ?? "Registro manual",
-                Scope = row.Attempt.Scope ?? "Prompt",
-                Short = ReadingLabel(row.Attempt.Short),
-                Week = ReadingLabel(row.Attempt.Week),
-                row.Attempt.Calls,
-            }).ToArray();
+                $"{row.Attempt.Model} · {row.Attempt.Effort}",
+                row.Attempt.NormalizedSkills,
+                row.Passed switch { true => "Pasó", false => "Falló", _ => row.RunStatus ?? "Sin evaluar" },
+                CriteriaLabel(row.Evaluation),
+                row.Evaluation?.Method ?? "Registro manual",
+                row.Attempt.ExecutionMode ?? row.Attempt.Scope ?? "Prompt",
+                ReadingLabel(row.Attempt.Short),
+                ReadingLabel(row.Attempt.Week),
+                row.Attempt.Calls.HasValue ? Number(row.Attempt.Calls) : "—",
+                row.Attempt.CacheHitPct.HasValue ? Percent(row.Attempt.CacheHitPct) : "—",
+                DurationLabel(row.Attempt.DurationMs),
+                row)).ToArray();
+
             BenchmarkDailyGrid.ItemsSource = rows.SelectMany(row =>
                     (row.Attempt.ShortReadings ?? [row.Attempt.Short]).Select(reading => (Run: row, Window: "5 horas", Reading: reading))
                     .Concat((row.Attempt.WeekReadings ?? [row.Attempt.Week]).Select(reading => (Run: row, Window: "Semanal", Reading: reading))))
                 .Where(entry => entry.Reading.Status == "observed" && entry.Reading.Reset.HasValue)
-                .GroupBy(entry => new { Day = (entry.Reading.After ?? entry.Run.Attempt.Sent).ToLocalTime().Date, entry.Window, entry.Reading.Reset,
-                    entry.Run.Attempt.Provider, entry.Run.Attempt.Plan, entry.Run.Attempt.Pool })
+                .GroupBy(entry => new
+                {
+                    Day = (entry.Reading.After ?? entry.Run.Attempt.Sent).ToLocalTime().Date,
+                    entry.Window,
+                    entry.Reading.Reset,
+                    entry.Run.Attempt.Provider,
+                    entry.Run.Attempt.Plan,
+                    entry.Run.Attempt.Pool,
+                })
                 .OrderByDescending(group => group.Key.Day).ThenByDescending(group => group.Key.Reset)
                 .Select(group =>
                 {
@@ -362,26 +497,47 @@ public partial class MainWindow
                         Coverage = $"{independent.Length}/{readings.Length}",
                     };
                 }).ToArray();
+
             BenchmarkSummaryGrid.ItemsSource = rows
-                .GroupBy(row => new { row.Task, row.Attempt.Provider, row.Attempt.Plan, row.Attempt.Pool, row.Attempt.Model, row.Attempt.Effort,
-                    Method = row.Evaluation?.Method ?? "Registro manual", CriteriaTotal = row.Evaluation?.Total,
-                    Capture = row.Attempt.Scope ?? "Prompt" })
+                .GroupBy(row => new
+                {
+                    row.Task,
+                    row.Attempt.Provider,
+                    row.Attempt.Plan,
+                    row.Attempt.Pool,
+                    row.Attempt.Model,
+                    row.Attempt.Effort,
+                    Skills = row.Attempt.NormalizedSkills,
+                    SkillsHash = row.Attempt.SkillsHash ?? "",
+                    Method = row.Evaluation?.Method ?? "Registro manual",
+                    CriteriaTotal = row.Evaluation?.Total,
+                    Capture = row.Attempt.ExecutionMode ?? row.Attempt.Scope ?? "Prompt",
+                })
                 .OrderBy(group => group.Key.Task, StringComparer.CurrentCultureIgnoreCase)
                 .ThenBy(group => group.Key.Model, StringComparer.CurrentCultureIgnoreCase)
+                .ThenBy(group => group.Key.Skills, StringComparer.CurrentCultureIgnoreCase)
                 .Select(group =>
                 {
                     var evaluated = group.Count(run => run.Passed.HasValue);
+                    var medCalls = BenchmarkStore.MedianNullable(group.Select(r => r.Attempt.Calls.HasValue ? (double?)r.Attempt.Calls.Value : null));
+                    var caches = group.Where(r => r.Attempt.CacheHitPct.HasValue).Select(r => r.Attempt.CacheHitPct!.Value).ToArray();
+                    var skillDisplay = string.IsNullOrEmpty(group.Key.SkillsHash)
+                        ? group.Key.Skills
+                        : $"{group.Key.Skills} (#{group.Key.SkillsHash[..Math.Min(6, group.Key.SkillsHash.Length)]})";
                     return new
                     {
                         group.Key.Task,
                         Method = $"{group.Key.Method} · {group.Key.Capture}",
                         Criteria = CriteriaSummary(group.Select(run => run.Evaluation)),
                         Setup = $"{group.Key.Model} · {group.Key.Effort}",
-                        Scope = $"{group.Key.Provider} · {group.Key.Plan ?? "plan sin registrar"} · {group.Key.Pool}",
-                        Passed = evaluated == 0 ? "—" : $"{group.Count(run => run.Passed == true)}/{evaluated} ({group.Count()} intentos)",
+                        Skills = skillDisplay,
+                        Scope = $"{group.Key.Provider} · {group.Key.Plan ?? "sin plan"} · {group.Key.Pool}",
+                        Passed = evaluated == 0 ? "—" : $"{group.Count(run => run.Passed == true)}/{evaluated} ({group.Count()} int.)",
+                        Calls = medCalls.HasValue ? medCalls.Value.ToString("0.#", Locale) : "—",
+                        Cache = caches.Length == 0 ? "—" : Percent(caches.Average()),
                         Short = MedianQuota(group.Select(run => run.Attempt.Short)),
                         Week = MedianQuota(group.Select(run => run.Attempt.Week)),
-                        Time = DurationLabel(Median(group.Select(run => (double)run.Attempt.DurationMs))),
+                        Time = DurationLabel(BenchmarkStore.Median(group.Select(run => (double)run.Attempt.DurationMs))),
                     };
                 }).ToArray();
         }
@@ -419,39 +575,9 @@ public partial class MainWindow
     {
         var items = readings.ToArray();
         var values = items.Where(item => item.Status == "observed" && item.Drop.HasValue).Select(item => item.Drop!.Value).ToArray();
-        return values.Length == 0 ? "—" : $"{Percent(Median(values))} ({values.Length}/{items.Length})";
-    }
-
-    private static double Median(IEnumerable<double> values)
-    {
-        var sorted = values.Order().ToArray();
-        return (sorted[(sorted.Length - 1) / 2] + sorted[sorted.Length / 2]) / 2;
+        return values.Length == 0 ? "—" : $"{Percent(BenchmarkStore.Median(values))} ({values.Length}/{items.Length})";
     }
 
     private static string DurationLabel(double milliseconds) =>
         TimeSpan.FromMilliseconds(Math.Max(0, milliseconds)).ToString(@"h\:mm\:ss");
-
-    private sealed record BenchmarkRun(string Task, bool? Passed, BenchmarkCandidate Attempt, BenchmarkEvaluation? Evaluation = null,
-        string? RunId = null, string? RunStatus = null);
-    private sealed record BenchmarkEvaluation(string Method, int? Completed, int? Total, string? TaskRef, string? TaskChecksum);
-    private sealed record BenchmarkCandidate(DateTimeOffset Sent, DateTimeOffset Ended, string Provider, string? Plan,
-        string Pool, string Model, string Effort, long DurationMs, long? Calls, BenchmarkReading Short, BenchmarkReading Week,
-        string? Scope = null, BenchmarkReading[]? ShortReadings = null, BenchmarkReading[]? WeekReadings = null);
-    private sealed record BenchmarkReading(string Status, double? Drop, DateTimeOffset? Before, DateTimeOffset? After, DateTimeOffset? Reset)
-    {
-        public static BenchmarkReading From(JsonElement impact, DateTimeOffset sent, DateTimeOffset ended, bool combined)
-        {
-            var before = impact.Get("before").Date("at");
-            var after = impact.Get("after").Date("at");
-            var drop = impact.Number("deltaPp");
-            var status = impact.Text("status") ?? "unavailable";
-            if (combined) status = "combined";
-            else if (impact.Count("otherTurns") is > 0) status = "shared";
-            else if (status == "observed" && (before is null || after is null ||
-                before > sent || after < ended || sent - before > TimeSpan.FromMinutes(1) || after - ended > TimeSpan.FromMinutes(1) ||
-                impact.Get("fluctuated").ValueKind == JsonValueKind.True))
-                status = "partial";
-            return new BenchmarkReading(status, drop, before, after, impact.Date("resetsAt"));
-        }
-    }
 }
