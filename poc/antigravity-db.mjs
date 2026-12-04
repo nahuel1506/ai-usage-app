@@ -10,6 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   isKnownModelEnum,
   modelLabelFromEnum,
+  normalizeTranscriptModelName,
   parseStepMetadata,
   parseTrajectoryMeta,
   parseUserPreview,
@@ -127,8 +128,10 @@ function resolveUnknownModelsFromTranscript(home, cascadeId, stepModels) {
         const match = /Model Selection` from .+? to (.+?)\.\s/.exec(obj.content);
         if (match) currentName = match[1].trim();
       }
-      if (obj.type === 'PLANNER_RESPONSE' && currentName && stepModels.has(obj.step_index)) {
-        discovered.set(stepModels.get(obj.step_index), currentName);
+      if (obj.type === 'PLANNER_RESPONSE' && stepModels.has(obj.step_index)) {
+        const directName = typeof obj.model === 'string' ? normalizeTranscriptModelName(obj.model) : null;
+        const resolved = directName || currentName;
+        if (resolved) discovered.set(stepModels.get(obj.step_index), resolved);
       }
     }
   } catch { /* Transcript may not exist for older conversations */ }

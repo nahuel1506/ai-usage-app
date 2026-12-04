@@ -240,7 +240,21 @@ internal static class VersusEngine
             rows.Add(new VersusMatrixRow(metric, category, vals, summary, present.Length >= 2 ? best.Index : null));
         }
 
-        // Real-world usage rows
+        // Benchmark rows first (primary Versus focus)
+        AddRow("Aprobación (benchmarks)", "Benchmark", s => s.BmPassRatePct,
+            s => s.BmEvaluated > 0 ? $"{Percent(s.BmPassRatePct)} ({s.BmPassed}/{s.BmEvaluated})" : "—", lowerIsBetter: false, isPercentPoint: true);
+        AddRow("Mediana cuota 5 h (bm)", "Benchmark", s => s.BmMed5hDrop,
+            s => Percent(s.BmMed5hDrop), lowerIsBetter: true, isPercentPoint: true);
+        AddRow("Mediana cuota sem. (bm)", "Benchmark", s => s.BmMedWeekDrop,
+            s => Percent(s.BmMedWeekDrop), lowerIsBetter: true, isPercentPoint: true);
+        AddRow("Pasos medianos (bm)", "Benchmark", s => s.BmMedCalls,
+            s => s.BmMedCalls.HasValue ? s.BmMedCalls.Value.ToString("0.#", Locale) : "—", lowerIsBetter: true);
+        AddRow("Tiempo mediano (bm)", "Benchmark", s => s.BmMedDurationSec,
+            s => s.BmMedDurationSec.HasValue ? TimeSpan.FromSeconds(s.BmMedDurationSec.Value).ToString(@"m\:ss") : "—", lowerIsBetter: true, unitSuffix: " s");
+        AddRow("Caché máx. (bm)", "Benchmark", s => s.BmMaxCachePct,
+            s => Percent(s.BmMaxCachePct), lowerIsBetter: true, isPercentPoint: true);
+
+        // Real-world usage rows (complementary context)
         AddRow("Baja 5 h / prompt", "Uso real", s => s.UsageAvg5hDrop,
             s => s.UsageAvg5hDrop.HasValue ? $"{Percent(s.UsageAvg5hDrop)} ({s.UsageMeasured5h})" : "—", lowerIsBetter: true, isPercentPoint: true);
         AddRow("Baja semanal / prompt", "Uso real", s => s.UsageAvgWeekDrop,
@@ -253,18 +267,6 @@ internal static class VersusEngine
             s => Money(s.UsageAvgCostUsd), lowerIsBetter: true);
         AddRow("Prompts en el período", "Uso real", s => s.UsageTurns > 0 ? s.UsageTurns : null,
             s => s.UsageTurns > 0 ? Number(s.UsageTurns) : "0", lowerIsBetter: false);
-
-        // Benchmark rows
-        AddRow("Aprobación (benchmarks)", "Benchmark", s => s.BmPassRatePct,
-            s => s.BmEvaluated > 0 ? $"{Percent(s.BmPassRatePct)} ({s.BmPassed}/{s.BmEvaluated})" : "—", lowerIsBetter: false, isPercentPoint: true);
-        AddRow("Mediana cuota 5 h (bm)", "Benchmark", s => s.BmMed5hDrop,
-            s => Percent(s.BmMed5hDrop), lowerIsBetter: true, isPercentPoint: true);
-        AddRow("Mediana cuota sem. (bm)", "Benchmark", s => s.BmMedWeekDrop,
-            s => Percent(s.BmMedWeekDrop), lowerIsBetter: true, isPercentPoint: true);
-        AddRow("Pasos medianos (bm)", "Benchmark", s => s.BmMedCalls,
-            s => s.BmMedCalls.HasValue ? s.BmMedCalls.Value.ToString("0.#", Locale) : "—", lowerIsBetter: true);
-        AddRow("Tiempo mediano (bm)", "Benchmark", s => s.BmMedDurationSec,
-            s => s.BmMedDurationSec.HasValue ? TimeSpan.FromSeconds(s.BmMedDurationSec.Value).ToString(@"m\:ss") : "—", lowerIsBetter: true, unitSuffix: " s");
 
         return rows.ToArray();
     }

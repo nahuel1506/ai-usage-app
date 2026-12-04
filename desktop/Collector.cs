@@ -257,13 +257,6 @@ internal sealed record QuotaSample(DateTimeOffset At, JsonElement Root, bool Sav
         return default;
     }
 
-    internal JsonElement WindowByPool(string pool) =>
-        Quota.Rows("windows").FirstOrDefault(window =>
-            string.Equals(window.Text("pool"), pool, StringComparison.OrdinalIgnoreCase));
-
     internal double? Left(int minutes, string? pool = null) =>
         Window(minutes, pool).Number("usedPercent") is { } used ? Math.Clamp(100 - used, 0, 100) : null;
-
-    internal double? LeftByPool(string pool) =>
-        WindowByPool(pool).Number("usedPercent") is { } used ? Math.Clamp(100 - used, 0, 100) : null;
 }

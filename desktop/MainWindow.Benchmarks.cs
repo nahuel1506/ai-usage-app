@@ -226,6 +226,7 @@ public partial class MainWindow
         BenchmarkTaskId.Clear();
         ResetBenchmarkEvaluation();
         SelectPage("benchmarks");
+        BenchmarksTabControl.SelectedIndex = 0;
     }
 
     private static BenchmarkReading CombineReadings(BenchmarkReading[] readings, bool planChanged)
@@ -295,6 +296,7 @@ public partial class MainWindow
             BenchmarkStore.Store(new BenchmarkRun(task, passed, taggedAttempt, evaluation));
             benchmarkCandidate = null;
             RenderBenchmarks();
+            if (IsVersusVisible) RenderVersus();
             BenchmarkStatus.Text = "Intento guardado. Podés volver a Prompts para registrar otra repetición.";
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)

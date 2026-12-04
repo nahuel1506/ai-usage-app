@@ -12,8 +12,10 @@ const RECENT_WINDOW_MS = 35 * 86_400_000;
 const HEADER_BYTES = 64 * 1024;
 const MAX_COMPRESSED = 128 * 1024 * 1024;
 const MAX_SESSION_LINE = 64 * 1024 * 1024;
-const FAST_SKIP_THRESHOLD = 4096;
-const RELEVANT_MARKERS = [
+const STREAM_CHUNK_BYTES = 1024 * 1024;
+const FAST_SKIP_THRESHOLD = 512;
+const HEAD_SCAN_BYTES = 512;
+const HEAD_MARKERS = [
   'token_usage_record',
   'token_count',
   'task_started',
@@ -22,17 +24,28 @@ const RELEVANT_MARKERS = [
   'turn_context',
   'session_meta',
   'user_message',
-  'user.',
+  '"function_call"',
+  '"custom_tool_call"',
+  '"web_search_call"',
+  '"mcp_call"',
 ].map(s => Buffer.from(s, 'utf8'));
+const MARKER_MESSAGE = Buffer.from('"message"', 'utf8');
+const MARKER_ROLE_USER = Buffer.from('"user"', 'utf8');
+const MARKER_USER_KIND = Buffer.from('"user.', 'utf8');
 
 const usageKeys = [
   'input_tokens', 'cached_input_tokens', 'cache_write_input_tokens',
   'output_tokens', 'reasoning_output_tokens', 'total_tokens',
 ];
 
-function bufferHasRelevantMarker(buf) {
-  for (let i = 0; i < RELEVANT_MARKERS.length; i++) {
-    if (buf.includes(RELEVANT_MARKERS[i])) return true;
+function bufferMightBeRelevant(buf) {
+  if (buf.length <= FAST_SKIP_THRESHOLD || buf[0] !== 123) return true;
+  const head = buf.subarray(0, HEAD_SCAN_BYTES);
+  for (let i = 0; i < HEAD_MARKERS.length; i++) {
+    if (head.includes(HEAD_MARKERS[i])) return true;
+  }
+  if (head.includes(MARKER_MESSAGE) && (head.includes(MARKER_ROLE_USER) || buf.includes(MARKER_USER_KIND))) {
+    return true;
   }
   return false;
 }
@@ -276,7 +289,10 @@ export function summarizeRollout(head, lines, accountId, salt, includePreviews =
 async function appendSession(state, path, size) {
   const compressed = path.endsWith('.zst');
   if (!compressed && size <= state.cursor) return;
-  const source = createReadStream(path, compressed ? {} : { start: state.cursor, end: size - 1 });
+  const source = createReadStream(
+    path,
+    compressed ? { highWaterMark: STREAM_CHUNK_BYTES } : { start: state.cursor, end: size - 1, highWaterMark: STREAM_CHUNK_BYTES },
+  );
   const decoder = compressed ? createZstdDecompress() : null;
   if (decoder) source.once('error', error => decoder.destroy(error));
   const stream = decoder ? source.pipe(decoder) : source;
@@ -284,7 +300,7 @@ async function appendSession(state, path, size) {
   let length = 0;
   let cursor = state.cursor;
   function feedBuffer(buf) {
-    if (buf.length > FAST_SKIP_THRESHOLD && !bufferHasRelevantMarker(buf)) return;
+    if (!bufferMightBeRelevant(buf)) return;
     state.reader.add(buf.toString('utf8'));
   }
   try {

@@ -66,21 +66,6 @@ async function readSavedRecordings(folder) {
   return items.slice(-50_000);
 }
 
-function buildManualSample(observedAt, windows) {
-  return {
-    type: 'sample',
-    provider: 'antigravity',
-    observedAt,
-    quota: {
-      source: windows.length ? 'manual-settings' : 'none',
-      observedAt,
-      readMs: 0,
-      plan: 'Antigravity',
-      windows,
-    },
-  };
-}
-
 function latestWindowsFrom(records) {
   const byKey = new Map();
   for (const rec of records) {
@@ -156,7 +141,6 @@ async function main() {
   }
   const dataFolder = join(process.env.LOCALAPPDATA || join(homedir(), '.local', 'state'), 'AIUsageIntelligence');
   const recordingsFolder = join(dataFolder, 'poc');
-  const manualQuotaFile = join(recordingsFolder, 'antigravity-quota.jsonl');
   const pricingCachePath = join(dataFolder, 'pricing-cache.json');
   const cachedPricing = await readPricingCache(pricingCachePath);
   if (cachedPricing) applyExternalPricing(cachedPricing);
@@ -185,7 +169,7 @@ async function main() {
   process.once('SIGTERM', abort);
 
   const input = values['stop-on-stdin-close'] ? createInterface({ input: process.stdin }) : null;
-  input?.on('line', async line => {
+  input?.on('line', line => {
     if (!values.watch) return;
     const selection = /^session ([a-f0-9]{16})(?: ([0-9]+))?$/.exec(line);
     const session = selection?.[1];
@@ -194,37 +178,6 @@ async function main() {
       workspace.selectionId = selection[2];
       pendingRefresh = true;
       delay?.abort();
-      return;
-    }
-    if (line.startsWith('quota ')) {
-      try {
-        const payload = JSON.parse(line.slice(6));
-        const avail = Number(payload.availablePercent);
-        if (!Number.isFinite(avail) || avail < 0 || avail > 100) return;
-        const pool = typeof payload.pool === 'string' && payload.pool.trim() ? payload.pool.trim().slice(0, 40) : 'gemini';
-        const minutes = Number.isSafeInteger(payload.minutes) && payload.minutes > 0 ? payload.minutes : 300;
-        const observedAt = new Date().toISOString();
-        const usedPercent = Number((100 - avail).toFixed(2));
-
-        const latest = new Map(latestWindowsFrom([...recordedHistory, ...liveRecords]).map(w => [`${w.pool}/${w.minutes}`, w]));
-        const prev = latest.get(`${pool}/${minutes}`);
-        const prevResetMs = prev?.resetsAt ? Date.parse(prev.resetsAt) : NaN;
-        const reusePrevReset = Number.isFinite(prevResetMs) && prevResetMs > Date.now() && usedPercent >= (prev?.usedPercent ?? 0);
-        const resetsAt = typeof payload.resetsAt === 'string' && Number.isFinite(Date.parse(payload.resetsAt))
-          ? new Date(Date.parse(payload.resetsAt)).toISOString()
-          : reusePrevReset
-            ? prev.resetsAt
-            : new Date(Date.now() + minutes * 60_000).toISOString();
-
-        latest.set(`${pool}/${minutes}`, { pool, slot: minutes === 10080 ? 'secondary' : 'primary', minutes, usedPercent, resetsAt });
-        const entry = buildManualSample(observedAt, [...latest.values()]);
-        await mkdir(recordingsFolder, { recursive: true, mode: 0o700 });
-        await appendFile(manualQuotaFile, JSON.stringify(entry) + '\n', { mode: 0o600 });
-        liveRecords.push({ time: Date.parse(observedAt), quota: entry.quota, recorded: true });
-        if (liveRecords.length > 5000) liveRecords.shift();
-        pendingRefresh = true;
-        delay?.abort();
-      } catch { /* Ignore invalid manual quota payload */ }
       return;
     }
     if (line === 'sample') {

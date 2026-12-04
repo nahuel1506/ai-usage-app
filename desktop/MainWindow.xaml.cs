@@ -75,7 +75,7 @@ public partial class MainWindow : Window
         RenderCostAnalytics();
         RenderAnalyticsPage();
         RenderSessionComparison();
-        if (activePage == "versus") RenderVersus();
+        if (IsVersusVisible) RenderVersus();
         DrawVisibleCharts();
     }
 
@@ -173,8 +173,6 @@ public partial class MainWindow : Window
 
         OverviewLegend1.Text = isCodex ? "●  5 h" : "●  Gemini 5 h";
         OverviewLegend2.Text = isCodex ? "●  Semanal" : "●  Gemini Semanal";
-        HistoryLegend1.Text = isCodex ? "●  5 horas" : "●  Gemini 5 h";
-        HistoryLegend2.Text = isCodex ? "●  Semanal" : "●  Gemini Semanal";
         HistoryCol1.Header = isCodex ? "5 h disponible" : "Gemini 5 h disp.";
         HistoryCol2.Header = isCodex ? "Semanal disponible" : "Gemini Sem. disp.";
 
@@ -199,7 +197,6 @@ public partial class MainWindow : Window
         ShortQuotaCard.Visibility = weeklyOnly ? Visibility.Collapsed : Visibility.Visible;
         QuotaStrip.Columns = weeklyOnly ? 1 : isCodex ? 2 : 4;
         OverviewLegend1.Visibility = weeklyOnly ? Visibility.Collapsed : Visibility.Visible;
-        HistoryLegend1.Visibility = weeklyOnly ? Visibility.Collapsed : Visibility.Visible;
         HistoryCol1.Visibility = weeklyOnly ? Visibility.Collapsed : Visibility.Visible;
         WindowOpt1.Visibility = weeklyOnly ? Visibility.Collapsed : Visibility.Visible;
 
@@ -280,7 +277,7 @@ public partial class MainWindow : Window
     {
         var activeBg = (Brush)Application.Current.Resources["AccentPrimary"];
         var mutedFg = (Brush)Application.Current.Resources["TextMuted"];
-        foreach (var btn in new[] { MetricDrop5hBtn, MetricDropWeekBtn, MetricAvgTurnBtn, MetricUsdBtn })
+        foreach (var btn in new[] { MetricDrop5hBtn, MetricDropWeekBtn })
         {
             var selected = Equals(btn.Tag, activeComparisonMetric);
             btn.Background = selected ? activeBg : Brushes.Transparent;
@@ -517,7 +514,7 @@ public partial class MainWindow : Window
             RenderCostAnalytics();
             RenderAnalyticsPage();
         }
-        if (VersusPanel.IsVisible) RenderVersus();
+        if (IsVersusVisible) RenderVersus();
         DisplayInteractions(state, sample.Root);
     }
 
@@ -542,9 +539,9 @@ public partial class MainWindow : Window
         var low = profile.Number("low");
         var high = profile.Number("high");
         text.Visibility = left.HasValue ? Visibility.Visible : Visibility.Collapsed;
-        if (!left.HasValue || count < 8 || low is not > 0 || high is not > 0)
+        if (!left.HasValue || count < 8 || high is not > 0)
         {
-            text.Text = count < 8 ? "Estimación sin muestra suficiente" : "Sin rango fiable con estas lecturas";
+            text.Text = count < 8 ? "Estimación sin muestra suficiente" : "Sin baja medible aún";
             text.ToolTip = $"{Number(count)} prompts aislados con dos lecturas. Mínimo 8 para estimar; los 0 % observados pueden ocultar bajas por redondeo.";
             return;
         }
@@ -555,6 +552,12 @@ public partial class MainWindow : Window
             ? $" En la verificación histórica, el rango de baja por prompt abarcó {Number(within)} de {Number(checkedCount)} casos posteriores."
             : " Todavía no hay casos posteriores suficientes para verificar el rango.";
         var fewer = (long)Math.Floor(left.Value / high.Value);
+        if (low is not > 0)
+        {
+            text.Text = $"≥ {Number(fewer)} prompts restantes";
+            text.ToolTip = $"Cota conservadora (p75: {Percent(high)} / prompt en {Number(count)} prompts aislados). Al menos el 25 % de tus prompts marcó 0 % por redondeo del proveedor, por lo que no se fija tope superior." + validationText;
+            return;
+        }
         var more = (long)Math.Floor(left.Value / low.Value);
         text.Text = fewer == more ? $"≈ {Number(fewer)} prompts restantes" : $"≈ {Number(fewer)}–{Number(more)} prompts restantes";
         text.ToolTip = $"Baja típica por prompt: {Percent(profile.Number("typical"))}. Rango basado en el 50 % central de {Number(count)} prompts aislados con lecturas comparables (últimos 30 días). Si aplican ambas ventanas, rige la que se agote primero." + validationText;
@@ -1581,7 +1584,7 @@ public partial class MainWindow : Window
     private void RefreshHistoryIfVisible()
     {
         var state = Current;
-        if (HistoryPanel.Visibility != Visibility.Visible || !state.HistoryDirty) return;
+        if (OverviewPanel.Visibility != Visibility.Visible || !state.HistoryDirty) return;
         state.HistoryDirty = false;
         var isCodex = state.Kind == ProviderKind.Codex;
         var weeklyOnly = IsCodexWeeklyOnly(state);
@@ -1614,7 +1617,6 @@ public partial class MainWindow : Window
         }
         rows.Reverse();
         HistoryGrid.ItemsSource = rows;
-        ChartRenderer.DrawQuotaChart(Chart, ChartEmpty, state);
     }
 
     private void Navigate(object sender, RoutedEventArgs e) => SelectPage((string)((Button)sender).Tag);
@@ -1626,9 +1628,7 @@ public partial class MainWindow : Window
         {
             "overview" => "Resumen",
             "analytics" => "Análisis",
-            "benchmarks" => "Benchmarks",
-            "versus" => "Modo Versus",
-            "history" => "Historial de cuota",
+            "benchmarks" => "Benchmarks & Versus",
             "sources" => "Fuentes",
             _ => "Prompts por chat",
         };
@@ -1636,11 +1636,9 @@ public partial class MainWindow : Window
         InteractionsPanel.Visibility = mode == "interactions" ? Visibility.Visible : Visibility.Collapsed;
         AnalyticsPanel.Visibility = mode == "analytics" ? Visibility.Visible : Visibility.Collapsed;
         BenchmarksPanel.Visibility = mode == "benchmarks" ? Visibility.Visible : Visibility.Collapsed;
-        VersusPanel.Visibility = mode == "versus" ? Visibility.Visible : Visibility.Collapsed;
-        HistoryPanel.Visibility = mode == "history" ? Visibility.Visible : Visibility.Collapsed;
         SourcesPanel.Visibility = mode == "sources" ? Visibility.Visible : Visibility.Collapsed;
 
-        foreach (var button in new[] { OverviewNav, InteractionsNav, AnalyticsNav, BenchmarksNav, VersusNav, HistoryNav, SourcesNav })
+        foreach (var button in new[] { OverviewNav, InteractionsNav, AnalyticsNav, BenchmarksNav, SourcesNav })
         {
             var selected = Equals(button.Tag, mode);
             button.Background = selected ? FrozenBrush("#1E2A45") : Brushes.Transparent;
@@ -1648,15 +1646,18 @@ public partial class MainWindow : Window
             button.Foreground = selected ? Brushes.White : FrozenBrush("#9FB0CC");
         }
         MainScroll.ScrollToTop();
+        if (mode == "overview") RefreshHistoryIfVisible();
         if (mode == "analytics")
         {
             RenderCostAnalytics();
             RenderAnalyticsPage();
         }
         if (mode == "interactions") RenderSessionComparison();
-        if (mode == "benchmarks") RenderBenchmarks();
-        if (mode == "versus") RenderVersus();
-        if (mode == "history") RefreshHistoryIfVisible();
+        if (mode == "benchmarks")
+        {
+            RenderBenchmarks();
+            if (BenchmarksTabControl.SelectedIndex == 1) RenderVersus();
+        }
         DrawVisibleCharts();
     }
 
@@ -1708,7 +1709,6 @@ public partial class MainWindow : Window
     private void DrawVisibleCharts()
     {
         if (OverviewPanel.Visibility == Visibility.Visible) ChartRenderer.DrawQuotaChart(OverviewChart, OverviewEmpty, Current);
-        if (HistoryPanel.Visibility == Visibility.Visible) ChartRenderer.DrawQuotaChart(Chart, ChartEmpty, Current);
     }
 
     private void OpenRecordings(object sender, RoutedEventArgs e)

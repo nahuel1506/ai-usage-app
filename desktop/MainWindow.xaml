@@ -327,8 +327,84 @@
                 </Trigger>
             </Style.Triggers>
         </Style>
+        <Style TargetType="CheckBox">
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Background="Transparent">
+                            <Border x:Name="Box" Width="16" Height="16" CornerRadius="4.5"
+                                    Background="{DynamicResource InputBg}" BorderBrush="{DynamicResource BorderSubtle}"
+                                    BorderThickness="1.3" Margin="0,0,7,0" VerticalAlignment="Center">
+                                <Path x:Name="CheckMark" Data="M 3,8 L 6.3,11.2 L 12.2,4.5"
+                                      Stroke="#FFFFFF" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                      StrokeLineJoin="Round" Visibility="Collapsed"/>
+                            </Border>
+                            <ContentPresenter VerticalAlignment="{TemplateBinding VerticalContentAlignment}" RecognizesAccessKey="True"/>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource AccentPrimary}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="{DynamicResource AccentPrimary}"/>
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource AccentPrimary}"/>
+                                <Setter TargetName="CheckMark" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.45"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style TargetType="Expander">
             <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Expander">
+                        <StackPanel>
+                            <ToggleButton x:Name="ExpanderToggle"
+                                          IsChecked="{Binding IsExpanded, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}"
+                                          Content="{TemplateBinding Header}" ContentTemplate="{TemplateBinding HeaderTemplate}"
+                                          Foreground="{TemplateBinding Foreground}" FontWeight="SemiBold" FontSize="13.5"
+                                          Cursor="Hand" FocusVisualStyle="{x:Null}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border x:Name="HeaderSurface" Background="Transparent" CornerRadius="7" Padding="4,4">
+                                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                                <Path x:Name="Chevron" Data="M 1,0 L 5.5,4 L 1,8" Stroke="{DynamicResource TextMuted}"
+                                                      StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                                      Margin="2,0,9,0" Width="8" Height="8" VerticalAlignment="Center"/>
+                                                <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <ControlTemplate.Triggers>
+                                            <Trigger Property="IsMouseOver" Value="True">
+                                                <Setter TargetName="HeaderSurface" Property="Background" Value="{DynamicResource BgHover}"/>
+                                                <Setter TargetName="Chevron" Property="Stroke" Value="{DynamicResource AccentPrimary}"/>
+                                            </Trigger>
+                                            <Trigger Property="IsChecked" Value="True">
+                                                <Setter TargetName="Chevron" Property="Data" Value="M 0,2 L 4,6.5 L 8,2"/>
+                                                <Setter TargetName="Chevron" Property="Stroke" Value="{DynamicResource AccentPrimary}"/>
+                                            </Trigger>
+                                        </ControlTemplate.Triggers>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <ContentPresenter x:Name="ExpandSite" Visibility="Collapsed"/>
+                        </StackPanel>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsExpanded" Value="True">
+                                <Setter TargetName="ExpandSite" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
         </Style>
     </Window.Resources>
 
@@ -414,7 +490,7 @@
                             <TextBlock Text="Análisis" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
-                    <Button x:Name="BenchmarksNav" Style="{StaticResource Nav}" Click="Navigate" Tag="benchmarks" AutomationProperties.Name="Benchmarks">
+                    <Button x:Name="BenchmarksNav" Style="{StaticResource Nav}" Click="Navigate" Tag="benchmarks" AutomationProperties.Name="Benchmarks y Versus">
                         <DockPanel LastChildFill="True">
                             <Ellipse x:Name="BenchmarkNavBadge" DockPanel.Dock="Right" Width="7" Height="7" Fill="#F59E0B"
                                      VerticalAlignment="Center" Margin="6,0,0,0" Visibility="Collapsed" ToolTip="Benchmark en ejecución"/>
@@ -426,24 +502,6 @@
                                 <TextBlock Text="Benchmarks" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" VerticalAlignment="Center"/>
                             </StackPanel>
                         </DockPanel>
-                    </Button>
-                    <Button x:Name="VersusNav" Style="{StaticResource Nav}" Click="Navigate" Tag="versus" AutomationProperties.Name="Modo Versus">
-                        <StackPanel Orientation="Horizontal">
-                            <Viewbox Width="15" Height="15" Margin="0,0,10,0" VerticalAlignment="Center">
-                                <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4"
-                                      StrokeLineJoin="Round" Data="M1,4 L6,12 L10,4 M11,8 H16 M13.5,5.5 L16,8 L13.5,10.5"/>
-                            </Viewbox>
-                            <TextBlock Text="Versus" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="HistoryNav" Style="{StaticResource Nav}" Click="Navigate" Tag="history" AutomationProperties.Name="Historial">
-                        <StackPanel Orientation="Horizontal">
-                            <Viewbox Width="15" Height="15" Margin="0,0,10,0" VerticalAlignment="Center">
-                                <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4"
-                                      StrokeLineJoin="Round" Data="M1,1 V15 H16 M4,11 L8,7 L11,9 L16,3"/>
-                            </Viewbox>
-                            <TextBlock Text="Historial" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" VerticalAlignment="Center"/>
-                        </StackPanel>
                     </Button>
                     <Button x:Name="SourcesNav" Style="{StaticResource Nav}" Click="Navigate" Tag="sources" AutomationProperties.Name="Fuentes y cobertura">
                         <StackPanel Orientation="Horizontal">
@@ -525,22 +583,39 @@
                         </Border>
                     </UniformGrid>
 
-                    <!-- Quota history preview -->
-                    <Border Style="{StaticResource Card}" Padding="16">
+                    <!-- Quota evolution chart + expandable reading log -->
+                    <Border Style="{StaticResource Card}" Padding="16" Margin="0,0,0,14">
                         <StackPanel>
                             <DockPanel Margin="0,0,0,8">
                                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
                                     <TextBlock x:Name="OverviewLegend1" Text="●  5 h" Foreground="{DynamicResource AccentPrimary}" FontWeight="SemiBold" FontSize="12" Margin="0,0,14,0"/>
                                     <TextBlock x:Name="OverviewLegend2" Text="●  Semanal" Foreground="{DynamicResource AccentSecondary}" FontWeight="SemiBold" FontSize="12"/>
                                 </StackPanel>
-                                <TextBlock Text="Cuota disponible" Style="{StaticResource CardTitle}"/>
+                                <TextBlock Text="Evolución de cuota disponible (%)" Style="{StaticResource CardTitle}"/>
                             </DockPanel>
-                            <Grid Height="160">
+                            <Grid Height="195">
                                 <Canvas x:Name="OverviewChart" SizeChanged="ChartSizeChanged" ClipToBounds="True"/>
                                 <TextBlock x:Name="OverviewEmpty" Text="Esperando muestras de cuota." Style="{StaticResource Meta}"
                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
                             </Grid>
                         </StackPanel>
+                    </Border>
+
+                    <Border Style="{StaticResource Card}" Padding="14">
+                        <Expander Header="Historial de lecturas de cuota">
+                            <DataGrid x:Name="HistoryGrid" AutoGenerateColumns="False" IsReadOnly="True" Margin="0,10,0,0"
+                                      Background="Transparent" Foreground="{DynamicResource TextPrimary}" BorderThickness="0"
+                                      GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource GridLine}"
+                                      HeadersVisibility="Column" RowHeaderWidth="0" CanUserAddRows="False" MaxHeight="340" RowHeight="33">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="Captura" Binding="{Binding Time}" Width="1.3*"/>
+                                    <DataGridTextColumn x:Name="HistoryCol1" Header="5 h disponible" Binding="{Binding Short}" Width="*" ElementStyle="{StaticResource QuotaValueCell}"/>
+                                    <DataGridTextColumn Header="Δ" Binding="{Binding Delta}" Width="0.75*"/>
+                                    <DataGridTextColumn x:Name="HistoryCol2" Header="Semanal disponible" Binding="{Binding Week}" Width="*" ElementStyle="{StaticResource QuotaValueCell}"/>
+                                    <DataGridTextColumn Header="Origen" Binding="{Binding Storage}" Width="1.2*"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </Expander>
                     </Border>
                 </StackPanel>
 
@@ -660,14 +735,6 @@
                                                 </DataGridTextColumn.ElementStyle>
                                             </DataGridTextColumn>
                                             <DataGridTextColumn Header="Tokens" Binding="{Binding TokensShort}" SortMemberPath="TotalTokens" Width="0.98*"/>
-                                            <DataGridTextColumn Visibility="Collapsed" Header="Costo API" Binding="{Binding CostText}" SortMemberPath="CostUsd" Width="0.82*">
-                                                <DataGridTextColumn.ElementStyle>
-                                                    <Style TargetType="TextBlock">
-                                                        <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridRow}}"/>
-                                                        <Setter Property="ToolTip" Value="{Binding CostHint}"/>
-                                                    </Style>
-                                                </DataGridTextColumn.ElementStyle>
-                                            </DataGridTextColumn>
                                         </DataGrid.Columns>
                                     </DataGrid>
                                 </Border>
@@ -784,7 +851,6 @@
                                                         <DataGridTextColumn Header="Caché" Binding="{Binding Cache}" Width="0.95*"/>
                                                         <DataGridTextColumn Header="Salida" Binding="{Binding Output}" Width="0.85*"/>
                                                         <DataGridTextColumn Header="Razonam." Binding="{Binding Reasoning}" Width="0.85*"/>
-                                                        <DataGridTextColumn Visibility="Collapsed" Header="Costo API" Binding="{Binding Cost}" Width="0.85*"/>
                                                     </DataGrid.Columns>
                                                 </DataGrid>
                                             </Expander>
@@ -849,8 +915,6 @@
                                                 <DataGridTextColumn Header="Prompts" Binding="{Binding Turns}" Width="0.68*"/>
                                                 <DataGridTextColumn Header="Pasos/prompt" Binding="{Binding AvgSteps}" Width="0.85*"/>
                                                 <DataGridTextColumn Header="Caché" Binding="{Binding Cache}" Width="0.68*"/>
-                                                <DataGridTextColumn Visibility="Collapsed" Header="Costo API" Binding="{Binding Cost}" Width="0.82*"/>
-                                                <DataGridTextColumn Visibility="Collapsed" Header="$/prompt" Binding="{Binding AvgTurn}" Width="0.82*"/>
                                                 <DataGridTextColumn Header="5 h / prompt" Binding="{Binding Drop5h}" Width="0.88*" ElementStyle="{StaticResource QuotaValueCell}"/>
                                                 <DataGridTextColumn Header="Sem. / prompt" Binding="{Binding DropWeek}" Width="0.9*" ElementStyle="{StaticResource QuotaValueCell}"/>
                                             </DataGrid.Columns>
@@ -934,8 +998,6 @@
                                         <StackPanel Orientation="Horizontal">
                                             <Button x:Name="MetricDrop5hBtn" Style="{StaticResource SegmentButton}" Content="5 h / prompt" Tag="drop5h" Click="SelectComparisonMetric" Padding="11,4"/>
                                             <Button x:Name="MetricDropWeekBtn" Style="{StaticResource SegmentButton}" Content="Semanal / prompt" Tag="dropWeek" Click="SelectComparisonMetric" Padding="11,4"/>
-                                            <Button x:Name="MetricAvgTurnBtn" Visibility="Collapsed" Style="{StaticResource SegmentButton}" Content="$/prompt" Tag="avgTurn" Click="SelectComparisonMetric" Padding="11,4"/>
-                                            <Button x:Name="MetricUsdBtn" Visibility="Collapsed" Style="{StaticResource SegmentButton}" Content="Costo total" Tag="usd" Click="SelectComparisonMetric" Padding="11,4"/>
                                         </StackPanel>
                                     </Border>
                                 </DockPanel>
@@ -1094,477 +1156,449 @@
                     </Border>
                 </StackPanel>
 
-                <!-- ======================== BENCHMARKS PANEL ======================== -->
+                <!-- ======================== BENCHMARKS & VERSUS HUB ======================== -->
                 <StackPanel x:Name="BenchmarksPanel" Visibility="Collapsed">
-                    <!-- Row 1: Runner Configuration Card -->
-                    <Border Style="{StaticResource Card}" Padding="18" Margin="0,0,0,14">
-                        <StackPanel>
-                            <DockPanel Margin="0,0,0,4">
-                                <Button x:Name="BenchmarkReload" DockPanel.Dock="Right" Content="Actualizar modelos"
-                                        Click="ReloadBenchmarkModels" Padding="11,5" FontSize="12"/>
-                                <TextBlock x:Name="BenchmarkRunnerTitle" Text="Ejecutar benchmark aislado" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
-                            </DockPanel>
-                            <TextBlock x:Name="BenchmarkAvailability" Style="{StaticResource Meta}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,12"/>
+                    <TabControl x:Name="BenchmarksTabControl" Style="{StaticResource ChatTabs}" SelectionChanged="SelectBenchmarkTab">
+                        <!-- TAB 1: EJECUTAR (Aislado + Skills A/B + Registro manual) -->
+                        <TabItem Header="Ejecutar">
+                            <StackPanel>
+                                <!-- Runner Configuration Card -->
+                                <Border Style="{StaticResource Card}" Padding="18" Margin="0,0,0,14">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,4">
+                                            <Button x:Name="BenchmarkReload" DockPanel.Dock="Right" Content="Actualizar modelos"
+                                                    Click="ReloadBenchmarkModels" Padding="11,5" FontSize="12"/>
+                                            <TextBlock x:Name="BenchmarkRunnerTitle" Text="Ejecutar benchmark aislado" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                        <TextBlock x:Name="BenchmarkAvailability" Style="{StaticResource Meta}" FontSize="12" TextWrapping="Wrap" Margin="0,2,0,12"/>
 
-                            <!-- Task & Mode Row -->
-                            <Grid Margin="0,0,0,10">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="1.5*"/>
-                                    <ColumnDefinition Width="12"/>
-                                    <ColumnDefinition Width="1*"/>
-                                    <ColumnDefinition Width="12"/>
-                                    <ColumnDefinition Width="0.72*"/>
-                                    <ColumnDefinition Width="12"/>
-                                    <ColumnDefinition Width="82"/>
-                                </Grid.ColumnDefinitions>
-                                <StackPanel Grid.Column="0">
-                                    <TextBlock Text="Tarea oficial (aislada sin red)" Style="{StaticResource Meta}" FontSize="11" Margin="2,0,0,4"/>
-                                    <ComboBox x:Name="BenchmarkTaskPicker" DisplayMemberPath="Label"
-                                              SelectionChanged="SelectBenchmarkTask" AutomationProperties.Name="Tarea de referencia"/>
-                                </StackPanel>
-                                <StackPanel Grid.Column="2">
-                                    <TextBlock Text="Modelo" Style="{StaticResource Meta}" FontSize="11" Margin="2,0,0,4"/>
-                                    <ComboBox x:Name="BenchmarkModel" DisplayMemberPath="Label" AutomationProperties.Name="Modelo"
-                                              SelectionChanged="SelectBenchmarkModel"/>
-                                </StackPanel>
-                                <StackPanel Grid.Column="4">
-                                    <TextBlock Text="Esfuerzo" Style="{StaticResource Meta}" FontSize="11" Margin="2,0,0,4"/>
-                                    <ComboBox x:Name="BenchmarkEffort" DisplayMemberPath="Label" AutomationProperties.Name="Esfuerzo de razonamiento"
-                                              SelectionChanged="SelectBenchmarkEffort"/>
-                                </StackPanel>
-                                <StackPanel Grid.Column="6">
-                                    <TextBlock Text="Intentos" Style="{StaticResource Meta}" FontSize="11" Margin="2,0,0,4"/>
-                                    <ComboBox x:Name="BenchmarkRepetitions" SelectedIndex="0" AutomationProperties.Name="Cantidad de intentos"
-                                              ToolTip="Cantidad de repeticiones (en modo A/B se corren pares Sin y Con skill intercalados)">
-                                        <ComboBoxItem Content="1"/>
-                                        <ComboBoxItem Content="2"/>
-                                        <ComboBoxItem Content="3"/>
-                                    </ComboBox>
-                                </StackPanel>
-                            </Grid>
-                            <TextBlock x:Name="BenchmarkTaskHint" Style="{StaticResource Meta}" FontSize="11.5" TextWrapping="Wrap" Margin="2,0,0,12"/>
+                                        <!-- Task & Mode Row -->
+                                        <Grid Margin="0,0,0,10">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="1.5*"/>
+                                                <ColumnDefinition Width="12"/>
+                                                <ColumnDefinition Width="1*"/>
+                                                <ColumnDefinition Width="12"/>
+                                                <ColumnDefinition Width="0.72*"/>
+                                                <ColumnDefinition Width="12"/>
+                                                <ColumnDefinition Width="82"/>
+                                            </Grid.ColumnDefinitions>
+                                            <StackPanel Grid.Column="0">
+                                                <TextBlock Text="Tarea oficial (aislada sin red)" Style="{StaticResource Meta}" FontSize="11" Margin="2,0,0,4"/>
+                                                <ComboBox x:Name="BenchmarkTaskPicker" DisplayMemberPath="Label"
+                                                          SelectionChanged="SelectBenchmarkTask" AutomationProperties.Name="Tarea de referencia"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="2">
+                                                <TextBlock Text="Modelo" Style="{StaticResource Meta}" FontSize="11" Margin="2,0,0,4"/>
+                                                <ComboBox x:Name="BenchmarkModel" DisplayMemberPath="Label" AutomationProperties.Name="Modelo"
+                                                          SelectionChanged="SelectBenchmarkModel"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="4">
+                                                <TextBlock Text="Esfuerzo" Style="{StaticResource Meta}" FontSize="11" Margin="2,0,0,4"/>
+                                                <ComboBox x:Name="BenchmarkEffort" DisplayMemberPath="Label" AutomationProperties.Name="Esfuerzo de razonamiento"
+                                                          SelectionChanged="SelectBenchmarkEffort"/>
+                                            </StackPanel>
+                                            <StackPanel Grid.Column="6">
+                                                <TextBlock Text="Intentos" Style="{StaticResource Meta}" FontSize="11" Margin="2,0,0,4"/>
+                                                <ComboBox x:Name="BenchmarkRepetitions" SelectedIndex="0" AutomationProperties.Name="Cantidad de intentos"
+                                                          ToolTip="Cantidad de repeticiones (en modo A/B se corren pares Sin y Con skill intercalados)">
+                                                    <ComboBoxItem Content="1"/>
+                                                    <ComboBoxItem Content="2"/>
+                                                    <ComboBoxItem Content="3"/>
+                                                </ComboBox>
+                                            </StackPanel>
+                                        </Grid>
+                                        <TextBlock x:Name="BenchmarkTaskHint" Style="{StaticResource Meta}" FontSize="11.5" TextWrapping="Wrap" Margin="2,0,0,12"/>
 
-                            <!-- Skills A/B Row -->
-                            <Border Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
-                                    BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="0,0,0,12">
-                                <StackPanel>
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="245"/>
-                                            <ColumnDefinition Width="12"/>
-                                            <ColumnDefinition/>
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Grid.Column="0">
-                                            <TextBlock Text="Experimento con skills" Style="{StaticResource Meta}" FontSize="11" Margin="2,0,0,4"/>
-                                            <ComboBox x:Name="BenchmarkSkillMode" SelectedIndex="0" SelectionChanged="SelectBenchmarkSkillMode"
-                                                      AutomationProperties.Name="Modo de skills">
-                                                <ComboBoxItem Content="Sin skills (baseline)"/>
-                                                <ComboBoxItem Content="Con skills seleccionadas"/>
-                                                <ComboBoxItem Content="A/B · Sin vs Con skills (intercalado)"/>
-                                            </ComboBox>
-                                        </StackPanel>
-                                        <StackPanel x:Name="BenchmarkSkillPickerPanel" Grid.Column="2" Visibility="Collapsed">
-                                            <DockPanel Margin="0,0,0,6">
-                                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                                                    <ComboBox x:Name="BenchmarkSkillGroupPicker" Width="155" MinHeight="28" Padding="8,3" FontSize="11.5"
-                                                              SelectionChanged="SelectBenchmarkSkillGroup" Margin="0,0,6,0"
-                                                              ToolTip="Seleccionar todas las skills de un grupo (ej. ingenieria)"/>
-                                                    <Button x:Name="BenchmarkSkillsAllBtn" Content="Todas" Click="SelectAllBenchmarkSkills"
-                                                            Padding="9,4" FontSize="11.5" Margin="0,0,5,0" ToolTip="Marcar todas las skills disponibles"/>
-                                                    <Button x:Name="BenchmarkSkillsNoneBtn" Content="Ninguna" Click="ClearBenchmarkSkills"
-                                                            Padding="9,4" FontSize="11.5" Margin="0,0,5,0" ToolTip="Desmarcar todas"/>
-                                                    <Button x:Name="BenchmarkSkillsBrowseBtn" Content="Carpeta…" Click="SelectBenchmarkSkillsFolder"
-                                                            Padding="9,4" FontSize="11.5" Margin="0,0,5,0" ToolTip="Elegir otra carpeta raíz de skills"/>
-                                                    <Button Content="↻" Click="ReloadBenchmarkSkills" Padding="8,4" FontSize="11.5" ToolTip="Recargar skills"/>
-                                                </StackPanel>
-                                                <TextBlock Text="Skills inyectadas en el entorno aislado (el modelo decide cuáles usar)"
-                                                           Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center" Margin="2,0,8,0"/>
-                                            </DockPanel>
-                                            <Border Background="{DynamicResource InputBg}" BorderBrush="{DynamicResource BorderSubtle}"
-                                                    BorderThickness="1" CornerRadius="8" Padding="8,6">
-                                                <ScrollViewer MaxHeight="112" VerticalScrollBarVisibility="Auto">
-                                                    <ItemsControl x:Name="BenchmarkSkillsList">
-                                                        <ItemsControl.ItemsPanel>
-                                                            <ItemsPanelTemplate>
-                                                                <WrapPanel/>
-                                                            </ItemsPanelTemplate>
-                                                        </ItemsControl.ItemsPanel>
-                                                        <ItemsControl.ItemTemplate>
-                                                            <DataTemplate>
-                                                                <Border Background="{DynamicResource BgSurface}" BorderBrush="{DynamicResource BorderSubtle}"
-                                                                        BorderThickness="1" CornerRadius="6" Padding="8,4" Margin="0,0,6,6"
-                                                                        ToolTip="{Binding Hint}">
-                                                                    <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
-                                                                              Checked="ToggleBenchmarkSkillCheck" Unchecked="ToggleBenchmarkSkillCheck"
-                                                                              Foreground="{DynamicResource TextPrimary}" FontSize="11.5" VerticalContentAlignment="Center">
-                                                                        <StackPanel Orientation="Horizontal">
-                                                                            <TextBlock Text="{Binding PillLabel}" Foreground="{DynamicResource TextPrimary}"/>
-                                                                            <TextBlock Text="{Binding Group, StringFormat=' · {0}'}" Foreground="{DynamicResource TextMuted}" FontSize="10.5" Margin="2,0,0,0"/>
-                                                                        </StackPanel>
-                                                                    </CheckBox>
-                                                                </Border>
-                                                            </DataTemplate>
-                                                        </ItemsControl.ItemTemplate>
-                                                    </ItemsControl>
-                                                </ScrollViewer>
+                                        <!-- Skills A/B Row -->
+                                        <Border Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
+                                                BorderThickness="1" CornerRadius="10" Padding="12,10" Margin="0,0,0,12">
+                                            <StackPanel>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="245"/>
+                                                        <ColumnDefinition Width="12"/>
+                                                        <ColumnDefinition/>
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Grid.Column="0">
+                                                        <TextBlock Text="Experimento con skills" Style="{StaticResource Meta}" FontSize="11" Margin="2,0,0,4"/>
+                                                        <ComboBox x:Name="BenchmarkSkillMode" SelectedIndex="0" SelectionChanged="SelectBenchmarkSkillMode"
+                                                                  AutomationProperties.Name="Modo de skills">
+                                                            <ComboBoxItem Content="Sin skills (baseline)"/>
+                                                            <ComboBoxItem Content="Con skills seleccionadas"/>
+                                                            <ComboBoxItem Content="A/B · Sin vs Con skills (intercalado)"/>
+                                                        </ComboBox>
+                                                    </StackPanel>
+                                                    <StackPanel x:Name="BenchmarkSkillPickerPanel" Grid.Column="2" Visibility="Collapsed">
+                                                        <DockPanel Margin="0,0,0,6">
+                                                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                                                <ComboBox x:Name="BenchmarkSkillGroupPicker" Width="155" MinHeight="28" Padding="8,3" FontSize="11.5"
+                                                                          SelectionChanged="SelectBenchmarkSkillGroup" Margin="0,0,6,0"
+                                                                          ToolTip="Seleccionar todas las skills de un grupo (ej. ingenieria)"/>
+                                                                <Button x:Name="BenchmarkSkillsAllBtn" Content="Todas" Click="SelectAllBenchmarkSkills"
+                                                                        Padding="9,4" FontSize="11.5" Margin="0,0,5,0" ToolTip="Marcar todas las skills disponibles"/>
+                                                                <Button x:Name="BenchmarkSkillsNoneBtn" Content="Ninguna" Click="ClearBenchmarkSkills"
+                                                                        Padding="9,4" FontSize="11.5" Margin="0,0,5,0" ToolTip="Desmarcar todas"/>
+                                                                <Button x:Name="BenchmarkSkillsBrowseBtn" Content="Carpeta…" Click="SelectBenchmarkSkillsFolder"
+                                                                        Padding="9,4" FontSize="11.5" Margin="0,0,5,0" ToolTip="Elegir otra carpeta raíz de skills"/>
+                                                                <Button Content="↻" Click="ReloadBenchmarkSkills" Padding="8,4" FontSize="11.5" ToolTip="Recargar skills"/>
+                                                            </StackPanel>
+                                                            <TextBlock Text="Skills inyectadas en el entorno aislado (el modelo decide cuáles usar)"
+                                                                       Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center" Margin="2,0,8,0"/>
+                                                        </DockPanel>
+                                                        <Border Background="{DynamicResource InputBg}" BorderBrush="{DynamicResource BorderSubtle}"
+                                                                BorderThickness="1" CornerRadius="8" Padding="8,6">
+                                                            <ScrollViewer MaxHeight="112" VerticalScrollBarVisibility="Auto">
+                                                                <ItemsControl x:Name="BenchmarkSkillsList">
+                                                                    <ItemsControl.ItemsPanel>
+                                                                        <ItemsPanelTemplate>
+                                                                            <WrapPanel/>
+                                                                        </ItemsPanelTemplate>
+                                                                    </ItemsControl.ItemsPanel>
+                                                                    <ItemsControl.ItemTemplate>
+                                                                        <DataTemplate>
+                                                                            <Border Background="{DynamicResource BgSurface}" BorderBrush="{DynamicResource BorderSubtle}"
+                                                                                    BorderThickness="1" CornerRadius="6" Padding="8,4" Margin="0,0,6,6"
+                                                                                    ToolTip="{Binding Hint}">
+                                                                                <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                                                                          Checked="ToggleBenchmarkSkillCheck" Unchecked="ToggleBenchmarkSkillCheck"
+                                                                                          Foreground="{DynamicResource TextPrimary}" FontSize="11.5" VerticalContentAlignment="Center">
+                                                                                    <StackPanel Orientation="Horizontal">
+                                                                                        <TextBlock Text="{Binding PillLabel}" Foreground="{DynamicResource TextPrimary}"/>
+                                                                                        <TextBlock Text="{Binding Group, StringFormat=' · {0}'}" Foreground="{DynamicResource TextMuted}" FontSize="10.5" Margin="2,0,0,0"/>
+                                                                                    </StackPanel>
+                                                                                </CheckBox>
+                                                                            </Border>
+                                                                        </DataTemplate>
+                                                                    </ItemsControl.ItemTemplate>
+                                                                </ItemsControl>
+                                                            </ScrollViewer>
+                                                        </Border>
+                                                        <TextBlock x:Name="BenchmarkSkillStatus" Style="{StaticResource Meta}" FontSize="11" Margin="2,5,0,0" TextWrapping="Wrap"/>
+                                                    </StackPanel>
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <!-- Action Buttons + Live Status -->
+                                        <DockPanel>
+                                            <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
+                                                <Button x:Name="BenchmarkRunButton" Content="Ejecutar benchmark" Click="RunBenchmarkSuite"
+                                                        Style="{StaticResource PrimaryButton}" IsEnabled="False" ToolTipService.ShowOnDisabled="True" Margin="0,0,8,0"/>
+                                                <Button x:Name="BenchmarkStopButton" Content="Detener al terminar" Click="StopBenchmarkSuite"
+                                                        Visibility="Collapsed" Margin="0,0,8,0"/>
+                                                <Button x:Name="BenchmarkCancelButton" Content="Cancelar ahora" Click="CancelBenchmarkAttempt"
+                                                        Style="{StaticResource DangerButton}" Visibility="Collapsed"/>
+                                            </StackPanel>
+                                            <TextBlock x:Name="BenchmarkModelStatus" Style="{StaticResource Meta}" FontSize="11.5"
+                                                       VerticalAlignment="Center" HorizontalAlignment="Right"/>
+                                        </DockPanel>
+                                        <ProgressBar x:Name="BenchmarkRunProgress" IsIndeterminate="True" Height="5" Margin="0,12,0,0" Visibility="Collapsed"/>
+                                        <TextBlock x:Name="BenchmarkRunStatus" Style="{StaticResource Meta}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
+
+                                        <Expander Header="Log en vivo de ejecución (Harbor / Docker / CLI)" Margin="0,8,0,0">
+                                            <Border Background="{DynamicResource LogBg}" BorderBrush="{DynamicResource BorderSubtle}"
+                                                    BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,6,0,0">
+                                                <TextBox x:Name="BenchmarkLogBox" IsReadOnly="True" TextWrapping="NoWrap" AcceptsReturn="True"
+                                                         FontFamily="Cascadia Mono, Consolas, Courier New" FontSize="11.5"
+                                                         Background="Transparent" Foreground="{DynamicResource LogFg}" BorderThickness="0"
+                                                         VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
+                                                         MinHeight="95" MaxHeight="220" Padding="0"/>
                                             </Border>
-                                            <TextBlock x:Name="BenchmarkSkillStatus" Style="{StaticResource Meta}" FontSize="11" Margin="2,5,0,0" TextWrapping="Wrap"/>
-                                        </StackPanel>
-                                    </Grid>
-                                </StackPanel>
-                            </Border>
-
-                            <!-- Action Buttons + Live Status -->
-                            <DockPanel>
-                                <StackPanel DockPanel.Dock="Left" Orientation="Horizontal">
-                                    <Button x:Name="BenchmarkRunButton" Content="Ejecutar benchmark" Click="RunBenchmarkSuite"
-                                            Style="{StaticResource PrimaryButton}" IsEnabled="False" ToolTipService.ShowOnDisabled="True" Margin="0,0,8,0"/>
-                                    <Button x:Name="BenchmarkStopButton" Content="Detener al terminar" Click="StopBenchmarkSuite"
-                                            Visibility="Collapsed" Margin="0,0,8,0"/>
-                                    <Button x:Name="BenchmarkCancelButton" Content="Cancelar ahora" Click="CancelBenchmarkAttempt"
-                                            Style="{StaticResource DangerButton}" Visibility="Collapsed"/>
-                                </StackPanel>
-                                <TextBlock x:Name="BenchmarkModelStatus" Style="{StaticResource Meta}" FontSize="11.5"
-                                           VerticalAlignment="Center" HorizontalAlignment="Right"/>
-                            </DockPanel>
-                            <ProgressBar x:Name="BenchmarkRunProgress" IsIndeterminate="True" Height="5" Margin="0,12,0,0" Visibility="Collapsed"/>
-                            <TextBlock x:Name="BenchmarkRunStatus" Style="{StaticResource Meta}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
-
-                            <Expander Header="Log en vivo de ejecución (Harbor / Docker / CLI)" Margin="0,8,0,0" Foreground="{DynamicResource TextPrimary}">
-                                <Border Background="{DynamicResource LogBg}" BorderBrush="{DynamicResource BorderSubtle}"
-                                        BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,6,0,0">
-                                    <TextBox x:Name="BenchmarkLogBox" IsReadOnly="True" TextWrapping="NoWrap" AcceptsReturn="True"
-                                             FontFamily="Cascadia Mono, Consolas, Courier New" FontSize="11.5"
-                                             Background="Transparent" Foreground="{DynamicResource LogFg}" BorderThickness="0"
-                                             VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto"
-                                             MinHeight="95" MaxHeight="220" Padding="0"/>
-                                </Border>
-                            </Expander>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Row 2: Manual Capture Card (visible only when capturing from Prompts) -->
-                    <Border x:Name="BenchmarkCapture" Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceTint}"
-                            BorderBrush="{DynamicResource BorderTint}" Padding="16" Margin="0,0,0,14" Visibility="Collapsed">
-                        <StackPanel>
-                            <TextBlock x:Name="BenchmarkCandidateText" Style="{StaticResource CardTitle}" TextWrapping="Wrap"/>
-                            <TextBlock x:Name="BenchmarkCandidateQuota" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,4,0,10"/>
-                            <WrapPanel Margin="0,0,0,8">
-                                <ComboBox x:Name="BenchmarkManualTaskPicker" MinWidth="270" DisplayMemberPath="Label"
-                                          SelectionChanged="SelectManualBenchmarkTask" AutomationProperties.Name="Tarea para registro manual"/>
-                                <Button x:Name="BenchmarkCopy" Content="Copiar enlace oficial" Click="CopyBenchmarkTask"
-                                        Margin="8,0,0,0" IsEnabled="False"/>
-                                <Button x:Name="BenchmarkImport" Content="Importar result.json de Harbor" Click="ImportBenchmarkResult"
-                                        Margin="8,0,0,0" IsEnabled="False"/>
-                            </WrapPanel>
-                            <WrapPanel Margin="0,0,0,8">
-                                <TextBox x:Name="BenchmarkTaskId" Width="250" MaxLength="120" Margin="0,0,8,0"
-                                         ToolTip="ID de tarea y versión, por ejemplo parser-v1" AutomationProperties.Name="ID de tarea y versión"/>
-                                <ComboBox x:Name="BenchmarkOutcome" MinWidth="145" Margin="0,0,8,0"
-                                          AutomationProperties.Name="Resultado de la evaluación">
-                                    <ComboBoxItem Content="Pasó"/>
-                                    <ComboBoxItem Content="Falló"/>
-                                    <ComboBoxItem Content="Sin evaluar"/>
-                                </ComboBox>
-                                <TextBox x:Name="BenchmarkManualSkills" Width="180" MaxLength="100" Margin="0,0,8,0"
-                                         ToolTip="Etiqueta de skill usada (vacío = Sin skills)" AutomationProperties.Name="Skills usadas"/>
-                                <Button Content="Guardar intento" Click="SaveBenchmark" Style="{StaticResource PrimaryButton}"/>
-                            </WrapPanel>
-                            <WrapPanel>
-                                <TextBlock Text="Criterios cumplidos / total (opcional):" Style="{StaticResource Meta}" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                                <TextBox x:Name="BenchmarkCriteriaPassed" Width="54" MaxLength="6" AutomationProperties.Name="Criterios cumplidos"/>
-                                <TextBlock Text="/" Margin="6,0" VerticalAlignment="Center"/>
-                                <TextBox x:Name="BenchmarkCriteriaTotal" Width="54" MaxLength="6" AutomationProperties.Name="Criterios totales"/>
-                            </WrapPanel>
-                            <TextBlock x:Name="BenchmarkAssessment" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,6,0,0"/>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Row 3: KPI Summary Strip -->
-                    <UniformGrid Columns="4" Margin="-6,0,-6,14">
-                        <Border Style="{StaticResource Card}" Padding="14" Margin="6,0">
-                            <StackPanel>
-                                <TextBlock Text="Corridas registradas" Style="{StaticResource Meta}" FontSize="11.5"/>
-                                <TextBlock x:Name="BmKpiRunsValue" Text="0" Style="{StaticResource KpiValue}"/>
-                                <TextBlock x:Name="BmKpiRunsSub" Text="Sin intentos evaluados" Style="{StaticResource Meta}" FontSize="11"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource Card}" Background="{DynamicResource BgSuccessTint}" BorderBrush="{DynamicResource BorderSuccess}" Padding="14" Margin="6,0">
-                            <StackPanel>
-                                <TextBlock Text="Tasa de aprobación" Style="{StaticResource Meta}" FontSize="11.5"/>
-                                <TextBlock x:Name="BmKpiPassValue" Text="—" Style="{StaticResource KpiValue}" Foreground="{DynamicResource AccentSuccess}"/>
-                                <TextBlock x:Name="BmKpiPassSub" Text="Sin veredicto todavía" Style="{StaticResource Meta}" FontSize="11"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}" Padding="14" Margin="6,0">
-                            <StackPanel>
-                                <TextBlock Text="Pares A/B de skills" Style="{StaticResource Meta}" FontSize="11.5"/>
-                                <TextBlock x:Name="BmKpiPairsValue" Text="0" Style="{StaticResource KpiValue}" Foreground="{DynamicResource AccentPrimary}"/>
-                                <TextBlock x:Name="BmKpiPairsSub" Text="Usá modo A/B para medir skills" Style="{StaticResource Meta}" FontSize="11"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceMint}" BorderBrush="{DynamicResource BorderMint}" Padding="14" Margin="6,0">
-                            <StackPanel>
-                                <TextBlock Text="Auditoría anti-caché" Style="{StaticResource Meta}" FontSize="11.5"/>
-                                <TextBlock x:Name="BmKpiCacheValue" Text="—" Style="{StaticResource KpiValue}" Foreground="{DynamicResource AccentSecondary}"/>
-                                <TextBlock x:Name="BmKpiCacheSub" Text="Se audita en cada corrida nueva" Style="{StaticResource Meta}" FontSize="11"/>
-                            </StackPanel>
-                        </Border>
-                    </UniformGrid>
-
-                    <!-- Row 4: Cross-Provider Filter Bar + Actions -->
-                    <DockPanel Margin="0,0,0,12">
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                            <Button Content="Exportar CSV" Click="ExportBenchmarksCsv" Padding="11,5" FontSize="12" Margin="0,0,8,0"/>
-                            <Button Content="Eliminar seleccionado" Click="DeleteSelectedBenchmarkRun" Style="{StaticResource DangerButton}" Padding="11,5" FontSize="12"/>
-                        </StackPanel>
-                        <WrapPanel VerticalAlignment="Center">
-                            <ComboBox x:Name="BenchmarkFilterProvider" Width="175" SelectedIndex="0" SelectionChanged="FilterBenchmarks" Margin="0,0,8,0">
-                                <ComboBoxItem Content="Todos los proveedores"/>
-                                <ComboBoxItem Content="Solo Codex"/>
-                                <ComboBoxItem Content="Solo Antigravity"/>
-                            </ComboBox>
-                            <ComboBox x:Name="BenchmarkFilterTask" Width="230" SelectionChanged="FilterBenchmarks" Margin="0,0,8,0"/>
-                            <ComboBox x:Name="BenchmarkFilterSkill" Width="150" SelectedIndex="0" SelectionChanged="FilterBenchmarks">
-                                <ComboBoxItem Content="Todas las skills"/>
-                                <ComboBoxItem Content="Solo sin skills"/>
-                                <ComboBoxItem Content="Solo con skills"/>
-                            </ComboBox>
-                        </WrapPanel>
-                    </DockPanel>
-                    <TextBlock x:Name="BenchmarkStatus" Style="{StaticResource Meta}" FontSize="11.5" TextWrapping="Wrap" Margin="2,0,0,10"/>
-
-                    <!-- Row 5: A/B Skill Impact Delta Card (auto-shown when pairs exist) -->
-                    <Border x:Name="BenchmarkSkillDeltaCard" Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceTint}"
-                            BorderBrush="{DynamicResource BorderTint}" Padding="16" Margin="0,0,0,14" Visibility="Collapsed">
-                        <StackPanel>
-                            <TextBlock Text="Impacto real de skills (A/B · Sin vs Con)" Style="{StaticResource CardTitle}"/>
-                            <TextBlock Text="Compara la misma tarea, modelo, esfuerzo y método con y sin skills aisladas." Style="{StaticResource Meta}" FontSize="11.5" Margin="0,3,0,10"/>
-                            <DataGrid x:Name="BenchmarkSkillDeltaGrid" Style="{StaticResource ChatQuotaGrid}" MaxHeight="240">
-                                <DataGrid.Columns>
-                                    <DataGridTextColumn Header="Tarea" Binding="{Binding Task}" Width="1.4*"/>
-                                    <DataGridTextColumn Header="Modelo · esfuerzo" Binding="{Binding Setup}" Width="1.6*"/>
-                                    <DataGridTextColumn Header="Skill" Binding="{Binding Skills}" Width="1.3*"/>
-                                    <DataGridTextColumn Header="Sin → Con" Binding="{Binding PassComparison}" Width="0.9*"/>
-                                    <DataGridTextColumn Header="Δ Aprob." Binding="{Binding PassDelta}" Width="0.8*" ElementStyle="{StaticResource QuotaValueCell}"/>
-                                    <DataGridTextColumn Header="Δ 5 h" Binding="{Binding ShortDelta}" Width="0.8*"/>
-                                    <DataGridTextColumn Header="Δ Sem." Binding="{Binding WeekDelta}" Width="0.8*"/>
-                                    <DataGridTextColumn Header="Δ Pasos" Binding="{Binding CallsDelta}" Width="0.7*"/>
-                                    <DataGridTextColumn Header="Δ Tiempo" Binding="{Binding TimeDelta}" Width="0.8*"/>
-                                    <DataGridTextColumn Header="Caché" Binding="{Binding CacheAudit}" Width="1*"/>
-                                </DataGrid.Columns>
-                            </DataGrid>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Row 6: Comparison Summary Table -->
-                    <Border Style="{StaticResource Card}" Padding="16" Margin="0,0,0,14">
-                        <StackPanel>
-                            <TextBlock Text="Comparación por tarea, modelo y skills" Style="{StaticResource CardTitle}"/>
-                            <TextBlock Text="Medianas de lecturas completas. Podés comparar Codex y Antigravity lado a lado usando los filtros de arriba." Style="{StaticResource Meta}" FontSize="11.5" TextWrapping="Wrap" Margin="0,3,0,10"/>
-                            <DataGrid x:Name="BenchmarkSummaryGrid" Style="{StaticResource ChatQuotaGrid}" MaxHeight="300">
-                                <DataGrid.Columns>
-                                    <DataGridTextColumn Header="Tarea" Binding="{Binding Task}" Width="1.35*"/>
-                                    <DataGridTextColumn Header="Modelo · esfuerzo" Binding="{Binding Setup}" Width="1.65*"/>
-                                    <DataGridTextColumn Header="Skills" Binding="{Binding Skills}" Width="1.15*"/>
-                                    <DataGridTextColumn Header="Proveedor · plan" Binding="{Binding Scope}" Width="1.35*"/>
-                                    <DataGridTextColumn Header="Aprobados" Binding="{Binding Passed}" Width="0.95*" ElementStyle="{StaticResource QuotaValueCell}"/>
-                                    <DataGridTextColumn Header="Pasos" Binding="{Binding Calls}" Width="0.58*"/>
-                                    <DataGridTextColumn Header="Caché" Binding="{Binding Cache}" Width="0.65*"/>
-                                    <DataGridTextColumn Header="Mediana 5 h" Binding="{Binding Short}" Width="0.95*"/>
-                                    <DataGridTextColumn Header="Mediana sem." Binding="{Binding Week}" Width="0.95*"/>
-                                    <DataGridTextColumn Header="Tiempo" Binding="{Binding Time}" Width="0.78*"/>
-                                    <DataGridTextColumn Header="Método" Binding="{Binding Method}" Width="1.1*"/>
-                                </DataGrid.Columns>
-                            </DataGrid>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Row 7: Quota per Day & Reset -->
-                    <Border Style="{StaticResource Card}" Padding="16" Margin="0,0,0,14">
-                        <Expander Header="Cuota consumida en benchmarks por día y reinicio" Foreground="{DynamicResource TextPrimary}">
-                            <StackPanel Margin="0,8,0,0">
-                                <TextBlock Text="Suma de bajas independientes por fecha y reinicio real de ventana." Style="{StaticResource Meta}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
-                                <DataGrid x:Name="BenchmarkDailyGrid" Style="{StaticResource ChatQuotaGrid}" MaxHeight="270">
-                                    <DataGrid.Columns>
-                                        <DataGridTextColumn Header="Día" Binding="{Binding Date}" Width="*"/>
-                                        <DataGridTextColumn Header="Ventana" Binding="{Binding Window}" Width="*"/>
-                                        <DataGridTextColumn Header="Reinicio" Binding="{Binding Reset}" Width="*"/>
-                                        <DataGridTextColumn Header="Proveedor · plan · grupo" Binding="{Binding Scope}" Width="1.7*"/>
-                                        <DataGridTextColumn Header="Bajó" Binding="{Binding Usage}" Width="*" ElementStyle="{StaticResource QuotaValueCell}"/>
-                                        <DataGridTextColumn Header="Lecturas usadas" Binding="{Binding Coverage}" Width="*"/>
-                                    </DataGrid.Columns>
-                                </DataGrid>
-                            </StackPanel>
-                        </Expander>
-                    </Border>
-
-                    <!-- Row 8: Full Individual Runs Log -->
-                    <Border Style="{StaticResource Card}" Padding="16">
-                        <StackPanel>
-                            <TextBlock Text="Intentos registrados" Style="{StaticResource CardTitle}" Margin="0,0,0,8"/>
-                            <DataGrid x:Name="BenchmarkRunsGrid" Style="{StaticResource ChatQuotaGrid}" SelectionMode="Single" MaxHeight="340">
-                                <DataGrid.Columns>
-                                    <DataGridTextColumn Header="Fecha" Binding="{Binding Date}" Width="1.05*"/>
-                                    <DataGridTextColumn Header="Prov." Binding="{Binding Provider}" Width="0.72*"/>
-                                    <DataGridTextColumn Header="Tarea" Binding="{Binding Task}" Width="1.35*"/>
-                                    <DataGridTextColumn Header="Modelo · esfuerzo" Binding="{Binding Setup}" Width="1.55*"/>
-                                    <DataGridTextColumn Header="Skills" Binding="{Binding Skills}" Width="1.05*">
-                                        <DataGridTextColumn.ElementStyle>
-                                            <Style TargetType="TextBlock">
-                                                <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridRow}}"/>
-                                                <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
-                                                <Setter Property="ToolTip" Value="{Binding SkillsHint}"/>
-                                            </Style>
-                                        </DataGridTextColumn.ElementStyle>
-                                    </DataGridTextColumn>
-                                    <DataGridTextColumn Header="Resultado" Binding="{Binding Result}" Width="0.85*" ElementStyle="{StaticResource QuotaValueCell}"/>
-                                    <DataGridTextColumn Header="Modo" Binding="{Binding Scope}" Width="0.72*"/>
-                                    <DataGridTextColumn Header="Pasos" Binding="{Binding Calls}" Width="0.55*"/>
-                                    <DataGridTextColumn Header="Caché" Binding="{Binding Cache}" Width="0.62*"/>
-                                    <DataGridTextColumn Header="Bajó 5 h" Binding="{Binding Short}" Width="0.92*"/>
-                                    <DataGridTextColumn Header="Bajó sem." Binding="{Binding Week}" Width="0.92*"/>
-                                    <DataGridTextColumn Header="Tiempo" Binding="{Binding Duration}" Width="0.75*"/>
-                                </DataGrid.Columns>
-                            </DataGrid>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
-
-                <!-- ======================== VERSUS PANEL ======================== -->
-                <StackPanel x:Name="VersusPanel" Visibility="Collapsed">
-                    <!-- Top Controls: Period, Task filter, Add Contender -->
-                    <DockPanel Margin="0,0,0,14">
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
-                            <Button x:Name="VersusAddContenderBtn" Content="+ Agregar competidor" Click="AddVersusContender"
-                                    Padding="12,5" FontSize="12" Margin="0,0,10,0" ToolTip="Escalá a 3, 4 o más modelos en paralelo"/>
-                            <Border Background="{DynamicResource BgSurface}" BorderBrush="{DynamicResource BorderSubtle}"
-                                    BorderThickness="1" CornerRadius="9" Padding="3">
-                                <StackPanel Orientation="Horizontal">
-                                    <Button x:Name="VersusPeriod24hBtn" Style="{StaticResource SegmentButton}" Content="24 h" Tag="24h" Click="SelectVersusPeriod"/>
-                                    <Button x:Name="VersusPeriod7dBtn" Style="{StaticResource SegmentButton}" Content="7 días" Tag="7d" Click="SelectVersusPeriod"/>
-                                    <Button x:Name="VersusPeriod30dBtn" Style="{StaticResource SegmentButton}" Content="30 días" Tag="30d" Click="SelectVersusPeriod"/>
-                                </StackPanel>
-                            </Border>
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="Tarea (benchmarks):" Style="{StaticResource Meta}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
-                            <ComboBox x:Name="VersusTaskFilter" Width="250" SelectionChanged="FilterVersusTask"/>
-                        </StackPanel>
-                    </DockPanel>
-
-                    <!-- Dynamic Contender Pickers (starts with A & B, scales to N) -->
-                    <UniformGrid x:Name="VersusPickersGrid" Columns="2" Margin="-6,0,-6,4"/>
-
-                    <!-- Side-by-Side Contender Cards -->
-                    <TextBlock x:Name="VersusEmptyNotice" Text="Todavía no hay modelos registrados para comparar." Style="{StaticResource Meta}" Visibility="Collapsed" Margin="2,8"/>
-                    <UniformGrid x:Name="VersusCardsGrid" Columns="2" Margin="-6,0,-6,4"/>
-
-                    <!-- Visual Bar Comparison Chart -->
-                    <Border Style="{StaticResource Card}" Padding="16" Margin="0,0,0,14">
-                        <StackPanel>
-                            <DockPanel Margin="0,0,0,10">
-                                <Border DockPanel.Dock="Right" Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
-                                        BorderThickness="1" CornerRadius="8" Padding="2">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Button x:Name="VersusMet5hBtn" Style="{StaticResource SegmentButton}" Content="5 h (uso)" Tag="usage5h" Click="SelectVersusChartMetric" Padding="10,4"/>
-                                        <Button x:Name="VersusMetWeekBtn" Style="{StaticResource SegmentButton}" Content="Sem. (uso)" Tag="usageWeek" Click="SelectVersusChartMetric" Padding="10,4"/>
-                                        <Button x:Name="VersusMetUsdBtn" Style="{StaticResource SegmentButton}" Content="$/prompt" Tag="usageUsd" Click="SelectVersusChartMetric" Padding="10,4"/>
-                                        <Button x:Name="VersusMetBmPassBtn" Style="{StaticResource SegmentButton}" Content="Aprob. (bm)" Tag="bmPass" Click="SelectVersusChartMetric" Padding="10,4"/>
-                                        <Button x:Name="VersusMetBm5hBtn" Style="{StaticResource SegmentButton}" Content="5 h (bm)" Tag="bm5h" Click="SelectVersusChartMetric" Padding="10,4"/>
-                                        <Button x:Name="VersusMetBmTimeBtn" Style="{StaticResource SegmentButton}" Content="Tiempo (bm)" Tag="bmTime" Click="SelectVersusChartMetric" Padding="10,4"/>
+                                        </Expander>
                                     </StackPanel>
                                 </Border>
-                                <TextBlock Text="Comparativa visual" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
-                            </DockPanel>
-                            <Grid Height="130">
-                                <Canvas x:Name="VersusChart" SizeChanged="ChartSizeChanged" ClipToBounds="True"/>
-                                <TextBlock x:Name="VersusChartEmpty" Text="Sin datos medidos para esta métrica entre los competidores elegidos."
-                                           Style="{StaticResource Meta}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            </Grid>
-                        </StackPanel>
-                    </Border>
 
-                    <!-- Dynamic Matrix Table (Metrics x N Contenders + Delta/Winner) -->
-                    <Border Style="{StaticResource Card}" Padding="16" Margin="0,0,0,14">
-                        <StackPanel>
-                            <TextBlock Text="Matriz cara a cara (Uso real + Benchmarks)" Style="{StaticResource CardTitle}"/>
-                            <TextBlock Text="Incluye consumo real de cuota, caché, equivalente API y desempeño en benchmarks aislados." Style="{StaticResource Meta}" FontSize="11.5" Margin="0,3,0,10"/>
-                            <DataGrid x:Name="VersusMatrixGrid" Style="{StaticResource ChatQuotaGrid}" MaxHeight="380"/>
-                        </StackPanel>
-                    </Border>
+                                <!-- Manual Capture Card (visible only when capturing from Prompts) -->
+                                <Border x:Name="BenchmarkCapture" Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceTint}"
+                                        BorderBrush="{DynamicResource BorderTint}" Padding="16" Margin="0,0,0,14" Visibility="Collapsed">
+                                    <StackPanel>
+                                        <TextBlock x:Name="BenchmarkCandidateText" Style="{StaticResource CardTitle}" TextWrapping="Wrap"/>
+                                        <TextBlock x:Name="BenchmarkCandidateQuota" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,4,0,10"/>
+                                        <WrapPanel Margin="0,0,0,8">
+                                            <ComboBox x:Name="BenchmarkManualTaskPicker" MinWidth="270" DisplayMemberPath="Label"
+                                                      SelectionChanged="SelectManualBenchmarkTask" AutomationProperties.Name="Tarea para registro manual"/>
+                                            <Button x:Name="BenchmarkCopy" Content="Copiar enlace oficial" Click="CopyBenchmarkTask"
+                                                    Margin="8,0,0,0" IsEnabled="False"/>
+                                            <Button x:Name="BenchmarkImport" Content="Importar result.json de Harbor" Click="ImportBenchmarkResult"
+                                                    Margin="8,0,0,0" IsEnabled="False"/>
+                                        </WrapPanel>
+                                        <WrapPanel Margin="0,0,0,8">
+                                            <TextBox x:Name="BenchmarkTaskId" Width="250" MaxLength="120" Margin="0,0,8,0"
+                                                     ToolTip="ID de tarea y versión, por ejemplo parser-v1" AutomationProperties.Name="ID de tarea y versión"/>
+                                            <ComboBox x:Name="BenchmarkOutcome" MinWidth="145" Margin="0,0,8,0"
+                                                      AutomationProperties.Name="Resultado de la evaluación">
+                                                <ComboBoxItem Content="Pasó"/>
+                                                <ComboBoxItem Content="Falló"/>
+                                                <ComboBoxItem Content="Sin evaluar"/>
+                                            </ComboBox>
+                                            <TextBox x:Name="BenchmarkManualSkills" Width="180" MaxLength="100" Margin="0,0,8,0"
+                                                     ToolTip="Etiqueta de skill usada (vacío = Sin skills)" AutomationProperties.Name="Skills usadas"/>
+                                            <Button Content="Guardar intento" Click="SaveBenchmark" Style="{StaticResource PrimaryButton}"/>
+                                        </WrapPanel>
+                                        <WrapPanel>
+                                            <TextBlock Text="Criterios cumplidos / total (opcional):" Style="{StaticResource Meta}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                            <TextBox x:Name="BenchmarkCriteriaPassed" Width="54" MaxLength="6" AutomationProperties.Name="Criterios cumplidos"/>
+                                            <TextBlock Text="/" Margin="6,0" VerticalAlignment="Center"/>
+                                            <TextBox x:Name="BenchmarkCriteriaTotal" Width="54" MaxLength="6" AutomationProperties.Name="Criterios totales"/>
+                                        </WrapPanel>
+                                        <TextBlock x:Name="BenchmarkAssessment" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </TabItem>
 
-                    <!-- Interleaved Versus Benchmark Launcher -->
-                    <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}" Padding="16">
-                        <StackPanel>
-                            <TextBlock Text="Lanzar Benchmark Versus (rondas intercaladas A → B → …)" Style="{StaticResource CardTitle}"/>
-                            <TextBlock x:Name="VersusRunHint" Style="{StaticResource Meta}" FontSize="11.5" Margin="0,3,0,10" TextWrapping="Wrap"/>
-                            <WrapPanel VerticalAlignment="Center">
-                                <ComboBox x:Name="VersusRunTaskPicker" Width="280" DisplayMemberPath="Label" Margin="0,0,8,0"/>
-                                <ComboBox x:Name="VersusRunSkillsMode" Width="210" SelectedIndex="0" Margin="0,0,8,0">
-                                    <ComboBoxItem Content="Sin skills (baseline)"/>
-                                    <ComboBoxItem Content="Con skills marcadas en Benchmarks"/>
-                                </ComboBox>
-                                <ComboBox x:Name="VersusRunRounds" Width="110" SelectedIndex="0" Margin="0,0,10,0">
-                                    <ComboBoxItem Content="1 ronda"/>
-                                    <ComboBoxItem Content="2 rondas"/>
-                                    <ComboBoxItem Content="3 rondas"/>
-                                </ComboBox>
-                                <Button x:Name="VersusRunButton" Content="Ejecutar Versus" Click="RunVersusBenchmark"
-                                        Style="{StaticResource PrimaryButton}" IsEnabled="False" Margin="0,0,8,0"/>
-                                <Button x:Name="VersusCancelButton" Content="Cancelar" Click="CancelBenchmarkAttempt"
-                                        Style="{StaticResource DangerButton}" Visibility="Collapsed"/>
-                            </WrapPanel>
-                            <ProgressBar x:Name="VersusRunProgress" IsIndeterminate="True" Height="5" Margin="0,10,0,0" Visibility="Collapsed"/>
-                            <TextBlock x:Name="VersusRunStatus" Style="{StaticResource Meta}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
-                        </StackPanel>
-                    </Border>
-                </StackPanel>
+                        <!-- TAB 2: VERSUS (Benchmark-first N-contender comparison + real usage context) -->
+                        <TabItem Header="Versus">
+                            <StackPanel>
+                                <!-- Top Controls: Task filter, Add Contender, Period (for real usage context) -->
+                                <DockPanel Margin="0,0,0,14">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <Button x:Name="VersusAddContenderBtn" Content="+ Agregar competidor" Click="AddVersusContender"
+                                                Padding="12,5" FontSize="12" Margin="0,0,10,0" ToolTip="Escalá a 3, 4 o más modelos en paralelo"/>
+                                        <Border Background="{DynamicResource BgSurface}" BorderBrush="{DynamicResource BorderSubtle}"
+                                                BorderThickness="1" CornerRadius="9" Padding="3" ToolTip="Período para las métricas complementarias de uso real">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Button x:Name="VersusPeriod24hBtn" Style="{StaticResource SegmentButton}" Content="24 h" Tag="24h" Click="SelectVersusPeriod"/>
+                                                <Button x:Name="VersusPeriod7dBtn" Style="{StaticResource SegmentButton}" Content="7 días" Tag="7d" Click="SelectVersusPeriod"/>
+                                                <Button x:Name="VersusPeriod30dBtn" Style="{StaticResource SegmentButton}" Content="30 días" Tag="30d" Click="SelectVersusPeriod"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="Tarea:" Style="{StaticResource Meta}" FontSize="12" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                        <ComboBox x:Name="VersusTaskFilter" Width="270" SelectionChanged="FilterVersusTask"/>
+                                    </StackPanel>
+                                </DockPanel>
 
-                <!-- ======================== HISTORY PANEL ======================== -->
-                <StackPanel x:Name="HistoryPanel" Visibility="Collapsed">
-                    <Border Style="{StaticResource Card}" Padding="16" Margin="0,0,0,15">
-                        <StackPanel>
-                            <DockPanel Margin="0,0,0,8">
-                                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                                    <TextBlock x:Name="HistoryLegend1" Text="●  5 horas" Foreground="{DynamicResource AccentPrimary}" FontWeight="SemiBold" FontSize="12" Margin="0,0,14,0"/>
-                                    <TextBlock x:Name="HistoryLegend2" Text="●  Semanal" Foreground="{DynamicResource AccentSecondary}" FontWeight="SemiBold" FontSize="12"/>
-                                </StackPanel>
-                                <TextBlock Text="Evolución histórica de cuota (%)" Style="{StaticResource CardTitle}"/>
-                            </DockPanel>
-                            <Grid Height="220">
-                                <Canvas x:Name="Chart" SizeChanged="ChartSizeChanged" ClipToBounds="True"/>
-                                <TextBlock x:Name="ChartEmpty" Text="Las muestras aparecerán después de la primera lectura."
-                                           Style="{StaticResource Meta}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-                    <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="12" Background="{DynamicResource BgSurface}" Padding="1">
-                        <DataGrid x:Name="HistoryGrid" AutoGenerateColumns="False" IsReadOnly="True" Background="Transparent"
-                                  Foreground="{DynamicResource TextPrimary}" BorderThickness="0" GridLinesVisibility="Horizontal"
-                                  HorizontalGridLinesBrush="{DynamicResource GridLine}" HeadersVisibility="Column" RowHeaderWidth="0"
-                                  CanUserAddRows="False" MaxHeight="380" RowHeight="34">
-                            <DataGrid.Columns>
-                                <DataGridTextColumn Header="Captura" Binding="{Binding Time}" Width="1.3*"/>
-                                <DataGridTextColumn x:Name="HistoryCol1" Header="5 h disponible" Binding="{Binding Short}" Width="*" ElementStyle="{StaticResource QuotaValueCell}"/>
-                                <DataGridTextColumn Header="Δ 5 h" Binding="{Binding Delta}" Width="0.8*"/>
-                                <DataGridTextColumn x:Name="HistoryCol2" Header="Semanal disponible" Binding="{Binding Week}" Width="*" ElementStyle="{StaticResource QuotaValueCell}"/>
-                                <DataGridTextColumn Header="Origen" Binding="{Binding Storage}" Width="1.2*"/>
-                            </DataGrid.Columns>
-                        </DataGrid>
-                    </Border>
+                                <!-- Dynamic Contender Pickers (starts with A & B, scales to N) -->
+                                <UniformGrid x:Name="VersusPickersGrid" Columns="2" Margin="-6,0,-6,4"/>
+
+                                <!-- Interleaved Versus Benchmark Launcher (prominent, benchmark-first) -->
+                                <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}" Padding="15" Margin="0,0,0,14">
+                                    <StackPanel>
+                                        <TextBlock Text="Lanzar carrera Versus en benchmarks aislados (rondas intercaladas A → B → …)" Style="{StaticResource CardTitle}"/>
+                                        <TextBlock x:Name="VersusRunHint" Style="{StaticResource Meta}" FontSize="11.5" Margin="0,3,0,10" TextWrapping="Wrap"/>
+                                        <WrapPanel VerticalAlignment="Center">
+                                            <ComboBox x:Name="VersusRunTaskPicker" Width="280" DisplayMemberPath="Label" Margin="0,0,8,0"/>
+                                            <ComboBox x:Name="VersusRunSkillsMode" Width="220" SelectedIndex="0" Margin="0,0,8,0">
+                                                <ComboBoxItem Content="Sin skills (baseline)"/>
+                                                <ComboBoxItem Content="Con skills marcadas en Ejecutar"/>
+                                            </ComboBox>
+                                            <ComboBox x:Name="VersusRunRounds" Width="110" SelectedIndex="0" Margin="0,0,10,0">
+                                                <ComboBoxItem Content="1 ronda"/>
+                                                <ComboBoxItem Content="2 rondas"/>
+                                                <ComboBoxItem Content="3 rondas"/>
+                                            </ComboBox>
+                                            <Button x:Name="VersusRunButton" Content="Ejecutar Versus" Click="RunVersusBenchmark"
+                                                    Style="{StaticResource PrimaryButton}" IsEnabled="False" Margin="0,0,8,0"/>
+                                            <Button x:Name="VersusCancelButton" Content="Cancelar" Click="CancelBenchmarkAttempt"
+                                                    Style="{StaticResource DangerButton}" Visibility="Collapsed"/>
+                                        </WrapPanel>
+                                        <ProgressBar x:Name="VersusRunProgress" IsIndeterminate="True" Height="5" Margin="0,10,0,0" Visibility="Collapsed"/>
+                                        <TextBlock x:Name="VersusRunStatus" Style="{StaticResource Meta}" FontSize="12" TextWrapping="Wrap" Margin="0,8,0,0"/>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Visual Bar Comparison Chart (benchmark-first metrics) -->
+                                <Border Style="{StaticResource Card}" Padding="16" Margin="0,0,0,14">
+                                    <StackPanel>
+                                        <DockPanel Margin="0,0,0,10">
+                                            <Border DockPanel.Dock="Right" Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
+                                                    BorderThickness="1" CornerRadius="8" Padding="2">
+                                                <StackPanel Orientation="Horizontal">
+                                                    <Button x:Name="VersusMetBmPassBtn" Style="{StaticResource SegmentButton}" Content="Aprob. (bm)" Tag="bmPass" Click="SelectVersusChartMetric" Padding="10,4"/>
+                                                    <Button x:Name="VersusMetBm5hBtn" Style="{StaticResource SegmentButton}" Content="5 h (bm)" Tag="bm5h" Click="SelectVersusChartMetric" Padding="10,4"/>
+                                                    <Button x:Name="VersusMetBmWeekBtn" Style="{StaticResource SegmentButton}" Content="Sem. (bm)" Tag="bmWeek" Click="SelectVersusChartMetric" Padding="10,4"/>
+                                                    <Button x:Name="VersusMetBmTimeBtn" Style="{StaticResource SegmentButton}" Content="Tiempo (bm)" Tag="bmTime" Click="SelectVersusChartMetric" Padding="10,4"/>
+                                                    <Button x:Name="VersusMet5hBtn" Style="{StaticResource SegmentButton}" Content="5 h (uso)" Tag="usage5h" Click="SelectVersusChartMetric" Padding="10,4"/>
+                                                    <Button x:Name="VersusMetWeekBtn" Style="{StaticResource SegmentButton}" Content="Sem. (uso)" Tag="usageWeek" Click="SelectVersusChartMetric" Padding="10,4"/>
+                                                </StackPanel>
+                                            </Border>
+                                            <TextBlock Text="Comparativa visual" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                        <Grid Height="130">
+                                            <Canvas x:Name="VersusChart" SizeChanged="ChartSizeChanged" ClipToBounds="True"/>
+                                            <TextBlock x:Name="VersusChartEmpty" Text="Sin corridas para esta métrica entre los competidores elegidos. Lanzá un Versus arriba o elegí una métrica de uso real."
+                                                       Style="{StaticResource Meta}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Side-by-Side Contender Cards -->
+                                <TextBlock x:Name="VersusEmptyNotice" Text="Todavía no hay modelos registrados para comparar." Style="{StaticResource Meta}" Visibility="Collapsed" Margin="2,8"/>
+                                <UniformGrid x:Name="VersusCardsGrid" Columns="2" Margin="-6,0,-6,4"/>
+
+                                <!-- Dynamic Matrix Table (Benchmarks first, then Real Usage) -->
+                                <Border Style="{StaticResource Card}" Padding="16">
+                                    <StackPanel>
+                                        <TextBlock Text="Matriz cara a cara (Benchmarks + Uso real)" Style="{StaticResource CardTitle}"/>
+                                        <TextBlock Text="Resultados aislados de benchmarks arriba, seguidos del consumo real observado en tus chats." Style="{StaticResource Meta}" FontSize="11.5" Margin="0,3,0,10"/>
+                                        <DataGrid x:Name="VersusMatrixGrid" Style="{StaticResource ChatQuotaGrid}" MaxHeight="400"/>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </TabItem>
+
+                        <!-- TAB 3: RESULTADOS (KPIs, A/B Skill Delta, Summary & Individual Runs) -->
+                        <TabItem Header="Resultados">
+                            <StackPanel>
+                                <!-- KPI Summary Strip -->
+                                <UniformGrid Columns="4" Margin="-6,0,-6,14">
+                                    <Border Style="{StaticResource Card}" Padding="14" Margin="6,0">
+                                        <StackPanel>
+                                            <TextBlock Text="Corridas registradas" Style="{StaticResource Meta}" FontSize="11.5"/>
+                                            <TextBlock x:Name="BmKpiRunsValue" Text="0" Style="{StaticResource KpiValue}"/>
+                                            <TextBlock x:Name="BmKpiRunsSub" Text="Sin intentos evaluados" Style="{StaticResource Meta}" FontSize="11"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource Card}" Background="{DynamicResource BgSuccessTint}" BorderBrush="{DynamicResource BorderSuccess}" Padding="14" Margin="6,0">
+                                        <StackPanel>
+                                            <TextBlock Text="Tasa de aprobación" Style="{StaticResource Meta}" FontSize="11.5"/>
+                                            <TextBlock x:Name="BmKpiPassValue" Text="—" Style="{StaticResource KpiValue}" Foreground="{DynamicResource AccentSuccess}"/>
+                                            <TextBlock x:Name="BmKpiPassSub" Text="Sin veredicto todavía" Style="{StaticResource Meta}" FontSize="11"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}" Padding="14" Margin="6,0">
+                                        <StackPanel>
+                                            <TextBlock Text="Pares A/B de skills" Style="{StaticResource Meta}" FontSize="11.5"/>
+                                            <TextBlock x:Name="BmKpiPairsValue" Text="0" Style="{StaticResource KpiValue}" Foreground="{DynamicResource AccentPrimary}"/>
+                                            <TextBlock x:Name="BmKpiPairsSub" Text="Usá modo A/B para medir skills" Style="{StaticResource Meta}" FontSize="11"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceMint}" BorderBrush="{DynamicResource BorderMint}" Padding="14" Margin="6,0">
+                                        <StackPanel>
+                                            <TextBlock Text="Auditoría anti-caché" Style="{StaticResource Meta}" FontSize="11.5"/>
+                                            <TextBlock x:Name="BmKpiCacheValue" Text="—" Style="{StaticResource KpiValue}" Foreground="{DynamicResource AccentSecondary}"/>
+                                            <TextBlock x:Name="BmKpiCacheSub" Text="Se audita en cada corrida nueva" Style="{StaticResource Meta}" FontSize="11"/>
+                                        </StackPanel>
+                                    </Border>
+                                </UniformGrid>
+
+                                <!-- Cross-Provider Filter Bar + Actions -->
+                                <DockPanel Margin="0,0,0,12">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <Button Content="Exportar CSV" Click="ExportBenchmarksCsv" Padding="11,5" FontSize="12" Margin="0,0,8,0"/>
+                                        <Button Content="Eliminar seleccionado" Click="DeleteSelectedBenchmarkRun" Style="{StaticResource DangerButton}" Padding="11,5" FontSize="12"/>
+                                    </StackPanel>
+                                    <WrapPanel VerticalAlignment="Center">
+                                        <ComboBox x:Name="BenchmarkFilterProvider" Width="175" SelectedIndex="0" SelectionChanged="FilterBenchmarks" Margin="0,0,8,0">
+                                            <ComboBoxItem Content="Todos los proveedores"/>
+                                            <ComboBoxItem Content="Solo Codex"/>
+                                            <ComboBoxItem Content="Solo Antigravity"/>
+                                        </ComboBox>
+                                        <ComboBox x:Name="BenchmarkFilterTask" Width="230" SelectionChanged="FilterBenchmarks" Margin="0,0,8,0"/>
+                                        <ComboBox x:Name="BenchmarkFilterSkill" Width="150" SelectedIndex="0" SelectionChanged="FilterBenchmarks">
+                                            <ComboBoxItem Content="Todas las skills"/>
+                                            <ComboBoxItem Content="Solo sin skills"/>
+                                            <ComboBoxItem Content="Solo con skills"/>
+                                        </ComboBox>
+                                    </WrapPanel>
+                                </DockPanel>
+                                <TextBlock x:Name="BenchmarkStatus" Style="{StaticResource Meta}" FontSize="11.5" TextWrapping="Wrap" Margin="2,0,0,10"/>
+
+                                <!-- A/B Skill Impact Delta Card -->
+                                <Border x:Name="BenchmarkSkillDeltaCard" Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceTint}"
+                                        BorderBrush="{DynamicResource BorderTint}" Padding="16" Margin="0,0,0,14" Visibility="Collapsed">
+                                    <StackPanel>
+                                        <TextBlock Text="Impacto real de skills (A/B · Sin vs Con)" Style="{StaticResource CardTitle}"/>
+                                        <TextBlock Text="Compara la misma tarea, modelo, esfuerzo y método con y sin skills aisladas." Style="{StaticResource Meta}" FontSize="11.5" Margin="0,3,0,10"/>
+                                        <DataGrid x:Name="BenchmarkSkillDeltaGrid" Style="{StaticResource ChatQuotaGrid}" MaxHeight="240">
+                                            <DataGrid.Columns>
+                                                <DataGridTextColumn Header="Tarea" Binding="{Binding Task}" Width="1.4*"/>
+                                                <DataGridTextColumn Header="Modelo · esfuerzo" Binding="{Binding Setup}" Width="1.6*"/>
+                                                <DataGridTextColumn Header="Skill" Binding="{Binding Skills}" Width="1.3*"/>
+                                                <DataGridTextColumn Header="Sin → Con" Binding="{Binding PassComparison}" Width="0.9*"/>
+                                                <DataGridTextColumn Header="Δ Aprob." Binding="{Binding PassDelta}" Width="0.8*" ElementStyle="{StaticResource QuotaValueCell}"/>
+                                                <DataGridTextColumn Header="Δ 5 h" Binding="{Binding ShortDelta}" Width="0.8*"/>
+                                                <DataGridTextColumn Header="Δ Sem." Binding="{Binding WeekDelta}" Width="0.8*"/>
+                                                <DataGridTextColumn Header="Δ Pasos" Binding="{Binding CallsDelta}" Width="0.7*"/>
+                                                <DataGridTextColumn Header="Δ Tiempo" Binding="{Binding TimeDelta}" Width="0.8*"/>
+                                                <DataGridTextColumn Header="Caché" Binding="{Binding CacheAudit}" Width="1*"/>
+                                            </DataGrid.Columns>
+                                        </DataGrid>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Comparison Summary Table -->
+                                <Border Style="{StaticResource Card}" Padding="16" Margin="0,0,0,14">
+                                    <StackPanel>
+                                        <TextBlock Text="Comparación por tarea, modelo y skills" Style="{StaticResource CardTitle}"/>
+                                        <TextBlock Text="Medianas de lecturas completas. Podés comparar Codex y Antigravity lado a lado usando los filtros de arriba." Style="{StaticResource Meta}" FontSize="11.5" TextWrapping="Wrap" Margin="0,3,0,10"/>
+                                        <DataGrid x:Name="BenchmarkSummaryGrid" Style="{StaticResource ChatQuotaGrid}" MaxHeight="300">
+                                            <DataGrid.Columns>
+                                                <DataGridTextColumn Header="Tarea" Binding="{Binding Task}" Width="1.35*"/>
+                                                <DataGridTextColumn Header="Modelo · esfuerzo" Binding="{Binding Setup}" Width="1.65*"/>
+                                                <DataGridTextColumn Header="Skills" Binding="{Binding Skills}" Width="1.15*"/>
+                                                <DataGridTextColumn Header="Proveedor · plan" Binding="{Binding Scope}" Width="1.35*"/>
+                                                <DataGridTextColumn Header="Aprobados" Binding="{Binding Passed}" Width="0.95*" ElementStyle="{StaticResource QuotaValueCell}"/>
+                                                <DataGridTextColumn Header="Pasos" Binding="{Binding Calls}" Width="0.58*"/>
+                                                <DataGridTextColumn Header="Caché" Binding="{Binding Cache}" Width="0.65*"/>
+                                                <DataGridTextColumn Header="Mediana 5 h" Binding="{Binding Short}" Width="0.95*"/>
+                                                <DataGridTextColumn Header="Mediana sem." Binding="{Binding Week}" Width="0.95*"/>
+                                                <DataGridTextColumn Header="Tiempo" Binding="{Binding Time}" Width="0.78*"/>
+                                                <DataGridTextColumn Header="Método" Binding="{Binding Method}" Width="1.1*"/>
+                                            </DataGrid.Columns>
+                                        </DataGrid>
+                                    </StackPanel>
+                                </Border>
+
+                                <!-- Quota per Day & Reset -->
+                                <Border Style="{StaticResource Card}" Padding="14" Margin="0,0,0,14">
+                                    <Expander Header="Cuota consumida en benchmarks por día y reinicio">
+                                        <StackPanel Margin="0,8,0,0">
+                                            <TextBlock Text="Suma de bajas independientes por fecha y reinicio real de ventana." Style="{StaticResource Meta}" FontSize="11.5" TextWrapping="Wrap" Margin="0,0,0,8"/>
+                                            <DataGrid x:Name="BenchmarkDailyGrid" Style="{StaticResource ChatQuotaGrid}" MaxHeight="270">
+                                                <DataGrid.Columns>
+                                                    <DataGridTextColumn Header="Día" Binding="{Binding Date}" Width="*"/>
+                                                    <DataGridTextColumn Header="Ventana" Binding="{Binding Window}" Width="*"/>
+                                                    <DataGridTextColumn Header="Reinicio" Binding="{Binding Reset}" Width="*"/>
+                                                    <DataGridTextColumn Header="Proveedor · plan · grupo" Binding="{Binding Scope}" Width="1.7*"/>
+                                                    <DataGridTextColumn Header="Bajó" Binding="{Binding Usage}" Width="*" ElementStyle="{StaticResource QuotaValueCell}"/>
+                                                    <DataGridTextColumn Header="Lecturas usadas" Binding="{Binding Coverage}" Width="*"/>
+                                                </DataGrid.Columns>
+                                            </DataGrid>
+                                        </StackPanel>
+                                    </Expander>
+                                </Border>
+
+                                <!-- Full Individual Runs Log -->
+                                <Border Style="{StaticResource Card}" Padding="16">
+                                    <StackPanel>
+                                        <TextBlock Text="Intentos registrados" Style="{StaticResource CardTitle}" Margin="0,0,0,8"/>
+                                        <DataGrid x:Name="BenchmarkRunsGrid" Style="{StaticResource ChatQuotaGrid}" SelectionMode="Single" MaxHeight="340">
+                                            <DataGrid.Columns>
+                                                <DataGridTextColumn Header="Fecha" Binding="{Binding Date}" Width="1.05*"/>
+                                                <DataGridTextColumn Header="Prov." Binding="{Binding Provider}" Width="0.72*"/>
+                                                <DataGridTextColumn Header="Tarea" Binding="{Binding Task}" Width="1.35*"/>
+                                                <DataGridTextColumn Header="Modelo · esfuerzo" Binding="{Binding Setup}" Width="1.55*"/>
+                                                <DataGridTextColumn Header="Skills" Binding="{Binding Skills}" Width="1.05*">
+                                                    <DataGridTextColumn.ElementStyle>
+                                                        <Style TargetType="TextBlock">
+                                                            <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridRow}}"/>
+                                                            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+                                                            <Setter Property="ToolTip" Value="{Binding SkillsHint}"/>
+                                                        </Style>
+                                                    </DataGridTextColumn.ElementStyle>
+                                                </DataGridTextColumn>
+                                                <DataGridTextColumn Header="Resultado" Binding="{Binding Result}" Width="0.85*" ElementStyle="{StaticResource QuotaValueCell}"/>
+                                                <DataGridTextColumn Header="Modo" Binding="{Binding Scope}" Width="0.72*"/>
+                                                <DataGridTextColumn Header="Pasos" Binding="{Binding Calls}" Width="0.55*"/>
+                                                <DataGridTextColumn Header="Caché" Binding="{Binding Cache}" Width="0.62*"/>
+                                                <DataGridTextColumn Header="Bajó 5 h" Binding="{Binding Short}" Width="0.92*"/>
+                                                <DataGridTextColumn Header="Bajó sem." Binding="{Binding Week}" Width="0.92*"/>
+                                                <DataGridTextColumn Header="Tiempo" Binding="{Binding Duration}" Width="0.75*"/>
+                                            </DataGrid.Columns>
+                                        </DataGrid>
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                        </TabItem>
+                    </TabControl>
                 </StackPanel>
 
                 <!-- ======================== SOURCES PANEL ======================== -->
                 <StackPanel x:Name="SourcesPanel" Visibility="Collapsed">
-                    <Button Click="OpenRecordings" Content="Abrir grabaciones" HorizontalAlignment="Left" Margin="0,0,0,12"/>
-                    <Border Style="{StaticResource Card}" Margin="0,0,0,14">
-                        <StackPanel>
-                            <TextBlock Text="Medición de cuota" Style="{StaticResource CardTitle}"/>
-                            <TextBlock Text="Los porcentajes vienen de lecturas del proveedor. La tabla identifica mediciones parciales o compartidas." Style="{StaticResource Meta}" Margin="0,6,0,0"/>
-                            <TextBlock Text="Los rangos de prompts restantes usan tu historial local de bajas medibles." Style="{StaticResource Meta}" Margin="0,4,0,0"/>
-                        </StackPanel>
-                    </Border>
                     <UniformGrid Columns="2" Margin="-7,0,-7,14">
                         <Border Style="{StaticResource Card}" Margin="7,0,7,14">
                             <StackPanel>
@@ -1593,15 +1627,19 @@
                             </StackPanel>
                         </Border>
                     </UniformGrid>
-                    <Border Style="{StaticResource Card}" Padding="14">
-                        <Expander Header="Glosario" Foreground="{DynamicResource TextPrimary}">
-                            <StackPanel Margin="0,8,0,0">
-                                <TextBlock Text="Chat · Conversación completa." Style="{StaticResource Meta}"/>
-                                <TextBlock Text="Prompt · Un envío tuyo. La actividad automática aparece como otro origen." Style="{StaticResource Meta}"/>
-                                <TextBlock Text="Paso del modelo · Una llamada al modelo, inicial, de seguimiento o de un subagente." Style="{StaticResource Meta}"/>
-                            </StackPanel>
-                        </Expander>
-                    </Border>
+                    <DockPanel Margin="0,0,0,12">
+                        <Button DockPanel.Dock="Right" Click="OpenRecordings" Content="Abrir carpeta de grabaciones" Margin="10,0,0,0"/>
+                        <Border Style="{StaticResource Card}" Padding="14">
+                            <Expander Header="Glosario y criterios de medición">
+                                <StackPanel Margin="0,8,0,0">
+                                    <TextBlock Text="• Chat: conversación completa (incluye subagentes vinculados del mismo turno)." Style="{StaticResource Meta}"/>
+                                    <TextBlock Text="• Prompt: un envío tuyo; si enviás mensajes mientras el turno sigue activo, se muestran agrupados." Style="{StaticResource Meta}" Margin="0,3,0,0"/>
+                                    <TextBlock Text="• Paso del modelo: una llamada individual al modelo (inicial, seguimiento o subagente)." Style="{StaticResource Meta}" Margin="0,3,0,0"/>
+                                    <TextBlock Text="• Medición: Observada (aislada), Compartida (actividad simultánea) o Parcial (sin lectura exacta de inicio/fin)." Style="{StaticResource Meta}" Margin="0,3,0,0"/>
+                                </StackPanel>
+                            </Expander>
+                        </Border>
+                    </DockPanel>
                 </StackPanel>
             </StackPanel>
         </ScrollViewer>

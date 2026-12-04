@@ -23,9 +23,28 @@ public partial class MainWindow
     private VersusOption[] versusOptions = [];
     private VersusContenderSnapshot[] currentVersusSnapshots = [];
     private string versusPeriod = "30d";
-    private string versusChartMetric = "usage5h";
+    private string versusChartMetric = "bmPass";
     private bool versusCatalogsLoaded;
     private bool updatingVersusFilters;
+
+    private bool IsVersusVisible =>
+        BenchmarksPanel is not null
+        && BenchmarksPanel.Visibility == Visibility.Visible
+        && BenchmarksTabControl?.SelectedIndex == 1;
+
+    private void SelectBenchmarkTab(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || !ReferenceEquals(e.OriginalSource, BenchmarksTabControl)) return;
+        if (BenchmarksTabControl.SelectedIndex == 1)
+        {
+            RenderVersus();
+            _ = Dispatcher.InvokeAsync(RedrawActiveCharts, System.Windows.Threading.DispatcherPriority.Loaded);
+        }
+        else if (BenchmarksTabControl.SelectedIndex == 2)
+        {
+            RenderBenchmarks();
+        }
+    }
 
     private void SelectVersusPeriod(object sender, RoutedEventArgs e)
     {
@@ -61,10 +80,10 @@ public partial class MainWindow
 
     private void UpdateVersusMetricButtons()
     {
-        if (VersusMet5hBtn is null) return;
+        if (VersusMetBmPassBtn is null) return;
         var activeBg = (Brush)Application.Current.Resources["AccentPrimary"];
         var mutedFg = (Brush)Application.Current.Resources["TextMuted"];
-        foreach (var btn in new[] { VersusMet5hBtn, VersusMetWeekBtn, VersusMetUsdBtn, VersusMetBmPassBtn, VersusMetBm5hBtn, VersusMetBmTimeBtn })
+        foreach (var btn in new[] { VersusMetBmPassBtn, VersusMetBm5hBtn, VersusMetBmWeekBtn, VersusMetBmTimeBtn, VersusMet5hBtn, VersusMetWeekBtn })
         {
             var selected = Equals(btn.Tag, versusChartMetric);
             btn.Background = selected ? activeBg : Brushes.Transparent;
@@ -83,7 +102,7 @@ public partial class MainWindow
 
     private void FilterVersusTask(object sender, SelectionChangedEventArgs e)
     {
-        if (!updatingVersusFilters && VersusPanel.Visibility == Visibility.Visible) RenderVersus();
+        if (!updatingVersusFilters && IsVersusVisible) RenderVersus();
     }
 
     private async Task EnsureVersusCatalogsAsync()
@@ -106,12 +125,12 @@ public partial class MainWindow
         });
         foreach (var (kind, options) in await Task.WhenAll(tasks))
             if (options.Length > 0) versusLiveCatalogs[kind] = options;
-        if (VersusPanel.Visibility == Visibility.Visible) RenderVersus();
+        if (IsVersusVisible) RenderVersus();
     }
 
     private void RenderVersus()
     {
-        if (VersusPanel is null) return;
+        if (VersusPickersGrid is null) return;
         _ = EnsureVersusCatalogsAsync();
         UpdateVersusPeriodButtons();
         UpdateVersusMetricButtons();
@@ -390,18 +409,7 @@ public partial class MainWindow
                 Margin = new Thickness(0, 0, 0, 10),
             });
 
-            // Usage block
-            stack.Children.Add(new TextBlock { Text = "USO REAL Y CUOTA", Foreground = muted, FontSize = 10, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 5) });
-            AddVersusMetricLine(stack, "5 h / prompt", snap.UsageAvg5hDrop.HasValue ? $"{Percent(snap.UsageAvg5hDrop)} ({snap.UsageMeasured5h})" : "—",
-                snap.SlotLabel == best5h && snapshots.Count(s => s.UsageAvg5hDrop.HasValue) >= 2 ? success : null, muted);
-            AddVersusMetricLine(stack, "Semanal / prompt", snap.UsageAvgWeekDrop.HasValue ? $"{Percent(snap.UsageAvgWeekDrop)} ({snap.UsageMeasuredWeek})" : "—", null, muted);
-            AddVersusMetricLine(stack, "Pasos / prompt", snap.UsageAvgSteps.HasValue ? snap.UsageAvgSteps.Value.ToString("0.#", Locale) : "—", null, muted);
-            AddVersusMetricLine(stack, "Caché · API/prompt", $"{Percent(snap.UsageCacheHitPct)} · {Money(snap.UsageAvgCostUsd)}", null, muted);
-
-            // Divider
-            stack.Children.Add(new Border { Height = 1, Background = border, Margin = new Thickness(0, 10, 0, 10) });
-
-            // Benchmark block
+            // Benchmark block FIRST (primary Versus focus)
             stack.Children.Add(new TextBlock
             {
                 Text = $"BENCHMARKS ({snap.SkillsFilter.ToUpperInvariant()})",
@@ -416,6 +424,18 @@ public partial class MainWindow
             AddVersusMetricLine(stack, "Mediana 5 h · sem.", $"{Percent(snap.BmMed5hDrop)} · {Percent(snap.BmMedWeekDrop)}", null, muted);
             AddVersusMetricLine(stack, "Tiempo · pasos",
                 $"{(snap.BmMedDurationSec.HasValue ? TimeSpan.FromSeconds(snap.BmMedDurationSec.Value).ToString(@"m\:ss") : "—")} · {(snap.BmMedCalls.HasValue ? snap.BmMedCalls.Value.ToString("0.#", Locale) : "—")}",
+                null, muted);
+
+            // Divider
+            stack.Children.Add(new Border { Height = 1, Background = border, Margin = new Thickness(0, 10, 0, 10) });
+
+            // Usage block (complementary real-world telemetry)
+            stack.Children.Add(new TextBlock { Text = $"USO REAL Y CUOTA ({versusPeriod})", Foreground = muted, FontSize = 10, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 5) });
+            AddVersusMetricLine(stack, "5 h / prompt", snap.UsageAvg5hDrop.HasValue ? $"{Percent(snap.UsageAvg5hDrop)} ({snap.UsageMeasured5h})" : "—",
+                snap.SlotLabel == best5h && snapshots.Count(s => s.UsageAvg5hDrop.HasValue) >= 2 ? success : null, muted);
+            AddVersusMetricLine(stack, "Semanal / prompt", snap.UsageAvgWeekDrop.HasValue ? $"{Percent(snap.UsageAvgWeekDrop)} ({snap.UsageMeasuredWeek})" : "—", null, muted);
+            AddVersusMetricLine(stack, "Pasos · caché · API",
+                $"{(snap.UsageAvgSteps.HasValue ? snap.UsageAvgSteps.Value.ToString("0.#", Locale) : "—")} · {Percent(snap.UsageCacheHitPct)} · {Money(snap.UsageAvgCostUsd)}",
                 null, muted);
 
             card.Child = stack;
@@ -488,7 +508,7 @@ public partial class MainWindow
             selectedSkills = GetSelectedBenchmarkSkills();
             if (selectedSkills.Length == 0)
             {
-                VersusRunStatus.Text = "No hay skills seleccionadas. Marcá tus skills en la pestaña Benchmarks o elegí 'Sin skills'.";
+                VersusRunStatus.Text = "No hay skills seleccionadas. Marcá tus skills en la pestaña Ejecutar o elegí 'Sin skills'.";
                 return;
             }
         }

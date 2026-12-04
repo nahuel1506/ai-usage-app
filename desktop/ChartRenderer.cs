@@ -735,20 +735,22 @@ internal static class ChartRenderer
         {
             double? val = metric switch
             {
-                "usageWeek" => c.UsageAvgWeekDrop,
-                "usageUsd" => c.UsageAvgCostUsd,
                 "bmPass" => c.BmPassRatePct,
                 "bm5h" => c.BmMed5hDrop,
+                "bmWeek" => c.BmMedWeekDrop,
                 "bmTime" => c.BmMedDurationSec,
+                "usageWeek" => c.UsageAvgWeekDrop,
+                "usageUsd" => c.UsageAvgCostUsd,
                 _ => c.UsageAvg5hDrop,
             };
             string text = metric switch
             {
-                "usageWeek" => Formatters.Percent(c.UsageAvgWeekDrop),
-                "usageUsd" => Formatters.Money(c.UsageAvgCostUsd),
                 "bmPass" => c.BmEvaluated > 0 ? $"{Formatters.Percent(c.BmPassRatePct)} ({c.BmPassed}/{c.BmEvaluated})" : "—",
                 "bm5h" => Formatters.Percent(c.BmMed5hDrop),
+                "bmWeek" => Formatters.Percent(c.BmMedWeekDrop),
                 "bmTime" => c.BmMedDurationSec.HasValue ? TimeSpan.FromSeconds(c.BmMedDurationSec.Value).ToString(@"m\:ss") : "—",
+                "usageWeek" => Formatters.Percent(c.UsageAvgWeekDrop),
+                "usageUsd" => Formatters.Money(c.UsageAvgCostUsd),
                 _ => Formatters.Percent(c.UsageAvg5hDrop),
             };
             return (Contender: c, Value: val, Text: text);

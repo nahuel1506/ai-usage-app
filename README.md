@@ -16,10 +16,11 @@ Aplicación de escritorio **local-first** para Windows que monitorea en vivo el 
   - **Sincronización automática cada 24 h** del catálogo público de precios en segundo plano, con tarifas oficiales fechadas como base prioritaria.
 - **Dashboard orientado a decisiones (sin métricas de relleno):**
   - **Terminología unificada (`Chat → Prompt → Pasos del modelo`):** distingue claramente un chat, tus prompts (y ejecuciones automáticas) y cada paso del modelo (`1.º paso`, `Iteración`, `Subagente`), con glosario integrado.
-  - **Resumen:** cuota disponible, reinicios, autonomía estimada y evolución de la cuota.
-  - **Prompts:** selectores de proyecto y chat compartidos por tres pestañas. **Preguntas** conserva los filtros, el orden y el detalle de cada prompt. **Cuota del chat** reúne el acumulado semanal y los bloques de 5 horas. **Modelos** compara el uso por modelo y esfuerzo del chat.
-  - **Análisis:** filtro de `24 h / 7 días / 30 días`, promedios de cuota y costo. Los gráficos y tablas se agrupan en **Tamaño del chat y esfuerzo**, **Modelos y esfuerzo** y **Costos y actividad**. Este último incluye la calibración por 1 % de cuota, ahorro por caché, rankings y tendencia diaria.
-  - **Historial y Fuentes:** evolución y registro de cuota. Fuentes incluye información de cobertura y tarifas, acceso a las grabaciones y el glosario.
+  - **Resumen:** cuota disponible en vivo, reinicios, autonomía estimada, gráfico de evolución y registro desplegable de lecturas de cuota.
+  - **Prompts:** selectores de proyecto y chat compartidos por tres pestañas (`Preguntas`, `Cuota del chat` y `Modelos`).
+  - **Análisis:** filtro de `24 h / 7 días / 30 días`, promedios de cuota, rankings de consumo medido, comparativa por modelo/esfuerzo, impacto del tamaño del chat y calibración empírica de `1 %` de cuota para tu plan.
+  - **Benchmarks & Versus:** hub unificado con tres sub-pestañas: **Ejecutar** (tareas aisladas Harbor/Docker con nonce anti-caché, packs multi-skill y pruebas A/B intercaladas), **Versus** (comparativa escalable para 2..N modelos priorizando benchmarks y consumo real) y **Resultados** (KPIs, delta A/B de skills, medianas cross-provider y exportación CSV).
+  - **Fuentes:** estado de cobertura de cuota oficial y archivos locales, sincronización de tarifas API, acceso a grabaciones y glosario.
   - **Tema claro y oscuro:** detecta automáticamente la preferencia de Windows y permite alternar con un clic.
 
 ## Requisitos
@@ -39,12 +40,13 @@ Desde PowerShell en la raíz del repositorio:
 .\build.ps1
 ```
 
-El script ejecuta los 30 tests unitarios, compila la app WPF en Release (`win-x64`) y genera `Abrir AI Usage Intelligence.exe` en la raíz (ignorado por Git).
+El script ejecuta las pruebas unitarias, compila la app WPF en Release (`win-x64`) y genera `Abrir AI Usage Intelligence.exe` en la raíz (ignorado por Git).
 
 Para correr solo las pruebas unitarias:
 
 ```powershell
 node --test poc/poc.test.mjs poc/antigravity.test.mjs poc/pricing.test.mjs
+python -B -m unittest -v poc/test_benchmarks.py
 ```
 
 ## Estructura del proyecto

@@ -73,17 +73,46 @@ export function decodeUtf8(buf, maxBytes = 512) {
   return slice.toString('utf8');
 }
 
-// Locally verified Antigravity model_enum -> display label table (correlated via transcript settings).
+// Locally verified Antigravity model_enum -> display label table (correlated via transcript metadata).
 const KNOWN_MODELS = new Map([
   [1401, 'Claude Opus 5.5 (Medium)'],
   [1417, 'Gemini 4 Argon (High)'],
   [1418, 'Gemini 4 Argon (Medium)'],
   [1526, 'Gemini 4 Hydrogen (Medium)'],
+  [1530, 'Gemini 4 Hydrogen (High)'],
   [1532, 'Gemini 4 Neon (High)'],
   [1533, 'Gemini 4 Neon (Medium)'],
   [1534, 'Gemini 4 Neon (Low)'],
   [1535, 'Gemini 4 Neon (XHigh)'],
 ]);
+
+const EFFORT_TITLE = new Map([
+  ['none', 'None'], ['minimal', 'Minimal'], ['low', 'Low'],
+  ['medium', 'Medium'], ['high', 'High'], ['xhigh', 'XHigh'],
+  ['max', 'Max'], ['ultra', 'Ultra'],
+]);
+
+export function normalizeTranscriptModelName(rawModel) {
+  if (typeof rawModel !== 'string' || !rawModel.trim()) return null;
+  const trimmed = rawModel.trim();
+  if (/\s/.test(trimmed)) return trimmed; // Already human-readable display label
+  let slug = trimmed.toLowerCase();
+  let effort = null;
+  const effortMatch = /-(minimal|low|medium|high|xhigh|max|ultra|none)$/.exec(slug);
+  if (effortMatch) {
+    effort = EFFORT_TITLE.get(effortMatch[1]) ?? null;
+    slug = slug.slice(0, -effortMatch[0].length);
+  }
+  slug = slug.replace(/-tiered$/, '');
+  const formatted = slug
+    .replace(/^claude-(opus|sonnet|haiku)-(\d+)-(\d+)$/, (_, fam, maj, min) =>
+      `Claude ${fam[0].toUpperCase()}${fam.slice(1)} ${maj}.${min}`)
+    .replace(/^gemini-(\d+(?:\.\d+)?)-([a-z]+)$/, (_, ver, name) =>
+      `Gemini ${ver} ${name[0].toUpperCase()}${name.slice(1)}`)
+    .replace(/^gemini-pro-orchestrator(?:-(.+))?$/, (_, kind) =>
+      kind ? `Orchestrator (${kind[0].toUpperCase()}${kind.slice(1)})` : 'Orchestrator (Carbon)');
+  return effort ? `${formatted} (${effort})` : formatted;
+}
 
 export function splitModelAndEffort(displayLabel) {
   if (typeof displayLabel !== 'string' || !displayLabel.trim()) return { model: null, effort: null };

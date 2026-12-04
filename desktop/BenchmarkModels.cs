@@ -28,14 +28,21 @@ internal sealed record SkillOption(
     public string DetailHint => $"Grupo: {Group} · Origen: {SourceLabel} · #{ShortHash[..Math.Min(6, ShortHash.Length)]}\n{FilePath}";
 }
 
-internal sealed class SkillCheckItem(SkillOption skill, bool isSelected) : System.ComponentModel.INotifyPropertyChanged
+internal sealed class SkillCheckItem : System.ComponentModel.INotifyPropertyChanged
 {
-    private bool selected = isSelected;
-    public SkillOption Skill { get; } = skill;
-    public string Name => skill.Name;
-    public string Group => skill.Group;
-    public string PillLabel => $"{skill.Name}";
-    public string Hint => skill.DetailHint;
+    private bool selected;
+
+    public SkillCheckItem(SkillOption skill, bool isSelected)
+    {
+        Skill = skill;
+        selected = isSelected;
+    }
+
+    public SkillOption Skill { get; }
+    public string Name => Skill.Name;
+    public string Group => Skill.Group;
+    public string PillLabel => Skill.Name;
+    public string Hint => Skill.DetailHint;
 
     public bool IsSelected
     {

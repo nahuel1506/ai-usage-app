@@ -87,6 +87,7 @@ test('decodifica campos Protobuf de Antigravity (metadatos, uso de tokens y prev
 
   const payload = fBytes(19, fBytes(2, 'Hola   mundo\ncon   espacios'));
   assert.equal(parseUserPreview(payload), 'Hola mundo con espacios');
+  assert.equal(modelLabelFromEnum(1530), 'Gemini 4 Hydrogen (High)');
   assert.equal(modelLabelFromEnum(1532), 'Gemini 4 Neon (High)');
   assert.equal(modelLabelFromEnum(1999), 'MODEL_M999');
   assert.ok(decodeFields(trajBlob).length >= 3);
