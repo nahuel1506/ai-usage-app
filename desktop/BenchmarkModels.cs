@@ -11,12 +11,22 @@ internal sealed record TaskTemplate(
     int? Criteria = null,
     bool NeedsLocalNetwork = false,
     string? NativeTask = null,
-    bool IsCustom = false)
+    bool IsCustom = false,
+    int DifficultyRank = 2, // 1=Media, 2=Alta, 3=Muy alta, 4=Personalizado, 5=Extrema (Docker), 6=Manual
+    string DifficultyLabel = "Media",
+    string Methodology = "",
+    string? EmpiricalSummary = null)
 {
     internal bool CanRunIsolated => NativeTask is not null || IsCustom || (HarborTask is not null && !NeedsLocalNetwork);
     internal bool UsesDocker => HarborTask is not null && NativeTask is null && !IsCustom;
 
     internal bool CanRunWith(ProviderKind provider) => CanRunIsolated;
+
+    public string TooltipText =>
+        $"Dificultad relativa: {DifficultyLabel}"
+        + (string.IsNullOrEmpty(EmpiricalSummary) ? " (se ajustará con tus corridas reales)" : $"\n{EmpiricalSummary}")
+        + $"\n\nQué evalúa:\n{Checks}"
+        + (string.IsNullOrEmpty(Methodology) ? "" : $"\n\nMetodología:\n{Methodology}");
 }
 
 internal sealed record CustomBenchmarkSpec(

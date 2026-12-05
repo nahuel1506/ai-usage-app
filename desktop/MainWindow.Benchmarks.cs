@@ -10,73 +10,126 @@ namespace AIUsage;
 public partial class MainWindow
 {
     private const string AtlasRevision = "1f28d51b6e191e9f2bfdc22b09d92eecdab6654e";
+    private const string NativeMethodology =
+        "Workspace temporal limpio sin red, nonce anti-caché único por corrida y tests ocultos inyectados recién al terminar el agente (imposible hacer trampa). Cuota oficial medida antes y después.";
+    private const string DockerMethodology =
+        "Contenedor Docker oficial de Terminal-Bench 4.1 (Harbor) sin acceso a red durante la ejecución, rúbrica automática post-corrida y medición oficial antes/después de cuota.";
+
     private static readonly TaskTemplate[] BenchmarkTasks =
     [
-        // Tier 1A: Complex Multi-Module Architectural Benchmarks (23-26 files, real multi-layer changes)
-        NativeTask("propflow-rbac-ledger", "[Nativo · Complejo] Arquitectura SaaS · alquileres, RBAC y ledger (26 archivos · Node.js)",
-            "28 tests ocultos en 26 archivos (7 capas): multi-tenancy, RBAC por propiedad, máquina de estados de contratos, rollback transaccional, prorrateo bisiesto, ledger doble partida inmutable, créditos, reversiones y mora idempotente."),
-        NativeTask("incident-ops-platform", "[Nativo · Complejo] Plataforma multi-módulo · SLAs, DAG workflows y RBAC (23 archivos · Python)",
-            "20 tests ocultos en 23 archivos (7 módulos): calendario laboral de SLAs (feriados, timezone, pausas), RBAC por equipo, bloqueo optimista, motor DAG topológico con dry-run y webhooks idempotentes fuera de orden."),
+        // Nivel 1: Dificultad Media (Nativo · repos enfocados de 3-4 archivos)
+        NativeTask("mini-api-bugfix", "[Media · Nativo] Debugging multi-archivo · API con caché LRU y router (Node.js)",
+            "10 tests ocultos en 4 archivos: precedencia de rutas estáticas, TTL/LRU, invalidación de caché, decoding URI, filtros numéricos y mutación defensiva.",
+            difficultyRank: 1, difficultyLabel: "Media (4 archivos · 10 tests ocultos)"),
+        NativeTask("cron-dsl-compiler", "[Media · Nativo] Parser & TDD · compilador Cron y scheduler estricto (Python)",
+            "11 suites ocultas en 3 archivos: macros, nombres de mes/día, unión DOM/DOW de Vixie-cron, años bisiestos (29 feb), fin de mes, tzinfo y 17 casos inválidos.",
+            difficultyRank: 1, difficultyLabel: "Media (3 archivos · 11 suites ocultas)"),
+        NativeTask("legacy-pipeline-refactor", "[Media · Nativo] Refactor · pipeline legado con bugs latentes (Python)",
+            "12 tests ocultos en 3 archivos: atomicidad/rollback de stock, aislamiento mutable, precisión Decimal half-up, prioridad FIFO, idempotencia y validación.",
+            difficultyRank: 1, difficultyLabel: "Media (3 archivos · 12 tests ocultos)"),
 
-        // Tier 1B: Focused Native Engineering Suite (real harness, no Docker, hidden tests, <1s startup)
-        NativeTask("session-replay-engine", "[Nativo] Debugging · eventos tardíos, splits y watermarks (Python)",
-            "15 tests ocultos: deduplicación, eventos fuera de orden, merges/splits por logout, watermarks multi-fuente, heartbeats y snapshot JSON."),
-        NativeTask("billing-proration-engine", "[Nativo] Feature · facturación, prorrateo y cupones (Node.js)",
-            "14 tests ocultos: centavos enteros half-up, stacking/topes de cupones, prorrateo upgrade/downgrade, notas de crédito e idempotencia."),
-        NativeTask("legacy-pipeline-refactor", "[Nativo] Refactor · pipeline legado con bugs latentes (Python)",
-            "12 tests ocultos: atomicidad/rollback de stock, aislamiento mutable, precisión Decimal half-up, prioridad FIFO, idempotencia y validación."),
-        NativeTask("graph-index-speedup", "[Nativo] Optimización · motor de grafos ≥30× en Python puro",
-            "6 suites ocultas: ciclos, cero-peso, multi-aristas, borrado dinámico, SCC y benchmark de 180 nodos (< 0,15 s)."),
-        NativeTask("mini-api-bugfix", "[Nativo] Debugging multi-archivo · API con caché LRU y router (Node.js)",
-            "10 tests ocultos: precedencia de rutas estáticas, TTL/LRU, invalidación de caché, decoding URI, filtros numéricos y mutación defensiva."),
-        NativeTask("cron-dsl-compiler", "[Nativo] Parser & TDD · compilador Cron y scheduler estricto (Python)",
-            "11 suites ocultas: macros, nombres de mes/día, unión DOM/DOW de Vixie-cron, años bisiestos (29 feb), fin de mes, tzinfo y 17 casos inválidos."),
+        // Nivel 2: Dificultad Alta (Nativo · lógica compleja, concurrencia u optimización)
+        NativeTask("billing-proration-engine", "[Alta · Nativo] Feature · facturación, prorrateo y cupones (Node.js)",
+            "14 tests ocultos en 4 archivos: centavos enteros half-up, stacking/topes de cupones, prorrateo upgrade/downgrade, notas de crédito e idempotencia.",
+            difficultyRank: 2, difficultyLabel: "Alta (4 archivos · 14 tests ocultos)"),
+        NativeTask("session-replay-engine", "[Alta · Nativo] Debugging · eventos tardíos, splits y watermarks (Python)",
+            "15 tests ocultos en 3 archivos: deduplicación, eventos fuera de orden, merges/splits por logout, watermarks multi-fuente, heartbeats y snapshot JSON.",
+            difficultyRank: 2, difficultyLabel: "Alta (3 archivos · 15 tests ocultos)"),
+        NativeTask("graph-index-speedup", "[Alta · Nativo] Optimización · motor de grafos ≥30× en Python puro",
+            "6 suites ocultas en 3 archivos: ciclos, cero-peso, multi-aristas, borrado dinámico, Tarjan/Kosaraju SCC y benchmark de 180 nodos (< 0,15 s).",
+            difficultyRank: 2, difficultyLabel: "Alta (algoritmos + benchmark de velocidad)"),
 
-        // Tier 2: Custom Benchmark (user prompt + optional folder + hidden tests OR visual review)
+        // Nivel 3: Dificultad Muy alta (Nativo · arquitectura multi-módulo 23-26 archivos)
+        NativeTask("incident-ops-platform", "[Muy alta · Nativo] Plataforma multi-módulo · SLAs, DAG workflows y RBAC (23 archivos · Python)",
+            "20 tests ocultos en 23 archivos (7 módulos): calendario laboral de SLAs (feriados, timezone, pausas/reaperturas), RBAC por equipo, bloqueo optimista, motor DAG topológico con dry-run y webhooks idempotentes fuera de orden.",
+            difficultyRank: 3, difficultyLabel: "Muy alta (23 archivos · 7 capas · 20 tests ocultos)"),
+        NativeTask("propflow-rbac-ledger", "[Muy alta · Nativo] Arquitectura SaaS · alquileres, RBAC y ledger (26 archivos · Node.js)",
+            "28 tests ocultos en 26 archivos (7 capas): multi-tenancy, RBAC por propiedad, máquina de estados de contratos, rollback transaccional, prorrateo bisiesto, ledger doble partida inmutable, créditos, reversiones y mora idempotente.",
+            difficultyRank: 3, difficultyLabel: "Muy alta (26 archivos · 7 capas · 28 tests ocultos)"),
+
+        // Nivel 4: Personalizado (tu propio repo o consigna)
         new TaskTemplate(
             "custom/user-task",
-            "[Personalizado] Tu prompt + tests ocultos o revisión visual (Frontend / 3D / UI)",
+            "[Personalizado] Tu prompt + tu repo + tests ocultos o revisión visual",
             "",
-            "Corré tu propio escenario en el harness real de Codex o Antigravity. Elegí tests ocultos automáticos o revisión visual guardando los artefactos.",
-            IsCustom: true),
+            "Corré tu propio escenario o una copia temporal de cualquiera de tus repositorios (sin modificar tus archivos reales) con tests ocultos automáticos o revisión visual.",
+            IsCustom: true,
+            DifficultyRank: 4,
+            DifficultyLabel: "Personalizada",
+            Methodology: "Copia tu carpeta base a un workspace temporal aislado, inyecta tus tests ocultos recién al finalizar (o guarda los artefactos para revisión visual) y mide cuota oficial antes/después."),
 
-        // Tier 3: Official Terminal-Bench 4.1 Frontier Stress Tests (Docker / Harbor)
-        TerminalTask("session-window-debug", "[Terminal-Bench · Docker] Depuración · sesiones y eventos tardíos",
-            "Terminal-Bench 4.1 oficial (Docker): corrige pérdida y fusión de sesiones, resultados tardíos y fuentes a ritmos distintos."),
-        TerminalTask("vf2-speedup-networkx", "[Terminal-Bench · Docker] Rendimiento · grafos NetworkX (5000×)",
-            "Terminal-Bench 4.1 oficial (Docker): correctitud de isomorfismo VF2++ y aceleración ≥5000× en C/C++/Rust/Cython."),
-        TerminalTask("mvcc-lsm-compaction", "[Terminal-Bench · Docker] Persistencia · recuperación MVCC y LSM",
-            "Terminal-Bench 4.1 oficial (Docker): reproduce fallo de visibilidad tras caída y exige regresión determinista."),
-        TerminalTask("risk-scorer-replay", "[Terminal-Bench · Docker] Integración · paridad de pipeline legado",
-            "Terminal-Bench 4.1 oficial (Docker): paridad exacta con sistema legado y procesamiento determinista."),
+        // Nivel 5: Dificultad Extrema (Terminal-Bench 4.1 · Docker / Harbor)
+        TerminalTask("session-window-debug", "[Extrema · Docker] Depuración · sesiones y eventos tardíos",
+            "Terminal-Bench 4.1 oficial (Docker): corrige pérdida y fusión de sesiones, resultados tardíos y fuentes a ritmos distintos.",
+            difficultyRank: 5, difficultyLabel: "Extrema · Terminal-Bench 4.1 (Docker)"),
+        TerminalTask("risk-scorer-replay", "[Extrema · Docker] Integración · paridad de pipeline legado",
+            "Terminal-Bench 4.1 oficial (Docker): paridad exacta con sistema legado y procesamiento determinista.",
+            difficultyRank: 5, difficultyLabel: "Extrema · Terminal-Bench 4.1 (Docker)"),
+        TerminalTask("mvcc-lsm-compaction", "[Extrema · Docker] Persistencia · recuperación MVCC y LSM",
+            "Terminal-Bench 4.1 oficial (Docker): reproduce fallo de visibilidad tras caída y exige regresión determinista.",
+            difficultyRank: 5, difficultyLabel: "Extrema · Terminal-Bench 4.1 (Docker)"),
+        TerminalTask("vf2-speedup-networkx", "[Extrema · Docker] Rendimiento · grafos NetworkX (5000×)",
+            "Terminal-Bench 4.1 oficial (Docker): correctitud de isomorfismo VF2++ y aceleración ≥5000× en C/C++/Rust/Cython.",
+            difficultyRank: 5, difficultyLabel: "Extrema · Terminal-Bench 4.1 (Docker)"),
 
-        // Manual-only references (available only in manual capture picker)
+        // Nivel 6: Referencias solo manuales
         TerminalTask("distributed-dedup", "[Manual] Deduplicación distribuida en Spark",
-            "Compara exactitud con una referencia y exige límites de latencia, memoria, filas de joins y shuffle.", needsLocalNetwork: true),
+            "Compara exactitud con una referencia y exige límites de latencia, memoria, filas de joins y shuffle.", needsLocalNetwork: true, difficultyRank: 6, difficultyLabel: "Manual · Infraestructura local"),
         TerminalTask("live-database-cutover", "[Manual] Migración MySQL a PostgreSQL",
-            "Mantiene lecturas y escrituras activas, paridad de API, consistencia y latencia p95 durante el cambio.", needsLocalNetwork: true),
+            "Mantiene lecturas y escrituras activas, paridad de API, consistencia y latencia p95 durante el cambio.", needsLocalNetwork: true, difficultyRank: 6, difficultyLabel: "Manual · Infraestructura local"),
         TerminalTask("payments-pipeline-fix", "[Manual] Eventos durante reinicios de workers",
-            "Verifica latencia y entrega de notificaciones durante reinicios y despliegues, con control de duplicados.", needsLocalNetwork: true),
+            "Verifica latencia y entrega de notificaciones durante reinicios y despliegues, con control de duplicados.", needsLocalNetwork: true, difficultyRank: 6, difficultyLabel: "Manual · Infraestructura local"),
         TerminalTask("kv-live-surgery", "[Manual] Servicio bajo carga",
-            "Evalúa el aumento de throughput con conexiones activas, consistencia de datos y latencia de respuestas.", needsLocalNetwork: true),
+            "Evalúa el aumento de throughput con conexiones activas, consistencia de datos y latencia de respuestas.", needsLocalNetwork: true, difficultyRank: 6, difficultyLabel: "Manual · Infraestructura local"),
         AtlasTask("6905333b74f22949d97baa1b", "[Manual] Diagnóstico · MinIO (SWE-Atlas)",
             "Evalúa observaciones de MinIO con el servicio en ejecución."),
         AtlasTask("6905333b74f22949d97ba99d", "[Manual] Análisis · WordPress Calypso (SWE-Atlas)",
             "Evalúa el rastreo de navegación en varios componentes."),
     ];
 
-    private static TaskTemplate NativeTask(string key, string label, string checks) =>
-        new($"native/{key}", label, "", checks, NativeTask: key);
+    private static TaskTemplate NativeTask(string key, string label, string checks, int difficultyRank = 2, string difficultyLabel = "Media") =>
+        new($"native/{key}", label, "", checks, NativeTask: key, DifficultyRank: difficultyRank, DifficultyLabel: difficultyLabel, Methodology: NativeMethodology);
 
-    private static TaskTemplate TerminalTask(string task, string label, string checks, bool needsLocalNetwork = false) =>
+    private static TaskTemplate TerminalTask(string task, string label, string checks, bool needsLocalNetwork = false, int difficultyRank = 5, string difficultyLabel = "Extrema") =>
         new($"terminal-bench@4.1.0/{task}", label,
             $"https://github.com/harbor-framework/terminal-bench/tree/v4.1.0/tasks/{task}", checks, HarborTask: task,
-            NeedsLocalNetwork: needsLocalNetwork);
+            NeedsLocalNetwork: needsLocalNetwork, DifficultyRank: difficultyRank, DifficultyLabel: difficultyLabel,
+            Methodology: needsLocalNetwork ? "Captura manual en entorno local (requiere servicios de red locales)." : DockerMethodology);
 
     private static TaskTemplate AtlasTask(string task, string label, string checks) =>
         new($"swe-atlas-qna-aa@{AtlasRevision}/{task}", label,
             $"https://huggingface.co/datasets/ArtificialAnalysis/SWE-Atlas-QnA-AA/tree/{AtlasRevision}",
-            $"Buscá la fila {task} y usá su commit fijado. {checks} Rúbrica oficial de 9 criterios.", Criteria: 9);
+            $"Buscá la fila {task} y usá su commit fijado. {checks} Rúbrica oficial de 9 criterios.", Criteria: 9,
+            DifficultyRank: 6, DifficultyLabel: "Manual · SWE-Atlas",
+            Methodology: "Evaluación manual contra la rúbrica oficial de 9 criterios de SWE-Atlas.");
+
+    private static TaskTemplate[] GetEnrichedTasks(IEnumerable<BenchmarkRun> runs, Func<TaskTemplate, bool> predicate)
+    {
+        var byTask = runs
+            .Where(r => r.Passed.HasValue)
+            .GroupBy(r => r.Task, StringComparer.OrdinalIgnoreCase)
+            .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.OrdinalIgnoreCase);
+
+        return BenchmarkTasks
+            .Where(predicate)
+            .Select(task =>
+            {
+                if (!byTask.TryGetValue(task.Id, out var hist) || hist.Length < 2) return task;
+                var passed = hist.Count(r => r.Passed == true);
+                var rate = 100.0 * passed / hist.Length;
+                var observed = rate switch
+                {
+                    >= 85 => "Fácil / Media",
+                    >= 55 => "Alta",
+                    >= 25 => "Muy alta",
+                    _ => "Extrema",
+                };
+                var summary = $"Dificultad empírica observada: {observed} ({passed}/{hist.Length} aprobadas · {rate:0}% de éxito real).";
+                return task with { EmpiricalSummary = summary };
+            })
+            .OrderBy(t => t.DifficultyRank)
+            .ToArray();
+    }
 
     private sealed record BenchmarkRunRow(
         string Date,
@@ -521,7 +574,10 @@ public partial class MainWindow
             BenchmarkAvailability.Text = provider == ProviderKind.Codex
                 ? "Harness nativo de Codex (perfil temporal limpio, sin red, tests ocultos inyectados al final). Terminal-Bench 4.1 opcional en Docker."
                 : "Harness nativo de Antigravity (herramientas reales en sandbox temporal, sin acceso web/host, tests ocultos al final). Terminal-Bench 4.1 opcional en Docker.";
-            BenchmarkTaskPicker.ItemsSource = BenchmarkTasks.Where(task => task.CanRunWith(provider)).ToArray();
+            var existingRuns = new List<BenchmarkRun>();
+            try { existingRuns = BenchmarkStore.Read(); } catch { }
+            var enriched = GetEnrichedTasks(existingRuns, task => task.CanRunWith(provider));
+            BenchmarkTaskPicker.ItemsSource = enriched;
             BenchmarkTaskPicker.SelectedIndex = 0;
             BenchmarkRunStatus.Text = "";
             LoadBenchmarkSkills();
@@ -540,6 +596,12 @@ public partial class MainWindow
         try
         {
             var allRows = BenchmarkStore.Read();
+
+            // Refresh empirical difficulty tooltips on Ejecutar task picker preserving current selection
+            var currentTaskId = (BenchmarkTaskPicker.SelectedItem as TaskTemplate)?.Id;
+            var updatedTasks = GetEnrichedTasks(allRows, task => task.CanRunWith(provider));
+            BenchmarkTaskPicker.ItemsSource = updatedTasks;
+            BenchmarkTaskPicker.SelectedItem = updatedTasks.FirstOrDefault(t => t.Id == currentTaskId) ?? updatedTasks.FirstOrDefault();
 
             // Refresh dynamic task filter preserving selection
             updatingBenchmarkFilters = true;

@@ -245,16 +245,16 @@ public partial class MainWindow
         UpdateVersusPeriodButtons();
         UpdateVersusSkillsUi();
 
-        if (VersusRunTaskPicker.ItemsSource is null)
-        {
-            VersusRunTaskPicker.ItemsSource = BenchmarkTasks.Where(t => t.CanRunIsolated).ToArray();
-            VersusRunTaskPicker.SelectedIndex = 0;
-        }
-        UpdateVersusCustomNotice();
-
         List<BenchmarkRun> allBenchmarks;
         try { allBenchmarks = BenchmarkStore.Read(); }
         catch { allBenchmarks = []; }
+
+        var selectedTaskId = (VersusRunTaskPicker.SelectedItem as TaskTemplate)?.Id;
+        var enrichedVersusTasks = GetEnrichedTasks(allBenchmarks, t => t.CanRunIsolated);
+        VersusRunTaskPicker.ItemsSource = enrichedVersusTasks;
+        VersusRunTaskPicker.SelectedItem = enrichedVersusTasks.FirstOrDefault(t => t.Id == selectedTaskId)
+            ?? enrichedVersusTasks.FirstOrDefault();
+        UpdateVersusCustomNotice();
 
         versusOptions = VersusEngine.CollectOptions(providers, allBenchmarks, versusLiveCatalogs);
         versusRaces = VersusEngine.CollectRaces(allBenchmarks);

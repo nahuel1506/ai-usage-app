@@ -26,8 +26,13 @@ internal sealed class ProviderState(ProviderKind kind, Brush initialColor)
     public string? PendingSession { get; set; }
     public string? SessionSelectionId { get; set; }
     public string SelectedProject { get; set; } = "*";
+    public string SelectedChatFilter { get; set; } = "*"; // "*" = all chats (aggregate/project view), else session reference
     public ChatBlockSelection? SelectedChatBlock { get; set; }
     public string? SelectedChatBlockSession { get; set; }
+    public int ChatBlocksPage { get; set; }
+    public int PromptsPage { get; set; }
+    public int RankingPage { get; set; }
+    public bool PromptDetailOpen { get; set; }
 }
 
 internal sealed record ChatBlockSelection(
@@ -39,7 +44,7 @@ internal sealed record ChatBlockSelection(
     DateTimeOffset End,
     DateTimeOffset? ResetsAt);
 
-internal sealed record ProjectOption(string Reference, string Label);
+internal sealed record ProjectOption(string Reference, string Label, string? RawName = null);
 
 internal sealed record SessionOption(
     string Reference,

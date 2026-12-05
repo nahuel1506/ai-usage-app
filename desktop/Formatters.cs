@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Windows.Media;
 
 namespace AIUsage;
@@ -7,6 +8,22 @@ internal static class Formatters
 {
     internal static readonly CultureInfo Locale = CultureInfo.GetCultureInfo("es-UY");
     internal static readonly StringComparer TextOrder = StringComparer.Create(Locale, ignoreCase: true);
+
+    private static readonly Regex CodexAttachPrefix = new(
+        @"^#\s*Files mentioned by the user:\s*(?:##\s*[^\r\n]+)?",
+        RegexOptions.IgnoreCase | RegexOptions.Compiled);
+
+    internal static string CleanPromptPreview(string? raw)
+    {
+        var trimmed = (raw ?? "").Trim();
+        if (string.IsNullOrEmpty(trimmed)) return "Prompt sin vista previa";
+        if (CodexAttachPrefix.IsMatch(trimmed))
+        {
+            var rest = CodexAttachPrefix.Replace(trimmed, "").Trim();
+            return string.IsNullOrWhiteSpace(rest) ? "[Adjunto] Captura o archivo" : $"[Adjunto] {rest}";
+        }
+        return trimmed;
+    }
 
     internal static string LocalTime(DateTimeOffset time) =>
         time.ToLocalTime().ToString("dd/MM HH:mm", Locale);
