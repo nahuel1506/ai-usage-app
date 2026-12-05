@@ -32,21 +32,24 @@ La versión portable busca actualizaciones al abrir y cada hora. Cuando termina 
 
 ## Compilar y publicar
 
-Para compilar desde el repositorio se usan el SDK de .NET 10 y Node.js 24. Desde PowerShell en la raíz:
+Para compilar desde el repositorio se usan el SDK de .NET 10 y Node.js 24. Todo se maneja desde un único script (`build.ps1`) con dos modos:
+
+**1. Build de prueba (rápido, para desarrollar y probar cambios):**
 
 ```powershell
 .\build.ps1
 ```
 
-El script ejecuta las pruebas unitarias, compila la app WPF en Release (`win-x64`) y genera `Abrir AI Usage Intelligence.exe` en la raíz (ignorado por Git).
+Ejecuta las pruebas unitarias, compila la app en Release y actualiza `Abrir AI Usage Intelligence.exe` en la raíz (ignorado por Git). Al hacer `git push` solo se sube el código fuente: nunca se suben ejecutables ni se publican Releases automáticamente.
 
-Cuando termines de probar, subí el código y generá un portable desde ese commit con un número de versión nuevo.
+**2. Build y publicación de Release (cuando una versión vale la pena distribuir):**
 
 ```powershell
-.\build.ps1 -Portable -Version 1.0.1
+.\build.ps1 release          # sube automáticamente el número de versión (ej. 1.0.1 -> 1.0.2)
+.\build.ps1 release 1.1.0    # o especificando la versión exacta
 ```
 
-Cada compilación portable reemplaza `desktop/bin/Portable/AI-Usage-Intelligence-win-x64.exe` y limpia versiones anteriores para no acumular binarios en disco (el ejecutable queda fuera de Git gracias a `.gitignore` y se valida por debajo del límite de 512 MiB del actualizador / 2 GiB de GitHub Releases). Podés publicarlo directo como [Release público](https://github.com/nahuel1506/ai-usage-app/releases) agregando `-PublishRelease` (requiere `gh` autenticado y árbol limpio) o subiendo el archivo manualmente con el tag de la versión (`v1.0.1`). El enlace de descarga siempre apunta al último Release estable y la app comprueba el SHA-256 del archivo informado por GitHub.
+Compila el portable de Windows x64 en una carpeta temporal, valida su tamaño (límite 512 MiB del actualizador / 2 GiB de GitHub Releases), publica el [Release en GitHub](https://github.com/nahuel1506/ai-usage-app/releases) con su SHA-256 y limpia los temporales para no acumular binarios en el repo. Si querés probar el ejecutable portable sin publicarlo todavía, corré `.\build.ps1 release -Local`.
 
 Para correr las pruebas unitarias:
 
