@@ -155,6 +155,13 @@ public partial class MainWindow
     private ProviderKind? benchmarkPageProvider;
     private BenchmarkEvaluation? harborEvaluation;
     private bool updatingBenchmarkFilters;
+    private bool bmDetailOpen;
+    private bool suppressBmSelection;
+    private string? lastOpenedBmRunId;
+    private readonly PaginatorState bmRunsPager = new(15);
+    private readonly PaginatorState bmDeltaPager = new(10);
+    private readonly PaginatorState bmSummaryPager = new(15);
+    private readonly PaginatorState bmDailyPager = new(15);
 
     private void SelectBenchmarkTask(object sender, SelectionChangedEventArgs e)
     {
@@ -471,7 +478,13 @@ public partial class MainWindow
 
     private void FilterBenchmarks(object sender, SelectionChangedEventArgs e)
     {
-        if (!updatingBenchmarkFilters && BenchmarkSummaryGrid is not null) RenderBenchmarks();
+        if (updatingBenchmarkFilters || BenchmarkSummaryGrid is null) return;
+        bmRunsPager.Reset();
+        bmDeltaPager.Reset();
+        bmSummaryPager.Reset();
+        bmDailyPager.Reset();
+        bmDetailOpen = false;
+        RenderBenchmarks();
     }
 
     private void DeleteSelectedBenchmarkRun(object sender, RoutedEventArgs e)
@@ -638,17 +651,19 @@ public partial class MainWindow
             BmKpiCacheValue.Text = med5h.HasValue ? Percent(med5h) : "—";
             BmKpiCacheSub.Text = obs5hCount > 0 ? $"Mediana en {Number(obs5hCount)} corridas medidas" : "Sin lecturas de 5 h todavía";
 
-            // Skill A/B Delta table
+            // Skill A/B Delta table (coherently paginated)
             BenchmarkSkillDeltaCard.Visibility = deltas.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            BenchmarkSkillDeltaGrid.ItemsSource = deltas;
+            var (deltaPage, _, _, _) = bmDeltaPager.Slice(deltas);
+            BenchmarkSkillDeltaGrid.ItemsSource = deltaPage;
+            Paginator.RenderBar(BmDeltaPagerBar, BmDeltaPager, BmDeltaPageInfo, deltas.Length, bmDeltaPager, Paginator.CompactTableSizes, RenderBenchmarks);
 
             BenchmarkStatus.Text = benchmarkCandidate?.Provider != providerName
                 ? ""
                 : "Usá el mismo ID y versión para todas las repeticiones de la tarea.";
             BenchmarkStatus.Visibility = string.IsNullOrEmpty(BenchmarkStatus.Text) ? Visibility.Collapsed : Visibility.Visible;
 
-            var prevRunId = (BenchmarkRunsGrid.SelectedItem as BenchmarkRunRow)?.RunId;
-            var gridRows = rows.OrderByDescending(row => row.Attempt.Sent).Select(row =>
+            var prevRunId = (BenchmarkRunsGrid.SelectedItem as BenchmarkRunRow)?.RunId ?? lastOpenedBmRunId;
+            var allGridRows = rows.OrderByDescending(row => row.Attempt.Sent).Select(row =>
             {
                 var skillsShort = !row.Attempt.HasSkills
                     ? "Sin skills"
@@ -696,12 +711,28 @@ public partial class MainWindow
                     DurationLabel(row.Attempt.DurationMs),
                     row);
             }).ToArray();
-            BenchmarkRunsGrid.ItemsSource = gridRows;
-            BenchmarkRunsGrid.SelectedItem = (prevRunId is not null ? gridRows.FirstOrDefault(r => r.RunId == prevRunId) : null)
-                ?? gridRows.FirstOrDefault();
+
+            var (runsPage, _, _, _) = bmRunsPager.Slice(allGridRows);
+            suppressBmSelection = true;
+            try
+            {
+                BenchmarkRunsGrid.ItemsSource = runsPage;
+                if (bmDetailOpen && prevRunId is not null && runsPage.FirstOrDefault(r => r.RunId == prevRunId) is { } matchRun)
+                    BenchmarkRunsGrid.SelectedItem = matchRun;
+                else
+                {
+                    BenchmarkRunsGrid.SelectedItem = null;
+                    if (bmDetailOpen && prevRunId is not null && !runsPage.Any(r => r.RunId == prevRunId))
+                        bmDetailOpen = false;
+                }
+            }
+            finally { suppressBmSelection = false; }
+            Paginator.RenderBar(BmRunsPagerBar, BmRunsPager, BmRunsPageInfo, allGridRows.Length, bmRunsPager, Paginator.TableSizes,
+                () => { bmDetailOpen = false; RenderBenchmarks(); },
+                allGridRows.Length > 0 ? "Hacé clic en una fila para desplegar u ocultar su detalle." : null);
             RenderSelectedBenchmarkRunDetail();
 
-            BenchmarkDailyGrid.ItemsSource = rows.SelectMany(row =>
+            var allDailyRows = rows.SelectMany(row =>
                     (row.Attempt.ShortReadings ?? [row.Attempt.Short]).Select(reading => (Run: row, Window: "5 horas", Reading: reading))
                     .Concat((row.Attempt.WeekReadings ?? [row.Attempt.Week]).Select(reading => (Run: row, Window: "Semanal", Reading: reading))))
                 .Where(entry => entry.Reading.Status == "observed" && entry.Reading.Reset.HasValue)
@@ -720,7 +751,7 @@ public partial class MainWindow
                     var readings = group.Select(entry => entry.Reading).ToArray();
                     var independent = readings.Where(reading => !readings.Any(other =>
                         !ReferenceEquals(other, reading) && other.Before < reading.After && reading.Before < other.After)).ToArray();
-                    return new
+                    return (object)new
                     {
                         Date = group.Key.Day.ToString("dd/MM/yyyy", Locale),
                         group.Key.Window,
@@ -730,8 +761,11 @@ public partial class MainWindow
                         Coverage = $"{independent.Length}/{readings.Length}",
                     };
                 }).ToArray();
+            var (dailyPage, _, _, _) = bmDailyPager.Slice(allDailyRows);
+            BenchmarkDailyGrid.ItemsSource = dailyPage;
+            Paginator.RenderBar(BmDailyPagerBar, BmDailyPager, BmDailyPageInfo, allDailyRows.Length, bmDailyPager, Paginator.TableSizes, RenderBenchmarks);
 
-            BenchmarkSummaryGrid.ItemsSource = rows
+            var allSummaryRows = rows
                 .GroupBy(row => new
                 {
                     row.Task,
@@ -757,7 +791,7 @@ public partial class MainWindow
                     var skillDisplay = string.IsNullOrEmpty(group.Key.SkillsHash)
                         ? group.Key.Skills
                         : $"{group.Key.Skills} (#{group.Key.SkillsHash[..Math.Min(6, group.Key.SkillsHash.Length)]})";
-                    return new
+                    return (object)new
                     {
                         group.Key.Task,
                         Method = $"{group.Key.Method} · {group.Key.Capture}",
@@ -773,6 +807,9 @@ public partial class MainWindow
                         Time = DurationLabel(BenchmarkStore.Median(group.Select(run => (double)run.Attempt.DurationMs))),
                     };
                 }).ToArray();
+            var (summaryPage, _, _, _) = bmSummaryPager.Slice(allSummaryRows);
+            BenchmarkSummaryGrid.ItemsSource = summaryPage;
+            Paginator.RenderBar(BmSummaryPagerBar, BmSummaryPager, BmSummaryPageInfo, allSummaryRows.Length, bmSummaryPager, Paginator.TableSizes, RenderBenchmarks);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -780,13 +817,43 @@ public partial class MainWindow
         }
     }
 
-    private void SelectBenchmarkRun(object sender, SelectionChangedEventArgs e) => RenderSelectedBenchmarkRunDetail();
+    private void SelectBenchmarkRun(object sender, SelectionChangedEventArgs e)
+    {
+        if (suppressBmSelection) return;
+        if (BenchmarkRunsGrid.SelectedItem is BenchmarkRunRow row)
+        {
+            bmDetailOpen = true;
+            lastOpenedBmRunId = row.RunId;
+        }
+        RenderSelectedBenchmarkRunDetail();
+    }
+
+    private void ClickBenchmarkRunRow(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        var dep = e.OriginalSource as DependencyObject;
+        while (dep is not null and not DataGridRow) dep = System.Windows.Media.VisualTreeHelper.GetParent(dep);
+        if (dep is DataGridRow { Item: BenchmarkRunRow clicked } && bmDetailOpen && clicked.RunId == lastOpenedBmRunId)
+        {
+            CloseBenchmarkRunDetail();
+            e.Handled = true;
+        }
+    }
+
+    private void CloseBenchmarkRunDetail()
+    {
+        bmDetailOpen = false;
+        lastOpenedBmRunId = null;
+        suppressBmSelection = true;
+        try { BenchmarkRunsGrid.SelectedItem = null; }
+        finally { suppressBmSelection = false; }
+        if (BenchmarkRunDetailCard is not null) BenchmarkRunDetailCard.Visibility = Visibility.Collapsed;
+    }
 
     private void RenderSelectedBenchmarkRunDetail()
     {
         if (BenchmarkRunDetailCard is null || BenchmarkRunDetailPanel is null) return;
         BenchmarkRunDetailPanel.Children.Clear();
-        if (BenchmarkRunsGrid.SelectedItem is not BenchmarkRunRow row)
+        if (!bmDetailOpen || BenchmarkRunsGrid.SelectedItem is not BenchmarkRunRow row)
         {
             BenchmarkRunDetailCard.Visibility = Visibility.Collapsed;
             return;
@@ -821,9 +888,12 @@ public partial class MainWindow
             actions.Children.Add(passBtn);
             actions.Children.Add(failBtn);
         }
-        var delBtn = new Button { Content = "Eliminar intento", Style = (Style)Resources["DangerButton"], Padding = new Thickness(9, 4, 9, 4), FontSize = 11.5 };
+        var delBtn = new Button { Content = "Eliminar intento", Style = (Style)Resources["DangerButton"], Padding = new Thickness(9, 4, 9, 4), FontSize = 11.5, Margin = new Thickness(0, 0, 6, 0) };
         delBtn.Click += DeleteSelectedBenchmarkRun;
         actions.Children.Add(delBtn);
+        var closeBtn = new Button { Content = "Ocultar detalle ✕", Padding = new Thickness(9, 4, 9, 4), FontSize = 11.5 };
+        closeBtn.Click += (_, _) => CloseBenchmarkRunDetail();
+        actions.Children.Add(closeBtn);
         DockPanel.SetDock(actions, Dock.Right);
         header.Children.Add(actions);
 

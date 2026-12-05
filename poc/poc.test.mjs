@@ -896,3 +896,55 @@ test('oculta subagentes guardian de Codex del catálogo, recupera chats legacy v
     await rm(home, { recursive: true, force: true });
   }
 });
+
+test('quotaRankings incluye session y project en chats y prompts para drill-down directo y paginación real', () => {
+  const base = Date.parse('2026-06-15T12:00:00.000Z');
+  const iso = sec => new Date(base + sec * 1000).toISOString();
+  const ts = sec => base + sec * 1000;
+  const reset = iso(18000);
+  const requests = new Map();
+  const turns = new Map();
+  const sessionCatalog = [];
+  const snapshots = [{ ...row(0, reset), source: 'app-server', scope: 'same', time: ts(0) }];
+
+  for (let i = 1; i <= 15; i++) {
+    const t0 = ts(i * 60);
+    const ref = `turn-${i}`;
+    const sess = `sess-${i}`;
+    const projRef = i <= 8 ? 'proj-a' : 'proj-b';
+    sessionCatalog.push({ reference: sess, title: `Chat #${i}`, projectReference: projRef });
+    turns.set(ref, {
+      key: ref, session: sess, scope: 'same', composer: true,
+      started: t0, first: t0 + 2_000, last: t0 + 8_000, ended: t0 + 10_000,
+      models: ['gpt-6.2-sol'], efforts: ['medium'],
+      messages: new Map([[1, { time: t0, preview: `Prompt de prueba ${i}` }]]),
+    });
+    requests.set(`req-${i}`, {
+      turn: ref, model: 'gpt-6.2-sol', time: t0 + 5_000,
+      scope: 'same', usage: { input_tokens: 1000, output_tokens: 200 },
+    });
+    snapshots.push(
+      { ...row((i - 1) * 2, reset), source: 'app-server', scope: 'same', time: t0 - 1_000 },
+      { ...row(i * 2, reset), source: 'app-server', scope: 'same', time: t0 + 11_000 },
+    );
+  }
+  const history = {
+    projects: [
+      { reference: 'proj-a', name: 'Proyecto Alpha' },
+      { reference: 'proj-b', name: 'Proyecto Beta' },
+    ],
+    sessionCatalog,
+    turns,
+    requests,
+    snapshots,
+  };
+  const summary = analyticsSummary(history, ts(1200));
+  const rank5h = summary.periods['30d'].quotaRankings.find(r => r.minutes === 300);
+  assert.ok(rank5h, 'must include 5h rankings');
+  assert.equal(rank5h.chats.length, 15, 'must not artificially truncate at 10 chats');
+  assert.equal(rank5h.prompts.length, 15, 'must not artificially truncate at 10 prompts');
+  assert.ok(rank5h.chats.every(c => c.session && c.project), 'every chat ranking row must include session and project');
+  assert.ok(rank5h.prompts.every(p => p.session && p.project), 'every prompt ranking row must include session and project');
+  assert.equal(rank5h.chats.filter(c => c.project === 'Proyecto Alpha').length, 8);
+  assert.equal(rank5h.chats.filter(c => c.project === 'Proyecto Beta').length, 7);
+});

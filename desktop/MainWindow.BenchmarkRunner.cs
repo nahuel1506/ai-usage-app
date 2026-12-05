@@ -336,7 +336,8 @@ public partial class MainWindow
         Dispatcher.InvokeAsync(() =>
         {
             if (!providers.TryGetValue(provider, out var state)) return;
-            UpdateSidebarSummary(state, sample);
+            UpdateProviderLiveBadges(state, sample);
+            RenderOverviewProvider(state, sample);
             if (state.Recording && state.Active is { } proc && !state.Stopping && !state.ManualRefreshPending)
             {
                 _ = Task.Run(async () =>
@@ -786,7 +787,7 @@ public partial class MainWindow
         BenchmarkTaskPicker.IsEnabled = BenchmarkModel.IsEnabled = BenchmarkEffort.IsEnabled = BenchmarkRepetitions.IsEnabled = !running;
         BenchmarkSkillMode.IsEnabled = BenchmarkSkillsList.IsEnabled = BenchmarkSkillGroupPicker.IsEnabled
             = BenchmarkSkillsBrowseBtn.IsEnabled = BenchmarkSkillsAllBtn.IsEnabled = BenchmarkSkillsNoneBtn.IsEnabled = !running;
-        CodexProviderButton.IsEnabled = AntigravityProviderButton.IsEnabled = BenchmarkReload.IsEnabled = !running;
+        ActProvCodexBtn.IsEnabled = ActProvAgBtn.IsEnabled = BmProvCodexBtn.IsEnabled = BmProvAgBtn.IsEnabled = BenchmarkReload.IsEnabled = !running;
         BenchmarkRunButton.IsEnabled = false;
         UpdateBenchmarkControls();
         BenchmarkStopButton.IsEnabled = BenchmarkCancelButton.IsEnabled = running;

@@ -9,32 +9,36 @@ using static AIUsage.Formatters;
 namespace AIUsage;
 
 /// <summary>
-/// Tracks user selection and pagination inside the Master-Detail Explorer across live refreshes.
+/// Tracks user selection and coherent pagination inside the Timeline Windows Explorer across live refreshes.
 /// </summary>
 internal sealed class HierarchySelectionState
 {
     public string? WeekKey { get; set; }
     public string? BlockKey { get; set; }
-    public string? ChatFilterKey { get; set; } // null = all chats in selected block
-    public int WeekPage { get; set; }
-    public int BlockPage { get; set; }
-    public int PromptPage { get; set; }
+    public string? ChatFilterKey { get; set; } // null = all chats in selected window
+    public PaginatorState WeekPager { get; } = new(6);
+    public PaginatorState BlockPager { get; } = new(8);
+    public PaginatorState PromptPager { get; } = new(15);
+
+    public void ResetAll()
+    {
+        WeekKey = null;
+        BlockKey = null;
+        ChatFilterKey = null;
+        WeekPager.Reset();
+        BlockPager.Reset();
+        PromptPager.Reset();
+    }
 }
 
 /// <summary>
-/// Paginated Master-Detail explorer (zero horizontal scrollbars, zero nested vertical scrollbars):
-///   Row 1: Paginated Week cards grid (3 per page).
-///   Row 2:
-///     - Standard plans: Left (5h blocks, 5/page) + Right (Projects/Chats pills + Paginated Prompts 8/page).
-///     - Weekly-only plans: Full-width Projects/Chats pills + Paginated Prompts 8/page directly under the selected week.
-/// Supports scoping to a single Project (`projectFilter`) and jumping directly into any Chat (`onOpenChat`).
+/// Clean, compact Master-Detail explorer for quota windows (zero horizontal/nested scrollbars):
+/// - Compact week strip (1-line summary when only 1 week exists; compact pills up to 6/page when multiple).
+/// - Standard plans: Left (5 h windows, 8/16/32 per page) + Right (Selected window detail, chat chips, paginated prompts 15/30/50).
+/// - Weekly-only plans: Full-width detail directly under the selected week (5 h layer omitted completely).
 /// </summary>
 internal static class HierarchyRenderer
 {
-    private const int WeeksPerPage = 3;
-    private const int BlocksPerPage = 5;
-    private const int PromptsPerPage = 8;
-
     internal static void Render(
         StackPanel container,
         TextBlock emptyLabel,
@@ -57,7 +61,6 @@ internal static class HierarchyRenderer
             return string.Equals(name, projectFilter, StringComparison.OrdinalIgnoreCase);
         }
 
-        // Filter weeks when scoped to a single project so only weeks with activity in that project appear
         var weekList = hasProjectFilter
             ? rawWeeks.Where(w =>
                 w.Rows("blocks5h").Any(b => b.Rows("projects").Any(ProjectMatches))
@@ -65,8 +68,8 @@ internal static class HierarchyRenderer
             : rawWeeks;
 
         emptyLabel.Text = hasProjectFilter
-            ? $"No hay bloques registrados para el proyecto «{projectFilter}» en este período."
-            : "Todavía no hay bloques registrados en este período.";
+            ? $"No hay ventanas registradas para el proyecto «{projectFilter}» en este período."
+            : "Todavía no hay ventanas registradas en este período.";
         emptyLabel.Visibility = weekList.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (weekList.Length == 0) return;
 
@@ -84,166 +87,158 @@ internal static class HierarchyRenderer
         var danger = (Brush)Application.Current.Resources["AccentDanger"];
 
         // Resolve active selected week
-        var selectedWeek = weekList.FirstOrDefault(w => WeekKey(w) == selection.WeekKey);
-        if (selectedWeek.ValueKind != JsonValueKind.Object)
+        var selectedWeekIndex = Array.FindIndex(weekList, w => WeekKey(w) == selection.WeekKey);
+        if (selectedWeekIndex < 0)
         {
-            selectedWeek = weekList.FirstOrDefault(w =>
+            selectedWeekIndex = Array.FindIndex(weekList, w =>
                 w.Rows("blocks5h").Any(b => b.Rows("projects").Any(ProjectMatches) && (b.Count("prompts") ?? 0) > 0)
                 || w.Rows("directProjects").Any(ProjectMatches));
-            if (selectedWeek.ValueKind != JsonValueKind.Object) selectedWeek = weekList[0];
-            selection.WeekKey = WeekKey(selectedWeek);
+            if (selectedWeekIndex < 0) selectedWeekIndex = 0;
+            selection.WeekKey = WeekKey(weekList[selectedWeekIndex]);
             selection.BlockKey = null;
             selection.ChatFilterKey = null;
-            selection.BlockPage = 0;
-            selection.PromptPage = 0;
+            selection.BlockPager.Reset();
+            selection.PromptPager.Reset();
         }
-
-        // Ensure WeekPage is in valid bounds
-        var totalWeekPages = Math.Max(1, (int)Math.Ceiling(weekList.Length / (double)WeeksPerPage));
-        selection.WeekPage = Math.Clamp(selection.WeekPage, 0, totalWeekPages - 1);
-        var pagedWeeks = weekList.Skip(selection.WeekPage * WeeksPerPage).Take(WeeksPerPage).ToArray();
+        var selectedWeek = weekList[selectedWeekIndex];
 
         // =========================================================================
-        // 1. PAGINATED WEEK CARDS GRID (3 per row, zero horizontal scrollbar)
+        // 1. COMPACT WEEK SELECTOR BAR (1-line banner if 1 week; compact pills up to 6/page)
         // =========================================================================
-        var weekHeader = new DockPanel { Margin = new Thickness(2, 0, 0, 8) };
-        if (totalWeekPages > 1)
+        if (weekList.Length == 1)
         {
-            var pager = BuildPager(selection.WeekPage, totalWeekPages,
-                () => { selection.WeekPage--; onSelectionChanged(); },
-                () => { selection.WeekPage++; onSelectionChanged(); },
-                surfaceAlt, border, primary, muted);
-            DockPanel.SetDock(pager, Dock.Right);
-            weekHeader.Children.Add(pager);
+            container.Children.Add(BuildSingleWeekCompactBar(
+                selectedWeek, weeklyOnly, hasProjectFilter, projectFilter, ProjectMatches,
+                showPoolBadge, surfaceAlt, border, primary, muted, accent, teal, purple, warn, danger, trackBg));
         }
-        var weekTitleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        weekTitleRow.Children.Add(UiIcons.Make(UiIcons.Calendar, 13, teal, 1.6, new Thickness(0, 0, 6, 0)));
-        weekTitleRow.Children.Add(new TextBlock
+        else
         {
-            Text = hasProjectFilter
-                ? $"1. SEMANAS CON ACTIVIDAD EN «{projectFilter}» ({weekList.Length})"
-                : $"1. ELEGÍ UNA SEMANA ({weekList.Length})",
-            Foreground = muted,
-            FontSize = 10.5,
-            FontWeight = FontWeights.Bold,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
-        weekHeader.Children.Add(weekTitleRow);
-        container.Children.Add(weekHeader);
-
-        var weekGrid = new UniformGrid
-        {
-            Rows = 1,
-            Columns = Math.Min(WeeksPerPage, Math.Max(1, pagedWeeks.Length)),
-            Margin = new Thickness(-5, 0, -5, 14),
-        };
-
-        foreach (var wk in pagedWeeks)
-        {
-            var wkKey = WeekKey(wk);
-            var isSelected = wkKey == selection.WeekKey;
-            var active = wk.Get("active").ValueKind == JsonValueKind.True;
-            var pool = wk.Text("pool") ?? "codex";
-            var used = wk.Number("usedPct");
-            var visibleBlocks = wk.Rows("blocks5h").Where(b => !hasProjectFilter || b.Rows("projects").Any(ProjectMatches)).ToArray();
-            var blocksCount = visibleBlocks.Length;
-            var promptsCount = hasProjectFilter
-                ? visibleBlocks.SelectMany(b => b.Rows("projects").Where(ProjectMatches)).Sum(p => p.Count("prompts") ?? 0)
-                  + wk.Rows("directProjects").Where(ProjectMatches).Sum(p => p.Count("prompts") ?? 0)
-                : (wk.Count("prompts") ?? 0);
-            var barColor = PctBrush(used, pool == "claude_gpt" ? purple : teal, warn, danger);
-
-            var card = new Border
+            var (pagedWeeks, totalWeekPages, _, _) = selection.WeekPager.Slice(weekList);
+            var weekHeader = new DockPanel { Margin = new Thickness(2, 0, 0, 7) };
+            if (totalWeekPages > 1)
             {
-                Background = isSelected ? surfaceTint : surfaceAlt,
-                BorderBrush = isSelected ? accent : border,
-                BorderThickness = new Thickness(isSelected ? 1.8 : 1),
-                CornerRadius = new CornerRadius(11),
-                Padding = new Thickness(13, 10, 13, 10),
-                Margin = new Thickness(5, 0, 5, 0),
-                Cursor = Cursors.Hand,
-            };
-            var capturedKey = wkKey;
-            card.MouseLeftButtonUp += (_, _) =>
+                var wp = Paginator.BuildCompact(selection.WeekPager.Page, totalWeekPages, p =>
+                {
+                    selection.WeekPager.Page = p;
+                    onSelectionChanged();
+                });
+                DockPanel.SetDock(wp, Dock.Right);
+                weekHeader.Children.Add(wp);
+            }
+            var weekTitleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            weekTitleRow.Children.Add(UiIcons.Make(UiIcons.Calendar, 13, teal, 1.6, new Thickness(0, 0, 6, 0)));
+            weekTitleRow.Children.Add(new TextBlock
             {
-                if (selection.WeekKey == capturedKey) return;
-                selection.WeekKey = capturedKey;
-                selection.BlockKey = null;
-                selection.ChatFilterKey = null;
-                selection.BlockPage = 0;
-                selection.PromptPage = 0;
-                onSelectionChanged();
-            };
+                Text = hasProjectFilter
+                    ? $"SEMANAS CON ACTIVIDAD EN «{projectFilter}» ({weekList.Length})"
+                    : $"SEMANAS DEL PERÍODO ({weekList.Length})",
+                Foreground = muted,
+                FontSize = 10.5,
+                FontWeight = FontWeights.Bold,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            weekHeader.Children.Add(weekTitleRow);
+            container.Children.Add(weekHeader);
 
-            var st = new StackPanel();
-            var topRow = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
-            if (active)
+            var weekWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 12) };
+            foreach (var wk in pagedWeeks)
             {
+                var wkKey = WeekKey(wk);
+                var isSelected = wkKey == selection.WeekKey;
+                var active = wk.Get("active").ValueKind == JsonValueKind.True;
+                var pool = wk.Text("pool") ?? "codex";
+                var used = wk.Number("usedPct");
+                var visibleBlocks = wk.Rows("blocks5h").Where(b => !hasProjectFilter || b.Rows("projects").Any(ProjectMatches)).ToArray();
+                var promptsCount = hasProjectFilter
+                    ? visibleBlocks.SelectMany(b => b.Rows("projects").Where(ProjectMatches)).Sum(p => p.Count("prompts") ?? 0)
+                      + wk.Rows("directProjects").Where(ProjectMatches).Sum(p => p.Count("prompts") ?? 0)
+                    : (wk.Count("prompts") ?? 0);
+                var barColor = PctBrush(used, pool == "claude_gpt" ? purple : teal, warn, danger);
+
                 var pill = new Border
                 {
-                    Background = accent,
-                    CornerRadius = new CornerRadius(4),
-                    Padding = new Thickness(6, 1.5, 6, 1.5),
-                    Child = new TextBlock { Text = "ACTUAL", Foreground = Brushes.White, FontSize = 9, FontWeight = FontWeights.Bold },
+                    Background = isSelected ? surfaceTint : surfaceAlt,
+                    BorderBrush = isSelected ? accent : border,
+                    BorderThickness = new Thickness(isSelected ? 1.6 : 1),
+                    CornerRadius = new CornerRadius(10),
+                    Padding = new Thickness(12, 8, 12, 8),
+                    Margin = new Thickness(0, 0, 8, 6),
+                    MinWidth = 175,
+                    Cursor = Cursors.Hand,
                 };
-                DockPanel.SetDock(pill, Dock.Right);
-                topRow.Children.Add(pill);
-            }
-            else if (showPoolBadge)
-            {
-                var pLbl = new TextBlock { Text = PoolLabel(pool), Foreground = muted, FontSize = 10, FontWeight = FontWeights.SemiBold };
-                DockPanel.SetDock(pLbl, Dock.Right);
-                topRow.Children.Add(pLbl);
-            }
-            topRow.Children.Add(new TextBlock
-            {
-                Text = FormatShortWeekRange(wk.Date("startsAt"), wk.Date("endsAt")),
-                Foreground = primary,
-                FontSize = 12.5,
-                FontWeight = FontWeights.SemiBold,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            });
-            st.Children.Add(topRow);
-
-            var valRow = new DockPanel { Margin = new Thickness(0, 2, 0, 6) };
-            var subMeta = new TextBlock
-            {
-                Text = !weeklyOnly && blocksCount > 0 ? $"{blocksCount} bl. · {Number(promptsCount)} pr." : $"{Number(promptsCount)} pr.",
-                Foreground = muted,
-                FontSize = 11,
-                VerticalAlignment = VerticalAlignment.Bottom,
-                Margin = new Thickness(6, 0, 0, 2),
-            };
-            DockPanel.SetDock(subMeta, Dock.Right);
-            valRow.Children.Add(subMeta);
-            valRow.Children.Add(new TextBlock
-            {
-                Text = used.HasValue ? Percent(used) : "—",
-                Foreground = used.HasValue ? barColor : muted,
-                FontSize = 21,
-                FontWeight = FontWeights.Bold,
-            });
-            st.Children.Add(valRow);
-            st.Children.Add(BuildMiniBar(used ?? 0, barColor, trackBg, height: 6));
-
-            if (active && showPoolBadge)
-            {
-                st.Children.Add(new TextBlock
+                var capturedKey = wkKey;
+                pill.MouseLeftButtonUp += (_, _) =>
                 {
-                    Text = PoolLabel(pool),
-                    Foreground = muted,
-                    FontSize = 10,
-                    Margin = new Thickness(0, 4, 0, 0),
-                });
-            }
+                    if (selection.WeekKey == capturedKey) return;
+                    selection.WeekKey = capturedKey;
+                    selection.BlockKey = null;
+                    selection.ChatFilterKey = null;
+                    selection.BlockPager.Reset();
+                    selection.PromptPager.Reset();
+                    onSelectionChanged();
+                };
 
-            card.Child = st;
-            weekGrid.Children.Add(card);
+                var st = new StackPanel();
+                var topRow = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+                if (active)
+                {
+                    var badge = new Border
+                    {
+                        Background = accent,
+                        CornerRadius = new CornerRadius(4),
+                        Padding = new Thickness(5, 1, 5, 1),
+                        Margin = new Thickness(6, 0, 0, 0),
+                        Child = new TextBlock { Text = "ACTUAL", Foreground = Brushes.White, FontSize = 8.5, FontWeight = FontWeights.Bold },
+                    };
+                    DockPanel.SetDock(badge, Dock.Right);
+                    topRow.Children.Add(badge);
+                }
+                else if (showPoolBadge)
+                {
+                    var pl = new TextBlock { Text = PoolLabel(pool), Foreground = muted, FontSize = 10, FontWeight = FontWeights.SemiBold, Margin = new Thickness(6, 0, 0, 0) };
+                    DockPanel.SetDock(pl, Dock.Right);
+                    topRow.Children.Add(pl);
+                }
+                topRow.Children.Add(new TextBlock
+                {
+                    Text = FormatShortWeekRange(wk.Date("startsAt"), wk.Date("endsAt")),
+                    Foreground = primary,
+                    FontSize = 12,
+                    FontWeight = FontWeights.SemiBold,
+                });
+                st.Children.Add(topRow);
+
+                var botRow = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
+                var meta = new TextBlock
+                {
+                    Text = !weeklyOnly && visibleBlocks.Length > 0
+                        ? $"{visibleBlocks.Length} vent. · {Number(promptsCount)} pr."
+                        : $"{Number(promptsCount)} pr.",
+                    Foreground = muted,
+                    FontSize = 10.5,
+                    VerticalAlignment = VerticalAlignment.Bottom,
+                    Margin = new Thickness(8, 0, 0, 1),
+                };
+                DockPanel.SetDock(meta, Dock.Right);
+                botRow.Children.Add(meta);
+                botRow.Children.Add(new TextBlock
+                {
+                    Text = used.HasValue ? Percent(used) : "—",
+                    Foreground = used.HasValue ? barColor : muted,
+                    FontSize = 16,
+                    FontWeight = FontWeights.Bold,
+                });
+                st.Children.Add(botRow);
+                st.Children.Add(BuildMiniBar(used ?? 0, barColor, trackBg, height: 4));
+
+                pill.Child = st;
+                weekWrap.Children.Add(pill);
+            }
+            container.Children.Add(weekWrap);
         }
-        container.Children.Add(weekGrid);
 
         // =========================================================================
-        // 2. SELECTED WEEK INSPECTOR (Direct full-width for weekly-only, or Paginated 2-column split)
+        // 2. SELECTED WEEK INSPECTOR (Direct full-width for weekly-only, or clean 2-col split)
         // =========================================================================
         var blocks5h = weeklyOnly
             ? []
@@ -252,27 +247,10 @@ internal static class HierarchyRenderer
         var weekPool = selectedWeek.Text("pool") ?? "codex";
 
         if (weeklyOnly && directProjects.Length == 0)
-        {
             directProjects = selectedWeek.Rows("blocks5h").SelectMany(b => b.Rows("projects").Where(ProjectMatches)).ToArray();
-        }
 
         if (weeklyOnly || blocks5h.Length == 0)
         {
-            var weekInspectorWrap = new StackPanel();
-            var wkInsTitle = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 0, 0, 7) };
-            wkInsTitle.Children.Add(UiIcons.Make(hasProjectFilter ? UiIcons.Folder : UiIcons.Layers, 13, accent, 1.6, new Thickness(0, 0, 6, 0)));
-            wkInsTitle.Children.Add(new TextBlock
-            {
-                Text = hasProjectFilter
-                    ? $"2. CHATS Y PROMPTS DE «{projectFilter}» EN LA SEMANA"
-                    : "2. PROYECTOS, CHATS Y PROMPTS DE LA SEMANA",
-                Foreground = muted,
-                FontSize = 10.5,
-                FontWeight = FontWeights.Bold,
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-            weekInspectorWrap.Children.Add(wkInsTitle);
-
             var weekCard = new Border
             {
                 Background = surfaceAlt,
@@ -292,7 +270,7 @@ internal static class HierarchyRenderer
             {
                 Text = Percent(wUsed),
                 Foreground = wColor,
-                FontSize = 22,
+                FontSize = 21,
                 FontWeight = FontWeights.Bold,
                 VerticalAlignment = VerticalAlignment.Center,
             };
@@ -312,8 +290,8 @@ internal static class HierarchyRenderer
             {
                 Text = wAttr > 0
                     ? unattr >= 2.0
-                        ? $"Atribuido a prompts locales: {Percent(wAttr)} · Otros/compartidos: {Percent(unattr)}"
-                        : $"Atribuido a prompts locales: {Percent(wAttr)} de {Percent(wUsed)}"
+                        ? $"Prompts locales medidos: {Percent(wAttr)} · Sin aislar / otros: {Percent(unattr)}"
+                        : $"Prompts locales medidos: {Percent(wAttr)} de {Percent(wUsed)}"
                     : "Mostrando todos los prompts locales registrados en esta semana.",
                 Foreground = muted,
                 FontSize = 11,
@@ -326,64 +304,51 @@ internal static class HierarchyRenderer
             ws.Children.Add(new Border { Height = 1, Background = border, Margin = new Thickness(0, 12, 0, 11) });
 
             RenderProjectsAndPrompts(ws, directProjects, preferWeekly: true, selection, onSelectionChanged, onOpenChat,
-                surface, surfaceAlt, surfaceTint, border, muted, primary, accent, teal, warn, trackBg);
+                surface, surfaceTint, border, muted, primary, accent, teal, warn, trackBg);
 
             weekCard.Child = ws;
-            weekInspectorWrap.Children.Add(weekCard);
-            container.Children.Add(weekInspectorWrap);
+            container.Children.Add(weekCard);
             return;
         }
 
-        // Build selectable left-pane entries (5h blocks + optional "Solo semanal" entry)
+        // Build selectable left-pane entries (5h windows + optional "Solo semanal" entry)
         var entries = new List<(string Key, bool IsDirectWeek, JsonElement Block)>();
         foreach (var b5 in blocks5h)
             entries.Add((BlockKey(b5), false, b5));
         if (directProjects.Length > 0)
             entries.Add(("__direct_week__", true, selectedWeek));
 
-        var activeEntry = entries.FirstOrDefault(e => e.Key == selection.BlockKey);
-        if (string.IsNullOrEmpty(activeEntry.Key))
+        var activeIndex = entries.FindIndex(e => e.Key == selection.BlockKey);
+        if (activeIndex < 0)
         {
-            activeEntry = entries.FirstOrDefault(e => e.IsDirectWeek || (e.Block.Count("prompts") ?? 0) > 0);
-            if (string.IsNullOrEmpty(activeEntry.Key)) activeEntry = entries[0];
-            selection.BlockKey = activeEntry.Key;
+            activeIndex = entries.FindIndex(e => e.IsDirectWeek || (e.Block.Count("prompts") ?? 0) > 0);
+            if (activeIndex < 0) activeIndex = 0;
+            selection.BlockKey = entries[activeIndex].Key;
             selection.ChatFilterKey = null;
-            selection.PromptPage = 0;
+            selection.PromptPager.Reset();
         }
+        var activeEntry = entries[activeIndex];
 
-        var totalBlockPages = Math.Max(1, (int)Math.Ceiling(entries.Count / (double)BlocksPerPage));
-        selection.BlockPage = Math.Clamp(selection.BlockPage, 0, totalBlockPages - 1);
-        var pagedEntries = entries.Skip(selection.BlockPage * BlocksPerPage).Take(BlocksPerPage).ToArray();
+        var (pagedEntries, totalBlockPages, bStart, bEnd) = selection.BlockPager.Slice(entries);
 
         var splitGrid = new Grid();
-        splitGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.36, GridUnitType.Star), MinWidth = 265 });
+        splitGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.35, GridUnitType.Star), MinWidth = 260 });
         splitGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(14) });
-        splitGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.64, GridUnitType.Star) });
+        splitGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.65, GridUnitType.Star) });
 
-        // ----- LEFT PANE: Paginated 5-Hour Blocks (ZERO nested ScrollViewer) -----
+        // ----- LEFT PANE: Coherently Paginated 5-Hour Windows (8/16/32 per page) -----
         var leftWrap = new StackPanel();
-        var leftHeader = new DockPanel { Margin = new Thickness(2, 0, 0, 7) };
-        if (totalBlockPages > 1)
-        {
-            var bPager = BuildPager(selection.BlockPage, totalBlockPages,
-                () => { selection.BlockPage--; onSelectionChanged(); },
-                () => { selection.BlockPage++; onSelectionChanged(); },
-                surfaceAlt, border, primary, muted);
-            DockPanel.SetDock(bPager, Dock.Right);
-            leftHeader.Children.Add(bPager);
-        }
-        var leftTitleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var leftTitleRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 0, 0, 7) };
         leftTitleRow.Children.Add(UiIcons.Make(UiIcons.Clock, 13, accent, 1.6, new Thickness(0, 0, 6, 0)));
         leftTitleRow.Children.Add(new TextBlock
         {
-            Text = $"2. BLOQUES DE 5 HORAS ({blocks5h.Length})",
+            Text = $"VENTANAS DE 5 HORAS ({blocks5h.Length})",
             Foreground = muted,
             FontSize = 10.5,
             FontWeight = FontWeights.Bold,
             VerticalAlignment = VerticalAlignment.Center,
         });
-        leftHeader.Children.Add(leftTitleRow);
-        leftWrap.Children.Add(leftHeader);
+        leftWrap.Children.Add(leftTitleRow);
 
         foreach (var entry in pagedEntries)
         {
@@ -394,8 +359,8 @@ internal static class HierarchyRenderer
                 BorderBrush = isSel ? accent : border,
                 BorderThickness = new Thickness(isSel ? 1.7 : 1),
                 CornerRadius = new CornerRadius(10),
-                Padding = new Thickness(12, 9, 12, 9),
-                Margin = new Thickness(0, 0, 0, 8),
+                Padding = new Thickness(12, 8, 12, 8),
+                Margin = new Thickness(0, 0, 0, 7),
                 Cursor = Cursors.Hand,
             };
             var capturedBlockKey = entry.Key;
@@ -404,7 +369,7 @@ internal static class HierarchyRenderer
                 if (selection.BlockKey == capturedBlockKey) return;
                 selection.BlockKey = capturedBlockKey;
                 selection.ChatFilterKey = null;
-                selection.PromptPage = 0;
+                selection.PromptPager.Reset();
                 onSelectionChanged();
             };
 
@@ -447,7 +412,7 @@ internal static class HierarchyRenderer
                 {
                     Text = Percent(used),
                     Foreground = bColor,
-                    FontSize = 15,
+                    FontSize = 14.5,
                     FontWeight = FontWeights.Bold,
                     VerticalAlignment = VerticalAlignment.Center,
                 };
@@ -476,12 +441,12 @@ internal static class HierarchyRenderer
                 }
                 topRow.Children.Add(dateTitle);
                 bs.Children.Add(topRow);
-                bs.Children.Add(BuildMiniBar(used, bColor, trackBg, height: 5));
+                bs.Children.Add(BuildMiniBar(used, bColor, trackBg, height: 4.5));
 
-                var footRow = new DockPanel { Margin = new Thickness(0, 5, 0, 0) };
+                var footRow = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
                 var rightMeta = new TextBlock
                 {
-                    Text = (pCount > 0 ? $"{Number(pCount)} pr." : "sin pr. locales") + (wDrop is > 0 ? $" · -{Percent(wDrop)} sem." : ""),
+                    Text = (pCount > 0 ? $"{Number(pCount)} pr." : "sin pr.") + (wDrop is > 0 ? $" · -{Percent(wDrop)} sem." : ""),
                     Foreground = muted,
                     FontSize = 10.5,
                     Margin = new Thickness(6, 0, 0, 0),
@@ -504,18 +469,31 @@ internal static class HierarchyRenderer
             leftWrap.Children.Add(bCard);
         }
 
+        if (entries.Count > Paginator.BlockListSizes[0])
+        {
+            var leftPagerBar = new DockPanel { Margin = new Thickness(0, 2, 0, 0) };
+            var leftControls = new StackPanel { Orientation = Orientation.Horizontal };
+            DockPanel.SetDock(leftControls, Dock.Right);
+            leftPagerBar.Children.Add(leftControls);
+            var leftInfo = new TextBlock { Foreground = muted, FontSize = 10.5, VerticalAlignment = VerticalAlignment.Center };
+            leftPagerBar.Children.Add(leftInfo);
+            Paginator.RenderBar(leftPagerBar, leftControls, leftInfo, entries.Count, selection.BlockPager,
+                totalBlockPages > 1 ? Paginator.BlockListSizes : [selection.BlockPager.PageSize], onSelectionChanged);
+            leftWrap.Children.Add(leftPagerBar);
+        }
+
         Grid.SetColumn(leftWrap, 0);
         splitGrid.Children.Add(leftWrap);
 
-        // ----- RIGHT PANE: Selected Block Inspector (Paginated Prompts, ZERO nested ScrollViewer) -----
+        // ----- RIGHT PANE: Selected Window Inspector (Paginated Prompts 15/30/50) -----
         var rightWrap = new StackPanel();
         var rightTitleRow = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(2, 0, 0, 7) };
         rightTitleRow.Children.Add(UiIcons.Make(UiIcons.Chat, 13, accent, 1.6, new Thickness(0, 0, 6, 0)));
         rightTitleRow.Children.Add(new TextBlock
         {
             Text = hasProjectFilter
-                ? $"3. CHATS Y PROMPTS DE «{projectFilter}» EN EL BLOQUE"
-                : "3. PROYECTOS, CHATS Y PROMPTS DEL BLOQUE",
+                ? $"DETALLE EN «{projectFilter}»"
+                : "DETALLE DE LA VENTANA SELECCIONADA",
             Foreground = muted,
             FontSize = 10.5,
             FontWeight = FontWeights.Bold,
@@ -566,7 +544,7 @@ internal static class HierarchyRenderer
             {
                 Text = Percent(hasProjectFilter ? attr : used),
                 Foreground = bColor,
-                FontSize = 22,
+                FontSize = 21,
                 FontWeight = FontWeights.Bold,
             });
             if (wDrop is > 0 && !hasProjectFilter)
@@ -586,7 +564,7 @@ internal static class HierarchyRenderer
             var titleCol = new StackPanel();
             titleCol.Children.Add(new TextBlock
             {
-                Text = $"Bloque 5 h · {Format5hRange(b5.Date("startsAt"), b5.Date("endsAt"))}" + (bActive ? " · En curso" : ""),
+                Text = $"Ventana 5 h · {Format5hRange(b5.Date("startsAt"), b5.Date("endsAt"))}" + (bActive ? " · En curso" : ""),
                 Foreground = primary,
                 FontSize = 14,
                 FontWeight = FontWeights.SemiBold,
@@ -595,12 +573,12 @@ internal static class HierarchyRenderer
             titleCol.Children.Add(new TextBlock
             {
                 Text = hasProjectFilter
-                    ? $"Consumo atribuido a «{projectFilter}»: {Percent(attr)} de {Percent(used)} del bloque"
+                    ? $"Consumo atribuido a «{projectFilter}»: {Percent(attr)} de {Percent(used)} de esta ventana"
                     : attr > 0
                         ? unattr >= 2.0
-                            ? $"Atribuido a prompts locales: {Percent(attr)} · Otros/compartidos: {Percent(unattr)}"
-                            : $"Atribuido a prompts locales: {Percent(attr)} de {Percent(used)}"
-                        : "Sin prompts locales aislados en este bloque (uso compartido, parcial o en otro dispositivo).",
+                            ? $"Prompts locales medidos: {Percent(attr)} · Sin aislar / otros dispositivos: {Percent(unattr)}"
+                            : $"Prompts locales medidos: {Percent(attr)} de {Percent(used)}"
+                        : "Sin prompts locales aislados en esta ventana (actividad simultánea, parcial o desde otro dispositivo).",
                 Foreground = muted,
                 FontSize = 11,
                 Margin = new Thickness(0, 2, 0, 0),
@@ -613,7 +591,7 @@ internal static class HierarchyRenderer
         }
 
         RenderProjectsAndPrompts(ds, projects, preferWeekly, selection, onSelectionChanged, onOpenChat,
-            surface, surfaceAlt, surfaceTint, border, muted, primary, accent, teal, warn, trackBg);
+            surface, surfaceTint, border, muted, primary, accent, teal, warn, trackBg);
 
         detailCard.Child = ds;
         rightWrap.Children.Add(detailCard);
@@ -621,6 +599,106 @@ internal static class HierarchyRenderer
         splitGrid.Children.Add(rightWrap);
 
         container.Children.Add(splitGrid);
+    }
+
+    private static Border BuildSingleWeekCompactBar(
+        JsonElement wk,
+        bool weeklyOnly,
+        bool hasProjectFilter,
+        string? projectFilter,
+        Func<JsonElement, bool> projectMatches,
+        bool showPoolBadge,
+        Brush surfaceAlt,
+        Brush border,
+        Brush primary,
+        Brush muted,
+        Brush accent,
+        Brush teal,
+        Brush purple,
+        Brush warn,
+        Brush danger,
+        Brush trackBg)
+    {
+        var active = wk.Get("active").ValueKind == JsonValueKind.True;
+        var pool = wk.Text("pool") ?? "codex";
+        var used = wk.Number("usedPct");
+        var visibleBlocks = wk.Rows("blocks5h").Where(b => !hasProjectFilter || b.Rows("projects").Any(projectMatches)).ToArray();
+        var promptsCount = hasProjectFilter
+            ? visibleBlocks.SelectMany(b => b.Rows("projects").Where(projectMatches)).Sum(p => p.Count("prompts") ?? 0)
+              + wk.Rows("directProjects").Where(projectMatches).Sum(p => p.Count("prompts") ?? 0)
+            : (wk.Count("prompts") ?? 0);
+        var barColor = PctBrush(used, pool == "claude_gpt" ? purple : teal, warn, danger);
+
+        var bar = new Border
+        {
+            Background = surfaceAlt,
+            BorderBrush = border,
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10),
+            Padding = new Thickness(13, 9, 13, 9),
+            Margin = new Thickness(0, 0, 0, 12),
+        };
+        var dock = new DockPanel();
+
+        var rightGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        if (used.HasValue)
+        {
+            var mini = BuildMiniBar(used.Value, barColor, trackBg, height: 6);
+            mini.Width = 110;
+            mini.Margin = new Thickness(0, 0, 10, 0);
+            mini.VerticalAlignment = VerticalAlignment.Center;
+            rightGroup.Children.Add(mini);
+            rightGroup.Children.Add(new TextBlock
+            {
+                Text = $"{Percent(used)} semanal",
+                Foreground = barColor,
+                FontSize = 13,
+                FontWeight = FontWeights.Bold,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+        DockPanel.SetDock(rightGroup, Dock.Right);
+        dock.Children.Add(rightGroup);
+
+        var leftGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        leftGroup.Children.Add(UiIcons.Make(UiIcons.Calendar, 14, teal, 1.6, new Thickness(0, 0, 8, 0)));
+        leftGroup.Children.Add(new TextBlock
+        {
+            Text = $"Semana {FormatShortWeekRange(wk.Date("startsAt"), wk.Date("endsAt"))}",
+            Foreground = primary,
+            FontSize = 13,
+            FontWeight = FontWeights.SemiBold,
+            VerticalAlignment = VerticalAlignment.Center,
+        });
+        if (active)
+        {
+            leftGroup.Children.Add(new Border
+            {
+                Background = accent,
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(6, 1.5, 6, 1.5),
+                Margin = new Thickness(8, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+                Child = new TextBlock { Text = "EN CURSO", Foreground = Brushes.White, FontSize = 8.5, FontWeight = FontWeights.Bold },
+            });
+        }
+        var metaParts = new List<string>();
+        if (showPoolBadge) metaParts.Add(PoolLabel(pool));
+        if (!weeklyOnly && visibleBlocks.Length > 0) metaParts.Add($"{visibleBlocks.Length} {(visibleBlocks.Length == 1 ? "ventana 5 h" : "ventanas 5 h")}");
+        metaParts.Add($"{Number(promptsCount)} prompts");
+        if (hasProjectFilter) metaParts.Add($"Proyecto: {projectFilter}");
+        leftGroup.Children.Add(new TextBlock
+        {
+            Text = " · " + string.Join(" · ", metaParts),
+            Foreground = muted,
+            FontSize = 11.5,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(4, 0, 0, 0),
+        });
+        dock.Children.Add(leftGroup);
+
+        bar.Child = dock;
+        return bar;
     }
 
     private static void RenderProjectsAndPrompts(
@@ -631,7 +709,6 @@ internal static class HierarchyRenderer
         Action onSelectionChanged,
         Action<string>? onOpenChat,
         Brush surface,
-        Brush surfaceAlt,
         Brush surfaceTint,
         Brush border,
         Brush muted,
@@ -682,7 +759,7 @@ internal static class HierarchyRenderer
         {
             ds.Children.Add(new TextBlock
             {
-                Text = "No hay prompts registrados para mostrar en este bloque.",
+                Text = "No hay prompts registrados para mostrar en esta ventana.",
                 Foreground = muted,
                 FontSize = 12,
                 Margin = new Thickness(2, 4, 0, 4),
@@ -690,7 +767,7 @@ internal static class HierarchyRenderer
             return;
         }
 
-        // Clickable Project + Chat Pills + "Abrir chat" drill-down action
+        // Clean Chat Filter Chips with explicit "Abrir chat →" drill-down action
         var pillWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
 
         if (chatSlices.Count > 1)
@@ -718,7 +795,7 @@ internal static class HierarchyRenderer
             {
                 if (selection.ChatFilterKey is null) return;
                 selection.ChatFilterKey = null;
-                selection.PromptPage = 0;
+                selection.PromptPager.Reset();
                 onSelectionChanged();
             };
             pillWrap.Children.Add(allChip);
@@ -736,7 +813,7 @@ internal static class HierarchyRenderer
                 Padding = new Thickness(10, 6, 10, 6),
                 Margin = new Thickness(0, 0, 7, 7),
                 Cursor = chatSlices.Count > 1 ? Cursors.Hand : Cursors.Arrow,
-                MaxWidth = 360,
+                MaxWidth = 380,
             };
             if (chatSlices.Count > 1)
             {
@@ -744,7 +821,7 @@ internal static class HierarchyRenderer
                 chip.MouseLeftButtonUp += (_, _) =>
                 {
                     selection.ChatFilterKey = selection.ChatFilterKey == capturedFilter ? null : capturedFilter;
-                    selection.PromptPage = 0;
+                    selection.PromptPager.Reset();
                     onSelectionChanged();
                 };
             }
@@ -779,11 +856,11 @@ internal static class HierarchyRenderer
                 {
                     Text = "Abrir chat →",
                     Foreground = accent,
-                    FontSize = 10,
+                    FontSize = 10.5,
                     FontWeight = FontWeights.SemiBold,
                     Cursor = Cursors.Hand,
-                    Margin = new Thickness(8, 0, 0, 0),
-                    ToolTip = "Ver el detalle completo de este chat y todos sus bloques",
+                    Margin = new Thickness(10, 0, 0, 0),
+                    ToolTip = "Ver el detalle completo de este chat y todos sus prompts",
                 };
                 var capturedSession = slice.SessionRef;
                 openLink.MouseLeftButtonUp += (_, e) =>
@@ -798,7 +875,7 @@ internal static class HierarchyRenderer
             {
                 Text = $"{slice.Project} · {Number(slice.Prompts)} {(slice.Prompts == 1 ? "prompt" : "prompts")}",
                 Foreground = muted,
-                FontSize = 10,
+                FontSize = 10.5,
                 TextTrimming = TextTrimming.CharacterEllipsis,
             });
             cs.Children.Add(line2);
@@ -807,7 +884,7 @@ internal static class HierarchyRenderer
         }
         ds.Children.Add(pillWrap);
 
-        // Collect prompts for active filter and paginate cleanly (ZERO nested scrollbars!)
+        // Prompts for selected chat filter with coherent 15/30/50 pagination
         var visibleSlices = string.IsNullOrEmpty(selection.ChatFilterKey)
             ? chatSlices
             : chatSlices.Where(s => s.FilterKey == selection.ChatFilterKey).ToList();
@@ -819,9 +896,7 @@ internal static class HierarchyRenderer
             .ThenByDescending(x => x.Item.Date("at") ?? DateTimeOffset.MinValue)
             .ToArray();
 
-        var totalPromptPages = Math.Max(1, (int)Math.Ceiling(flatPrompts.Length / (double)PromptsPerPage));
-        selection.PromptPage = Math.Clamp(selection.PromptPage, 0, totalPromptPages - 1);
-        var pagedPrompts = flatPrompts.Skip(selection.PromptPage * PromptsPerPage).Take(PromptsPerPage).ToArray();
+        var (pagedPrompts, _, _, _) = selection.PromptPager.Slice(flatPrompts);
 
         var maxPromptDrop = flatPrompts
             .Select(x => (preferWeekly ? x.Item.Number("dropWeek") : x.Item.Number("drop5h")) ?? 0)
@@ -847,16 +922,23 @@ internal static class HierarchyRenderer
             var isHigh = mainDrop is >= 10;
             var barFill = isHigh ? warn : (preferWeekly ? teal : accent);
 
+            var canJump = onOpenChat is not null && !string.IsNullOrEmpty(slice.SessionRef);
             var rowCard = new Border
             {
                 Background = surface,
                 BorderBrush = border,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(11, 8, 11, 8),
-                Margin = new Thickness(0, 0, 0, 6),
-                ToolTip = rawPreview,
+                Padding = new Thickness(11, 7, 11, 7),
+                Margin = new Thickness(0, 0, 0, 5),
+                Cursor = canJump ? Cursors.Hand : Cursors.Arrow,
+                ToolTip = canJump ? $"{rawPreview}\n\nHacé clic para abrir el chat completo." : rawPreview,
             };
+            if (canJump)
+            {
+                var capturedSession = slice.SessionRef!;
+                rowCard.MouseLeftButtonUp += (_, _) => onOpenChat!(capturedSession);
+            }
             var rowStack = new StackPanel();
 
             var rTop = new DockPanel();
@@ -864,8 +946,8 @@ internal static class HierarchyRenderer
             if (maxPromptDrop > 0 && mainDrop is > 0)
             {
                 var relPct = Math.Clamp(100.0 * mainDrop.Value / maxPromptDrop, 8, 100);
-                var mini = BuildMiniBar(relPct, barFill, trackBg, height: 6);
-                mini.Width = 58;
+                var mini = BuildMiniBar(relPct, barFill, trackBg, height: 5.5);
+                mini.Width = 54;
                 mini.Margin = new Thickness(0, 0, 8, 0);
                 mini.VerticalAlignment = VerticalAlignment.Center;
                 rightGroup.Children.Add(mini);
@@ -902,7 +984,7 @@ internal static class HierarchyRenderer
                 Text = string.Join(" · ", metaParts),
                 Foreground = muted,
                 FontSize = 10.5,
-                Margin = new Thickness(0, 3, 0, 0),
+                Margin = new Thickness(0, 2.5, 0, 0),
                 TextTrimming = TextTrimming.CharacterEllipsis,
             });
 
@@ -910,63 +992,17 @@ internal static class HierarchyRenderer
             ds.Children.Add(rowCard);
         }
 
-        if (totalPromptPages > 1)
+        if (flatPrompts.Length > Paginator.TableSizes[0])
         {
-            var foot = new DockPanel { Margin = new Thickness(0, 4, 0, 0) };
-            var pPager = BuildPager(selection.PromptPage, totalPromptPages,
-                () => { selection.PromptPage--; onSelectionChanged(); },
-                () => { selection.PromptPage++; onSelectionChanged(); },
-                surface, border, primary, muted);
-            DockPanel.SetDock(pPager, Dock.Right);
-            foot.Children.Add(pPager);
-            var startIdx = selection.PromptPage * PromptsPerPage + 1;
-            var endIdx = Math.Min(flatPrompts.Length, startIdx + pagedPrompts.Length - 1);
-            foot.Children.Add(new TextBlock
-            {
-                Text = $"Mostrando {startIdx}–{endIdx} de {Number(flatPrompts.Length)} prompts",
-                Foreground = muted,
-                FontSize = 11,
-                VerticalAlignment = VerticalAlignment.Center,
-            });
+            var foot = new DockPanel { Margin = new Thickness(0, 6, 0, 0) };
+            var controls = new StackPanel { Orientation = Orientation.Horizontal };
+            DockPanel.SetDock(controls, Dock.Right);
+            foot.Children.Add(controls);
+            var info = new TextBlock { Foreground = muted, FontSize = 11, VerticalAlignment = VerticalAlignment.Center };
+            foot.Children.Add(info);
+            Paginator.RenderBar(foot, controls, info, flatPrompts.Length, selection.PromptPager, Paginator.TableSizes, onSelectionChanged);
             ds.Children.Add(foot);
         }
-    }
-
-    internal static StackPanel BuildPager(int page, int totalPages, Action onPrev, Action onNext, Brush bg, Brush border, Brush primary, Brush muted)
-    {
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-        var prevBtn = MakePagerButton("‹ Anterior", page > 0, bg, border, primary, onPrev);
-        var label = new TextBlock
-        {
-            Text = $"{page + 1} / {totalPages}",
-            Foreground = muted,
-            FontSize = 11,
-            FontWeight = FontWeights.SemiBold,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(8, 0, 8, 0),
-        };
-        var nextBtn = MakePagerButton("Siguiente ›", page + 1 < totalPages, bg, border, primary, onNext);
-        panel.Children.Add(prevBtn);
-        panel.Children.Add(label);
-        panel.Children.Add(nextBtn);
-        return panel;
-    }
-
-    private static Border MakePagerButton(string text, bool enabled, Brush bg, Brush border, Brush primary, Action onClick)
-    {
-        var b = new Border
-        {
-            Background = bg,
-            BorderBrush = border,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
-            Padding = new Thickness(8, 3, 8, 3),
-            Opacity = enabled ? 1.0 : 0.4,
-            Cursor = enabled ? Cursors.Hand : Cursors.Arrow,
-            Child = new TextBlock { Text = text, Foreground = primary, FontSize = 11, FontWeight = FontWeights.SemiBold },
-        };
-        if (enabled) b.MouseLeftButtonUp += (_, _) => onClick();
-        return b;
     }
 
     internal static string WeekKey(JsonElement wk) => $"wk:{wk.Text("pool")}:{wk.Text("endsAt")}";
@@ -992,8 +1028,8 @@ internal static class HierarchyRenderer
 
     private static Grid BuildStackedBlockBar(double attributedPct, double totalUsedPct, Brush mainBrush, Brush trackBg)
     {
-        var host = new Grid { Height = 10, Margin = new Thickness(0, 4, 0, 0) };
-        host.Children.Add(new Border { Background = trackBg, CornerRadius = new CornerRadius(5) });
+        var host = new Grid { Height = 9, Margin = new Thickness(0, 4, 0, 0) };
+        host.Children.Add(new Border { Background = trackBg, CornerRadius = new CornerRadius(4.5) });
         var total = Math.Clamp(totalUsedPct / 100.0, 0, 1);
         var attr = Math.Clamp(attributedPct / 100.0, 0, total);
         var other = Math.Max(0, total - attr);
@@ -1010,8 +1046,8 @@ internal static class HierarchyRenderer
                 var b = new Border
                 {
                     Background = mainBrush,
-                    CornerRadius = other > 0 ? new CornerRadius(5, 0, 0, 5) : new CornerRadius(5),
-                    ToolTip = $"Atribuido a prompts locales: {Percent(attributedPct)}",
+                    CornerRadius = other > 0 ? new CornerRadius(4.5, 0, 0, 4.5) : new CornerRadius(4.5),
+                    ToolTip = $"Prompts locales medidos: {Percent(attributedPct)}",
                 };
                 Grid.SetColumn(b, col++);
                 grid.Children.Add(b);
@@ -1024,8 +1060,8 @@ internal static class HierarchyRenderer
                 var b = new Border
                 {
                     Background = soft,
-                    CornerRadius = attr > 0 ? new CornerRadius(0, 5, 5, 0) : new CornerRadius(5),
-                    ToolTip = $"Resto del bloque (turnos compartidos, parciales u otro dispositivo): {Percent(totalUsedPct - attributedPct)}",
+                    CornerRadius = attr > 0 ? new CornerRadius(0, 4.5, 4.5, 0) : new CornerRadius(4.5),
+                    ToolTip = $"Resto de la ventana (actividad simultánea, parcial u otro dispositivo): {Percent(totalUsedPct - attributedPct)}",
                 };
                 Grid.SetColumn(b, col);
                 grid.Children.Add(b);
@@ -1059,7 +1095,7 @@ internal static class HierarchyRenderer
 
     private static string Format5hRange(DateTimeOffset? start, DateTimeOffset? end)
     {
-        if (!start.HasValue || !end.HasValue) return "Bloque";
+        if (!start.HasValue || !end.HasValue) return "Ventana";
         var s = start.Value.ToLocalTime();
         var e = end.Value.ToLocalTime();
         return s.Date == e.Date ? $"{s:dd/MM}  {s:HH:mm} → {e:HH:mm}" : $"{s:dd/MM HH:mm} → {e:dd/MM HH:mm}";

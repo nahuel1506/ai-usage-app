@@ -28,9 +28,6 @@ public partial class MainWindow : Window
         [ProviderKind.Codex] = new(),
         [ProviderKind.Antigravity] = new(),
     };
-    private const int ChatBlocksPerPage = 6;
-    private const int ChatPromptsPerPage = 12;
-    private const int RankingRowsPerPage = 10;
 
     private ProviderKind activeProvider = ProviderKind.Codex;
     private ProviderKind overviewChartProvider = ProviderKind.Codex;
@@ -38,7 +35,7 @@ public partial class MainWindow : Window
     private int chatBlocksGranularity = 300;
     private string activePeriod = "30d";
     private int analyticsBlockMinutes = 300;
-    private string analyticsRankMode = "tree";
+    private string analyticsRankMode = "chats";
     private long sessionSelectionSequence;
     private string activeComparisonMetric = "drop5h";
     private bool isDarkTheme;
@@ -95,7 +92,9 @@ public partial class MainWindow : Window
         RenderAnalyticsPage();
         RenderInteractions();
         RenderSessionComparison();
+        RefreshHistoryTable();
         if (IsVersusVisible) RenderVersus();
+        if (BenchmarksPanel.Visibility == Visibility.Visible) RenderBenchmarks();
         DrawVisibleCharts();
     }
 
@@ -127,7 +126,7 @@ public partial class MainWindow : Window
             if (state.Samples.LastOrDefault() is { } last)
             {
                 state.LatestSample = last;
-                UpdateSidebarSummary(state, last);
+                UpdateProviderLiveBadges(state, last);
                 RenderOverviewProvider(state, last);
                 if (state.Kind == overviewChartProvider) RefreshHistoryIfVisible();
                 if (state.Kind == activeProvider) Display(state, last);
@@ -148,13 +147,6 @@ public partial class MainWindow : Window
         var tag = (string)((Button)sender).Tag;
         var next = tag == "antigravity" ? ProviderKind.Antigravity : ProviderKind.Codex;
         if (benchmarkSuiteRunning) return;
-        var fromSidebar = ReferenceEquals(sender, CodexProviderButton) || ReferenceEquals(sender, AntigravityProviderButton);
-        if (fromSidebar && activePage == "overview")
-        {
-            SelectProvider(next, refreshView: true);
-            SelectPage("activity");
-            return;
-        }
         if (next == activeProvider) return;
         SelectProvider(next, refreshView: true);
     }
@@ -239,8 +231,10 @@ public partial class MainWindow : Window
         if (target is null) return;
         state.SelectedChatFilter = sessionRef;
         state.SelectedChatBlock = null;
-        state.ChatBlocksPage = 0;
-        state.PromptsPage = 0;
+        state.ChatBlocksPager.Reset();
+        state.PromptsPager.Reset();
+        state.ToolsPager.Reset();
+        state.RequestsPager.Reset();
         state.PromptDetailOpen = false;
 
         updatingSessionPicker = true;
@@ -287,8 +281,8 @@ public partial class MainWindow : Window
         if (minutes == chatBlocksGranularity) return;
         chatBlocksGranularity = minutes;
         Current.SelectedChatBlock = null;
-        Current.ChatBlocksPage = 0;
-        Current.PromptsPage = 0;
+        Current.ChatBlocksPager.Reset();
+        Current.PromptsPager.Reset();
         UpdateActivityChrome();
         RenderInteractions();
     }
@@ -297,7 +291,7 @@ public partial class MainWindow : Window
     {
         if (Current.SelectedChatBlock is null) return;
         Current.SelectedChatBlock = null;
-        Current.PromptsPage = 0;
+        Current.PromptsPager.Reset();
         RenderInteractions();
     }
 
@@ -305,15 +299,38 @@ public partial class MainWindow : Window
     {
         if (ActProvCodexBtn is null) return;
         var activeBg = (Brush)Application.Current.Resources["AccentPrimary"];
+        var surface = (Brush)Application.Current.Resources["BgSurface"];
+        var surfaceTint = (Brush)Application.Current.Resources["BgSurfaceTint"];
+        var surfaceMint = (Brush)Application.Current.Resources["BgSurfaceMint"];
+        var border = (Brush)Application.Current.Resources["BorderSubtle"];
+        var accent = (Brush)Application.Current.Resources["AccentPrimary"];
+        var teal = (Brush)Application.Current.Resources["AccentSecondary"];
         var mutedFg = (Brush)Application.Current.Resources["TextMuted"];
 
-        foreach (var btn in new[] { ActProvCodexBtn, ActProvAgBtn })
+        var isCodex = activeProvider == ProviderKind.Codex;
+
+        ActProvCodexBtn.Background = isCodex ? surfaceTint : surface;
+        ActProvCodexBtn.BorderBrush = isCodex ? accent : border;
+        ActProvCodexBtn.BorderThickness = new Thickness(isCodex ? 2 : 1.2);
+        ActProvCodexActivePill.Visibility = isCodex ? Visibility.Visible : Visibility.Collapsed;
+
+        ActProvAgBtn.Background = !isCodex ? surfaceMint : surface;
+        ActProvAgBtn.BorderBrush = !isCodex ? teal : border;
+        ActProvAgBtn.BorderThickness = new Thickness(!isCodex ? 2 : 1.2);
+        ActProvAgActivePill.Visibility = !isCodex ? Visibility.Visible : Visibility.Collapsed;
+        ActProvAgActivePill.Background = teal;
+
+        if (BmProvCodexBtn is not null && BmProvAgBtn is not null)
         {
-            var isCodexBtn = Equals(btn.Tag, "codex");
-            var selected = isCodexBtn == (activeProvider == ProviderKind.Codex);
-            btn.Background = selected ? activeBg : Brushes.Transparent;
-            btn.Foreground = selected ? Brushes.White : mutedFg;
+            foreach (var btn in new[] { BmProvCodexBtn, BmProvAgBtn })
+            {
+                var isCodexBtn = Equals(btn.Tag, "codex");
+                var selected = isCodexBtn == isCodex;
+                btn.Background = selected ? activeBg : Brushes.Transparent;
+                btn.Foreground = selected ? Brushes.White : mutedFg;
+            }
         }
+
         SyncActivityScopeVisibility();
 
         var weeklyOnly = IsWeeklyOnly(Current);
@@ -329,11 +346,11 @@ public partial class MainWindow : Window
                 btn.Foreground = selected ? Brushes.White : mutedFg;
             }
         }
-        if (ActPlanText is not null)
-        {
-            var rawPlan = Current.LatestSample?.Quota.Text("plan");
-            ActPlanText.Text = FormatPlanLabel(rawPlan, weeklyOnly, activeProvider);
-        }
+
+        if (ActCodexPlanText is not null && providers[ProviderKind.Codex].LatestSample is { } cs)
+            ActCodexPlanText.Text = FormatPlanLabel(cs.Quota.Text("plan"), cs.IsWeeklyOnly, ProviderKind.Codex);
+        if (ActAgPlanText is not null && providers[ProviderKind.Antigravity].LatestSample is { } ags)
+            ActAgPlanText.Text = ags.IsWeeklyOnly ? "Solo semanal" : "Gemini & Claude/GPT";
     }
 
     private void SelectProvider(ProviderKind kind, bool refreshView)
@@ -370,17 +387,13 @@ public partial class MainWindow : Window
             }
             _ = Dispatcher.InvokeAsync(RedrawActiveCharts, DispatcherPriority.Loaded);
         }
+        else if (activePage == "benchmarks")
+        {
+            RenderBenchmarks();
+        }
     }
 
-    private void UpdateProviderChrome()
-    {
-        var showSelection = activePage == "activity";
-        var isCodex = activeProvider == ProviderKind.Codex;
-        CodexProviderButton.Background = FrozenBrush(showSelection && isCodex ? "#1E2A45" : "#141C2B");
-        CodexProviderButton.BorderBrush = FrozenBrush(showSelection && isCodex ? "#6366F1" : "#212D42");
-        AntigravityProviderButton.Background = FrozenBrush(showSelection && !isCodex ? "#1E2A45" : "#141C2B");
-        AntigravityProviderButton.BorderBrush = FrozenBrush(showSelection && !isCodex ? "#6366F1" : "#212D42");
-    }
+    private void UpdateProviderChrome() => UpdateActivityChrome();
 
     private void UpdateProviderLabels()
     {
@@ -400,11 +413,6 @@ public partial class MainWindow : Window
         var isCodex = state.Kind == ProviderKind.Codex;
 
         WindowOpt1.Visibility = weeklyOnly ? Visibility.Collapsed : Visibility.Visible;
-        if (Avg5hKpiCard is not null)
-        {
-            Avg5hKpiCard.Visibility = weeklyOnly ? Visibility.Collapsed : Visibility.Visible;
-            AnalyticsKpiGrid.Columns = weeklyOnly ? 1 : 2;
-        }
         if (BlockWinToggleBox is not null)
             BlockWinToggleBox.Visibility = weeklyOnly ? Visibility.Collapsed : Visibility.Visible;
         if (MetricToggleBox is not null)
@@ -457,6 +465,9 @@ public partial class MainWindow : Window
         var period = (string)((Button)sender).Tag;
         if (period == activePeriod) return;
         activePeriod = period;
+        Current.RankingPager.Reset();
+        Current.ModelEffortPager.Reset();
+        hierarchySelections[activeProvider].ResetAll();
         UpdatePeriodButtons();
         RenderCostAnalytics();
         RenderAnalyticsPage();
@@ -489,6 +500,7 @@ public partial class MainWindow : Window
         var minutes = int.Parse((string)((Button)sender).Tag, System.Globalization.CultureInfo.InvariantCulture);
         if (minutes == analyticsBlockMinutes) return;
         analyticsBlockMinutes = minutes;
+        Current.RankingPager.Reset();
         UpdateAnalyticsBlockWindowButtons();
         RenderAnalyticsPage();
     }
@@ -514,8 +526,17 @@ public partial class MainWindow : Window
         var mode = (string)((Button)sender).Tag;
         if (mode == analyticsRankMode) return;
         analyticsRankMode = mode;
+        Current.RankingPager.Reset();
         UpdateUsageRankingModeButtons();
         RenderUsageRanking();
+    }
+
+    private void ClickUsageRankingRow(object sender, System.Windows.Input.MouseButtonEventArgs e)
+    {
+        var dep = e.OriginalSource as DependencyObject;
+        while (dep is not null and not DataGridRow) dep = VisualTreeHelper.GetParent(dep);
+        if (dep is DataGridRow { Item: RankingRow row } && !string.IsNullOrEmpty(row.Session))
+            OpenChatFromExplorer(row.Session);
     }
 
     private void UpdateUsageRankingModeButtons()
@@ -620,7 +641,7 @@ public partial class MainWindow : Window
                     if (root.Get("analytics").ValueKind == JsonValueKind.Object)
                         state.CurrentAnalytics = root.Get("analytics");
                     AddSample(state, sample);
-                    UpdateSidebarSummary(state, sample);
+                    UpdateProviderLiveBadges(state, sample);
                     RenderOverviewProvider(state, sample);
                     UpdateSourcesView(state, sample);
                     if (state.Kind == activeProvider)
@@ -668,23 +689,33 @@ public partial class MainWindow : Window
         }
     }
 
-    private void UpdateSidebarSummary(ProviderState state, QuotaSample sample)
+    private void UpdateProviderLiveBadges(ProviderState state, QuotaSample sample)
     {
         if (state.Kind == ProviderKind.Codex)
         {
             var left5h = sample.Left(300);
             var leftWeek = sample.Left(10080);
-            state.SubLabel = left5h.HasValue ? $"{Percent(left5h)} · 5 h disp."
-                : leftWeek.HasValue ? $"{Percent(leftWeek)} · sem. disp."
+            state.SubLabel = left5h.HasValue
+                ? $"{Percent(left5h)} disp. (5 h)" + (leftWeek.HasValue ? $" · {Percent(leftWeek)} sem." : "")
+                : leftWeek.HasValue ? $"{Percent(leftWeek)} disp. (semanal)"
                 : "Conectado";
-            CodexSubLabel.Text = state.SubLabel;
+            if (ActProvCodexSub is not null) ActProvCodexSub.Text = state.SubLabel;
+            if (ActCodexPlanText is not null)
+                ActCodexPlanText.Text = FormatPlanLabel(sample.Quota.Text("plan"), sample.IsWeeklyOnly, ProviderKind.Codex);
         }
         else
         {
-            var left5h = sample.Left(300, "gemini");
+            var gem5h = sample.Left(300, "gemini");
+            var gemW = sample.Left(10080, "gemini");
+            var alt5h = sample.Left(300, "claude_gpt");
             var reqs = sample.Root.Get("tokenRecords").Get("sameAccount").Count("observedRequests");
-            state.SubLabel = left5h.HasValue ? $"{Percent(left5h)} · 5 h disp." : $"{Number(reqs)} pasos (24 h)";
-            AntigravitySubLabel.Text = state.SubLabel;
+            state.SubLabel = gem5h.HasValue
+                ? $"Gemini {Percent(gem5h)} disp. (5 h)" + (alt5h.HasValue ? $" · Claude/GPT {Percent(alt5h)}" : "")
+                : gemW.HasValue ? $"Gemini {Percent(gemW)} disp. (sem.)"
+                : $"{Number(reqs)} pasos (24 h)";
+            if (ActProvAgSub is not null) ActProvAgSub.Text = state.SubLabel;
+            if (ActAgPlanText is not null)
+                ActAgPlanText.Text = sample.IsWeeklyOnly ? "Solo semanal" : "Gemini & Claude/GPT";
         }
     }
 
@@ -760,14 +791,14 @@ public partial class MainWindow : Window
         state.StatusColor = color;
         if (state.Kind == ProviderKind.Codex)
         {
-            CodexStatusDot.Fill = color;
+            if (ActProvCodexDot is not null) ActProvCodexDot.Fill = color;
             if (OvCodexDot is not null) OvCodexDot.Fill = color;
             if (OvCodexMeta is not null)
                 OvCodexMeta.Text = state.LatestSample is { } cs ? $"{message} · {ClockTime(cs.At)}" : message;
         }
         else
         {
-            AntigravityStatusDot.Fill = color;
+            if (ActProvAgDot is not null) ActProvAgDot.Fill = color;
             if (OvAgDot is not null) OvAgDot.Fill = color;
             if (OvAgMeta is not null)
                 OvAgMeta.Text = state.LatestSample is { } ags ? $"{message} · {ClockTime(ags.At)}" : message;
@@ -1041,11 +1072,11 @@ public partial class MainWindow : Window
         if (analyticsRankMode == "tree")
         {
             UsageRankingTitle.Text = projectFilter is not null
-                ? $"Explorador de consumo · {projectFilter}"
-                : "Explorador de consumo";
+                ? $"Desglose por ventanas · {projectFilter}"
+                : "Desglose por ventanas de cuota";
             UsageRankingHint.Text = weeklyOnly
-                ? "Elegí una semana arriba para explorar sus proyectos, chats y prompts (hacé clic en «Abrir chat →» para entrar al detalle completo)."
-                : "Elegí una semana arriba, seleccioná un bloque de 5 h a la izquierda y explorá sus chats y prompts a la derecha (sin scroll interno, todo paginado).";
+                ? "Elegí una semana arriba para explorar sus chats y prompts (hacé clic en cualquier prompt o en «Abrir chat →» para ir al detalle)."
+                : "Elegí una ventana de 5 h a la izquierda para ver qué chats y prompts consumieron esa cuota.";
             UsageRankingTableWrap.Visibility = Visibility.Collapsed;
             UsageHierarchyContainer.Visibility = Visibility.Visible;
             var weeks = period.ValueKind == JsonValueKind.Object ? period.Rows("quotaHierarchy") : [];
@@ -1074,66 +1105,59 @@ public partial class MainWindow : Window
         }
 
         var isChats = analyticsRankMode == "chats";
-        UsageRankingTitle.Text = (isChats ? $"Consumo por chat ({winLabel})" : $"Prompts de mayor baja ({winLabel})")
+        var isAntigravity = activeProvider == ProviderKind.Antigravity;
+        UsageRankingTitle.Text = (isChats ? $"Chats con mayor consumo ({winLabel})" : $"Prompts que más bajaron la cuota ({winLabel})")
             + (projectFilter is not null ? $" · {projectFilter}" : "");
         UsageRankingTitleCol.Header = isChats ? "Chat" : "Prompt";
-        UsageRankingDrop.Header = isChats ? "Máx. en 1 bloque" : "Bajó";
-        UsageRankingDetailCol.Header = isChats ? "Bloques activos" : "Modelo";
-        UsageRankingDate.Header = isChats ? "Último envío" : "Enviado";
-        UsageRankingDate.Visibility = Visibility.Visible;
+        UsageRankingProjectCol.Visibility = projectFilter is null ? Visibility.Visible : Visibility.Collapsed;
+        UsageRankingPoolCol.Visibility = isAntigravity ? Visibility.Visible : Visibility.Collapsed;
+        UsageRankingDrop.Header = isChats ? "Pico en 1 ventana" : "Bajó";
+        UsageRankingPromptsCol.Visibility = isChats ? Visibility.Visible : Visibility.Collapsed;
+        UsageRankingDetailCol.Header = isChats ? "Ventanas usadas" : "Modelo";
+        UsageRankingDate.Header = isChats ? "Última actividad" : "Enviado";
         UsageRankingTableWrap.Visibility = allRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         UsageRankingHint.Text = allRows.Length == 0
             ? $"Todavía no hay bajas medibles en la ventana {winLabel} para este filtro."
             : isChats
-                ? "Ordenado por el pico máximo consumido dentro de un único bloque real (siempre 0–100 %, sin sumar reinicios)."
-                : "Prompts individuales con mayor baja aislada observada en este período.";
+                ? "Ordenado por el mayor consumo dentro de una única ventana real (0–100 %, sin sumar reinicios). Hacé clic en cualquier chat para abrirlo."
+                : "Prompts individuales con mayor baja aislada observada. Hacé clic en una fila para abrir su chat.";
 
-        var totalPages = Math.Max(1, (int)Math.Ceiling(allRows.Length / (double)RankingRowsPerPage));
-        Current.RankingPage = Math.Clamp(Current.RankingPage, 0, totalPages - 1);
-        var pagedRows = allRows.Skip(Current.RankingPage * RankingRowsPerPage).Take(RankingRowsPerPage).ToArray();
-
+        var (pagedRows, _, _, _) = Current.RankingPager.Slice(allRows);
         UsageRankingGrid.ItemsSource = pagedRows.Select(row =>
         {
+            var prmCount = row.Count("prompts") ?? 0;
             string detail;
+            string? detailHint = null;
             if (isChats)
             {
-                var blks = row.Count("blocks") ?? 1;
-                var avgBlk = row.Number("avgBlockDrop");
-                var prm = row.Count("prompts") ?? 0;
-                detail = blks > 1
-                    ? $"{blks} bloques · prom. {Percent(avgBlk)} ({Number(prm)} pr.)"
-                    : $"1 bloque · {Number(prm)} {(prm == 1 ? "prompt" : "prompts")}";
+                var wins = row.Count("blocks") ?? 1;
+                var avgWin = row.Number("avgBlockDrop");
+                detail = wins > 1
+                    ? $"{wins} {(minutes == 10080 ? "semanas" : "ventanas")} · prom. {Percent(avgWin)}"
+                    : (minutes == 10080 ? "1 semana" : "1 ventana");
+                detailHint = minutes == 10080
+                    ? "Cantidad de semanas distintas en las que usaste este chat (solo 1 está en curso ahora)."
+                    : "Cantidad de ventanas históricas de 5 h distintas en las que usaste este chat (solo 1 está en curso ahora).";
             }
             else
             {
                 detail = row.Text("model") ?? "—";
             }
-            return new
-            {
-                Time = row.Date("at") is { } at ? LocalTime(at) : "—",
-                Title = isChats ? (row.Text("title") ?? "—") : CleanPromptPreview(row.Text("title")),
-                Pool = SessionQuotaPool(row),
-                Drop = Percent(row.Number("drop")),
-                Detail = detail,
-            };
+            return new RankingRow(
+                row.Text("session"),
+                isChats ? (row.Text("title") ?? "—") : CleanPromptPreview(row.Text("title")),
+                row.Text("project") ?? "Sin proyecto",
+                SessionQuotaPool(row),
+                Percent(row.Number("drop")),
+                isChats ? Number(prmCount) : "—",
+                detail,
+                detailHint,
+                row.Date("at") is { } at ? LocalTime(at) : "—");
         }).ToArray();
 
-        UsageRankingPager.Children.Clear();
-        UsageRankingPagerBar.Visibility = totalPages > 1 ? Visibility.Visible : Visibility.Collapsed;
-        if (totalPages > 1)
-        {
-            var surfaceAlt = (Brush)Application.Current.Resources["BgSurfaceAlt"];
-            var border = (Brush)Application.Current.Resources["BorderSubtle"];
-            var primary = (Brush)Application.Current.Resources["TextPrimary"];
-            var muted = (Brush)Application.Current.Resources["TextMuted"];
-            UsageRankingPager.Children.Add(HierarchyRenderer.BuildPager(Current.RankingPage, totalPages,
-                () => { Current.RankingPage--; RenderUsageRanking(); },
-                () => { Current.RankingPage++; RenderUsageRanking(); },
-                surfaceAlt, border, primary, muted));
-            var startIdx = Current.RankingPage * RankingRowsPerPage + 1;
-            var endIdx = Math.Min(allRows.Length, startIdx + pagedRows.Length - 1);
-            UsageRankingPageInfo.Text = $"Mostrando {startIdx}–{endIdx} de {Number(allRows.Length)}";
-        }
+        Paginator.RenderBar(UsageRankingPagerBar, UsageRankingPager, UsageRankingPageInfo,
+            allRows.Length, Current.RankingPager, Paginator.TableSizes, RenderUsageRanking,
+            allRows.Length > 0 ? "Hacé clic en una fila para abrir el chat." : null);
     }
 
     private IEnumerable<JsonElement> GetScopedQuotaBlocks(JsonElement period, int minutes, string? projectFilter)
@@ -1215,9 +1239,10 @@ public partial class MainWindow : Window
         var period = Current.CurrentAnalytics.Get("periods").Get(activePeriod);
         if (period.ValueKind != JsonValueKind.Object)
         {
-            Avg5hSessionValue.Text = AvgWeekSessionValue.Text = "—";
-            Avg5hTurnSub.Text = AvgWeekTurnSub.Text = "";
+            KpiLiveValue.Text = KpiPeakValue.Text = KpiPromptValue.Text = KpiActivityValue.Text = "—";
+            KpiLiveSub.Text = KpiPeakSub.Text = KpiPromptSub.Text = KpiActivitySub.Text = "";
             ModelEffortGrid.ItemsSource = null;
+            ModelEffortPagerBar.Visibility = Visibility.Collapsed;
             QuotaBlocksChart.Children.Clear();
             QuotaBlocksEmpty.Visibility = Visibility.Visible;
             ModelComparisonChart.Children.Clear();
@@ -1226,75 +1251,138 @@ public partial class MainWindow : Window
             return;
         }
 
+        var weeklyOnly = IsWeeklyOnly(Current);
+        var activeMinutes = weeklyOnly ? 10080 : analyticsBlockMinutes;
+        var winWord = activeMinutes == 10080 ? "semana" : "ventana de 5 h";
+        var winWordPlural = activeMinutes == 10080 ? "semanas" : "ventanas";
         var projectFilter = SelectedProjectFilter();
         var qa = period.Get("quotaAverages");
+        var blockRows = GetScopedQuotaBlocks(period, activeMinutes, projectFilter).ToArray();
+        var blockUsed = blockRows.Select(b => b.Number("usedPct") ?? 0).Where(v => v > 0).ToArray();
 
+        // KPI 1: Current Active Window (live status or this project's usage in the live window)
+        var liveBlock = blockRows.FirstOrDefault(b => b.Get("active").ValueKind == JsonValueKind.True);
         if (projectFilter is not null)
         {
-            var weeks = period.Rows("quotaHierarchy").ToArray();
-            var matching5h = weeks.SelectMany(w => w.Rows("blocks5h"))
-                .Select(b => b.Rows("projects").Where(p => string.Equals(p.Text("project") ?? "Sin proyecto", projectFilter, StringComparison.OrdinalIgnoreCase)).ToArray())
-                .Where(arr => arr.Length > 0).ToArray();
-            var drops5h = matching5h.Select(arr => arr.Sum(p => p.Number("drop5h") ?? 0)).Where(d => d > 0).ToArray();
-            var prm5h = matching5h.Sum(arr => arr.Sum(p => p.Count("prompts") ?? 0));
-
-            Avg5hKpiTitle.Text = $"5 horas · «{projectFilter}» (promedio por bloque)";
-            Avg5hSessionValue.Text = drops5h.Length > 0 ? Percent(drops5h.Average()) : "—";
-            Avg5hTurnSub.Text = drops5h.Length > 0
-                ? $"Pico: {Percent(drops5h.Max())} · {Number(prm5h)} prompts en {drops5h.Length} {(drops5h.Length == 1 ? "bloque" : "bloques")}"
-                : "Sin bajas de 5 h medidas para este proyecto";
-
-            var matchingWk = weeks
-                .Select(w => w.Rows("blocks5h").SelectMany(b => b.Rows("projects")).Concat(w.Rows("directProjects"))
-                    .Where(p => string.Equals(p.Text("project") ?? "Sin proyecto", projectFilter, StringComparison.OrdinalIgnoreCase)).ToArray())
-                .Where(arr => arr.Length > 0).ToArray();
-            var dropsWk = matchingWk.Select(arr => arr.Sum(p => p.Number("dropWeek") ?? 0)).Where(d => d > 0).ToArray();
-            var prmWk = matchingWk.Sum(arr => arr.Sum(p => p.Count("prompts") ?? 0));
-
-            AvgWeekKpiTitle.Text = $"Semanal · «{projectFilter}» (promedio por semana)";
-            AvgWeekSessionValue.Text = dropsWk.Length > 0 ? Percent(dropsWk.Average()) : "—";
-            AvgWeekTurnSub.Text = dropsWk.Length > 0
-                ? $"Pico: {Percent(dropsWk.Max())} · {Number(prmWk)} prompts en {dropsWk.Length} {(dropsWk.Length == 1 ? "semana" : "semanas")}"
-                : "Sin bajas semanales medidas para este proyecto";
+            KpiLiveTitle.Text = weeklyOnly ? "Semana en curso (proyecto)" : "Ventana en curso (proyecto)";
+            if (liveBlock.ValueKind == JsonValueKind.Object)
+            {
+                var used = liveBlock.Number("usedPct") ?? 0;
+                var prm = liveBlock.Count("prompts") ?? 0;
+                KpiLiveValue.Text = Percent(used);
+                KpiLiveSub.Text = prm > 0
+                    ? $"{Number(prm)} {(prm == 1 ? "prompt" : "prompts")} en la ventana actual"
+                    : "Sin consumo atribuido ahora";
+            }
+            else
+            {
+                KpiLiveValue.Text = "0 %";
+                KpiLiveSub.Text = "Sin actividad en la ventana actual";
+            }
         }
         else
         {
-            Avg5hKpiTitle.Text = "5 horas · promedio por chat (en 1 bloque)";
-            AvgWeekKpiTitle.Text = "Semanal · promedio por chat (en 1 bloque)";
-
-            var avg5hChat = qa.Number("avg5hPerChatBlockPp") ?? qa.Number("avg5hPerSessionPp");
-            var avg5hTurn = qa.Number("avg5hPerTurnPp");
-            var m5hBlocks = qa.Count("measured5hChatBlocks") ?? qa.Count("measured5hSessions") ?? 0;
-            var m5hTurns = qa.Count("measured5hTurns") ?? 0;
-            Avg5hSessionValue.Text = avg5hChat.HasValue ? Percent(avg5hChat) : "—";
-            Avg5hTurnSub.Text = m5hTurns > 0
-                ? $"{Percent(avg5hTurn)} / prompt · {Number(m5hTurns)} prompts en {Number(m5hBlocks)} {(m5hBlocks == 1 ? "bloque de chat" : "bloques de chat")}"
-                : "Dejá el monitor abierto para medir bajas";
-
-            var avgWChat = qa.Number("avgWeekPerChatBlockPp") ?? qa.Number("avgWeekPerSessionPp");
-            var avgWTurn = qa.Number("avgWeekPerTurnPp");
-            var mWBlocks = qa.Count("measuredWeekChatBlocks") ?? qa.Count("measuredWeekSessions") ?? 0;
-            var mWTurns = qa.Count("measuredWeekTurns") ?? 0;
-            AvgWeekSessionValue.Text = avgWChat.HasValue ? Percent(avgWChat) : "—";
-            AvgWeekTurnSub.Text = mWTurns > 0
-                ? $"{Percent(avgWTurn)} / prompt · {Number(mWTurns)} prompts en {Number(mWBlocks)} {(mWBlocks == 1 ? "semana de chat" : "semanas de chat")}"
-                : "Sin muestras semanales medidas";
+            var sample = Current.LatestSample;
+            var liveMin = weeklyOnly ? 10080 : 300;
+            var pool = activeProvider == ProviderKind.Antigravity ? "gemini" : null;
+            var left = sample?.Left(liveMin, pool);
+            var resetsAt = sample?.Window(liveMin, pool).Date("resetsAt");
+            KpiLiveTitle.Text = weeklyOnly
+                ? "Semana actual (en curso)"
+                : (activeProvider == ProviderKind.Antigravity ? "Gemini 5 h (en curso)" : "Ventana de 5 h en curso");
+            if (left.HasValue)
+            {
+                var usedNow = Math.Clamp(100 - left.Value, 0, 100);
+                KpiLiveValue.Text = $"{Percent(usedNow)} usado";
+                KpiLiveSub.Text = $"{Percent(left)} disp." + (resetsAt.HasValue ? $" · {FormatCountdown(resetsAt.Value)}" : "");
+            }
+            else
+            {
+                KpiLiveValue.Text = "—";
+                KpiLiveSub.Text = "Esperando lectura en vivo";
+            }
         }
 
-        var chatCount = qa.Count("sessionCount") ?? 0;
-        var promptCount = period.Count("observedTurns") ?? 0;
-        var rows = period.Rows("byModelEffort").ToList();
-        var measuredTokens = period.Count("tokenSamples") ?? 0;
-        var tokens = measuredTokens == 0 ? "Sin tokens medidos" : $"{ShortNumber(period.Count("tokensObserved"))} tokens";
-        AnalyticsCoverage.Text = $"{tokens} · {Number(chatCount)} chats · {Number(promptCount)} prompts";
-        AnalyticsCoverage.ToolTip = $"{Number(measuredTokens)} de {Number(period.Count("observedRequests"))} pasos con total de tokens";
-        ModelEffortGrid.ItemsSource = FormatComparisonRows(rows);
+        // KPI 2: Peak in 1 real window + average across observed windows
+        KpiPeakTitle.Text = projectFilter is not null
+            ? $"Pico de «{projectFilter}»"
+            : $"Pico en 1 {winWord}";
+        if (blockUsed.Length > 0)
+        {
+            KpiPeakValue.Text = Percent(blockUsed.Max());
+            KpiPeakSub.Text = $"Prom. {Percent(blockUsed.Average())} en {blockUsed.Length} {(blockUsed.Length == 1 ? winWord : winWordPlural)}";
+        }
+        else
+        {
+            KpiPeakValue.Text = "—";
+            KpiPeakSub.Text = $"Sin {winWordPlural} con consumo medido";
+        }
 
-        var activeMinutes = IsWeeklyOnly(Current) ? 10080 : analyticsBlockMinutes;
+        // KPI 3: Typical cost per prompt (plain, actionable)
+        if (projectFilter is not null)
+        {
+            var weeks = period.Rows("quotaHierarchy").ToArray();
+            var projTurns = weeks.SelectMany(w => w.Rows("blocks5h").SelectMany(b => b.Rows("projects")).Concat(w.Rows("directProjects")))
+                .Where(p => string.Equals(p.Text("project") ?? "Sin proyecto", projectFilter, StringComparison.OrdinalIgnoreCase))
+                .SelectMany(p => p.Rows("chats")).SelectMany(c => c.Rows("items")).ToArray();
+            var drops = projTurns.Select(t => activeMinutes == 10080 ? t.Number("dropWeek") : t.Number("drop5h"))
+                .Where(d => d.HasValue).Select(d => d!.Value).ToArray();
+            KpiPromptTitle.Text = activeMinutes == 10080 ? "Promedio / prompt (sem.)" : "Promedio / prompt (5 h)";
+            KpiPromptValue.Text = drops.Length > 0 ? Percent(drops.Average()) : "—";
+            KpiPromptSub.Text = drops.Length > 0
+                ? $"Medido en {Number(drops.Length)} {(drops.Length == 1 ? "prompt" : "prompts")}"
+                : "Sin bajas aisladas en este proyecto";
+        }
+        else
+        {
+            var avg5hTurn = qa.Number("avg5hPerTurnPp");
+            var m5hTurns = qa.Count("measured5hTurns") ?? 0;
+            var avgWTurn = qa.Number("avgWeekPerTurnPp");
+            var mWTurns = qa.Count("measuredWeekTurns") ?? 0;
+            var useWeek = weeklyOnly || activeMinutes == 10080;
+            KpiPromptTitle.Text = useWeek ? "Promedio / prompt (sem.)" : "Promedio / prompt (5 h)";
+            var mainAvg = useWeek ? avgWTurn : avg5hTurn;
+            var mainCount = useWeek ? mWTurns : m5hTurns;
+            KpiPromptValue.Text = mainAvg.HasValue ? Percent(mainAvg) : "—";
+            KpiPromptSub.Text = mainCount > 0
+                ? $"{Number(mainCount)} prompts medidos" + (!useWeek && avgWTurn.HasValue ? $" · {Percent(avgWTurn)} sem." : "")
+                : "Dejá el monitor abierto para medir";
+        }
+
+        // KPI 4: Period activity (chats, prompts, tokens / cache / API equiv)
+        var rows = period.Rows("byModelEffort").ToList();
+        if (projectFilter is not null)
+        {
+            var projSessions = Current.AvailableSessions
+                .Count(s => s.ProjectReference == ((ProjectPicker.SelectedItem as ProjectOption)?.Reference ?? "*"));
+            var projPrompts = blockRows.Sum(b => b.Count("prompts") ?? 0);
+            KpiActivityTitle.Text = $"Actividad · {projectFilter}";
+            KpiActivityValue.Text = $"{Number(projSessions)} {(projSessions == 1 ? "chat" : "chats")}";
+            KpiActivitySub.Text = projPrompts > 0
+                ? $"{Number(projPrompts)} prompts en {blockRows.Length} {(blockRows.Length == 1 ? winWord : winWordPlural)}"
+                : "Elegí un chat arriba para ver sus prompts";
+        }
+        else
+        {
+            var chatCount = qa.Count("sessionCount") ?? 0;
+            var promptCount = period.Count("observedTurns") ?? 0;
+            var measuredTokens = period.Count("tokenSamples") ?? 0;
+            var tokensText = measuredTokens == 0 ? "Sin tokens" : $"{ShortNumber(period.Count("tokensObserved"))} tok";
+            var hitRate = period.Get("apiCost").Number("cacheHitRatePct");
+            KpiActivityTitle.Text = "Actividad del período";
+            KpiActivityValue.Text = $"{Number(chatCount)} chats · {Number(promptCount)} pr.";
+            KpiActivitySub.Text = tokensText + (hitRate.HasValue ? $" · caché {hitRate.Value.ToString("0.#", Locale)} %" : "");
+        }
+
+        var formattedModels = FormatComparisonRows(rows);
+        var (pagedModels, _, _, _) = Current.ModelEffortPager.Slice(formattedModels);
+        ModelEffortGrid.ItemsSource = pagedModels;
+        Paginator.RenderBar(ModelEffortPagerBar, ModelEffortPager, ModelEffortPageInfo,
+            formattedModels.Count, Current.ModelEffortPager, Paginator.CompactTableSizes, RenderAnalyticsPage);
+
         QuotaBlocksChartTitle.Text = projectFilter is not null
-            ? $"Consumo por bloque · {projectFilter}"
-            : "Consumo histórico por bloque de cuota";
-        var blockRows = GetScopedQuotaBlocks(period, activeMinutes, projectFilter);
+            ? $"¿Cuándo consumiste más en «{projectFilter}»?"
+            : "¿Cuándo consumiste más?";
         if (QuotaBlocksChart.IsVisible)
             ChartRenderer.DrawQuotaBlocksChart(QuotaBlocksChart, QuotaBlocksEmpty, QuotaBlocksSubtitle, blockRows, activeMinutes,
                 block => SelectBlockFromChart(block, activeMinutes));
@@ -1318,23 +1406,33 @@ public partial class MainWindow : Window
         if (minutes == 10080)
         {
             var targetKey = $"wk:{pool}:{endsAt}";
-            if (weeks.Any(w => HierarchyRenderer.WeekKey(w) == targetKey))
+            var wkIdx = Array.FindIndex(weeks, w => HierarchyRenderer.WeekKey(w) == targetKey);
+            if (wkIdx >= 0)
             {
                 sel.WeekKey = targetKey;
                 sel.BlockKey = null;
                 sel.ChatFilterKey = null;
+                sel.WeekPager.Page = wkIdx / Math.Max(1, sel.WeekPager.PageSize);
+                sel.BlockPager.Reset();
+                sel.PromptPager.Reset();
             }
         }
         else
         {
             var targetBlockKey = $"b5:{pool}:{endsAt}";
-            foreach (var wk in weeks)
+            for (var wkIdx = 0; wkIdx < weeks.Length; wkIdx++)
             {
-                if (wk.Rows("blocks5h").Any(b => HierarchyRenderer.BlockKey(b) == targetBlockKey))
+                var wk = weeks[wkIdx];
+                var blocks = wk.Rows("blocks5h").ToArray();
+                var bIdx = Array.FindIndex(blocks, b => HierarchyRenderer.BlockKey(b) == targetBlockKey);
+                if (bIdx >= 0)
                 {
                     sel.WeekKey = HierarchyRenderer.WeekKey(wk);
                     sel.BlockKey = targetBlockKey;
                     sel.ChatFilterKey = null;
+                    sel.WeekPager.Page = wkIdx / Math.Max(1, sel.WeekPager.PageSize);
+                    sel.BlockPager.Page = bIdx / Math.Max(1, sel.BlockPager.PageSize);
+                    sel.PromptPager.Reset();
                     break;
                 }
             }
@@ -1358,7 +1456,11 @@ public partial class MainWindow : Window
             SessionCompHeader.Text = compRows.Count > 0
                 ? $"Modelos usados en este chat ({compRows.Count} {(compRows.Count == 1 ? "configuración" : "configuraciones")})"
                 : "Modelos usados en este chat";
-        SessionCompGrid.ItemsSource = FormatComparisonRows(compRows);
+        var formattedComp = FormatComparisonRows(compRows);
+        var (pagedComp, _, _, _) = Current.SessionCompPager.Slice(formattedComp);
+        SessionCompGrid.ItemsSource = pagedComp;
+        Paginator.RenderBar(SessionCompPagerBar, SessionCompPager, SessionCompPageInfo,
+            formattedComp.Count, Current.SessionCompPager, Paginator.CompactTableSizes, RenderSessionComparison);
         if (SessionCompChart.IsVisible)
             ChartRenderer.DrawModelComparisonChart(SessionCompChart, SessionCompEmpty, compRows,
                 IsWeeklyOnly(Current) ? "dropWeek" : "drop5h");
@@ -1472,14 +1574,9 @@ public partial class MainWindow : Window
     {
         if (updatingSessionPicker || SessionPicker is null) return;
         var state = Current;
-        state.RankingPage = 0;
-        var sel = hierarchySelections[activeProvider];
-        sel.WeekKey = null;
-        sel.BlockKey = null;
-        sel.ChatFilterKey = null;
-        sel.WeekPage = 0;
-        sel.BlockPage = 0;
-        sel.PromptPage = 0;
+        state.RankingPager.Reset();
+        state.ModelEffortPager.Reset();
+        hierarchySelections[activeProvider].ResetAll();
 
         updatingSessionPicker = true;
         try { UpdateSessionPicker(state, state.CurrentInteractions.Text("selectedSession")); }
@@ -1507,8 +1604,11 @@ public partial class MainWindow : Window
         var state = Current;
         if (updatingSessionPicker || SessionPicker.SelectedItem is not SessionOption session) return;
         state.SelectedChatFilter = session.Reference;
-        state.ChatBlocksPage = 0;
-        state.PromptsPage = 0;
+        state.ChatBlocksPager.Reset();
+        state.PromptsPager.Reset();
+        state.ToolsPager.Reset();
+        state.RequestsPager.Reset();
+        state.SessionCompPager.Reset();
         state.PromptDetailOpen = false;
         SyncActivityScopeVisibility();
         if (session.Reference == "*")
@@ -1562,7 +1662,7 @@ public partial class MainWindow : Window
     {
         if (!updatingSessionPicker && InteractionsGrid is not null && Current.PendingSession is null)
         {
-            Current.PromptsPage = 0;
+            Current.PromptsPager.Reset();
             RenderInteractions();
         }
     }
@@ -1571,7 +1671,7 @@ public partial class MainWindow : Window
     {
         if (InteractionsGrid is not null && Current.PendingSession is null)
         {
-            Current.PromptsPage = 0;
+            Current.PromptsPager.Reset();
             RenderInteractions(preserveScroll: false);
         }
     }
@@ -1614,15 +1714,20 @@ public partial class MainWindow : Window
         {
             state.SelectedChatBlockSession = session.Reference;
             state.SelectedChatBlock = null;
-            state.ChatBlocksPage = 0;
-            state.PromptsPage = 0;
+            state.ChatBlocksPager.Reset();
+            state.PromptsPager.Reset();
+            state.ToolsPager.Reset();
+            state.RequestsPager.Reset();
+            state.SessionCompPager.Reset();
             state.PromptDetailOpen = false;
         }
 
         var questions = InteractionFilter.SelectedIndex != 1;
         var allTurns = state.CurrentInteractions.Rows("turns").ToArray();
         var typedTurns = allTurns.Where(turn => (turn.Text("kind") == "question") == questions).ToArray();
-        RenderSessionQuota(state, state.CurrentInteractions.Get("sessionQuotaHistory"), typedTurns);
+        var quotaHistory = state.CurrentInteractions.Get("sessionQuotaHistory");
+        RenderChatSummaryStrip(state, allTurns, quotaHistory);
+        RenderSessionQuota(state, quotaHistory, typedTurns);
 
         var activeBlock = state.SelectedChatBlock;
         var (pool, minutes) = activeBlock is not null
@@ -1645,9 +1750,8 @@ public partial class MainWindow : Window
         }
 
         var allRows = OrderInteractions(rawRows);
-        var totalPromptPages = Math.Max(1, (int)Math.Ceiling(allRows.Count / (double)ChatPromptsPerPage));
-        state.PromptsPage = Math.Clamp(state.PromptsPage, 0, totalPromptPages - 1);
-        var pageRows = allRows.Skip(state.PromptsPage * ChatPromptsPerPage).Take(ChatPromptsPerPage).ToList();
+        var (pageRowsArr, totalPromptPages, _, _) = state.PromptsPager.Slice(allRows);
+        var pageRows = pageRowsArr.ToList();
 
         suppressPromptSelection = true;
         try
@@ -1667,36 +1771,27 @@ public partial class MainWindow : Window
         UpdateSelectedInteractionDetail();
         ShowInteractionSort();
 
-        // Update Top & Bottom Paginators (ZERO nested vertical scrollbar!)
+        // Unified coherent pagination (compact page numbers on top + full range & 20/50/100 selector at bottom)
         PromptsPagerTop.Children.Clear();
-        PromptsPagerBottom.Children.Clear();
         if (totalPromptPages > 1)
         {
-            var surfaceAlt = (Brush)Application.Current.Resources["BgSurfaceAlt"];
-            var border = (Brush)Application.Current.Resources["BorderSubtle"];
-            var primary = (Brush)Application.Current.Resources["TextPrimary"];
-            var muted = (Brush)Application.Current.Resources["TextMuted"];
-            PromptsPagerTop.Children.Add(HierarchyRenderer.BuildPager(state.PromptsPage, totalPromptPages,
-                () => { state.PromptsPage--; state.PromptDetailOpen = false; RenderInteractions(preserveScroll: false); },
-                () => { state.PromptsPage++; state.PromptDetailOpen = false; RenderInteractions(preserveScroll: false); },
-                surfaceAlt, border, primary, muted));
-            PromptsPagerBottom.Children.Add(HierarchyRenderer.BuildPager(state.PromptsPage, totalPromptPages,
-                () => { state.PromptsPage--; state.PromptDetailOpen = false; RenderInteractions(preserveScroll: false); },
-                () => { state.PromptsPage++; state.PromptDetailOpen = false; RenderInteractions(preserveScroll: false); },
-                surfaceAlt, border, primary, muted));
+            PromptsPagerTop.Children.Add(Paginator.BuildCompact(state.PromptsPager.Page, totalPromptPages, p =>
+            {
+                state.PromptsPager.Page = p;
+                state.PromptDetailOpen = false;
+                RenderInteractions(preserveScroll: false);
+            }));
         }
+        Paginator.RenderBar(PromptsPagerBottomBar, PromptsPagerBottom, PromptsPageHint,
+            allRows.Count, state.PromptsPager, Paginator.LargeTableSizes,
+            () => { state.PromptDetailOpen = false; RenderInteractions(preserveScroll: false); },
+            allRows.Count > 0 ? "Hacé clic en una fila para desplegar u ocultar su detalle." : "No hay prompts que coincidan con este filtro.");
 
         var count = allRows.Count;
-        var startIdx = count == 0 ? 0 : state.PromptsPage * ChatPromptsPerPage + 1;
-        var endIdx = Math.Min(count, startIdx + pageRows.Count - 1);
-        PromptsPageHint.Text = count > 0
-            ? $"Mostrando {startIdx}–{endIdx} de {Number(count)} · Hacé clic en una fila para desplegar u ocultar su detalle."
-            : "No hay prompts que coincidan con este filtro.";
-
         var chatCost = allRows.Where(r => r.CostUsd.HasValue).Sum(r => r.CostUsd!.Value);
         if (ChatPromptsHeading is not null)
             ChatPromptsHeading.Text = activeBlock is not null
-                ? $"Prompts del bloque · {activeBlock.Label}"
+                ? $"Prompts de la ventana · {activeBlock.Label}"
                 : "Todos los prompts de este chat";
         if (ClearBlockFilterBtn is not null)
             ClearBlockFilterBtn.Visibility = activeBlock is not null ? Visibility.Visible : Visibility.Collapsed;
@@ -1705,6 +1800,43 @@ public partial class MainWindow : Window
             + (session.Partial ? " · Parcial" : "");
         InteractionCoverage.ToolTip = chatCost > 0 ? $"Costo API de las filas visibles · {Money(chatCost)}" : null;
         RenderSessionComparison();
+    }
+
+    private void RenderChatSummaryStrip(ProviderState state, JsonElement[] allTurns, JsonElement quotaHistory)
+    {
+        if (ChatSumPromptsVal is null) return;
+        var questionTurns = allTurns.Where(t => t.Text("kind") == "question").ToArray();
+        var totalSteps = allTurns.Sum(t => t.Count("observedRequests") ?? 0);
+        var totalTokens = allTurns.Sum(t => t.Count("tokensObserved") ?? 0);
+        var totalIn = allTurns.Sum(t => t.Get("observedCounts").Count("input_tokens") ?? 0);
+        var totalCache = allTurns.Sum(t => t.Get("observedCounts").Count("cached_input_tokens") ?? 0);
+        var inputPool = state.Kind == ProviderKind.Codex ? totalIn : (totalIn + totalCache);
+        var cachePct = inputPool > 0 ? (double?)Math.Round(100.0 * totalCache / inputPool, 1) : null;
+        var totalUsd = allTurns.Select(t => t.Get("apiCost").Number("usd")).Where(u => u.HasValue).Sum(u => u!.Value);
+        var hasUsd = allTurns.Any(t => t.Get("apiCost").Number("usd").HasValue);
+        var models = allTurns.SelectMany(t => t.Rows("configuredModels").Where(m => m.ValueKind == JsonValueKind.String).Select(m => m.GetString()!))
+            .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+
+        ChatSumPromptsVal.Text = Number(questionTurns.Length);
+        ChatSumPromptsSub.Text = totalSteps > 0 ? $"{Number(totalSteps)} pasos totales al modelo" : "Sin pasos registrados";
+
+        var weeklyOnly = IsWeeklyOnly(state);
+        var blocks = (weeklyOnly ? quotaHistory.Rows("weeks") : quotaHistory.Rows("blocks")).ToArray();
+        var drops = blocks
+            .Select(b => weeklyOnly ? b.Number("deltaPp") : b.Get("short").Number("deltaPp"))
+            .Where(d => d.HasValue && d.Value > 0).Select(d => d!.Value).ToArray();
+        ChatSumPeakVal.Text = drops.Length > 0 ? Percent(drops.Max()) : "—";
+        ChatSumPeakSub.Text = blocks.Length > 0
+            ? $"{blocks.Length} {(weeklyOnly ? (blocks.Length == 1 ? "semana" : "semanas") : (blocks.Length == 1 ? "ventana 5 h" : "ventanas 5 h"))} con actividad"
+            : "Sin ventanas con baja medida";
+
+        ChatSumTokensVal.Text = totalTokens > 0 ? ShortNumber(totalTokens) : "—";
+        ChatSumTokensSub.Text = cachePct.HasValue ? $"Caché: {cachePct.Value.ToString("0.#", Locale)} %" : "Tokens acumulados";
+
+        ChatSumApiVal.Text = hasUsd ? Money(totalUsd) : "—";
+        ChatSumApiSub.Text = models.Length > 0
+            ? (models.Length == 1 ? models[0] : $"{models[0]} (+{models.Length - 1})")
+            : "Sin modelos detectados";
     }
 
     private void SetChatStatus(string? message)
@@ -1752,10 +1884,10 @@ public partial class MainWindow : Window
             sourceRows = summary.Rows("weeks").ToArray();
         }
 
-        SessionBlocksTitle.Text = useWeekly ? "Semanas de cuota de este chat" : "Bloques de 5 horas de este chat";
+        SessionBlocksTitle.Text = useWeekly ? "Semanas de cuota de este chat" : "Ventanas de 5 horas de este chat";
         SessionBlocksHint.Text = sourceRows.Length > 0
-            ? $"{sourceRows.Length} {(useWeekly ? (sourceRows.Length == 1 ? "semana" : "semanas") : (sourceRows.Length == 1 ? "bloque" : "bloques"))} registrados · hacé clic en cualquiera para filtrar sus prompts abajo."
-            : "Todavía no hay bloques de cuota medidos para este chat; abajo ves todos los prompts registrados.";
+            ? $"{sourceRows.Length} {(useWeekly ? (sourceRows.Length == 1 ? "semana" : "semanas") : (sourceRows.Length == 1 ? "ventana" : "ventanas"))} con actividad · hacé clic en cualquiera para filtrar sus prompts abajo."
+            : "Todavía no hay ventanas de cuota medidas para este chat; abajo ves todos los prompts registrados.";
 
         var surfaceAlt = (Brush)Application.Current.Resources["BgSurfaceAlt"];
         var surfaceTint = (Brush)Application.Current.Resources["BgSurfaceTint"];
@@ -1818,17 +1950,9 @@ public partial class MainWindow : Window
         AllBlocksPillBtn.Foreground = allSelected ? Brushes.White : primary;
         AllBlocksPillBtn.BorderBrush = allSelected ? accent : border;
 
-        var totalPages = Math.Max(1, (int)Math.Ceiling(entries.Count / (double)ChatBlocksPerPage));
-        state.ChatBlocksPage = Math.Clamp(state.ChatBlocksPage, 0, totalPages - 1);
-        var paged = entries.Skip(state.ChatBlocksPage * ChatBlocksPerPage).Take(ChatBlocksPerPage).ToArray();
-
-        if (totalPages > 1)
-        {
-            ChatBlocksPager.Children.Add(HierarchyRenderer.BuildPager(state.ChatBlocksPage, totalPages,
-                () => { state.ChatBlocksPage--; RenderInteractions(); },
-                () => { state.ChatBlocksPage++; RenderInteractions(); },
-                surfaceAlt, border, primary, muted));
-        }
+        var (paged, _, _, _) = state.ChatBlocksPager.Slice(entries);
+        Paginator.RenderBar(ChatBlocksPagerBar, ChatBlocksPager, ChatBlocksPageInfo,
+            entries.Count, state.ChatBlocksPager, Paginator.CardGridSizes, () => RenderInteractions());
 
         ChatBlocksGrid.Columns = Math.Min(3, Math.Max(1, paged.Length));
         ChatBlocksGrid.Visibility = paged.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -1854,7 +1978,7 @@ public partial class MainWindow : Window
             card.MouseLeftButtonUp += (_, _) =>
             {
                 state.SelectedChatBlock = state.SelectedChatBlock?.Key == captured.Key ? null : captured;
-                state.PromptsPage = 0;
+                state.PromptsPager.Reset();
                 state.PromptDetailOpen = false;
                 RenderInteractions();
             };
@@ -2110,6 +2234,11 @@ public partial class MainWindow : Window
         if (InteractionsGrid.SelectedItem is InteractionRow row)
         {
             Current.PromptDetailOpen = true;
+            if (lastOpenedPromptKey != row.Key)
+            {
+                Current.ToolsPager.Reset();
+                Current.RequestsPager.Reset();
+            }
             lastOpenedPromptKey = row.Key;
         }
         UpdateSelectedInteractionDetail();
@@ -2275,12 +2404,16 @@ public partial class MainWindow : Window
         InteractionTools.Header = toolCount > tools.Length
             ? $"Últimas {Number(tools.Length)} de {Number(toolCount)} herramientas registradas"
             : $"Herramientas registradas · {Number(toolCount)}";
-        InteractionToolGrid.ItemsSource = tools.Select(tool => new
+        var allTools = tools.Select(tool => (object)new
         {
             Time = tool.Date("at") is { } at ? ClockTime(at) : "—",
             Actor = tool.Text("actor"),
             Name = tool.Text("name"),
         }).ToArray();
+        var (toolsPage, _, _, _) = Current.ToolsPager.Slice(allTools);
+        InteractionToolGrid.ItemsSource = toolsPage;
+        Paginator.RenderBar(ToolsPagerBar, ToolsPager, ToolsPageInfo,
+            allTools.Length, Current.ToolsPager, Paginator.TableSizes, UpdateSelectedInteractionDetail);
         var calls = turn.Count("observedRequests") ?? requests.Count;
         var subagents = actors.Count(actor => actor.Text("kind") == "subagent");
         var delegated = turn.Count("childRequests") ?? 0;
@@ -2311,13 +2444,13 @@ public partial class MainWindow : Window
         CallsExpander.Header = calls > requests.Count
             ? $"Últimas {Number(requests.Count)} de {Number(calls)} llamadas"
             : "Ver llamadas al modelo";
-        RequestsGrid.ItemsSource = requests.Select(request =>
+        var allReqs = requests.Select(request =>
         {
             var usage = request.Get("usage");
             var ctx = request.Count("contextTokens");
             var isLong = request.Text("tier") == "long-context";
             var rawKind = request.Text("kind");
-            return new
+            return (object)new
             {
                 Time = request.Date("at")?.ToLocalTime().ToString("HH:mm:ss", Locale) ?? "—",
                 Model = request.Text("model") ?? "—",
@@ -2343,6 +2476,10 @@ public partial class MainWindow : Window
                 Cost = Money(request.Number("costUsd")),
             };
         }).ToList();
+        var (reqsPage, _, _, _) = Current.RequestsPager.Slice(allReqs);
+        RequestsGrid.ItemsSource = reqsPage;
+        Paginator.RenderBar(RequestsPagerBar, RequestsPager, RequestsPageInfo,
+            allReqs.Count, Current.RequestsPager, Paginator.TableSizes, UpdateSelectedInteractionDetail);
     }
 
     private void AddChip(string label, string value)
@@ -2455,6 +2592,13 @@ public partial class MainWindow : Window
         var state = providers[overviewChartProvider];
         if (OverviewPanel.Visibility != Visibility.Visible || !state.HistoryDirty) return;
         state.HistoryDirty = false;
+        RefreshHistoryTable();
+    }
+
+    private void RefreshHistoryTable()
+    {
+        if (HistoryGrid is null) return;
+        var state = providers[overviewChartProvider];
         UpdateOverviewChartButtons();
         var isCodex = state.Kind == ProviderKind.Codex;
         var weeklyOnly = IsWeeklyOnly(state);
@@ -2486,7 +2630,10 @@ public partial class MainWindow : Window
             });
         }
         rows.Reverse();
-        HistoryGrid.ItemsSource = rows;
+        var (pagedHistory, _, _, _) = state.HistoryPager.Slice(rows);
+        HistoryGrid.ItemsSource = pagedHistory;
+        Paginator.RenderBar(HistoryPagerBar, HistoryPager, HistoryPageInfo,
+            rows.Count, state.HistoryPager, Paginator.TableSizes, RefreshHistoryTable);
     }
 
     private void Navigate(object sender, RoutedEventArgs e) => SelectPage((string)((Button)sender).Tag);

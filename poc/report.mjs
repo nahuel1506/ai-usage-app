@@ -846,10 +846,20 @@ function buildPeriodAnalytics(sameRequests, history, since, until, provider, buc
       const pool = impact?.pool ?? 'codex';
       const at = new Date(turn.time).toISOString();
       const drop = turn[metric];
-      prompts.push({ title: turn.preview || 'Prompt sin vista previa', at, drop: Number(drop.toFixed(2)), pool, model: turn.model });
+      prompts.push({
+        title: turn.preview || 'Prompt sin vista previa',
+        at,
+        drop: Number(drop.toFixed(2)),
+        pool,
+        model: turn.model,
+        project: turn.project || 'Sin proyecto',
+        session: turn.session || null,
+      });
       if (turn.session) {
         const key = JSON.stringify([pool, turn.session]);
         const row = chats.get(key) ?? {
+          session: turn.session,
+          project: turn.project || 'Sin proyecto',
           title: sessionTitles.get(turn.session) || 'Chat local',
           pool,
           at,
@@ -873,6 +883,8 @@ function buildPeriodAnalytics(sameRequests, history, since, until, provider, buc
       const maxBlock = blockDrops.length > 0 ? Math.max(...blockDrops) : 0;
       const avgBlock = blockDrops.length > 0 ? blockDrops.reduce((a, b) => a + b, 0) / blockDrops.length : 0;
       return {
+        session: c.session,
+        project: c.project,
         title: c.title,
         pool: c.pool,
         at: c.at,
@@ -883,7 +895,7 @@ function buildPeriodAnalytics(sameRequests, history, since, until, provider, buc
         prompts: c.prompts,
       };
     });
-    const rank = rows => [...rows].sort((a, b) => b.drop - a.drop || b.at.localeCompare(a.at)).slice(0, 10);
+    const rank = rows => [...rows].sort((a, b) => b.drop - a.drop || b.at.localeCompare(a.at)).slice(0, 200);
     return { minutes, prompts: rank(prompts), chats: rank(chatRows),
       timeline: [...timeline.values()].sort((a, b) => b.title.localeCompare(a.title) || a.pool.localeCompare(b.pool)) };
   });

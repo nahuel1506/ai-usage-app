@@ -292,15 +292,15 @@ internal static class ChartRenderer
         canvas.Children.Clear();
         var list = blocks.ToArray();
         emptyLabel.Visibility = list.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        var windowName = minutes == 10080 ? "bloques semanales" : "bloques de 5 horas";
+        var windowName = minutes == 10080 ? "semanas" : "ventanas de 5 horas";
         if (list.Length == 0)
         {
-            subtitle.Text = $"Sin {windowName} medidos en este período.";
+            subtitle.Text = $"Sin {windowName} medidas en este período.";
             return;
         }
 
         var maxPeak = list.Max(b => b.Number("usedPct") ?? 0);
-        subtitle.Text = $"{list.Length} {(list.Length == 1 ? "bloque real" : "bloques reales")} (0 % a 100 %, pico: {Formatters.Percent(maxPeak)}) · hacé clic en una barra para inspeccionar su detalle abajo.";
+        subtitle.Text = $"{list.Length} {(list.Length == 1 ? "ventana real" : "ventanas reales")} (0 % a 100 %, pico: {Formatters.Percent(maxPeak)}) · hacé clic en una barra para ver su detalle abajo.";
 
         var width = canvas.ActualWidth;
         var height = canvas.ActualHeight;

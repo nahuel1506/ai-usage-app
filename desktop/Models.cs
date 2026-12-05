@@ -29,10 +29,17 @@ internal sealed class ProviderState(ProviderKind kind, Brush initialColor)
     public string SelectedChatFilter { get; set; } = "*"; // "*" = all chats (aggregate/project view), else session reference
     public ChatBlockSelection? SelectedChatBlock { get; set; }
     public string? SelectedChatBlockSession { get; set; }
-    public int ChatBlocksPage { get; set; }
-    public int PromptsPage { get; set; }
-    public int RankingPage { get; set; }
     public bool PromptDetailOpen { get; set; }
+
+    // Coherent pagination state per view
+    public PaginatorState HistoryPager { get; } = new(15);
+    public PaginatorState RankingPager { get; } = new(15);
+    public PaginatorState ModelEffortPager { get; } = new(10);
+    public PaginatorState ChatBlocksPager { get; } = new(9);
+    public PaginatorState PromptsPager { get; } = new(20);
+    public PaginatorState ToolsPager { get; } = new(15);
+    public PaginatorState RequestsPager { get; } = new(15);
+    public PaginatorState SessionCompPager { get; } = new(10);
 }
 
 internal sealed record ChatBlockSelection(
@@ -53,6 +60,17 @@ internal sealed record SessionOption(
     bool Partial,
     string ProjectReference,
     string? ProjectSource);
+
+internal sealed record RankingRow(
+    string? Session,
+    string Title,
+    string Project,
+    string Pool,
+    string Drop,
+    string Prompts,
+    string Detail,
+    string? DetailHint,
+    string Time);
 
 internal sealed record InteractionRow(
     string Key,
