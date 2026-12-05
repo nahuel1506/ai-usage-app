@@ -1698,7 +1698,7 @@ public partial class MainWindow : Window
         if (InteractionsGrid is not null && Current.PendingSession is null)
         {
             Current.PromptsPager.Reset();
-            RenderInteractions(preserveScroll: false);
+            RenderInteractions();
         }
     }
 
@@ -1726,7 +1726,7 @@ public partial class MainWindow : Window
             .OfType<string>().Distinct();
     }
 
-    private void RenderInteractions(bool preserveScroll = true)
+    private void RenderInteractions()
     {
         var state = Current;
         if (SessionPicker.SelectedItem is not SessionOption session || session.Reference == "*" || session.Reference != state.CurrentInteractions.Text("selectedSession"))
@@ -1848,12 +1848,12 @@ public partial class MainWindow : Window
             {
                 state.PromptsPager.Page = p;
                 state.PromptDetailOpen = false;
-                RenderInteractions(preserveScroll: false);
+                RenderInteractions();
             }));
         }
         Paginator.RenderBar(PromptsPagerBottomBar, PromptsPagerBottom, PromptsPageHint,
             allRows.Count, state.PromptsPager, Paginator.LargeTableSizes,
-            () => { state.PromptDetailOpen = false; RenderInteractions(preserveScroll: false); },
+            () => { state.PromptDetailOpen = false; RenderInteractions(); },
             allRows.Count > 0 ? null : "El filtro no tiene resultados.");
 
         var count = allRows.Count;
@@ -2180,14 +2180,14 @@ public partial class MainWindow : Window
                 or nameof(InteractionRow.Calls) or nameof(InteractionRow.TotalTokens)
                 ? ListSortDirection.Descending : ListSortDirection.Ascending;
         interactionSortColumn = column;
-        RenderInteractions(preserveScroll: false);
+        RenderInteractions();
     }
 
     private void ResetInteractionSort(object sender, RoutedEventArgs e)
     {
         interactionSortColumn = nameof(InteractionRow.At);
         interactionSortDirection = ListSortDirection.Descending;
-        RenderInteractions(preserveScroll: false);
+        RenderInteractions();
     }
 
     private void ShowInteractionSort()

@@ -176,9 +176,6 @@ internal sealed class Collector
         catch (JsonException) { return null; }
     }
 
-    internal static Task<JsonElement?> DecodeAsync(string line) =>
-        Task.Run(() => Decode(line));
-
     internal static Task<List<QuotaSample>> LoadSavedAsync(ProviderKind provider, string accountScope) => Task.Run(async () =>
     {
         var result = new List<QuotaSample>();
