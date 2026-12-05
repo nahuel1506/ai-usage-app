@@ -595,6 +595,7 @@ public partial class MainWindow : Window
         state.Stopping = false;
         state.LatestSucceeded = false;
         state.QuotaRevision = 0;
+        state.AnalyticsRevision = 0;
         state.ChatRevision = 0;
         state.TurnDetailRequest = null;
         UpdateButtons();
@@ -641,16 +642,18 @@ public partial class MainWindow : Window
 
     private async Task ReceiveMonitorEvent(ProviderState state, bool watch, MonitorEvent message)
     {
+        if (closing) return;
         var body = message.Body;
         if (message.Type is "sample" or "collection-error")
         {
             if (message.Revision <= state.QuotaRevision) return;
             state.QuotaRevision = message.Revision;
             state.ManualRefreshPending = false;
-            if (QuotaSample.From(body, watch, state.Kind) is { } sample)
+            var sample = QuotaSample.From(body, watch, state.Kind);
+            if (body.Get("accountScope").ValueKind != JsonValueKind.Undefined && body.Text("accountScope") != state.AccountScope)
+                await ChangeQuotaAccountAsync(state, body.Text("accountScope"), sample?.At ?? DateTimeOffset.UtcNow);
+            if (sample is not null)
             {
-                if (sample.AccountScope != state.LatestSample?.AccountScope)
-                    await ChangeQuotaAccountAsync(state, sample);
                 state.LatestSucceeded = true;
                 state.LatestSample = sample;
                 AddSample(state, sample);
@@ -666,6 +669,8 @@ public partial class MainWindow : Window
                 SetProviderStatus(state, state.LatestSample is null ? "Esperando lectura" : "Lectura anterior", Amber);
                 if (state.LatestSample is { } last) RenderOverviewProvider(state, last);
             }
+            if (state.Kind == activeProvider && ActivityAggregateView.IsVisible && SelectedProjectFilter() is null)
+                RenderAccountQuotaKpi(IsWeeklyOnly(state) ? 10080 : analyticsBlockMinutes);
             UpdateButtons();
             return;
         }
@@ -675,6 +680,7 @@ public partial class MainWindow : Window
                 request.Id != body.Text("requestId") || request.Key != body.Text("reference")) return;
             state.TurnDetailRequest = null;
             state.TurnDetail = body.Get("turn");
+            state.TurnDetailRevision = message.Revision;
             state.TurnDetailError = state.TurnDetail.ValueKind == JsonValueKind.Object ? null : request.Key;
             if (state.Kind == activeProvider) UpdateSelectedInteractionDetail();
             return;
@@ -696,6 +702,7 @@ public partial class MainWindow : Window
                 break;
             case "analytics":
                 state.CurrentAnalytics = body.Get("analytics");
+                state.AnalyticsRevision = message.Revision;
                 state.SourceEvidence = body;
                 if (state.LatestSample is { } latest)
                 {
@@ -718,11 +725,15 @@ public partial class MainWindow : Window
         }
     }
 
-    private async Task ChangeQuotaAccountAsync(ProviderState state, QuotaSample sample)
+    private async Task ChangeQuotaAccountAsync(ProviderState state, string? scope, DateTimeOffset before)
     {
+        state.AccountScope = scope;
+        state.LatestSample = null;
+        state.LatestSucceeded = false;
         state.Samples.Clear();
         state.CurrentInteractions = default;
         state.CurrentAnalytics = default;
+        state.AnalyticsRevision = 0;
         state.SourceEvidence = default;
         state.AvailableSessions = [];
         state.PendingSession = null;
@@ -748,17 +759,27 @@ public partial class MainWindow : Window
             RenderInteractions();
             RenderAnalyticsPage();
         }
-        if (sample.AccountScope is { } scope)
+        if (scope is not null)
         {
             try
             {
                 var saved = await Collector.LoadSavedAsync(state.Kind, scope);
-                state.Samples.AddRange(saved.Where(s => s.At < sample.At).DistinctBy(s => s.At));
+                state.Samples.AddRange(saved.Where(s => s.At < before).DistinctBy(s => s.At));
+                state.LatestSample = state.Samples.LastOrDefault();
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 // A live reading is usable even when saved readings cannot be loaded.
             }
+        }
+        var visible = state.LatestSample ?? new QuotaSample(default, default, false, state.Kind);
+        UpdateProviderLiveBadges(state, visible);
+        RenderOverviewProvider(state, visible);
+        state.HistoryDirty = true;
+        if (state.Kind == overviewChartProvider)
+        {
+            RefreshHistoryIfVisible();
+            if (OverviewPanel.IsVisible) ChartRenderer.DrawQuotaChart(OverviewChart, OverviewEmpty, state);
         }
     }
 
@@ -814,6 +835,7 @@ public partial class MainWindow : Window
         e.Cancel = true;
         if (closing) return;
         closing = true;
+        foreach (var state in running) state.Stopping = true;
         UpdateButtons();
         var stopTasks = running.Where(p => p.Active is not null).Select(p => StopSafeAsync(p.Active!)).ToList();
         if (stopTasks.Count > 0) await Task.WhenAll(stopTasks);
@@ -848,13 +870,13 @@ public partial class MainWindow : Window
             var canToggle = all.Any(s => !s.Stopping && (!s.Busy || (s.WatchProcess && s.Active is not null)));
             RefreshButton.IsEnabled = !closing && canRefresh;
             RecordButton.IsEnabled = !closing && canToggle;
-            RecordButton.Content = anyStopping ? "Pausando…" : anyRecording ? "Pausar" : "Reanudar";
+            RecordButton.Content = anyStopping ? "Cerrando…" : anyRecording ? "Pausar" : "Reanudar";
         }
         else
         {
             RefreshButton.IsEnabled = !closing && !state.Stopping && !state.ManualRefreshPending && (!state.Busy || (state.WatchProcess && state.Active is not null));
             RecordButton.IsEnabled = !closing && !state.Stopping && (!state.Busy || (state.WatchProcess && state.Active is not null));
-            RecordButton.Content = state.Stopping ? "Pausando…" : state.Recording ? "Pausar" : "Reanudar";
+            RecordButton.Content = state.Stopping ? "Cerrando…" : state.Recording ? "Pausar" : "Reanudar";
         }
     }
 
@@ -927,7 +949,8 @@ public partial class MainWindow : Window
     {
         if (OvCodexShortQuota is null) return;
         var weeklyOnly = sample.IsWeeklyOnly;
-        var profiles = state.LatestSucceeded && (!state.WatchProcess || state.Recording) && sample.AccountScope is not null &&
+        var profiles = state.LatestSucceeded && state.QuotaRevision == state.AnalyticsRevision &&
+            (!state.WatchProcess || state.Recording) && sample.AccountScope is not null &&
             sample.At >= DateTimeOffset.UtcNow.AddSeconds(-2 * Collector.IntervalSeconds)
             ? state.CurrentAnalytics.Rows("promptQuota").ToArray() : [];
 
@@ -1284,8 +1307,16 @@ public partial class MainWindow : Window
         var period = Current.CurrentAnalytics.Get("periods").Get(activePeriod);
         if (period.ValueKind != JsonValueKind.Object)
         {
-            KpiLiveValue.Text = KpiPeakValue.Text = KpiPromptValue.Text = KpiActivityValue.Text = "—";
-            KpiLiveSub.Text = KpiPeakSub.Text = KpiPromptSub.Text = KpiActivitySub.Text = "";
+            KpiPeakValue.Text = KpiPromptValue.Text = KpiActivityValue.Text = "—";
+            KpiPeakSub.Text = KpiPromptSub.Text = KpiActivitySub.Text = "";
+            if (SelectedProjectFilter() is null)
+                RenderAccountQuotaKpi(IsWeeklyOnly(Current) ? 10080 : analyticsBlockMinutes);
+            else
+            {
+                KpiLiveTitle.Text = "Cuota del proyecto";
+                KpiLiveValue.Text = "—";
+                KpiLiveSub.Text = "Esperando análisis";
+            }
             ModelEffortGrid.ItemsSource = null;
             ModelEffortPagerBar.Visibility = Visibility.Collapsed;
             QuotaBlocksChart.Children.Clear();
@@ -1325,28 +1356,7 @@ public partial class MainWindow : Window
                 KpiLiveSub.Text = "Sin actividad en la ventana actual";
             }
         }
-        else
-        {
-            var sample = Current.LatestSample;
-            var liveMin = activeMinutes;
-            var pool = activeProvider == ProviderKind.Antigravity ? "gemini" : null;
-            var left = sample?.Left(liveMin, pool);
-            var resetsAt = sample?.Window(liveMin, pool).Date("resetsAt");
-            KpiLiveTitle.Text = weeklyOnly
-                ? "Semana actual (en curso)"
-                : (activeProvider == ProviderKind.Antigravity ? "Gemini 5 h (en curso)" : "Ventana de 5 h en curso");
-            if (left.HasValue)
-            {
-                var usedNow = Math.Clamp(100 - left.Value, 0, 100);
-                KpiLiveValue.Text = $"{Percent(usedNow)} usado";
-                KpiLiveSub.Text = $"{Percent(left)} disp." + (resetsAt.HasValue ? $" · {FormatCountdown(resetsAt.Value)}" : "");
-            }
-            else
-            {
-                KpiLiveValue.Text = "—";
-                KpiLiveSub.Text = "Esperando lectura en vivo";
-            }
-        }
+        else RenderAccountQuotaKpi(activeMinutes);
 
         // KPI 2: Peak in 1 real window + average across observed windows
         KpiPeakTitle.Text = projectFilter is not null
@@ -1436,6 +1446,27 @@ public partial class MainWindow : Window
             ChartRenderer.DrawModelComparisonChart(ModelComparisonChart, ModelComparisonEmpty, rows, activeComparisonMetric);
     }
 
+    private void RenderAccountQuotaKpi(int minutes)
+    {
+        var sample = Current.LatestSample;
+        var pool = activeProvider == ProviderKind.Antigravity ? "gemini" : null;
+        var left = sample?.Left(minutes, pool);
+        var duration = minutes == 10080 ? "Semanal" : "5 h";
+        var group = pool is null ? "" : "Gemini · ";
+        KpiLiveTitle.Text = group + duration;
+        if (left is null)
+        {
+            KpiLiveValue.Text = "—";
+            KpiLiveSub.Text = "Esperando lectura";
+            return;
+        }
+        KpiLiveValue.Text = $"{Percent(Math.Clamp(100 - left.Value, 0, 100))} usado";
+        var reset = sample?.Window(minutes, pool).Date("resetsAt");
+        KpiLiveSub.Text = !Current.LatestSucceeded || (sample is not null && sample.At.AddSeconds(2 * Collector.IntervalSeconds) < DateTimeOffset.UtcNow)
+            ? $"Lectura anterior · {ClockTime(sample!.At)}"
+            : $"{Percent(left)} disp." + (reset.HasValue ? $" · {FormatCountdown(reset.Value)}" : "");
+    }
+
     private void SelectBlockFromChart(JsonElement clickedBlock, int minutes)
     {
         var period = Current.CurrentAnalytics.Get("periods").Get(activePeriod);
@@ -1517,6 +1548,7 @@ public partial class MainWindow : Window
         if (state.SessionSelectionId != details.Text("selectionId")) return;
         state.PendingSession = null;
         state.ChatRevision = revision;
+        state.TurnDetailError = null;
         state.CurrentInteractions = details;
         state.AvailableSessions = details.Rows("sessions").Select(session =>
         {
@@ -2295,6 +2327,8 @@ public partial class MainWindow : Window
                 : "Cargando llamadas y herramientas…";
             if (state.TurnDetailError != row.Key) _ = RequestTurnDetailAsync(state, row.Key);
         }
+        else if (matchesRow && state.TurnDetailRevision != state.ChatRevision && state.TurnDetailError != row.Key)
+            _ = RequestTurnDetailAsync(state, row.Key);
         var duration = turn.Count("durationMs");
         var elapsed = duration is { } ms && ms >= 0 && ms <= TimeSpan.MaxValue.TotalMilliseconds
             ? TimeSpan.FromMilliseconds(ms).ToString(@"mm\:ss") : "—";

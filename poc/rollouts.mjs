@@ -576,7 +576,8 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
   }
 
   const completePaths = new Set(collected.filter(({ result, truncated, full }) =>
-    full && (result.scope === 'different' || (!truncated && result.scope === 'same' && !result.malformed))).map(item => item.path));
+    full && (result.scope === 'different' ||
+      (!truncated && result.scope === 'same' && !result.malformed && !result.omittedRequests))).map(item => item.path));
   coverage.quotaGapUnknown = quotaGapUnknown || skipped > 0;
   coverage.quotaGapThrough = files.find(file => !completePaths.has(file.absolute))?.mtime ?? null;
   for (const { result, truncated } of collected) {

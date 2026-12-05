@@ -208,7 +208,7 @@ function measureWindow(minutes, samples, turn, turnIndex, pool = null) {
     const decreased = row.usedPercent < (usedBySource.get(row.source) ?? -Infinity);
     fluctuated ||= decreased;
     const differs = !Number.isFinite(reset) || !Number.isFinite(nextReset) ||
-      Math.abs(nextReset - reset) > 2000 || nextReset <= right.time ||
+      Math.abs(nextReset - reset) > 2000 || nextReset <= row.time ||
       (left.plan && row.plan && left.plan !== row.plan) || (decreased && !agyEndpoints);
     usedBySource.set(row.source, row.usedPercent);
     return differs;
@@ -247,8 +247,10 @@ function quotaPeriods(samples, minutes) {
   }
   for (const { sample, reset } of readings) {
     const period = periods[lowerBound(periods, reset - 2000)];
-    if (period && period.time <= reset + 2000 && sample.time >= period.start && sample.time < period.time)
+    if (period && period.time <= reset + 2000 && sample.time >= period.start) {
       period.samples.push(sample);
+      period.end = Math.max(period.end, reset);
+    }
   }
   const confirmed = periods.flatMap(period => {
     const segments = [];
@@ -397,7 +399,9 @@ export function turnQuotaLedger(series, turns, history, windows) {
       const reset = Date.parse(impact.resetsAt);
       const match = entries.find(({ window }) => window.minutes === impact.minutes && window.pool === (impact.pool ?? 'codex')
         && Math.abs(window.time - reset) <= 2000 && window.start <= after && after < window.end);
-      return match?.record.impact ?? impact;
+      if (match) return match.record.impact;
+      // Idle readings can support an observed zero without a confirmed period.
+      return impact.deltaPp === 0 ? impact : { ...impact, status: 'discontinuity', deltaPp: null };
     })];
   }));
 }

@@ -14,18 +14,9 @@ const MAIN_WINDOWS = [300, 10080];
 
 export function quotaReadingFrame(provider, sample, accountScope, attemptedAt = new Date().toISOString()) {
   if (!sample?.windows?.length)
-    return { type: 'collection-error', provider, reason: 'quota-unavailable', attemptedAt };
+    return { type: 'collection-error', provider, reason: 'quota-unavailable', attemptedAt,
+      ...(accountScope ? { accountScope } : {}) };
   return { type: 'sample', provider, quota: sample, accountScope, accountComparable: Boolean(accountScope) };
-}
-
-export function unverifiedQuotaPoints(sample) {
-  if (!sample) return [];
-  const time = Date.parse(sample.observedAt);
-  if (!Number.isFinite(time)) return [];
-  return sample.windows.filter(window => Number.isFinite(Date.parse(window.resetsAt)))
-    .map(window => ({
-      ...window, time, plan: sample.plan, source: sample.source, scope: 'same', accountComparable: false,
-    }));
 }
 
 async function localSecret(folder) {

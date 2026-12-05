@@ -18,7 +18,7 @@ export class MonitorCadence {
 
   pause(paused) {
     this.#paused = paused;
-    this.#requested = !paused;
+    if (!paused) this.#requested = true;
     this.wake();
   }
 
@@ -51,7 +51,7 @@ export class MonitorStream {
   }
 
   begin(frame) {
-    const scope = frame.type === 'sample' ? frame.accountScope ?? null : this.#scope;
+    const scope = Object.hasOwn(frame, 'accountScope') ? frame.accountScope ?? null : this.#scope;
     if (scope !== this.#scope) this.#chats = null;
     this.#scope = scope;
     this.#revision++;

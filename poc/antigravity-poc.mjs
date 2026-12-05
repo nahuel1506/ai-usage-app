@@ -13,7 +13,7 @@ import { recentAntigravityHistory } from './antigravity-db.mjs';
 import { applyExternalPricing } from './pricing.mjs';
 import { readPricingCache, syncPricingCache } from './pricing-sync.mjs';
 import { analyticsSummary, interactionSummary, prepareQuotaReport, requestSummary } from './report.mjs';
-import { quotaReadingFrame, unverifiedQuotaPoints } from './quota-recordings.mjs';
+import { quotaReadingFrame } from './quota-recordings.mjs';
 import { MonitorCadence, MonitorStream } from './monitor-stream.mjs';
 
 const HELP = `node poc/antigravity-poc.mjs
@@ -157,8 +157,8 @@ async function main() {
         const quotaFrame = quotaReadingFrame('antigravity', agyResult.value, null);
         const until = Date.now();
         const since = until - hours * 3_600_000;
-        // The usage command confirms the balance, but carries no account identity.
-        const quotaPoints = unverifiedQuotaPoints(agyResult.value);
+        // The live balance stays outside the ledger until its account can be verified.
+        const quotaPoints = [];
         const quotaOptions = { buckets: AG_BUCKETS };
         const prepared = prepareQuotaReport(history, until, 'antigravity', quotaPoints, quotaOptions);
 

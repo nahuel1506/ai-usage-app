@@ -15,9 +15,9 @@ import {
 import { readConversationDb, recentAntigravityHistory } from './antigravity-db.mjs';
 import { parseAgyModels, parseAgyUsageJson } from './antigravity-cli.mjs';
 import { analyticsSummary, interactionSummary } from './report.mjs';
-import { quotaReadingFrame, unverifiedQuotaPoints } from './quota-recordings.mjs';
+import { quotaReadingFrame } from './quota-recordings.mjs';
 
-test('la cuota sin identidad conserva una sola lectura confirmada y un fallo no crea otra captura', () => {
+test('la cuota sin identidad conserva el saldo oficial y un fallo no crea otra captura', () => {
   const observedAt = '2026-12-01T10:00:00.000Z';
   const sample = {
     source: 'agy-cli', observedAt, plan: 'Antigravity', windows: [
@@ -28,10 +28,6 @@ test('la cuota sin identidad conserva una sola lectura confirmada y un fallo no 
   assert.deepEqual(quotaReadingFrame('antigravity', sample, null), {
     type: 'sample', provider: 'antigravity', quota: sample, accountScope: null, accountComparable: false,
   });
-  const points = unverifiedQuotaPoints(sample);
-  assert.equal(points.length, 1);
-  assert.equal(points[0].time, Date.parse(observedAt));
-  assert.equal(points[0].resetsAt, sample.windows[0].resetsAt);
   const attemptedAt = '2026-12-01T10:00:30.000Z';
   assert.deepEqual(quotaReadingFrame('antigravity', null, null, attemptedAt), {
     type: 'collection-error', provider: 'antigravity', reason: 'quota-unavailable', attemptedAt,

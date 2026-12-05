@@ -9,6 +9,7 @@ internal sealed class ProviderState(ProviderKind kind, Brush initialColor)
     public ProviderKind Kind { get; } = kind;
     public List<QuotaSample> Samples { get; } = [];
     public QuotaSample? LatestSample { get; set; }
+    public string? AccountScope { get; set; }
     public Collector? Collector { get; set; }
     public Process? Active { get; set; }
     public SemaphoreSlim CommandLock { get; } = new(1, 1);
@@ -29,8 +30,10 @@ internal sealed class ProviderState(ProviderKind kind, Brush initialColor)
     public string? PendingSession { get; set; }
     public string? SessionSelectionId { get; set; }
     public long QuotaRevision { get; set; }
+    public long AnalyticsRevision { get; set; }
     public long ChatRevision { get; set; }
     public JsonElement TurnDetail { get; set; }
+    public long TurnDetailRevision { get; set; }
     public (string Key, string Id, long Revision)? TurnDetailRequest { get; set; }
     public string? TurnDetailError { get; set; }
     public string SelectedProject { get; set; } = "*";

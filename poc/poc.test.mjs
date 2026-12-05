@@ -38,6 +38,11 @@ test('la pausa suspende consultas automáticas y admite una lectura puntual sin 
   cadence.pause(false);
   await next;
   assert.equal(ready, true);
+  cadence.refresh();
+  cadence.pause(true);
+  const timeout = setTimeout(() => { stop.abort(); cadence.wake(); }, 100);
+  try { assert.equal(await cadence.next(0, stop.signal), true); }
+  finally { clearTimeout(timeout); }
 });
 
 test('el stream entrega cuota, índice liviano y detalle paginado en eventos independientes y limitados', () => {
@@ -65,7 +70,7 @@ test('el stream entrega cuota, índice liviano y detalle paginado en eventos ind
   assert.equal(frames.at(-2).type, 'interaction-index');
   assert.equal(frames.at(-1).type, 'turn-detail');
   assert.equal(frames.at(-1).payload.turn.requests.length, 1);
-  stream.begin({ type: 'sample', quota: { observedAt: at(201), windows: [row(32, at(18000))] }, accountScope: 'another' });
+  stream.begin({ type: 'collection-error', reason: 'quota-unavailable', accountScope: 'another' });
   stream.handle('turn a 2 1');
   assert.equal(JSON.parse(lines.at(-1)).payload.turn, null);
 });
@@ -109,6 +114,19 @@ test('el período conserva el pico aunque haya más de 32 ventanas de 5 h', () =
   const period = analyticsSummary(history, Date.parse(at(40 * 18000 - 10))).periods['30d'];
   assert.equal(period.quotaBlocks[0].blocks.length, 40);
   assert.equal(Math.max(...period.quotaBlocks[0].blocks.map(b => b.usedPct)), 100);
+});
+
+test('una lectura válida dentro del margen de reinicio conserva la misma baja en detalle y ranking', () => {
+  const history = quotaLedgerFixture([{ key: 'edge', start: 17910, end: 18000.45 }], [
+    [300, 2, 18000], [17900, 10, 18001], [18000.5, 13, 18001],
+  ]);
+  const until = Date.parse(at(18001.2));
+  const detail = interactionSummary(history, 0, until, [], true);
+  const overview = analyticsSummary(history, until).periods['24h'];
+  assert.equal(detail.turns[0].quota[0].deltaPp, 3);
+  assert.equal(overview.quotaBlocks[0].blocks[0].usedPct, 13);
+  assert.equal(overview.quotaBlocks[0].blocks[0].exactPp, 3);
+  assert.equal(overview.quotaRankings[0].chats[0].maxBlockDrop, 3);
 });
 
 test('separa un cambio de plan con el mismo reinicio y degrada una baja con cobertura incompleta', () => {
@@ -501,6 +519,32 @@ test('solicitudes deduplicadas; ausencias quedan fuera de la suma y de la cobert
   assert.equal(history.malformed, 1);
   assert.equal(history.omittedRequests, 1);
   assert.equal(summary.sameAccount.observedRequests, 2);
+});
+
+test('una solicitud sin identidad que se omite del rollout deja el tramo sin atribución', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'ai-usage-quota-gap-'));
+  const sessions = join(home, 'sessions');
+  const file = join(sessions, 'rollout-fixture.jsonl');
+  try {
+    await mkdir(sessions);
+    const rows = [
+      { type: 'session_meta', timestamp: at(0), payload: { id: 'fixture', creator_account_id: 'fixture-account' } },
+      { type: 'token_usage_record', timestamp: at(130), payload: { response_id: 'req-a', usage: { input_tokens: 3 } } },
+    ];
+    await writeFile(file, rows.map(row => JSON.stringify(row)).join('\n') + '\n');
+    const { coverage } = await recentHistory(home, 'fixture-account', Buffer.alloc(32));
+    assert.equal(coverage.requestsWithoutIdentity, 1);
+    const chat = quotaLedgerFixture([{ key: 'a', start: 120, end: 160 }], [
+      [119, 10, 18000], [161, 13, 18000],
+    ]);
+    const { turns } = interactionSummary({ ...chat, coverage }, 0, Date.parse(at(200)), [], true);
+    assert.equal(turns[0].quota[0].status, 'coverage-incomplete');
+    assert.equal(turns[0].quota[0].deltaPp, null);
+  } finally {
+    await rm(file, { force: true });
+    await rmdir(sessions);
+    await rmdir(home);
+  }
 });
 
 
