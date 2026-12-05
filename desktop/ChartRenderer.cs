@@ -282,25 +282,25 @@ internal static class ChartRenderer
     }
 
     internal static void DrawQuotaBlocksChart(
-        Canvas canvas,
-        TextBlock emptyLabel,
-        TextBlock subtitle,
-        IEnumerable<JsonElement> blocks,
-        int minutes,
-        Action<JsonElement>? onSelectBlock = null)
+        Canvas canvas, TextBlock emptyLabel, TextBlock subtitle, IEnumerable<JsonElement> blocks,
+        int minutes, string? selectedKey, bool projectScoped, Action<JsonElement> onSelectBlock)
     {
         canvas.Children.Clear();
-        var list = blocks.ToArray();
-        emptyLabel.Visibility = list.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        var windowName = minutes == 10080 ? "semanas" : "ventanas de 5 horas";
-        if (list.Length == 0)
+        var ordered = HierarchyRenderer.RecentFirst(blocks).ToArray();
+        emptyLabel.Visibility = ordered.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (ordered.Length == 0)
         {
-            subtitle.Text = $"Sin {windowName} medidas en este período.";
+            subtitle.Text = "";
+            subtitle.Visibility = Visibility.Collapsed;
             return;
         }
 
-        var maxPeak = list.Max(b => b.Number("usedPct") ?? 0);
-        subtitle.Text = $"{list.Length} {(list.Length == 1 ? "ventana real" : "ventanas reales")} (0 % a 100 %, pico: {Formatters.Percent(maxPeak)}) · hacé clic en una barra para ver su detalle abajo.";
+        subtitle.Visibility = Visibility.Visible;
+        var scope = projectScoped ? "Baja medida del proyecto" : "Uso de la cuenta";
+        var chronology = ordered.Any(HierarchyRenderer.IsCurrent)
+            ? "Actual primero · después, historial del más reciente al más antiguo"
+            : "Historial del más reciente al más antiguo";
+        subtitle.Text = $"{scope} · {chronology}";
 
         var width = canvas.ActualWidth;
         var height = canvas.ActualHeight;
@@ -310,141 +310,127 @@ internal static class ChartRenderer
         var muted = (Brush)Application.Current.Resources["TextMuted"];
         var primary = (Brush)Application.Current.Resources["TextPrimary"];
         var accent = (Brush)Application.Current.Resources["AccentPrimary"];
+        var tint = (Brush)Application.Current.Resources["BgSurfaceTint"];
         var teal = (Brush)Application.Current.Resources["AccentSecondary"];
         var purple = (Brush)Application.Current.Resources["AccentPurple"];
-
-        const double left = 42, right = 14, top = 24, bottom = 36;
-        var plotW = Math.Max(40, width - left - right);
-        var plotH = Math.Max(40, height - top - bottom);
-
-        // Fixed 0..100% scale so every block is directly comparable to the real 100% quota cap
-        foreach (var pct in new[] { 0, 25, 50, 75, 100 })
+        var warn = (Brush)Application.Current.Resources["AccentAmber"];
+        var danger = (Brush)Application.Current.Resources["AccentDanger"];
+        var track = (Brush)Application.Current.Resources["TrackBg"];
+        const double left = 43, right = 12, top = 34, bottom = 35;
+        var plotW = width - left - right;
+        var plotH = height - top - bottom;
+        var capacity = Math.Clamp((int)(plotW / 49), 5, 32);
+        var list = ordered.Take(capacity).ToArray();
+        if (selectedKey is not null && !list.Any(b => HierarchyRenderer.WindowKey(b, minutes) == selectedKey))
         {
-            var y = top + plotH * (1.0 - pct / 100.0);
+            var selected = ordered.FirstOrDefault(b => HierarchyRenderer.WindowKey(b, minutes) == selectedKey);
+            if (selected.ValueKind == JsonValueKind.Object) list[^1] = selected;
+        }
+
+        var slot = plotW / list.Length;
+        var baseline = top + plotH;
+        var activeCount = list.Count(HierarchyRenderer.IsCurrent);
+        for (var i = 0; i < activeCount; i++)
+        {
+            var band = new Border { Width = slot - 3, Height = height, Background = tint, CornerRadius = new CornerRadius(5) };
+            Canvas.SetLeft(band, left + i * slot + 1.5);
+            canvas.Children.Add(band);
+        }
+        if (activeCount > 0 && activeCount < list.Length)
             canvas.Children.Add(new Line
             {
-                X1 = left, X2 = left + plotW, Y1 = y, Y2 = y,
-                Stroke = gridBrush,
-                StrokeThickness = pct == 100 ? 1.2 : 1,
-                StrokeDashArray = pct is 0 or 100 ? null : DashedStroke,
+                X1 = left + activeCount * slot, X2 = left + activeCount * slot, Y1 = 1, Y2 = height - 2,
+                Stroke = muted, StrokeThickness = 1, StrokeDashArray = DashedStroke, Opacity = 0.45,
+                IsHitTestVisible = false,
+            });
+
+        foreach (var pct in new[] { 0, 25, 50, 75, 100 })
+        {
+            var y = baseline - plotH * pct / 100;
+            canvas.Children.Add(new Line
+            {
+                X1 = left, X2 = left + plotW, Y1 = y, Y2 = y, Stroke = gridBrush, StrokeThickness = 1,
+                StrokeDashArray = pct is 0 or 100 ? null : DashedStroke, IsHitTestVisible = false,
             });
             if (pct is 0 or 50 or 100)
             {
-                var yLbl = new TextBlock { Text = $"{pct} %", FontSize = 10, Foreground = muted, Width = left - 6, TextAlignment = TextAlignment.Right };
-                Canvas.SetLeft(yLbl, 0);
-                Canvas.SetTop(yLbl, y - 7);
-                canvas.Children.Add(yLbl);
+                var yLabel = new TextBlock { Text = $"{pct} %", FontSize = 11, Foreground = muted, Width = left - 6, TextAlignment = TextAlignment.Right };
+                Canvas.SetTop(yLabel, y - 8);
+                canvas.Children.Add(yLabel);
             }
         }
 
-        var count = list.Length;
-        var slotW = plotW / count;
-        var barW = Math.Clamp(slotW * 0.56, 12, 46);
-        var labelStep = count <= 10 ? 1 : count <= 18 ? 2 : 3;
-
-        for (var i = 0; i < count; i++)
+        for (var i = 0; i < list.Length; i++)
         {
-            var b = list[i];
-            var used = Math.Clamp(b.Number("usedPct") ?? 0, 0, 100);
-            var attr = b.Number("attributedDropPp") ?? 0;
-            var active = b.Get("active").ValueKind == JsonValueKind.True;
-            var pool = b.Text("pool") ?? "codex";
-            var starts = b.Date("startsAt")?.ToLocalTime();
-            var ends = b.Date("endsAt")?.ToLocalTime();
-            var prompts = b.Count("prompts") ?? 0;
-            var chats = b.Rows("chats").ToArray();
-
-            var rangeText = starts.HasValue && ends.HasValue
-                ? (starts.Value.Date == ends.Value.Date
-                    ? $"{starts.Value:dd/MM HH:mm} → {ends.Value:HH:mm}"
-                    : $"{starts.Value:dd/MM HH:mm} → {ends.Value:dd/MM HH:mm}")
-                : "Bloque";
-            var poolText = pool == "gemini" ? "Gemini" : pool == "claude_gpt" ? "Claude/GPT" : "Codex";
-
-            var tipLines = new List<string>
+            var block = list[i];
+            var used = block.Number("usedPct");
+            var active = HierarchyRenderer.IsCurrent(block);
+            var selected = HierarchyRenderer.WindowKey(block, minutes) == selectedKey;
+            var pool = block.Text("pool");
+            var start = block.Date("startsAt")?.ToLocalTime();
+            var end = block.Date("endsAt")?.ToLocalTime();
+            var weekly = minutes == 10080;
+            var range = weekly ? HierarchyRenderer.FormatShortWeekRange(start, end) : HierarchyRenderer.Format5hRange(start, end);
+            var poolLabel = pool == "gemini" ? "Gemini" : pool == "claude_gpt" ? "Claude/GPT" : "Codex";
+            var usage = used.HasValue ? $"{Formatters.Percent(used)} {(projectScoped ? "medido" : "usado")}" : "Sin baja medida";
+            var tip = new List<string> { $"{range} · {poolLabel}" + (active ? " · Actual" : ""), usage };
+            if (projectScoped && block.Number("accountUsedPct") is { } account)
+                tip.Add($"Cuenta · {Formatters.Percent(account)} usado");
+            if (used.HasValue)
             {
-                $"{rangeText}{(active ? " (En curso)" : "")} · {poolText}",
-                $"Uso del bloque: {Formatters.Percent(used)} (de 100 %)",
+                tip.Add($"Exactos medidos {Formatters.Percent(block.Number("exactPp"))} · Parciales {Formatters.Percent(block.Number("partialPp"))}");
+                if (!projectScoped) tip.Add($"Sin aislar / otros {Formatters.Percent(block.Number("unassignedPp"))}");
+            }
+
+            var color = HierarchyRenderer.PctBrush(used, pool == "claude_gpt" ? purple : weekly ? teal : accent, warn, danger);
+            var barWidth = Math.Clamp(slot * 0.58, 12, 48);
+            var barHeight = used is > 0 ? Math.Max(4, plotH * Math.Clamp(used.Value, 0, 100) / 100) : 3;
+            var x = left + slot * i;
+            var barTop = baseline - barHeight;
+
+            var bar = new Border
+            {
+                Width = barWidth, Height = barHeight, Background = used is > 0 ? color : track,
+                CornerRadius = new CornerRadius(4, 4, 1, 1), IsHitTestVisible = false,
             };
-            if (prompts > 0)
-                tipLines.Add($"Baja atribuida a chats aislados: {Formatters.Percent(attr)} ({Formatters.Number(prompts)} prompts)");
-            if (chats.Length > 0)
+            Canvas.SetLeft(bar, x + (slot - barWidth) / 2);
+            Canvas.SetTop(bar, barTop);
+            canvas.Children.Add(bar);
+
+            var hit = new Border
             {
-                tipLines.Add("");
-                tipLines.Add("Chats en este bloque:");
-                foreach (var c in chats)
-                    tipLines.Add($"• {c.Text("title") ?? "Chat"}: {Formatters.Percent(c.Number("drop"))} ({c.Count("prompts") ?? 0} prompts)");
-            }
-            var tooltip = string.Join("\n", tipLines);
-
-            var fill = used >= 90 ? DangerBrush
-                : used >= 70 ? WarnBrush
-                : pool == "claude_gpt" ? purple
-                : minutes == 10080 ? teal
-                : accent;
-
-            var cx = left + slotW * i + slotW / 2;
-            var bh = used > 0 ? Math.Max(4, plotH * (used / 100.0)) : 3;
-            var yBar = top + plotH - bh;
-
-            var rect = new Border
-            {
-                Width = barW,
-                Height = bh,
-                Background = used > 0 ? fill : gridBrush,
-                BorderBrush = active ? primary : null,
-                BorderThickness = active ? new Thickness(1.5) : new Thickness(0),
-                CornerRadius = new CornerRadius(5, 5, 2, 2),
-                Cursor = onSelectBlock is not null ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.Arrow,
-                ToolTip = tooltip,
+                Width = slot - 3, Height = height - 2, Background = Brushes.Transparent,
+                BorderBrush = selected ? primary : Brushes.Transparent, BorderThickness = new Thickness(selected ? 1.7 : 0),
+                CornerRadius = new CornerRadius(5), Cursor = System.Windows.Input.Cursors.Hand,
+                ToolTip = string.Join("\n", tip),
             };
-            if (onSelectBlock is not null)
-            {
-                var captured = b.Clone();
-                rect.MouseLeftButtonUp += (_, _) => onSelectBlock(captured);
-            }
-            Canvas.SetLeft(rect, cx - barW / 2);
-            Canvas.SetTop(rect, yBar);
-            canvas.Children.Add(rect);
+            System.Windows.Automation.AutomationProperties.SetName(hit, $"{range} · {usage}");
+            hit.MouseLeftButtonUp += (_, _) => onSelectBlock(block);
+            Canvas.SetLeft(hit, x + 1.5);
+            Canvas.SetTop(hit, 1);
+            canvas.Children.Add(hit);
 
-            if (count <= 14 || used >= 20 || active)
+            void AddLabel(string label, double y, Brush color, bool bold)
             {
-                var topLbl = new TextBlock
+                var text = new TextBlock
                 {
-                    Text = $"{Math.Round(used):0} %",
-                    FontSize = 10,
-                    FontWeight = active ? FontWeights.Bold : FontWeights.SemiBold,
-                    Foreground = used >= 70 ? fill : primary,
-                    Width = Math.Max(34, slotW),
-                    TextAlignment = TextAlignment.Center,
-                    ToolTip = tooltip,
+                    Text = label, Width = slot, FontSize = 11, TextTrimming = TextTrimming.CharacterEllipsis,
+                    Foreground = color, TextAlignment = TextAlignment.Center, IsHitTestVisible = false,
+                    FontWeight = bold ? FontWeights.SemiBold : FontWeights.Normal,
                 };
-                Canvas.SetLeft(topLbl, cx - topLbl.Width / 2);
-                Canvas.SetTop(topLbl, Math.Max(2, yBar - 16));
-                canvas.Children.Add(topLbl);
+                Canvas.SetLeft(text, x);
+                Canvas.SetTop(text, y);
+                canvas.Children.Add(text);
             }
 
-            if (i % labelStep == 0 || i == count - 1)
-            {
-                var xText = active
-                    ? "En curso"
-                    : starts.HasValue
-                        ? (minutes == 10080 ? $"Sem.\n{starts.Value:dd/MM}" : $"{starts.Value:dd/MM}\n{starts.Value:HH:mm}")
-                        : $"#{i + 1}";
-                var xLbl = new TextBlock
-                {
-                    Text = xText,
-                    FontSize = 9.5,
-                    FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
-                    Foreground = active ? accent : muted,
-                    Width = Math.Max(42, slotW * labelStep),
-                    TextAlignment = TextAlignment.Center,
-                    ToolTip = tooltip,
-                };
-                Canvas.SetLeft(xLbl, cx - xLbl.Width / 2);
-                Canvas.SetTop(xLbl, top + plotH + 4);
-                canvas.Children.Add(xLbl);
-            }
+            if (active) AddLabel(slot >= 120 && pool != "codex" ? $"ACTUAL · {poolLabel}" : "ACTUAL", 4, primary, true);
+            if (used.HasValue && (slot >= 52 || selected || active || i % 2 == 0))
+                AddLabel(Formatters.Percent(used), Math.Max(17, barTop - 16), used >= 70 ? color : primary, active || selected);
+            else if (!used.HasValue)
+                AddLabel("Sin dato", barTop - 16, muted, false);
+            if (start is { } stamp)
+                AddLabel(weekly ? $"{stamp:dd/MM}" : $"{stamp:dd/MM}\n{stamp:HH:mm}", baseline + 4,
+                    active || selected ? primary : muted, active || selected);
         }
     }
 

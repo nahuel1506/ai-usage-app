@@ -1,4 +1,7 @@
-import { antigravityRequestPool, interactionQuota, quotaObservations, sessionQuotaHistory } from './interaction-quota.mjs';
+import {
+  antigravityRequestPool, interactionQuota, quotaObservations, quotaWindowDates, quotaWindowHistory,
+  sessionQuotaHistory, summarizeQuotaWindow,
+} from './interaction-quota.mjs';
 import { aggregateCosts, priceRequest, pricingCatalogStatus } from './pricing.mjs';
 
 function bucket(row) {
@@ -310,7 +313,7 @@ const CONTEXT_BUCKET_DEFS = [
 
 const EFFORT_SORT_ORDER = { none: 0, minimal: 1, low: 2, medium: 3, high: 4, xhigh: 5, max: 6, ultra: 7, unspecified: 99 };
 
-function buildPeriodAnalytics(sameRequests, history, since, until, provider, bucketMode, projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot = k => k, quotaSeries = null) {
+function buildPeriodAnalytics(sameRequests, history, since, until, provider, bucketMode, projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot, measuredWindows, windowPrompts) {
   const filtered = sameRequests.filter(req => req.time > since && req.time <= until);
   const turnIds = new Set();
   const sessionIds = new Set();
@@ -497,343 +500,7 @@ function buildPeriodAnalytics(sameRequests, history, since, until, provider, buc
     return Number.isFinite(ms) ? `${pool}|${Math.round(ms / blockBucketMs)}` : null;
   };
 
-  // Extract raw quota samples per (minutes) for real block peak tracking
-  const samplesForWindow = minutes => {
-    const list = [];
-    if (!quotaSeries) return list;
-    for (const [k, v] of quotaSeries.entries()) {
-      if (Array.isArray(v)) {
-        if (k === minutes) list.push(...v);
-      } else if (v?.minutes === minutes && Array.isArray(v.samples)) {
-        list.push(...v.samples);
-      }
-    }
-    return list;
-  };
-
-  const rawBlocksByWindow = new Map();
-  const quotaBlocks = [300, 10080].map(minutes => {
-    const windowMs = minutes * 60_000;
-    const blocks = new Map();
-    const ensureBlock = (pool, resetsAtIso) => {
-      const resetMs = Date.parse(resetsAtIso);
-      if (!Number.isFinite(resetMs) || resetMs <= 86_400_000) return null;
-      const startMs = resetMs - windowMs;
-      if (resetMs <= since || startMs > until) return null;
-      const key = `${pool}|${Math.round(resetMs / blockBucketMs)}`;
-      let entry = blocks.get(key);
-      if (!entry) {
-        entry = {
-          key,
-          pool,
-          minutes,
-          startsAtMs: startMs,
-          endsAtMs: resetMs,
-          active: resetMs > until,
-          peakUsedPct: null,
-          attributedDropPp: 0,
-          prompts: 0,
-          chats: new Map(),
-        };
-        blocks.set(key, entry);
-      } else if (resetMs > entry.endsAtMs) {
-        entry.endsAtMs = resetMs;
-        entry.startsAtMs = resetMs - windowMs;
-        entry.active = resetMs > until;
-      }
-      return entry;
-    };
-
-    // 1. Seed real blocks ONLY from snapshots with usedPercent > 0.
-    //    (When idle at 0%, Codex rolls resetsAt = now + 5h on every poll — creating phantom 0% blocks if included.)
-    const latestByPool = new Map();
-    for (const s of samplesForWindow(minutes)) {
-      if (s.time <= since || s.time > until || !s.resetsAt || !Number.isFinite(s.usedPercent)) continue;
-      const pool = s.pool ?? 'codex';
-      const prevLatest = latestByPool.get(pool);
-      if (!prevLatest || s.time >= prevLatest.time) latestByPool.set(pool, s);
-      if (s.usedPercent <= 0) continue;
-      const entry = ensureBlock(pool, s.resetsAt);
-      if (!entry) continue;
-      const used = Math.max(0, Math.min(100, s.usedPercent));
-      if (entry.peakUsedPct === null || used > entry.peakUsedPct) entry.peakUsedPct = used;
-    }
-
-    // 2. Attribute isolated prompt drops to their exact real reset block and chat
-    const metric = minutes === 300 ? 'drop5hPp' : 'dropWeekPp';
-    for (const turn of turnAggs.values()) {
-      if (turn.time <= since || turn.time > until || !(turn[metric] > 0) || !isQuestion(history.turns.get(turn.reference) ?? {})) continue;
-      const impact = turnQuotaMap?.get(turn.reference)?.find(q => q.minutes === minutes && q.status === 'observed');
-      if (!impact?.resetsAt) continue;
-      const pool = impact.pool ?? 'codex';
-      const entry = ensureBlock(pool, impact.resetsAt);
-      if (!entry) continue;
-      const drop = turn[metric];
-      entry.attributedDropPp += drop;
-      entry.prompts++;
-      if (turn.session) {
-        const title = sessionTitles.get(turn.session) || 'Chat local';
-        const cRow = entry.chats.get(turn.session) ?? { title, drop: 0, prompts: 0 };
-        cRow.drop += drop;
-        cRow.prompts++;
-        entry.chats.set(turn.session, cRow);
-      }
-    }
-
-    // 3. Ensure AT MOST ONE current active block per pool (the one matching the latest live snapshot)
-    for (const b of blocks.values()) b.active = false;
-    for (const [pool, latest] of latestByPool.entries()) {
-      const resetMs = Date.parse(latest.resetsAt);
-      if (!Number.isFinite(resetMs) || resetMs <= until) continue;
-      const latestKey = `${pool}|${Math.round(resetMs / blockBucketMs)}`;
-      let entry = blocks.get(latestKey);
-      if (!entry) {
-        entry = ensureBlock(pool, latest.resetsAt);
-        if (entry && entry.peakUsedPct === null) {
-          entry.peakUsedPct = Math.max(0, Math.min(100, latest.usedPercent));
-        }
-      }
-      if (entry) entry.active = true;
-    }
-
-    const activeOrUsed = [...blocks.values()]
-      .filter(b => (b.peakUsedPct !== null && b.peakUsedPct > 0) || b.attributedDropPp > 0 || b.active)
-      .sort((a, b) => a.startsAtMs - b.startsAtMs || a.pool.localeCompare(b.pool));
-    rawBlocksByWindow.set(minutes, activeOrUsed);
-
-    const ordered = activeOrUsed
-      .slice(-24)
-      .map(b => {
-        const chatList = [...b.chats.values()]
-          .sort((a, c) => c.drop - a.drop)
-          .slice(0, 6)
-          .map(c => ({ title: c.title, drop: Number(Math.min(100, c.drop).toFixed(2)), prompts: c.prompts }));
-        const attributed = Number(Math.min(100, b.attributedDropPp).toFixed(2));
-        const usedPct = b.peakUsedPct !== null ? Number(b.peakUsedPct.toFixed(2)) : attributed;
-        return {
-          pool: b.pool,
-          minutes: b.minutes,
-          startsAt: new Date(b.startsAtMs).toISOString(),
-          endsAt: new Date(b.endsAtMs).toISOString(),
-          active: b.active,
-          usedPct,
-          attributedDropPp: attributed,
-          prompts: b.prompts,
-          topChat: chatList[0]?.title ?? null,
-          chats: chatList,
-        };
-      });
-
-    return { minutes, blocks: ordered };
-  });
-
-  // Build progressive drill-down hierarchy: Weekly Block -> 5h Blocks -> Projects -> Chats -> Prompts
-  const buildProjectTree = turnsInBlock => {
-    const projMap = new Map();
-    for (const item of turnsInBlock) {
-      const pName = item.project || 'Sin proyecto';
-      let pNode = projMap.get(pName);
-      if (!pNode) {
-        pNode = { project: pName, drop5h: 0, dropWeek: 0, prompts: 0, measured5h: 0, measuredWeek: 0, chats: new Map() };
-        projMap.set(pName, pNode);
-      }
-      pNode.prompts++;
-      if (item.drop5h !== null) { pNode.drop5h += item.drop5h; pNode.measured5h++; }
-      if (item.dropWeek !== null) { pNode.dropWeek += item.dropWeek; pNode.measuredWeek++; }
-
-      const chatKey = item.session || '__no_session__';
-      let cNode = pNode.chats.get(chatKey);
-      if (!cNode) {
-        cNode = {
-          session: item.session || null,
-          title: item.chatTitle || 'Chat local',
-          drop5h: 0,
-          dropWeek: 0,
-          prompts: 0,
-          measured5h: 0,
-          measuredWeek: 0,
-          items: [],
-        };
-        pNode.chats.set(chatKey, cNode);
-      }
-      cNode.prompts++;
-      if (item.drop5h !== null) { cNode.drop5h += item.drop5h; cNode.measured5h++; }
-      if (item.dropWeek !== null) { cNode.dropWeek += item.dropWeek; cNode.measuredWeek++; }
-      cNode.items.push({
-        at: new Date(item.time).toISOString(),
-        preview: item.preview ? item.preview.slice(0, 120) : 'Prompt sin vista previa',
-        model: item.model,
-        effort: item.effort,
-        steps: item.steps,
-        tokens: item.tokens,
-        drop5h: item.drop5h !== null ? Number(item.drop5h.toFixed(2)) : null,
-        dropWeek: item.dropWeek !== null ? Number(item.dropWeek.toFixed(2)) : null,
-        status5h: item.status5h,
-        statusWeek: item.statusWeek,
-      });
-    }
-
-    return [...projMap.values()]
-      .map(p => ({
-        project: p.project,
-        drop5h: p.measured5h > 0 ? Number(Math.min(100, p.drop5h).toFixed(2)) : null,
-        dropWeek: p.measuredWeek > 0 ? Number(Math.min(100, p.dropWeek).toFixed(2)) : null,
-        prompts: p.prompts,
-        chats: [...p.chats.values()]
-          .map(c => ({
-            session: c.session,
-            title: c.title,
-            drop5h: c.measured5h > 0 ? Number(Math.min(100, c.drop5h).toFixed(2)) : null,
-            dropWeek: c.measuredWeek > 0 ? Number(Math.min(100, c.dropWeek).toFixed(2)) : null,
-            prompts: c.prompts,
-            items: c.items
-              .sort((a, b) => (b.drop5h ?? -1) - (a.drop5h ?? -1) || (b.dropWeek ?? -1) - (a.dropWeek ?? -1) || b.at.localeCompare(a.at))
-              .slice(0, 35),
-          }))
-          .sort((a, b) => (b.drop5h ?? -1) - (a.drop5h ?? -1) || (b.dropWeek ?? -1) - (a.dropWeek ?? -1) || b.prompts - a.prompts),
-      }))
-      .sort((a, b) => (b.drop5h ?? -1) - (a.drop5h ?? -1) || (b.dropWeek ?? -1) - (a.dropWeek ?? -1) || b.prompts - a.prompts);
-  };
-
-  const hierarchyTurns = [];
-  for (const turn of turnAggs.values()) {
-    if (turn.time <= since || turn.time > until || !isQuestion(history.turns.get(turn.reference) ?? {})) continue;
-    const impacts = turnQuotaMap?.get(turn.reference) ?? [];
-    const imp5 = impacts.find(q => q.minutes === 300);
-    const impW = impacts.find(q => q.minutes === 10080);
-    const pool = imp5?.pool ?? impW?.pool ?? (provider === 'antigravity'
-      ? (/claude|gpt/i.test(turn.model || '') ? 'claude_gpt' : 'gemini')
-      : 'codex');
-    hierarchyTurns.push({
-      reference: turn.reference,
-      session: turn.session,
-      chatTitle: turn.session ? (sessionTitles.get(turn.session) || 'Chat local') : 'Chat local',
-      project: turn.project || 'Sin proyecto',
-      time: turn.time,
-      preview: turn.preview,
-      model: turn.model,
-      effort: turn.effort,
-      steps: turn.steps,
-      tokens: turn.tokens,
-      pool,
-      drop5h: imp5?.status === 'observed' && Number.isFinite(imp5.deltaPp) ? imp5.deltaPp : null,
-      dropWeek: impW?.status === 'observed' && Number.isFinite(impW.deltaPp) ? impW.deltaPp : null,
-      status5h: imp5?.status ?? 'unavailable',
-      statusWeek: impW?.status ?? 'unavailable',
-      key5h: imp5?.resetsAt ? resetBucketKey(pool, imp5.resetsAt) : null,
-      keyWeek: impW?.resetsAt ? resetBucketKey(pool, impW.resetsAt) : null,
-    });
-  }
-
-  const weekNodes = (rawBlocksByWindow.get(10080) ?? []).map(w => ({
-    key: w.key,
-    pool: w.pool,
-    startsAtMs: w.startsAtMs,
-    endsAtMs: w.endsAtMs,
-    active: w.active,
-    hasOfficialWeek: true,
-    usedPct: w.peakUsedPct !== null ? Number(w.peakUsedPct.toFixed(2)) : Number(Math.min(100, w.attributedDropPp).toFixed(2)),
-    attributedWeekPp: Number(Math.min(100, w.attributedDropPp).toFixed(2)),
-    blocks5h: [],
-    directTurns: [],
-  }));
-
-  const findOrCreateWeek = (pool, tsMs, keyWeek) => {
-    let match = keyWeek ? weekNodes.find(w => w.key === keyWeek) : null;
-    if (!match) {
-      // If overlapping weekly windows exist (e.g. mid-week reset/plan change), pick the latest started window covering tsMs
-      const candidates = weekNodes
-        .filter(w => w.pool === pool && tsMs >= w.startsAtMs - 60_000 && tsMs <= w.endsAtMs)
-        .sort((a, b) => b.startsAtMs - a.startsAtMs);
-      match = candidates[0] ?? null;
-    }
-    if (!match) {
-      // Calendar-aligned fallback week (Monday 00:00 -> +7d) when weekly snapshot was unavailable
-      const d = new Date(tsMs);
-      const day = (d.getDay() + 6) % 7;
-      d.setHours(0, 0, 0, 0);
-      const startMs = d.getTime() - day * 86_400_000;
-      const endMs = startMs + 7 * 86_400_000;
-      const fallbackKey = `${pool}|cal|${startMs}`;
-      match = weekNodes.find(w => w.key === fallbackKey);
-      if (!match) {
-        match = {
-          key: fallbackKey,
-          pool,
-          startsAtMs: startMs,
-          endsAtMs: endMs,
-          active: endMs > until,
-          hasOfficialWeek: false,
-          usedPct: null,
-          attributedWeekPp: 0,
-          blocks5h: [],
-          directTurns: [],
-        };
-        weekNodes.push(match);
-      }
-    }
-    return match;
-  };
-
-  const assignedTurnRefs = new Set();
-  const blocks5hRaw = (rawBlocksByWindow.get(300) ?? []).slice(-32);
-  for (const b5 of blocks5hRaw) {
-    const turnsHere = hierarchyTurns.filter(t =>
-      t.pool === b5.pool && (t.key5h === b5.key || (!t.key5h && t.time > b5.startsAtMs && t.time <= b5.endsAtMs)));
-    for (const t of turnsHere) assignedTurnRefs.add(t.reference);
-
-    const projects = buildProjectTree(turnsHere);
-    const weekDropInBlock = turnsHere.reduce((sum, t) => sum + (t.dropWeek ?? 0), 0);
-    const hasWeekDrop = turnsHere.some(t => t.dropWeek !== null);
-    const attributed5h = Number(Math.min(100, turnsHere.reduce((sum, t) => sum + (t.drop5h ?? 0), 0)).toFixed(2));
-    const usedPct5h = b5.peakUsedPct !== null ? Number(b5.peakUsedPct.toFixed(2)) : attributed5h;
-
-    const firstKeyWeek = turnsHere.find(t => t.keyWeek)?.keyWeek ?? null;
-    const midMs = Math.min(until, (b5.startsAtMs + b5.endsAtMs) / 2);
-    const parentWeek = findOrCreateWeek(b5.pool, midMs, firstKeyWeek);
-    parentWeek.blocks5h.push({
-      pool: b5.pool,
-      startsAt: new Date(b5.startsAtMs).toISOString(),
-      endsAt: new Date(b5.endsAtMs).toISOString(),
-      active: b5.active,
-      usedPct: usedPct5h,
-      attributedDropPp: attributed5h,
-      weekDropPp: hasWeekDrop ? Number(Math.min(100, weekDropInBlock).toFixed(2)) : null,
-      prompts: turnsHere.length,
-      projects,
-    });
-  }
-
-  // Remaining turns without a 5h block (e.g. Codex weekly-only plan or weekly-only measured turns)
-  const weeklyOnlyMode = blocks5hRaw.length === 0;
-  for (const t of hierarchyTurns) {
-    if (assignedTurnRefs.has(t.reference)) continue;
-    if (!weeklyOnlyMode && t.dropWeek === null && t.drop5h === null) continue;
-    const parentWeek = findOrCreateWeek(t.pool, t.time, t.keyWeek);
-    parentWeek.directTurns.push(t);
-  }
-
-  const quotaHierarchy = weekNodes
-    .filter(w => w.blocks5h.length > 0 || w.directTurns.length > 0 || (w.usedPct !== null && w.usedPct > 0) || w.active)
-    .sort((a, b) => b.endsAtMs - a.endsAtMs || a.pool.localeCompare(b.pool))
-    .slice(0, 8)
-    .map(w => {
-      const sortedBlocks = w.blocks5h.sort((a, b) => b.endsAt.localeCompare(a.endsAt));
-      const directProjects = w.directTurns.length > 0 ? buildProjectTree(w.directTurns) : [];
-      const totalPrompts = sortedBlocks.reduce((s, b) => s + b.prompts, 0) + w.directTurns.length;
-      return {
-        pool: w.pool,
-        startsAt: new Date(w.startsAtMs).toISOString(),
-        endsAt: new Date(w.endsAtMs).toISOString(),
-        active: w.active,
-        hasOfficialWeek: w.hasOfficialWeek,
-        usedPct: w.usedPct,
-        attributedWeekPp: w.attributedWeekPp,
-        prompts: totalPrompts,
-        blocks5h: sortedBlocks,
-        directProjects,
-      };
-    });
+  const { quotaBlocks, quotaHierarchy } = quotaExplorer(measuredWindows, windowPrompts, since, until);
 
   const quotaRankings = [300, 10080].map(minutes => {
     const metric = minutes === 300 ? 'drop5hPp' : 'dropWeekPp';
@@ -1082,6 +749,135 @@ function buildPeriodAnalytics(sameRequests, history, since, until, provider, buc
   };
 }
 
+function quotaProjects(window, records, prompts) {
+  const short = window.minutes === 300;
+  const weekly = short ? window.weekly ?? [] : [{ ...window, records }];
+  const weekRecords = weekly.map(part => new Map(part.records.map(row => [row.reference, row])));
+  const projects = new Map();
+  for (const record of records) {
+    const prompt = prompts.get(record.reference);
+    const project = projects.get(prompt.project) ?? new Map();
+    projects.set(prompt.project, project);
+    const chat = project.get(prompt.session) ?? { session: prompt.session, title: prompt.chatTitle, records: [] };
+    project.set(prompt.session, chat);
+    chat.records.push(record);
+  }
+
+  const totals = rows => {
+    const shortTotal = short ? summarizeQuotaWindow(window.usedPct, rows) : null;
+    const weekParts = weekly.map((part, i) => ({
+      resetsAt: new Date(part.time).toISOString(),
+      ...summarizeQuotaWindow(part.usedPct, rows.map(r => weekRecords[i].get(r.reference)).filter(Boolean)),
+    })).filter(p => p.measured);
+    const week = weekParts.length === 1 ? weekParts[0] : null;
+    return {
+      prompts: rows.length,
+      drop5h: shortTotal?.deltaPp ?? null,
+      exact5hPp: shortTotal?.exactPp ?? 0, partial5hPp: shortTotal?.partialPp ?? 0,
+      dropWeek: week?.deltaPp ?? null,
+      exactWeekPp: week?.exactPp ?? 0, partialWeekPp: week?.partialPp ?? 0,
+      weekDrops: weekParts.map(p => ({ resetsAt: p.resetsAt, deltaPp: p.deltaPp })),
+    };
+  };
+  const byDrop = (a, b) => (b.drop5h ?? -1) - (a.drop5h ?? -1) || (b.dropWeek ?? -1) - (a.dropWeek ?? -1);
+  return [...projects].map(([project, chats]) => ({
+    project, ...totals([...chats.values()].flatMap(c => c.records)),
+    chats: [...chats.values()].map(({ session, title, records: rows }) => ({
+      session, title, ...totals(rows),
+      items: rows.map(row => {
+        const prompt = prompts.get(row.reference);
+        const weeks = weekRecords.map((m, i) => ({ impact: m.get(row.reference), period: weekly[i] }))
+          .filter(({ impact }) => impact);
+        const measuredWeeks = weeks.filter(({ impact }) => impact.deltaPp !== null);
+        const week = measuredWeeks.length === 1 ? measuredWeeks[0].impact : weeks[0]?.impact;
+        return {
+          at: new Date(prompt.time).toISOString(),
+          preview: prompt.preview || 'Prompt sin vista previa',
+          model: prompt.model, effort: prompt.effort, steps: prompt.steps, tokens: prompt.tokens,
+          drop5h: short ? row.deltaPp : null,
+          dropWeek: measuredWeeks.length === 1 ? week.deltaPp : null,
+          status5h: short ? row.status : 'unavailable', statusWeek: week?.status ?? 'unavailable',
+          weekDrops: measuredWeeks.length > 1 ? measuredWeeks.map(({ impact, period }) => ({
+            resetsAt: new Date(period.time).toISOString(), deltaPp: impact.deltaPp,
+          })) : undefined,
+        };
+      }).sort((a, b) => byDrop(a, b) || b.at.localeCompare(a.at)),
+    })).sort((a, b) => byDrop(a, b) || b.prompts - a.prompts),
+  })).sort((a, b) => byDrop(a, b) || b.prompts - a.prompts);
+}
+
+function quotaExplorer(windows, prompts, since, until) {
+  const relevant = windows.filter(w => w.end > since && w.start <= until && (w.usedPct > 0 || w.active));
+  const questions = w => w.records.filter(r => prompts.has(r.reference));
+  const report = (w, records) => {
+    const total = summarizeQuotaWindow(w.usedPct, records);
+    return { ...quotaWindowDates(w), ...total, attributedDropPp: total.deltaPp ?? 0, prompts: records.length };
+  };
+  const weeks = relevant.filter(w => w.minutes === 10080).map(w => {
+    const records = questions(w);
+    const weeklyProjects = quotaProjects(w, records, prompts);
+    return {
+      window: w, records, covered: new Set(),
+      data: { ...report(w, records), hasOfficialWeek: true, weeklyProjects, blocks5h: [] },
+    };
+  });
+  const usedRefs = new Set(weeks.flatMap(w => w.records.map(r => r.reference)));
+  const fallbackFor = (pool, time) => {
+    const date = new Date(time);
+    date.setDate(date.getDate() - (date.getDay() + 6) % 7);
+    date.setHours(0, 0, 0, 0);
+    const start = date.getTime();
+    const existing = weeks.find(w => w.window.pool === pool && !w.data.hasOfficialWeek && w.window.start === start);
+    if (existing) return existing;
+    date.setDate(date.getDate() + 7);
+    const window = { pool, minutes: 10080, start, end: date.getTime(), time: date.getTime(), active: false, usedPct: 0 };
+    const fallback = {
+      window, records: [], covered: new Set(),
+      data: { ...quotaWindowDates(window), hasOfficialWeek: false, usedPct: null, blocks5h: [] },
+    };
+    weeks.push(fallback);
+    return fallback;
+  };
+
+  for (const w of relevant.filter(w => w.minutes === 300).slice(0, 32)) {
+    const records = questions(w);
+    const parent = weeks.find(week => week.data.hasOfficialWeek && week.window.pool === w.pool
+      && week.window.start < w.end && week.window.end > w.start) ?? fallbackFor(w.pool, w.start);
+    const projects = quotaProjects(w, records, prompts);
+    parent.data.blocks5h.push({ ...report(w, records), projects });
+    for (const record of records) {
+      parent.covered.add(record.reference);
+      usedRefs.add(record.reference);
+    }
+  }
+  for (const prompt of prompts.values()) {
+    if (usedRefs.has(prompt.reference) || prompt.time <= since || prompt.time > until) continue;
+    const week = fallbackFor(prompt.pool ?? 'sin_grupo', prompt.time);
+    week.records.push({ reference: prompt.reference, deltaPp: null, status: 'unavailable' });
+  }
+
+  const quotaHierarchy = weeks
+    .sort((a, b) => Number(b.window.active) - Number(a.window.active) || b.window.start - a.window.start)
+    .map(({ window, data, records, covered }) => ({
+      ...data,
+      prompts: data.hasOfficialWeek ? data.prompts : data.blocks5h.reduce((sum, b) => sum + b.prompts, records.length),
+      directProjects: quotaProjects(window, records.filter(r => !covered.has(r.reference)), prompts),
+    }));
+  const quotaBlocks = [300, 10080].map(minutes => {
+    const rows = minutes === 300
+      ? quotaHierarchy.flatMap(w => w.blocks5h)
+      : quotaHierarchy.filter(w => w.hasOfficialWeek);
+    const blocks = rows.map(({ projects, weeklyProjects, directProjects, blocks5h, ...data }) => {
+      const chats = (projects ?? weeklyProjects).flatMap(p => p.chats)
+        .map(c => ({ title: c.title, drop: minutes === 300 ? c.drop5h : c.dropWeek, prompts: c.prompts }))
+        .filter(c => c.drop > 0).sort((a, b) => b.drop - a.drop).slice(0, 6);
+      return { ...data, topChat: chats[0]?.title ?? null, chats };
+    }).sort((a, b) => a.startsAt.localeCompare(b.startsAt) || a.pool.localeCompare(b.pool));
+    return { minutes, blocks };
+  });
+  return { quotaBlocks, quotaHierarchy };
+}
+
 export function analyticsSummary(history, until, provider = 'codex', live = [], quotaOptions = undefined) {
   const sameRequests = [...history.requests.values()].filter(row => row.scope === 'same' && row.time <= until);
   const projectNames = new Map();
@@ -1106,69 +902,38 @@ export function analyticsSummary(history, until, provider = 'codex', live = [], 
     return (t?.family && !t.familyConflict && t.scope === 'same' && familyRoots.get(t.family)) || turnKey;
   };
 
-  // Compute quota impact per active prompt group in the 30-day window so averages & model comparisons include real 5h/weekly drops
-  const turnQuotaMap = new Map();
   const series = quotaObservations(history, live, until, quotaOptions);
   const hasAnyQuota = [...series.values()].some(v => (Array.isArray(v) ? v.length : v.samples.length) >= 2);
-  if (hasAnyQuota) {
-    const cutoff30d = until - 30 * 86_400_000;
-    const groupedMembers = new Map();
-    for (const turn of history.turns.values()) {
-      if (turn.scope !== 'same') continue;
-      const rootKey = resolveTurnRoot(turn.key);
-      let set = groupedMembers.get(rootKey);
-      if (!set) { set = new Set([rootKey]); groupedMembers.set(rootKey, set); }
-      set.add(turn.key);
-    }
-    const requestsByRoot = new Map();
-    for (const req of sameRequests) {
-      const root = resolveTurnRoot(req.turn);
-      if (!requestsByRoot.has(root)) requestsByRoot.set(root, []);
-      requestsByRoot.get(root).push(req);
-    }
-    const seenRoots = new Set();
-    for (const req of sameRequests) {
-      if (req.time > cutoff30d) seenRoots.add(resolveTurnRoot(req.turn));
-    }
-    for (const rootKey of seenRoots) {
-      const turn = history.turns.get(rootKey);
-      if (!turn) continue;
-      const members = groupedMembers.get(rootKey) ?? new Set([rootKey]);
-      let firstReq = turn.first;
-      let lastReq = turn.last;
-      const ends = [];
-      for (const mk of members) {
-        const mt = history.turns.get(mk);
-        if (!mt) continue;
-        if (Number.isFinite(mt.first) && mt.first < firstReq) firstReq = mt.first;
-        if (Number.isFinite(mt.last) && mt.last > lastReq) lastReq = mt.last;
-        ends.push(mt.ended);
-      }
-      const sent = [...(turn.messages?.values() ?? [])].reduce((first, row) => Math.min(first, row.time), Infinity);
-      const start = Number.isFinite(sent) ? sent : turn.started ?? firstReq;
-      const knownEnd = ends.length > 0 && ends.every(e => Number.isFinite(e) && e <= until) ? Math.max(...ends) : null;
-      const end = knownEnd ?? lastReq;
-      if (!Number.isFinite(start) || !Number.isFinite(end)) continue;
-      const q = interactionQuota(series, {
-        reference: rootKey,
-        pool: quotaPool(provider, requestsByRoot.get(rootKey) ?? [], history),
-        members,
-        startedAt: Number.isFinite(sent) ? new Date(sent).toISOString() : Number.isFinite(turn.started) ? new Date(turn.started).toISOString() : null,
-        endedAt: knownEnd !== null ? new Date(knownEnd).toISOString() : null,
-        firstRequest: firstReq,
-        lastRequest: lastReq,
-      }, history);
-      turnQuotaMap.set(rootKey, q);
-    }
+  const groups = interactionGroups(history, -Infinity, until)
+    .map(group => quotaGroup(group, history, provider, until)).filter(Boolean);
+  const turnQuotaMap = new Map();
+  const windowPrompts = new Map();
+  const cutoff30d = until - 30 * 86_400_000;
+  for (const { turn, requests, sent, messages, quotaTurn } of groups) {
+    const { reference, session, question, firstRequest, lastRequest } = quotaTurn;
+    if (hasAnyQuota && lastRequest > cutoff30d)
+      turnQuotaMap.set(reference, interactionQuota(series, quotaTurn, history));
+    if (!question) continue;
+    const model = turn.models?.length === 1 ? turn.models[0] : resolveReqModel(requests[0] ?? {}, turn);
+    const effort = turn.efforts?.length === 1 ? turn.efforts[0] : resolveReqEffort(requests[0] ?? {}, turn);
+    windowPrompts.set(reference, {
+      reference, session, time: sent ?? firstRequest, preview: messages[0]?.preview,
+      chatTitle: sessionTitles.get(session) ?? 'Chat local',
+      project: projectNames.get(sessionProjects.get(session)) ?? 'Sin proyecto',
+      model, effort, steps: requests.length,
+      tokens: requests.reduce((sum, req) => sum + (requestTokens(req.usage, provider) ?? 0), 0),
+      pool: quotaTurn.pool,
+    });
   }
+  const measuredWindows = quotaWindowHistory(series, groups.map(group => group.quotaTurn), history, until);
 
   return {
     catalog: pricingCatalogStatus(),
     promptQuota: hasAnyQuota ? promptQuotaProfile(series, history, until, provider) : [],
     periods: {
-      '24h': buildPeriodAnalytics(sameRequests, history, until - 24 * 3_600_000, until, provider, 'hour', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot, series),
-      '7d': buildPeriodAnalytics(sameRequests, history, until - 7 * 86_400_000, until, provider, '7d', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot, series),
-      '30d': buildPeriodAnalytics(sameRequests, history, until - 30 * 86_400_000, until, provider, '30d', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot, series),
+      '24h': buildPeriodAnalytics(sameRequests, history, until - 24 * 3_600_000, until, provider, 'hour', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot, measuredWindows, windowPrompts),
+      '7d': buildPeriodAnalytics(sameRequests, history, until - 7 * 86_400_000, until, provider, '7d', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot, measuredWindows, windowPrompts),
+      '30d': buildPeriodAnalytics(sameRequests, history, until - 30 * 86_400_000, until, provider, '30d', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot, measuredWindows, windowPrompts),
     },
   };
 }
@@ -1207,6 +972,34 @@ function interactionGroups(history, since, until) {
     groupFor(request.turn).requests.push(request);
   }
   return [...groups.values()];
+}
+
+function quotaGroup({ reference, members, requests }, history, provider, until) {
+  const turn = history.turns.get(reference);
+  const question = Boolean(turn && isQuestion(turn));
+  if (!question && requests.length === 0) return null;
+  requests.sort((left, right) => left.time - right.time);
+  const messages = [...(turn?.messages?.values() ?? [])].filter(row => row.time <= until)
+    .sort((left, right) => left.time - right.time);
+  const started = turn?.started ?? messages[0]?.time ?? null;
+  const sent = question ? messages[0]?.time ?? started : null;
+  const memberEnds = [...members].map(key => history.turns.get(key)?.ended);
+  const knownEnd = memberEnds.every(time => Number.isFinite(time) && time <= until) ? Math.max(...memberEnds) : null;
+  const firstActivity = requests[0]?.time ?? started ?? sent;
+  const lastActivity = requests.at(-1)?.time ?? started ?? sent;
+  if (firstActivity === null) return null;
+  const pools = provider === 'codex' ? ['codex']
+    : requests.length > 0 ? [...new Set(requests.map(req => antigravityRequestPool(req, history.turns.get(req.turn))))]
+    : [antigravityRequestPool({}, turn)];
+  const quotaTurn = {
+    reference, members, question, session: turn?.session ?? null,
+    pool: pools.length === 1 ? pools[0] : null,
+    pools: pools.includes(null) ? [] : pools,
+    startedAt: (sent ?? started) === null ? null : new Date(sent ?? started).toISOString(),
+    endedAt: knownEnd === null ? null : new Date(knownEnd).toISOString(),
+    firstRequest: firstActivity, lastRequest: lastActivity, until,
+  };
+  return { turn, messages, started, sent, knownEnd, requests, quotaTurn };
 }
 
 function promptQuotaProfile(series, history, until, provider) {
@@ -1317,25 +1110,12 @@ function interactionCalls(reference, requests, history, provider, quotaTurn, ser
 export function interactionSummary(history, since, until, live = [], bySession = false, quotaOptions = undefined) {
   const provider = quotaOptions?.provider ?? (quotaOptions?.buckets ? 'antigravity' : 'codex');
   const series = quotaObservations(history, live, until, quotaOptions);
-  const quotaTurns = [];
   const roots = new Map();
-  const interactions = interactionGroups(history, bySession ? -Infinity : since, until).flatMap(({ reference, members, requests }) => {
-    requests.sort((left, right) => left.time - right.time);
-    const turn = history.turns.get(reference);
-    const question = turn && isQuestion(turn);
-    if (bySession && turn?.session !== history.selectedSession) return [];
-    if (!question && requests.length === 0) return [];
-
-    const messages = [...(turn?.messages?.values() ?? [])].filter(row => row.time <= until)
-      .sort((left, right) => left.time - right.time);
-    const started = turn?.started ?? messages[0]?.time ?? null;
-    const sent = question ? messages[0]?.time ?? started : null;
-    const memberEnds = [...members].map(key => history.turns.get(key)?.ended);
-    const knownEnd = memberEnds.every(time => Number.isFinite(time) && time <= until)
-      ? Math.max(...memberEnds) : null;
-    const lastActivity = requests.at(-1)?.time ?? started ?? sent;
-    const firstActivity = requests[0]?.time ?? started ?? sent;
-    if (firstActivity === null) return [];
+  const groups = interactionGroups(history, bySession ? -Infinity : since, until)
+    .map(group => quotaGroup(group, history, provider, until)).filter(Boolean);
+  const interactions = groups.flatMap(({ turn, messages, started, sent, knownEnd, requests, quotaTurn }) => {
+    const { reference, members, question, firstRequest: firstActivity, lastRequest: lastActivity } = quotaTurn;
+    if (bySession && quotaTurn.session !== history.selectedSession) return [];
     const firstMain = requests.find(request => request.turn === reference);
     const confirmedMessages = messages.length || (question ? 1 : 0);
     const pricedAll = requests.map(request => {
@@ -1347,12 +1127,6 @@ export function interactionSummary(history, since, until, live = [], bySession =
     });
     const apiCost = aggregateCosts(pricedAll);
     const recentSliceStart = Math.max(0, requests.length - 80);
-    const quotaTurn = {
-      reference, members, pool: quotaPool(provider, requests, history),
-      startedAt: (sent ?? started) === null ? null : new Date(sent ?? started).toISOString(),
-      endedAt: knownEnd === null ? null : new Date(knownEnd).toISOString(),
-      firstRequest: firstActivity, lastRequest: lastActivity, until,
-    };
     const calls = bySession ? interactionCalls(reference, requests, history, provider, quotaTurn, series) : null;
     const detail = {
       reference,
@@ -1394,7 +1168,6 @@ export function interactionSummary(history, since, until, live = [], bySession =
       }),
     };
     if (bySession) {
-      quotaTurns.push(quotaTurn);
       for (const member of members) roots.set(member, reference);
     }
     return [{ ...detail, quota: calls?.quota ?? interactionQuota(series, quotaTurn, history) }];
@@ -1421,7 +1194,9 @@ export function interactionSummary(history, since, until, live = [], bySession =
     projects: bySession ? history.projects : undefined,
     selectedSession: bySession ? history.selectedSession : undefined,
     sessionModelComparison,
-    sessionQuotaHistory: bySession && history.selectedSession ? sessionQuotaHistory(series, quotaTurns, history, until) : undefined,
+    sessionQuotaHistory: bySession && history.selectedSession
+      ? sessionQuotaHistory(quotaWindowHistory(series, groups.map(group => group.quotaTurn), history, until), history.selectedSession)
+      : undefined,
   };
 }
 

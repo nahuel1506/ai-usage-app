@@ -38,7 +38,11 @@ internal static class ThemeManager
             Set("BorderSuccess", "#1E5C3E");
             Set("BorderDanger", "#6E2836");
             Set("TextPrimary", "#F1F5F9");
-            Set("TextMuted", "#90A2BC");
+            Set("TextMuted", "#A6B7CE");
+            Set("MeasurementExactFg", "#86E5BF");
+            Set("MeasurementPartialBg", "#302818");
+            Set("MeasurementPartialFg", "#F7D483");
+            Set("MeasurementSharedFg", "#C7D2FE");
             Set("TextSelected", "#FFFFFF");
             Set("AccentPrimary", "#818CF8");
             Set("AccentSecondary", "#2DD4BF");
@@ -76,6 +80,10 @@ internal static class ThemeManager
             Set("BorderDanger", "#FECACA");
             Set("TextPrimary", "#0F172A");
             Set("TextMuted", "#5A6A85");
+            Set("MeasurementExactFg", "#087252");
+            Set("MeasurementPartialBg", "#FFF6DF");
+            Set("MeasurementPartialFg", "#86510E");
+            Set("MeasurementSharedFg", "#4338A0");
             Set("TextSelected", "#1D2E84");
             Set("AccentPrimary", "#4F46E5");
             Set("AccentSecondary", "#0D9488");

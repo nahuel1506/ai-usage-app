@@ -17,8 +17,8 @@ Aplicación de escritorio **local-first** para Windows que monitorea en vivo el 
 - **Dashboard orientado a decisiones (sin métricas de relleno):**
   - **Terminología unificada (`Chat → Prompt → Pasos del modelo`):** distingue claramente un chat, tus prompts (y ejecuciones automáticas) y cada paso del modelo (`1.º paso`, `Iteración`, `Subagente`), con glosario integrado.
   - **Resumen:** cuota disponible en vivo, reinicios, autonomía estimada, gráfico de evolución, historial desplegable de lecturas y panel unificado de fuentes, privacidad y glosario.
-  - **Chats:** selectores de proyecto y chat con dos vistas limpias: **Prompts** (tabla despejada + detalle desplegado automáticamente) y **Resumen del chat** (bloques reales de 5 h/semanales y modelos usados).
-  - **Análisis:** filtro de `24 h / 7 días / 30 días`, promedios por chat en un bloque, **gráfico histórico por bloques reales de 5 h o semana (0–100 %, sin sumar reinicios)**, desglose `Chats / Prompts / Bloques`, comparativa de modelos/esfuerzo/tamaño del chat y equivalente API con calibración empírica de `1 %` para tu plan.
+  - **Chats y análisis:** elegí un proyecto o chat. Cada turno muestra las bajas de 5 h y semanal en la misma fila. La ventana en curso aparece encima del historial y podés elegir una para filtrar los turnos.
+  - **Vista general:** explorá `24 h / 7 días / 30 días` por chat, por prompt o por ventana de cuota. El gráfico y el detalle comparten la selección y el desglose distingue el uso de cuenta de las bajas exactas y parciales. También podés comparar modelos, niveles de esfuerzo y equivalente API.
   - **Benchmarks & Versus:** hub unificado con tres sub-pestañas: **Ejecutar** (harness nativo real sin Docker + benchmarks personalizados/visuales + Terminal-Bench 4.1 opcional en Docker), **Versus** (selectores en cascada Familia → Modelo → Esfuerzo, carreras concretas vs histórico, desglose legible de tests y ejecución paralela entre pools independientes) y **Resultados** (KPIs, delta A/B de skills y exportación CSV).
   - **Tema claro y oscuro:** detecta automáticamente la preferencia de Windows y permite alternar con un clic.
 

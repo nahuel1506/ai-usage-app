@@ -42,7 +42,6 @@ internal static class Paginator
     internal static readonly int[] TableSizes = [15, 30, 50];
     internal static readonly int[] LargeTableSizes = [20, 50, 100];
     internal static readonly int[] CompactTableSizes = [10, 25, 50];
-    internal static readonly int[] CardGridSizes = [9, 18, 36];
     internal static readonly int[] BlockListSizes = [8, 16, 32];
 
     internal static void RenderBar(

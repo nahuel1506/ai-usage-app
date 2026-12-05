@@ -241,71 +241,124 @@ function quotaPeriods(samples, minutes) {
   return confirmed;
 }
 
-function periodTotal(minutes, period, turns, turnIndex, from = period.start, to = period.end) {
-  const active = turns.filter(turn => turn.end >= from && turn.start < to);
+function measurePeriod(period, turns, turnIndex, from = period.start, to = period.end) {
   const samples = period.samples.slice(lowerBound(period.samples, from), lowerBound(period.samples, to));
-  const intervals = active.flatMap(turn => {
-    const impact = measureWindow(minutes, samples, turn, turnIndex, turn.pool === "codex" ? null : turn.pool);
-    if (!Number.isFinite(impact.deltaPp) || impact.otherTurns) return [];
-    return [{
-      start: Date.parse(impact.before.at), end: Date.parse(impact.after.at),
-      delta: impact.deltaPp, partial: impact.status === 'partial',
-    }];
-  }).sort((a, b) => a.start - b.start);
-
-  // A boundary reading can be shared. A span of consumption cannot.
-  const overlapping = new Set();
-  let furthest = null;
-  for (const interval of intervals) {
-    if (furthest && interval.start < furthest.end) {
-      overlapping.add(furthest);
-      overlapping.add(interval);
+  const records = turns.filter(turn => turn.end >= from && turn.start < to).map(turn => {
+    const impact = measureWindow(period.minutes, samples, turn, turnIndex, period.pool === 'codex' ? null : period.pool);
+    const compatibleTotal = !(impact.after?.usedPercent > period.usedPct);
+    const measured = Number.isFinite(impact.deltaPp) && !impact.otherTurns && compatibleTotal;
+    return { turn, impact, measured, compatibleTotal };
+  });
+  const measured = records.filter(record => record.measured);
+  const rejectOverlaps = (start, end, candidates) => {
+    let furthest = null;
+    for (const record of candidates.sort((a, b) => start(a) - start(b))) {
+      if (furthest && start(record) < end(furthest)) {
+        furthest.measured = false;
+        record.measured = false;
+      }
+      if (!furthest || end(record) > end(furthest)) furthest = record;
     }
-    if (!furthest || interval.end > furthest.end) furthest = interval;
-  }
-  const measured = intervals.filter(interval => !overlapping.has(interval));
+  };
+  // Adjacent readings can coincide. A span of either time or used quota can only contribute once.
+  rejectOverlaps(r => Date.parse(r.impact.before.at), r => Date.parse(r.impact.after.at), measured);
+  rejectOverlaps(r => r.impact.before.usedPercent, r => r.impact.after.usedPercent,
+    measured.filter(r => r.measured && r.impact.deltaPp > 0));
+  return records.map(({ turn, impact, measured, compatibleTotal }) => ({
+    reference: turn.reference, session: turn.session, question: turn.question,
+    status: !compatibleTotal ? 'discontinuity'
+      : impact.otherTurns || (!measured && Number.isFinite(impact.deltaPp)) ? 'shared'
+      : impact.fluctuated ? 'partial' : impact.status,
+    deltaPp: measured ? impact.deltaPp : null,
+  }));
+}
+
+export function summarizeQuotaWindow(usedPct, records) {
+  const measured = records.filter(r => r.deltaPp !== null);
+  const partial = measured.filter(r => r.status === 'partial');
+  const rounded = value => Number(value.toFixed(2));
+  const used = rounded(usedPct);
+  const exactPp = Math.min(used, rounded(measured.filter(r => r.status === 'observed').reduce((sum, r) => sum + r.deltaPp, 0)));
+  const partialPp = Math.min(rounded(used - exactPp), rounded(partial.reduce((sum, r) => sum + r.deltaPp, 0)));
   return {
-    activities: active.length, measured: measured.length,
-    partial: measured.filter(interval => interval.partial).length,
-    deltaPp: measured.length ? Number(measured.reduce((sum, interval) => sum + interval.delta, 0).toFixed(6)) : null,
+    usedPct: used, exactPp, partialPp, unassignedPp: rounded(used - exactPp - partialPp),
+    activities: records.length, measured: measured.length, partial: partial.length,
+    deltaPp: measured.length ? rounded(exactPp + partialPp) : null,
   };
 }
 
-export function sessionQuotaHistory(series, quotaTurns, history, until) {
+export function quotaWindowHistory(series, quotaTurns, history, until) {
   const turns = quotaTurns.map(turn => ({ ...turn, ...turnBounds(turn) }));
   const turnIndex = getTurnIndex(history);
-  const pools = new Map();
+  const windows = [];
   for (const [key, value] of series) {
     const { pool = 'codex', minutes, samples } = Array.isArray(value) ? { minutes: key, samples: value } : value;
-    if (!pools.has(pool)) pools.set(pool, new Map());
-    pools.get(pool).set(minutes, quotaPeriods(samples, minutes));
+    const eligible = pool === 'codex' ? turns : turns.filter(turn => turn.pools.includes(pool));
+    const periods = quotaPeriods(samples, minutes);
+    const latest = latestReading(samples);
+    const reset = Date.parse(latest?.resetsAt);
+    const current = periods.find(p => Math.abs(p.time - reset) <= 2000 && p.start <= until && p.end > until);
+    if (!current && reset > until && latest.usedPercent === 0 && reset - minutes * 60_000 <= until) {
+      windows.push({
+        pool, minutes, start: reset - minutes * 60_000, end: reset, time: reset, active: true,
+        usedPct: 0, samples: [latest], records: [],
+      });
+    }
+    for (const period of periods) {
+      const active = period === current;
+      const usedPct = active ? latest.usedPercent : period.samples.reduce((peak, s) => Math.max(peak, s.usedPercent), 0);
+      const window = { ...period, pool, minutes, active, usedPct: Math.max(0, Math.min(100, usedPct)) };
+      window.records = measurePeriod(window, eligible, turnIndex);
+      windows.push(window);
+    }
   }
+  const weeks = windows.filter(w => w.minutes === 10080);
+  for (const window of windows) {
+    if (window.minutes !== 300) continue;
+    const eligible = turns.filter(turn => (window.pool === 'codex' || turn.pools.includes(window.pool))
+      && turn.end >= window.start && turn.start < window.end);
+    window.weekly = weeks.filter(week => week.pool === window.pool && week.start < window.end && week.end > window.start)
+      .map(week => ({
+        time: week.time, usedPct: week.usedPct,
+        records: measurePeriod(week, eligible, turnIndex, Math.max(week.start, window.start), Math.min(week.end, window.end)),
+      }));
+  }
+  return windows.sort((a, b) => Number(b.active) - Number(a.active) || b.start - a.start || a.pool.localeCompare(b.pool));
+}
 
+export function quotaWindowDates(window) {
+  return {
+    pool: window.pool, minutes: window.minutes, active: window.active,
+    startsAt: new Date(window.start).toISOString(), endsAt: new Date(window.end).toISOString(),
+    resetsAt: new Date(window.time).toISOString(),
+  };
+}
+
+export function sessionQuotaHistory(windows, selectedSession) {
+  const forChat = window => {
+    const turns = window.records.filter(turn => turn.session === selectedSession);
+    return {
+      ...summarizeQuotaWindow(window.usedPct, turns),
+      questions: summarizeQuotaWindow(window.usedPct, turns.filter(turn => turn.question)),
+      automatic: summarizeQuotaWindow(window.usedPct, turns.filter(turn => !turn.question)),
+      turns: turns.map(({ reference, status, deltaPp }) => ({ reference, status, deltaPp })),
+    };
+  };
   const weeks = [];
   const blocks = [];
-  const dates = (pool, period) => ({
-    pool, startsAt: new Date(period.start).toISOString(), endsAt: new Date(period.end).toISOString(),
-    resetsAt: new Date(period.time).toISOString(), active: period.start <= until && period.end > until,
-  });
-  for (const [pool, windows] of pools) {
-    const eligibleTurns = pool === "codex" ? turns : turns.filter(turn => turn.pool === pool);
-    const weekly = windows.get(10080) ?? [];
-    for (const period of weekly) {
-      const total = periodTotal(10080, period, eligibleTurns, turnIndex);
-      const range = dates(pool, period);
-      if (total.activities || range.active) weeks.push({ ...range, ...total });
-    }
-    for (const period of windows.get(300) ?? []) {
-      const short = periodTotal(300, period, eligibleTurns, turnIndex);
-      if (!short.activities) continue;
-      const weeklyParts = weekly.filter(week => week.start < period.end && week.end > period.start).map(week => ({
-        resetsAt: new Date(week.time).toISOString(),
-        ...periodTotal(10080, week, eligibleTurns, turnIndex, Math.max(week.start, period.start), Math.min(week.end, period.end)),
-      }));
-      blocks.push({ ...dates(pool, period), short, weekly: weeklyParts });
+  const current = [];
+  for (const window of windows) {
+    const total = forChat(window);
+    const dates = quotaWindowDates(window);
+    if (window.minutes === 10080) {
+      if (total.activities || window.active) weeks.push({ ...dates, ...total });
+    } else if (total.activities) {
+      blocks.push({ ...dates, short: total, weekly: window.weekly.map(week => ({
+        resetsAt: new Date(week.time).toISOString(), ...forChat(week),
+      })) });
+    } else if (window.active) {
+      current.push({ ...dates, short: total, weekly: [] });
     }
   }
-  weeks.sort((a, b) => b.startsAt.localeCompare(a.startsAt));
-  blocks.sort((a, b) => b.startsAt.localeCompare(a.startsAt));
-  return { weeks, blocks };
+  return { weeks, blocks, current };
 }

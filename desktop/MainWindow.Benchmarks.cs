@@ -361,7 +361,7 @@ public partial class MainWindow
         var sent = turns.Min(turn => (turn.Date("sentAt") ?? turn.Date("startedAt") ?? turn.Date("firstRequestAt"))!.Value);
         var ended = turns.Max(turn => turn.Date("endedAt")!.Value);
         var provider = Current.Kind;
-        var (pool, _) = SelectedQuotaBucket();
+        var pool = SelectedChatQuotaPool();
         var impacts = turns.SelectMany(turn => turn.Rows("quota")).ToArray();
         if (!impacts.Any(impact => impact.Text("pool") == pool))
             pool = impacts.FirstOrDefault().Text("pool") ?? pool;

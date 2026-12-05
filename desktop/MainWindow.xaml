@@ -948,7 +948,7 @@
                                     </StackPanel>
                                 </DockPanel>
                                 <TextBlock x:Name="QuotaBlocksSubtitle" Style="{StaticResource Meta}" FontSize="11.5" Margin="0,0,0,10" TextWrapping="Wrap"/>
-                                <Grid Height="185">
+                                <Grid Height="192">
                                     <Canvas x:Name="QuotaBlocksChart" SizeChanged="ChartSizeChanged" ClipToBounds="True"/>
                                     <TextBlock x:Name="QuotaBlocksEmpty" Text="Todavía no hay ventanas reales medidas en este período." Style="{StaticResource Meta}"
                                                HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -1188,33 +1188,33 @@
                                 <StackPanel>
                                     <TextBlock Text="Prompts del chat" Style="{StaticResource Meta}" FontSize="11"/>
                                     <TextBlock x:Name="ChatSumPromptsVal" Text="—" FontSize="21" FontWeight="SemiBold" Margin="0,3,0,1"/>
-                                    <TextBlock x:Name="ChatSumPromptsSub" Text="—" Style="{StaticResource Meta}" FontSize="10.5"/>
+                                    <TextBlock x:Name="ChatSumPromptsSub" Text="—" Style="{StaticResource Meta}" FontSize="11.5"/>
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}" Padding="13" Margin="6,0">
                                 <StackPanel>
                                     <TextBlock Text="Pico en 1 ventana" Style="{StaticResource Meta}" FontSize="11"/>
                                     <TextBlock x:Name="ChatSumPeakVal" Text="—" FontSize="21" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimary}" Margin="0,3,0,1"/>
-                                    <TextBlock x:Name="ChatSumPeakSub" Text="—" Style="{StaticResource Meta}" FontSize="10.5"/>
+                                    <TextBlock x:Name="ChatSumPeakSub" Text="—" Style="{StaticResource Meta}" FontSize="11.5"/>
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource Card}" Padding="13" Margin="6,0">
                                 <StackPanel>
                                     <TextBlock Text="Tokens totales" Style="{StaticResource Meta}" FontSize="11"/>
                                     <TextBlock x:Name="ChatSumTokensVal" Text="—" FontSize="21" FontWeight="SemiBold" Margin="0,3,0,1"/>
-                                    <TextBlock x:Name="ChatSumTokensSub" Text="—" Style="{StaticResource Meta}" FontSize="10.5"/>
+                                    <TextBlock x:Name="ChatSumTokensSub" Text="—" Style="{StaticResource Meta}" FontSize="11.5"/>
                                 </StackPanel>
                             </Border>
                             <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceMint}" BorderBrush="{DynamicResource BorderMint}" Padding="13" Margin="6,0">
                                 <StackPanel>
                                     <TextBlock Text="Equivalente API" Style="{StaticResource Meta}" FontSize="11"/>
                                     <TextBlock x:Name="ChatSumApiVal" Text="—" FontSize="21" FontWeight="SemiBold" Foreground="{DynamicResource AccentSecondary}" Margin="0,3,0,1"/>
-                                    <TextBlock x:Name="ChatSumApiSub" Text="—" Style="{StaticResource Meta}" FontSize="10.5"/>
+                                    <TextBlock x:Name="ChatSumApiSub" Text="—" Style="{StaticResource Meta}" FontSize="11.5"/>
                                 </StackPanel>
                             </Border>
                         </UniformGrid>
 
-                        <!-- Paginated Real Quota Windows Grid (ZERO horizontal scrollbar!) -->
+                        <!-- Current quota window and dated history -->
                         <Border x:Name="SessionQuotaCard" Style="{StaticResource Card}" Visibility="Collapsed" Padding="15" Margin="0,0,0,12">
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,8">
@@ -1237,10 +1237,10 @@
                                             </Viewbox>
                                             <TextBlock x:Name="SessionBlocksTitle" Text="Ventanas de cuota de este chat" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
                                         </StackPanel>
-                                        <TextBlock x:Name="SessionBlocksHint" Text="Hacé clic en una ventana para filtrar sus prompts abajo." Style="{StaticResource Meta}" FontSize="11.5" Margin="0,2,0,0"/>
                                     </StackPanel>
                                 </DockPanel>
-                                <UniformGrid x:Name="ChatBlocksGrid" Columns="3" Margin="-5,2,-5,0"/>
+                                <StackPanel x:Name="ChatCurrentWindows" Margin="0,2,0,0"/>
+                                <StackPanel x:Name="ChatWindowHistory" Margin="0,4,0,0"/>
                                 <DockPanel x:Name="ChatBlocksPagerBar" Margin="0,8,0,0" Visibility="Collapsed">
                                     <StackPanel x:Name="ChatBlocksPager" DockPanel.Dock="Right" Orientation="Horizontal"/>
                                     <TextBlock x:Name="ChatBlocksPageInfo" Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center"/>
@@ -1254,8 +1254,6 @@
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,10">
                                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                                        <Button x:Name="ClearBlockFilterBtn" Content="Ver todos los bloques" Click="ClearChatBlockFilter"
-                                                Visibility="Collapsed" Padding="10,4" FontSize="11.5" Margin="0,0,6,0"/>
                                         <Button x:Name="ResetInteractionSortButton" Content="Más recientes"
                                                 Click="ResetInteractionSort" Visibility="Collapsed" Padding="9,4" FontSize="11.5" Margin="0,0,8,0"/>
                                         <StackPanel x:Name="PromptsPagerTop" Orientation="Horizontal" VerticalAlignment="Center"/>
@@ -1267,6 +1265,9 @@
                                                       Data="M2,4 H3.4 M5.5,4 H14 M2,8 H3.4 M5.5,8 H14 M2,12 H3.4 M5.5,12 H14"/>
                                             </Viewbox>
                                             <TextBlock x:Name="ChatPromptsHeading" Text="Prompts de este chat" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
+                                            <Button x:Name="ClearBlockFilterBtn" Content="✕ Quitar filtro" Click="ClearChatBlockFilter"
+                                                    Visibility="Collapsed" Padding="8,2" FontSize="11" Margin="9,0,0,0"
+                                                    Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}"/>
                                         </StackPanel>
                                         <TextBlock x:Name="InteractionCoverage" Text="Buscando chats locales…" Style="{StaticResource Meta}" FontSize="11.5" Margin="0,2,0,0"/>
                                     </StackPanel>
@@ -1275,7 +1276,7 @@
                                 <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition/>
-                                        <ColumnDefinition Width="156"/>
+                                        <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="134"/>
                                     </Grid.ColumnDefinitions>
                                     <StackPanel Grid.Column="0" Margin="0,0,8,0">
@@ -1288,13 +1289,13 @@
                                         </StackPanel>
                                         <TextBox x:Name="SearchBox" TextChanged="SearchInteractions" ToolTip="Filtrar por texto del prompt o modelo"/>
                                     </StackPanel>
-                                    <StackPanel Grid.Column="1" Margin="0,0,8,0">
-                                        <TextBlock Text="Cuota" Style="{StaticResource Meta}" FontSize="11" Margin="2,0,0,4"/>
-                                        <ComboBox x:Name="WindowPicker" SelectedIndex="0" SelectionChanged="FilterInteractions">
-                                            <ComboBoxItem x:Name="WindowOpt1" Content="5 horas"/>
-                                            <ComboBoxItem x:Name="WindowOpt2" Content="Semanal"/>
-                                            <ComboBoxItem x:Name="WindowOpt3" Content="Claude/GPT · 5 h" Visibility="Collapsed"/>
-                                            <ComboBoxItem x:Name="WindowOpt4" Content="Claude/GPT · Sem." Visibility="Collapsed"/>
+                                    <StackPanel x:Name="ChatQuotaPoolBox" Grid.Column="1" Width="146" Margin="0,0,8,0" Visibility="Collapsed">
+                                        <TextBlock Text="Grupo de cuota" Style="{StaticResource Meta}" FontSize="11" Margin="2,0,0,4"/>
+                                        <ComboBox x:Name="ChatQuotaPoolPicker" SelectedIndex="0" SelectionChanged="ChangeChatQuotaPool"
+                                                  AutomationProperties.Name="Grupo de cuota"
+                                                  ToolTip="Grupo de Antigravity para las ventanas y los prompts de este chat">
+                                            <ComboBoxItem Content="Gemini"/>
+                                            <ComboBoxItem Content="Claude/GPT"/>
                                         </ComboBox>
                                     </StackPanel>
                                     <StackPanel Grid.Column="2">
@@ -1316,7 +1317,7 @@
                                               GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource GridLine}"
                                               HeadersVisibility="Column" RowHeaderWidth="0" RowHeight="35">
                                         <DataGrid.Columns>
-                                            <DataGridTextColumn Header="Fecha" Binding="{Binding Time}" SortMemberPath="At" Width="1.05*">
+                                            <DataGridTextColumn Header="Fecha" Binding="{Binding Time}" SortMemberPath="At" Width="0.95*" MinWidth="82">
                                                 <DataGridTextColumn.ElementStyle>
                                                     <Style TargetType="TextBlock">
                                                         <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridRow}}"/>
@@ -1324,33 +1325,77 @@
                                                     </Style>
                                                 </DataGridTextColumn.ElementStyle>
                                             </DataGridTextColumn>
-                                            <DataGridTextColumn Header="Prompt" Binding="{Binding Label}" SortMemberPath="Label" Width="3.1*">
-                                                <DataGridTextColumn.ElementStyle>
-                                                    <Style TargetType="TextBlock">
-                                                        <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridRow}}"/>
-                                                        <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
-                                                        <Setter Property="ToolTip" Value="{Binding Label}"/>
-                                                    </Style>
-                                                </DataGridTextColumn.ElementStyle>
-                                            </DataGridTextColumn>
-                                            <DataGridTextColumn Header="Modelo" Binding="{Binding Model}" SortMemberPath="Model" Width="1.2*"/>
-                                            <DataGridTextColumn Header="Bajó" Binding="{Binding Drop}" SortMemberPath="Drop" Width="0.78*">
+                                            <DataGridTemplateColumn Header="Prompt" SortMemberPath="Label" Width="3.5*">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <DockPanel Margin="2,0" VerticalAlignment="Center">
+                                                            <TextBlock DockPanel.Dock="Right" Text="{Binding ExtraMessages}" Foreground="{DynamicResource TextMuted}"
+                                                                       FontSize="11" ToolTip="Mensajes adicionales de este turno. Abrí el detalle para leerlos.">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock">
+                                                                        <Setter Property="Margin" Value="5,0,0,0"/>
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding ExtraMessages}" Value="">
+                                                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+                                                            <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Label}"
+                                                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridRow}}"/>
+                                                        </DockPanel>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTextColumn Header="Modelo" Binding="{Binding Model}" SortMemberPath="Model" Width="1.25*" MinWidth="93"/>
+                                            <DataGridTextColumn x:Name="PromptDrop5hColumn" Header="Bajó 5 h" Binding="{Binding ShortQuota.Text}" SortMemberPath="ShortQuota" Width="0.88*" MinWidth="78">
                                                 <DataGridTextColumn.ElementStyle>
                                                     <Style TargetType="TextBlock" BasedOn="{StaticResource QuotaValueCell}">
-                                                        <Setter Property="ToolTip" Value="{Binding MeasurementHint}"/>
+                                                        <Setter Property="ToolTip" Value="{Binding ShortQuota.Hint}"/>
                                                     </Style>
                                                 </DataGridTextColumn.ElementStyle>
                                             </DataGridTextColumn>
-                                            <DataGridTextColumn Header="Pasos" Binding="{Binding Calls}" SortMemberPath="Calls" Width="0.62*"/>
-                                            <DataGridTextColumn Header="Tokens" Binding="{Binding TokensShort}" SortMemberPath="TotalTokens" Width="0.92*"/>
-                                            <DataGridTextColumn Header="Medición" Binding="{Binding Measurement}" SortMemberPath="Measurement" Width="0.95*">
+                                            <DataGridTextColumn Header="Bajó semanal" Binding="{Binding WeeklyQuota.Text}" SortMemberPath="WeeklyQuota" Width="1.02*" MinWidth="100">
                                                 <DataGridTextColumn.ElementStyle>
-                                                    <Style TargetType="TextBlock">
-                                                        <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridRow}}"/>
-                                                        <Setter Property="ToolTip" Value="{Binding MeasurementHint}"/>
+                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource QuotaValueCell}">
+                                                        <Setter Property="ToolTip" Value="{Binding WeeklyQuota.Hint}"/>
                                                     </Style>
                                                 </DataGridTextColumn.ElementStyle>
                                             </DataGridTextColumn>
+                                            <DataGridTextColumn Header="Pasos" Binding="{Binding Calls}" SortMemberPath="Calls" Width="0.55*" MinWidth="50"/>
+                                            <DataGridTextColumn Header="Tokens" Binding="{Binding TokensShort}" SortMemberPath="TotalTokens" Width="0.77*" MinWidth="60"/>
+                                            <DataGridTemplateColumn Header="Medición" SortMemberPath="Measurement" Width="1.05*" MinWidth="94">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <Border CornerRadius="6" Padding="7,2" HorizontalAlignment="Left" VerticalAlignment="Center"
+                                                                ToolTip="{Binding MeasurementHint}">
+                                                            <Border.Style>
+                                                                <Style TargetType="Border">
+                                                                    <Setter Property="Background" Value="{DynamicResource TrackBg}"/>
+                                                                    <Setter Property="TextElement.Foreground" Value="{DynamicResource TextMuted}"/>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding Measurement}" Value="Exacta">
+                                                                            <Setter Property="Background" Value="{DynamicResource BgSuccessTint}"/>
+                                                                            <Setter Property="TextElement.Foreground" Value="{DynamicResource MeasurementExactFg}"/>
+                                                                        </DataTrigger>
+                                                                        <DataTrigger Binding="{Binding Measurement}" Value="Parcial">
+                                                                            <Setter Property="Background" Value="{DynamicResource MeasurementPartialBg}"/>
+                                                                            <Setter Property="TextElement.Foreground" Value="{DynamicResource MeasurementPartialFg}"/>
+                                                                        </DataTrigger>
+                                                                        <DataTrigger Binding="{Binding Measurement}" Value="Compartida">
+                                                                            <Setter Property="Background" Value="{DynamicResource BgSurfaceTint}"/>
+                                                                            <Setter Property="TextElement.Foreground" Value="{DynamicResource MeasurementSharedFg}"/>
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Border.Style>
+                                                            <TextBlock Text="{Binding Measurement}" FontSize="11" FontWeight="SemiBold"
+                                                                       Foreground="{Binding Path=(TextElement.Foreground), RelativeSource={RelativeSource AncestorType=Border}}"/>
+                                                        </Border>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
                                         </DataGrid.Columns>
                                     </DataGrid>
                                 </Border>

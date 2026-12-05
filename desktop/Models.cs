@@ -35,7 +35,7 @@ internal sealed class ProviderState(ProviderKind kind, Brush initialColor)
     public PaginatorState HistoryPager { get; } = new(15);
     public PaginatorState RankingPager { get; } = new(15);
     public PaginatorState ModelEffortPager { get; } = new(10);
-    public PaginatorState ChatBlocksPager { get; } = new(9);
+    public PaginatorState ChatBlocksPager { get; } = new(8);
     public PaginatorState PromptsPager { get; } = new(20);
     public PaginatorState ToolsPager { get; } = new(15);
     public PaginatorState RequestsPager { get; } = new(15);
@@ -45,11 +45,7 @@ internal sealed class ProviderState(ProviderKind kind, Brush initialColor)
 internal sealed record ChatBlockSelection(
     string Key,
     string Label,
-    string Pool,
-    int Minutes,
-    DateTimeOffset Start,
-    DateTimeOffset End,
-    DateTimeOffset? ResetsAt);
+    int Minutes);
 
 internal sealed record ProjectOption(string Reference, string Label, string? RawName = null);
 
@@ -77,27 +73,21 @@ internal sealed record InteractionRow(
     DateTimeOffset? At,
     string Time,
     string Label,
+    string ExtraMessages,
     string Model,
     string Effort,
     long? Count,
     string TokensShort,
     long TotalTokens,
-    string CostText,
     double? CostUsd,
-    string? CostHint,
-    string Before,
-    string After,
-    string Drop,
+    PromptQuotaCell ShortQuota,
+    PromptQuotaCell WeeklyQuota,
     string Calls,
     string Measurement,
-    string? BeforeHint,
-    string? AfterHint,
-    string? MeasurementHint,
-    double? BeforeValue,
-    double? AfterValue,
-    double? DropValue,
-    int? EffortRank,
+    string MeasurementHint,
     JsonElement Raw)
 {
     public string? TimeHint => At?.ToLocalTime().ToString("dd/MM HH:mm:ss", Formatters.Locale);
 }
+
+internal sealed record PromptQuotaCell(double? Value, string Text, string Status, string Hint);

@@ -259,6 +259,87 @@ test('plan solo semanal (sin ventana de 5 h) arma jerarquía semanal directa con
   assert.equal(wk.directProjects[0].chats[0].items[0].dropWeek, 4);
 });
 
+test('la ventana del chat y la general comparten total, bajas exactas y parciales sin duplicar actividad simultánea', () => {
+  const time = seconds => Date.parse(at(seconds));
+  const until = time(1800);
+  const resetsAt = at(17939);
+  const weekReset = at(604800);
+  const turns = [
+    { key: 'exact', session: 'chat-a', started: 60, ended: 120, first: 65, last: 115 },
+    { key: 'partial', session: 'chat-a', started: 420, ended: 480, first: 425, last: 475 },
+    { key: 'shared', session: 'chat-a', started: 780, ended: 840, first: 785, last: 835 },
+    { key: 'another', session: 'chat-b', started: 800, ended: 855, first: 805, last: 850 },
+  ];
+  const history = {
+    selectedSession: 'chat-a',
+    sessionCatalog: [{ reference: 'chat-a', title: 'Chat A' }, { reference: 'chat-b', title: 'Chat B' }],
+    turns: new Map(turns.map(({ key, session, started, ended, first, last }) => [key, {
+      key, session, scope: 'same', composer: true, models: ['gpt-6.2-sol'],
+      started: time(started), ended: time(ended), first: time(first), last: time(last),
+      messages: new Map((key === 'exact' ? [started, started + 5, started + 10] : [started])
+        .map((sent, i) => [i, { time: time(sent), preview: key }])),
+    }])),
+    requests: new Map(turns.map(({ key, first }) => [key, {
+      turn: key, model: 'gpt-6.2-sol', time: time(first), scope: 'same', usage: { input_tokens: 100 },
+    }])),
+    snapshots: [
+      [59, 0, 0], [125, 63, 10], [440, 63, 10], [481, 70, 12],
+      [775, 70, 12], [856, 90, 15], [950, 98, 17],
+    ].flatMap(([seconds, short, weekly]) => [
+      row(short, seconds === 125 ? at(17941) : resetsAt),
+      { ...row(weekly, weekReset), minutes: 10080 },
+    ].map(window => ({ ...window, source: 'app-server', scope: 'same', time: time(seconds) }))),
+  };
+
+  const analytics = analyticsSummary(history, until).periods['24h'];
+  const general = analytics.quotaHierarchy[0].blocks5h[0];
+  const chart = analytics.quotaBlocks.find(w => w.minutes === 300).blocks;
+  const details = interactionSummary(history, 0, until, [], true);
+  const block = details.sessionQuotaHistory.blocks[0];
+  const chat = general.projects[0].chats.find(c => c.session === 'chat-a');
+  assert.equal(chart.length, 1, 'dos segundos de variación del reset no crean otra ventana');
+  assert.deepEqual([general.resetsAt, chart[0].resetsAt], [block.resetsAt, block.resetsAt]);
+  const breakdown = ({ usedPct, exactPp, partialPp, unassignedPp }) => [usedPct, exactPp, partialPp, unassignedPp];
+  assert.deepEqual(breakdown(general), [98, 63, 7, 28]);
+  assert.deepEqual(breakdown(chart[0]), breakdown(general));
+  assert.deepEqual(breakdown(block.short.questions), breakdown(general));
+  assert.equal(chat.drop5h, block.short.questions.deltaPp);
+  assert.equal(chat.prompts, 3);
+  assert.equal(details.turns.find(t => t.reference === 'exact').messageCount, 3);
+  assert.deepEqual(chat.items.map(t => [t.preview, t.drop5h, t.status5h]),
+    [['exact', 63, 'observed'], ['partial', 7, 'partial'], ['shared', null, 'shared']]);
+});
+
+test('95 % de uso de la cuenta conserva la baja del chat sin lectura y distingue un cero observado', () => {
+  const time = seconds => Date.parse(at(seconds));
+  const history = {
+    selectedSession: 'chat',
+    sessionCatalog: [{ reference: 'chat', title: 'Chat de prueba' }],
+    turns: new Map([['turn', {
+      key: 'turn', session: 'chat', scope: 'same', composer: true,
+      started: time(900), first: time(920), last: time(930), ended: time(950),
+    }]]),
+    requests: new Map([['request', { turn: 'turn', time: time(920), scope: 'same', usage: { input_tokens: 1 } }]]),
+    snapshots: [100].map(seconds => ({
+      ...row(95, at(18000)), time: time(seconds), source: 'app-server', scope: 'same',
+    })),
+  };
+  const inspect = () => {
+    const until = time(1200);
+    const overview = analyticsSummary(history, until).periods['24h'].quotaHierarchy[0].blocks5h[0];
+    const session = interactionSummary(history, 0, until, [], true).sessionQuotaHistory.blocks[0];
+    assert.equal(overview.usedPct, 95);
+    assert.equal(overview.unassignedPp, 95);
+    assert.equal(overview.prompts, 1);
+    assert.equal(overview.projects[0].chats[0].drop5h, session.short.questions.deltaPp);
+    return session.short.questions;
+  };
+  assert.equal(inspect().deltaPp, null);
+  history.snapshots.push(...[890, 955].map(seconds => ({ ...history.snapshots[0], time: time(seconds) })));
+  assert.equal(inspect().deltaPp, 0);
+  assert.equal(inspect().measured, 1);
+});
+
 test('cuotas por pool deduplican la copia principal y mantienen las ventanas devueltas', () => {
   const primary = { usedPercent: 0, windowDurationMins: 10080, resetsAt: 1767225660 };
   const limit = { limitId: 'codex', primary };
