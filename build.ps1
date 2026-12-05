@@ -6,7 +6,8 @@
 param(
     [switch]$Portable,
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version = '1.0.0'
+    [string]$Version = '1.0.0',
+    [switch]$PublishRelease
 )
 
 $ErrorActionPreference = 'Stop'
@@ -28,7 +29,7 @@ try {
     }
 
     if ($Portable) {
-        & (Join-Path $root 'build-portable.ps1') -Version $Version
+        & (Join-Path $root 'build-portable.ps1') -Version $Version -PublishRelease:$PublishRelease
         return
     }
 

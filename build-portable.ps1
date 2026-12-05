@@ -1,8 +1,9 @@
-#Requires -Version 5.1
+﻿#Requires -Version 5.1
 param(
     [Parameter(Mandatory)]
     [ValidatePattern('^\d+\.\d+\.\d+$')]
-    [string]$Version
+    [string]$Version,
+    [switch]$PublishRelease
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,8 +16,19 @@ if (![IO.Path]::GetDirectoryName($stage).Equals($objRoot, [StringComparison]::Or
 $archiveName = 'node-v24.23.0-win-x64.zip'
 $nodeSha256 = '7f8cb5585b380e593928948c25f94dedea987f5f5a8d51fbbf3b2a1511cc8772'
 $distributionName = 'AI-Usage-Intelligence-win-x64.exe'
+$maxPackageBytes = 512MB # Synced with AppUpdates.MaxPackageBytes (well under GitHub Releases' 2 GiB asset limit)
 
 try {
+    if ($PublishRelease) {
+        if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+            throw 'Se requiere GitHub CLI (gh) para usar -PublishRelease.'
+        }
+        $dirty = @(git -C $PSScriptRoot status --porcelain)
+        if ($dirty.Count -gt 0) {
+            throw 'Hay cambios sin commitear. Commiteá y subí los cambios antes de publicar un Release.'
+        }
+    }
+
     Write-Host '3/4 Preparando los colectores y Node.js portable...' -ForegroundColor Cyan
     $payload = Join-Path $stage 'payload'
     $nodeDir = Join-Path $payload 'runtime'
@@ -66,16 +78,37 @@ try {
     dotnet publish $project -c Release -r win-x64 --self-contained -o $published "-p:Version=$Version" "-p:PortablePayload=$bundle" -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none
     if ($LASTEXITCODE -ne 0) { throw 'Falló la publicación del ejecutable portable.' }
 
+    $executable = Join-Path $published 'AI Usage Intelligence.exe'
+    $sizeBytes = (Get-Item -LiteralPath $executable).Length
+    $sizeMb = [math]::Round($sizeBytes / 1MB, 2)
+    if ($sizeBytes -le 0 -or $sizeBytes -gt $maxPackageBytes) {
+        throw "El ejecutable portable ($sizeMb MiB) supera el límite configurado de 512 MiB del actualizador."
+    }
+
     $destination = Join-Path $PSScriptRoot 'desktop\bin\Portable'
     New-Item -ItemType Directory -Path $destination -Force | Out-Null
+    # Remove any legacy versioned folders or stale executables so builds never accumulate on disk.
+    Get-ChildItem -LiteralPath $destination -Force | Where-Object {
+        $_.PSIsContainer -or $_.Name -ine $distributionName
+    } | Remove-Item -Recurse -Force
+
     $output = Join-Path $destination $distributionName
-    $executable = Join-Path $published 'AI Usage Intelligence.exe'
     if (Test-Path -LiteralPath $output) {
         [IO.File]::Replace($executable, $output, [NullString]::Value)
     } else {
         [IO.File]::Move($executable, $output)
     }
-    Write-Host "Listo: $output" -ForegroundColor Green
+
+    $sha256 = (Get-FileHash -LiteralPath $output -Algorithm SHA256).Hash
+    Write-Host "Listo: $output ($sizeMb MiB · límite Releases 2048 MiB · SHA-256 $sha256)" -ForegroundColor Green
+
+    if ($PublishRelease) {
+        $tag = "v$Version"
+        Write-Host "Publicando Release $tag en GitHub..." -ForegroundColor Cyan
+        gh release create $tag $output --title "AI Usage Intelligence $tag" --generate-notes --latest
+        if ($LASTEXITCODE -ne 0) { throw "Falló la publicación del Release $tag en GitHub." }
+        Write-Host "Release $tag publicado correctamente." -ForegroundColor Green
+    }
 } finally {
     if (Test-Path -LiteralPath $stage) {
         Remove-Item -LiteralPath $stage -Recurse -Force

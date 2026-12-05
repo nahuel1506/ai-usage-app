@@ -46,7 +46,7 @@ Cuando termines de probar, subí el código y generá un portable desde ese comm
 .\build.ps1 -Portable -Version 1.0.1
 ```
 
-Cada compilación portable reemplaza `desktop/bin/Portable/AI-Usage-Intelligence-win-x64.exe`. Adjuntá ese archivo con su nombre original a un [Release público](https://github.com/nahuel1506/ai-usage-app/releases) con el tag de la misma versión, por ejemplo `v1.0.1`. El enlace de descarga siempre apunta al último Release estable y la app comprueba el SHA-256 del archivo informado por GitHub.
+Cada compilación portable reemplaza `desktop/bin/Portable/AI-Usage-Intelligence-win-x64.exe` y limpia versiones anteriores para no acumular binarios en disco (el ejecutable queda fuera de Git gracias a `.gitignore` y se valida por debajo del límite de 512 MiB del actualizador / 2 GiB de GitHub Releases). Podés publicarlo directo como [Release público](https://github.com/nahuel1506/ai-usage-app/releases) agregando `-PublishRelease` (requiere `gh` autenticado y árbol limpio) o subiendo el archivo manualmente con el tag de la versión (`v1.0.1`). El enlace de descarga siempre apunta al último Release estable y la app comprueba el SHA-256 del archivo informado por GitHub.
 
 Para correr las pruebas unitarias:
 
