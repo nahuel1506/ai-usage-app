@@ -1420,6 +1420,8 @@
                                             <TextBlock x:Name="InteractionTitle" FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap" VerticalAlignment="Center"/>
                                         </DockPanel>
                                         <WrapPanel x:Name="InteractionChips" Margin="0,2,0,10"/>
+                                        <TextBlock x:Name="TurnDetailStatus" Style="{StaticResource Meta}" FontSize="11.5"
+                                                   Margin="0,0,0,8" Visibility="Collapsed"/>
                                         <Border x:Name="TurnMessagesBox" Visibility="Collapsed" Background="{DynamicResource BgSurface}"
                                                 BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="8"
                                                 Padding="11,8" Margin="0,0,0,12">

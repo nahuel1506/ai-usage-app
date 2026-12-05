@@ -8,7 +8,8 @@ import { zstdCompressSync } from 'node:zlib';
 import { prepareProjectIndex, projectPath, sessionProject } from './projects.mjs';
 import { recordedQuotaPoints, readQuotaRecordings, recordingScope } from './quota-recordings.mjs';
 import { windowsFrom } from './app-server.mjs';
-import { analyticsSummary, changesBetween, interactionSummary, reconcile, requestSummary } from './report.mjs';
+import { analyticsSummary, changesBetween, interactionSummary, prepareQuotaReport, reconcile, requestSummary } from './report.mjs';
+import { MonitorCadence, MonitorStream } from './monitor-stream.mjs';
 import { recentHistory, summarizeRollout } from './rollouts.mjs';
 import { interactionQuota, liveQuotaPoints, quotaObservations } from './interaction-quota.mjs';
 
@@ -18,6 +19,56 @@ const sample = (seconds, window, accountId = 'test-account') => ({
   accountId, sample: { plan: 'plus', observedAt: at(seconds), windows: [window] },
 });
 const emptyHistory = { turns: new Map(), requests: new Map(), snapshots: [] };
+
+test('la pausa suspende consultas automáticas y admite una lectura puntual sin reanudar', async () => {
+  const cadence = new MonitorCadence();
+  const stop = new AbortController();
+  cadence.pause(true);
+  let ready = false;
+  const manual = cadence.next(0, stop.signal).then(result => { ready = result; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ready, false);
+  cadence.refresh();
+  await manual;
+  assert.equal(ready, true);
+  ready = false;
+  const next = cadence.next(0, stop.signal).then(result => { ready = result; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(ready, false);
+  cadence.pause(false);
+  await next;
+  assert.equal(ready, true);
+});
+
+test('el stream entrega cuota, índice liviano y detalle paginado en eventos independientes y limitados', () => {
+  const history = quotaLedgerFixture([{ key: 'a', start: 120, end: 160 }], [
+    [119, 0, 18000], [161, 30, 18000],
+  ]);
+  const until = Date.parse(at(200));
+  const prepared = prepareQuotaReport(history, until, 'codex', [], undefined);
+  const details = interactionSummary(history, 0, until, [], true, undefined, prepared, { summariesOnly: true });
+  assert.equal(details.turns[0].observedRequests, 1);
+  assert.equal(details.turns[0].requests, undefined);
+  const lines = [];
+  const stream = new MonitorStream(line => lines.push(line));
+  stream.begin({ type: 'sample', quota: { observedAt: at(200), windows: [row(30, at(18000))] }, accountScope: 'demo' });
+  const largeReport = { value: 'ç'.repeat(130_000) };
+  stream.report('analytics', largeReport);
+  stream.publishChats(details, { prepared, history, provider: 'codex' });
+  assert.equal(stream.handle('turn a 1 1'), true);
+  const frames = lines.map(line => JSON.parse(line));
+  assert.equal(frames[0].type, 'sample');
+  const parts = frames.filter(frame => frame.type === 'report-part');
+  assert.ok(parts.length > 1);
+  assert.ok(lines.every(line => Buffer.byteLength(line) < 256 * 1024));
+  assert.deepEqual(JSON.parse(Buffer.concat(parts.map(part => Buffer.from(part.data, 'base64')))), largeReport);
+  assert.equal(frames.at(-2).type, 'interaction-index');
+  assert.equal(frames.at(-1).type, 'turn-detail');
+  assert.equal(frames.at(-1).payload.turn.requests.length, 1);
+  stream.begin({ type: 'sample', quota: { observedAt: at(201), windows: [row(32, at(18000))] }, accountScope: 'another' });
+  stream.handle('turn a 2 1');
+  assert.equal(JSON.parse(lines.at(-1)).payload.turn, null);
+});
 
 function quotaLedgerFixture(entries, readings, plan = 'plus') {
   return {

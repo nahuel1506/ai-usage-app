@@ -37,6 +37,7 @@ public partial class MainWindow : Window
     private int analyticsBlockMinutes = 300;
     private string analyticsRankMode = "chats";
     private long sessionSelectionSequence;
+    private long turnDetailSequence;
     private string activeComparisonMetric = "drop5h";
     private bool isDarkTheme;
     private bool closing;
@@ -331,6 +332,7 @@ public partial class MainWindow : Window
             Display(state, latest);
         else
             ClearProviderView();
+        RenderInteractionIndex(state);
         RefreshHistoryIfVisible();
         if (activePage == "activity")
         {
@@ -521,7 +523,7 @@ public partial class MainWindow : Window
 
     private async Task RefreshProviderAsync(ProviderState state)
     {
-        if (!state.Recording || state.Active is not { } process)
+        if (!state.WatchProcess || state.Active is not { } process)
         {
             if (!state.Busy) await CollectAsync(state, watch: false);
             return;
@@ -532,8 +534,7 @@ public partial class MainWindow : Window
         SetProviderStatus(state, "Actualizando…", MutedDot);
         try
         {
-            await process.StandardInput.WriteLineAsync("sample");
-            await process.StandardInput.FlushAsync();
+            await SendMonitorCommandAsync(state, process, "sample");
         }
         catch (Exception error) when (error is IOException or InvalidOperationException)
         {
@@ -546,19 +547,43 @@ public partial class MainWindow : Window
     private async void ToggleRecording(object sender, RoutedEventArgs e)
     {
         var targets = activePage == "overview" ? providers.Values.ToArray() : [Current];
-        var anyRecording = targets.Any(s => s.Recording && s.Active is not null);
-        if (anyRecording)
+        var resume = !targets.Any(state => state.Recording && state.Active is not null);
+        await Task.WhenAll(targets.Select(state =>
         {
-            foreach (var state in targets.Where(s => s.Recording && s.Active is not null))
-            {
-                state.Stopping = true;
-                SetProviderStatus(state, "Pausando…", Amber);
-            }
+            if (state.WatchProcess && state.Active is { } process)
+                return SetAutomaticCollectionAsync(state, process, resume);
+            return resume && !state.Busy ? CollectAsync(state, watch: true) : Task.CompletedTask;
+        }));
+    }
+
+    private async Task SetAutomaticCollectionAsync(ProviderState state, Process process, bool resume)
+    {
+        if (state.Stopping || state.Recording == resume) return;
+        state.Recording = resume;
+        if (!resume) state.ManualRefreshPending = false;
+        UpdateButtons();
+        SetProviderStatus(state, resume ? "Conectando…" : "En pausa", MutedDot);
+        if (state.LatestSample is { } last) RenderOverviewProvider(state, last);
+        try { await SendMonitorCommandAsync(state, process, resume ? "resume" : "pause"); }
+        catch (Exception error) when (error is IOException or InvalidOperationException)
+        {
+            if (state.Active != process || state.Recording != resume) return;
+            state.Recording = !resume;
             UpdateButtons();
-            await Task.WhenAll(targets.Where(s => s.Active is not null).Select(s => StopSafeAsync(s.Active!)));
-            return;
+            SetProviderStatus(state, "Error al cambiar el monitoreo", Amber);
         }
-        await Task.WhenAll(targets.Where(s => !s.Busy).Select(s => CollectAsync(s, watch: true)));
+    }
+
+    private static async Task SendMonitorCommandAsync(ProviderState state, Process process, string command)
+    {
+        await state.CommandLock.WaitAsync();
+        try
+        {
+            if (state.Active != process || state.Stopping) throw new IOException("El colector ya no está disponible.");
+            await process.StandardInput.WriteLineAsync(command);
+            await process.StandardInput.FlushAsync();
+        }
+        finally { state.CommandLock.Release(); }
     }
 
     private async Task CollectAsync(ProviderState state, bool watch)
@@ -566,8 +591,12 @@ public partial class MainWindow : Window
         if (closing || state.Active is not null) return;
         state.Busy = true;
         state.Recording = watch;
+        state.WatchProcess = watch;
         state.Stopping = false;
         state.LatestSucceeded = false;
+        state.QuotaRevision = 0;
+        state.ChatRevision = 0;
+        state.TurnDetailRequest = null;
         UpdateButtons();
         var providerName = state.Kind == ProviderKind.Codex ? "Codex" : "Antigravity";
         SetProviderStatus(state, watch ? "Conectando…" : "Consultando…", MutedDot);
@@ -579,47 +608,11 @@ public partial class MainWindow : Window
             UpdateButtons();
             if (closing) await Collector.StopAsync(process);
             var errorTask = process.StandardError.ReadToEndAsync();
+            using var inbox = new MonitorInbox();
             while (await process.StandardOutput.ReadLineAsync() is { } line)
             {
-                if (await Collector.DecodeAsync(line) is not { } root) continue;
-                if (QuotaSample.From(root, watch, state.Kind) is { } sample)
-                {
-                    if (sample.AccountScope != state.LatestSample?.AccountScope)
-                        await ChangeQuotaAccountAsync(state, sample);
-                    state.LatestSucceeded = true;
-                    state.ManualRefreshPending = false;
-                    state.LatestSample = sample;
-                    if (root.Get("analytics").ValueKind == JsonValueKind.Object)
-                        state.CurrentAnalytics = root.Get("analytics");
-                    AddSample(state, sample);
-                    UpdateProviderLiveBadges(state, sample);
-                    RenderOverviewProvider(state, sample);
-                    UpdateSourcesView(state, sample);
-                    if (state.Kind == activeProvider)
-                    {
-                        UpdateButtons();
-                        Display(state, sample);
-                    }
-                    else
-                    {
-                        UpdateButtons();
-                        RefreshTopStatus();
-                    }
-                    if (!state.Stopping)
-                        SetProviderStatus(state, watch ? "En vivo" : "Actualizado", Online);
-                }
-                else if (root.Text("type") == "collection-error" && !state.Stopping)
-                {
-                    state.LatestSucceeded = false;
-                    state.ManualRefreshPending = false;
-                    UpdateButtons();
-                    SetProviderStatus(state, state.LatestSample is null ? "Esperando lectura" : "Lectura anterior", Amber);
-                    if (root.Get("analytics").ValueKind == JsonValueKind.Object)
-                        state.CurrentAnalytics = root.Get("analytics");
-                    if (state.LatestSample is { } last) RenderOverviewProvider(state, last);
-                    if (state.Kind == activeProvider && root.Get("interactionDetails").ValueKind == JsonValueKind.Object)
-                        DisplayInteractions(state, root);
-                }
+                if (await Task.Run(() => inbox.Read(line)) is { } message)
+                    await ReceiveMonitorEvent(state, watch, message);
             }
             await process.WaitForExitAsync();
             var errors = await errorTask;
@@ -638,10 +631,90 @@ public partial class MainWindow : Window
             state.SessionSelectionId = null;
             state.Busy = false;
             state.Recording = false;
+            state.WatchProcess = false;
             state.ManualRefreshPending = false;
             state.Stopping = false;
             UpdateButtons();
             CheckCloseComplete();
+        }
+    }
+
+    private async Task ReceiveMonitorEvent(ProviderState state, bool watch, MonitorEvent message)
+    {
+        var body = message.Body;
+        if (message.Type is "sample" or "collection-error")
+        {
+            if (message.Revision <= state.QuotaRevision) return;
+            state.QuotaRevision = message.Revision;
+            state.ManualRefreshPending = false;
+            if (QuotaSample.From(body, watch, state.Kind) is { } sample)
+            {
+                if (sample.AccountScope != state.LatestSample?.AccountScope)
+                    await ChangeQuotaAccountAsync(state, sample);
+                state.LatestSucceeded = true;
+                state.LatestSample = sample;
+                AddSample(state, sample);
+                UpdateProviderLiveBadges(state, sample);
+                RenderOverviewProvider(state, sample);
+                if (!state.Stopping)
+                    SetProviderStatus(state, state.Recording ? "En vivo" : watch ? "En pausa" : "Actualizado",
+                        watch && !state.Recording ? MutedDot : Online);
+            }
+            else if (!state.Stopping)
+            {
+                state.LatestSucceeded = false;
+                SetProviderStatus(state, state.LatestSample is null ? "Esperando lectura" : "Lectura anterior", Amber);
+                if (state.LatestSample is { } last) RenderOverviewProvider(state, last);
+            }
+            UpdateButtons();
+            return;
+        }
+        if (message.Type == "turn-detail")
+        {
+            if (state.TurnDetailRequest is not { } request || request.Revision != message.Revision ||
+                request.Id != body.Text("requestId") || request.Key != body.Text("reference")) return;
+            state.TurnDetailRequest = null;
+            state.TurnDetail = body.Get("turn");
+            state.TurnDetailError = state.TurnDetail.ValueKind == JsonValueKind.Object ? null : request.Key;
+            if (state.Kind == activeProvider) UpdateSelectedInteractionDetail();
+            return;
+        }
+        if (message.Type == "report-error" && body.Text("kind") == "turn-detail")
+        {
+            if (state.TurnDetailRequest is not { } request || request.Revision != message.Revision) return;
+            state.TurnDetailRequest = null;
+            state.TurnDetailError = request.Key;
+            if (state.Kind == activeProvider) UpdateSelectedInteractionDetail();
+            return;
+        }
+        if (message.Revision != state.QuotaRevision) return;
+
+        switch (message.Type)
+        {
+            case "interaction-index":
+                StoreInteractionIndex(state, body, message.Revision);
+                break;
+            case "analytics":
+                state.CurrentAnalytics = body.Get("analytics");
+                state.SourceEvidence = body;
+                if (state.LatestSample is { } latest)
+                {
+                    RenderOverviewProvider(state, latest);
+                    UpdateSourcesView(state, latest);
+                }
+                if (state.Kind == activeProvider && ActivityPanel.IsVisible && ActivityAggregateView.IsVisible)
+                {
+                    RenderCostAnalytics();
+                    RenderAnalyticsPage();
+                }
+                if (IsVersusVisible) RenderVersus();
+                break;
+            case "analysis-error":
+            case "report-error":
+                if (body.Text("kind") != "analytics") state.PendingSession = null;
+                if (state.Kind == activeProvider)
+                    SetChatStatus("El análisis no se actualizó. La lectura de cuota se actualiza por separado.");
+                break;
         }
     }
 
@@ -650,13 +723,31 @@ public partial class MainWindow : Window
         state.Samples.Clear();
         state.CurrentInteractions = default;
         state.CurrentAnalytics = default;
+        state.SourceEvidence = default;
         state.AvailableSessions = [];
         state.PendingSession = null;
         state.SelectedProject = "*";
         state.SelectedChatFilter = "*";
         state.SelectedChatBlock = null;
         state.PromptDetailOpen = false;
+        state.ChatRevision = 0;
+        state.TurnDetail = default;
+        state.TurnDetailRequest = null;
+        state.TurnDetailError = null;
         hierarchySelections[state.Kind].ResetAll();
+        if (state.Kind == activeProvider)
+        {
+            updatingSessionPicker = true;
+            try
+            {
+                ProjectPicker.ItemsSource = null;
+                SessionPicker.ItemsSource = null;
+            }
+            finally { updatingSessionPicker = false; }
+            SyncActivityScopeVisibility();
+            RenderInteractions();
+            RenderAnalyticsPage();
+        }
         if (sample.AccountScope is { } scope)
         {
             try
@@ -747,22 +838,22 @@ public partial class MainWindow : Window
     private void UpdateButtons()
     {
         var state = Current;
-        ProjectPicker.IsEnabled = SessionPicker.IsEnabled = state.Recording && state.Active is not null && !state.Stopping && !closing;
+        ProjectPicker.IsEnabled = SessionPicker.IsEnabled = state.WatchProcess && state.Active is not null && !state.Stopping && !closing;
         if (activePage == "overview")
         {
             var all = providers.Values.ToArray();
             var anyStopping = all.Any(s => s.Stopping);
             var anyRecording = all.Any(s => s.Recording);
-            var canRefresh = all.Any(s => !s.Stopping && !s.ManualRefreshPending && (!s.Busy || (s.Recording && s.Active is not null)));
-            var canToggle = all.Any(s => !s.Stopping && (!s.Busy || (s.Recording && s.Active is not null)));
+            var canRefresh = all.Any(s => !s.Stopping && !s.ManualRefreshPending && (!s.Busy || (s.WatchProcess && s.Active is not null)));
+            var canToggle = all.Any(s => !s.Stopping && (!s.Busy || (s.WatchProcess && s.Active is not null)));
             RefreshButton.IsEnabled = !closing && canRefresh;
             RecordButton.IsEnabled = !closing && canToggle;
             RecordButton.Content = anyStopping ? "Pausando…" : anyRecording ? "Pausar" : "Reanudar";
         }
         else
         {
-            RefreshButton.IsEnabled = !closing && !state.Stopping && !state.ManualRefreshPending && (!state.Busy || (state.Recording && state.Active is not null));
-            RecordButton.IsEnabled = !closing && !state.Stopping && (!state.Busy || (state.Recording && state.Active is not null));
+            RefreshButton.IsEnabled = !closing && !state.Stopping && !state.ManualRefreshPending && (!state.Busy || (state.WatchProcess && state.Active is not null));
+            RecordButton.IsEnabled = !closing && !state.Stopping && (!state.Busy || (state.WatchProcess && state.Active is not null));
             RecordButton.Content = state.Stopping ? "Pausando…" : state.Recording ? "Pausar" : "Reanudar";
         }
     }
@@ -836,7 +927,7 @@ public partial class MainWindow : Window
     {
         if (OvCodexShortQuota is null) return;
         var weeklyOnly = sample.IsWeeklyOnly;
-        var profiles = state.LatestSucceeded && sample.AccountScope is not null &&
+        var profiles = state.LatestSucceeded && (!state.WatchProcess || state.Recording) && sample.AccountScope is not null &&
             sample.At >= DateTimeOffset.UtcNow.AddSeconds(-2 * Collector.IntervalSeconds)
             ? state.CurrentAnalytics.Rows("promptQuota").ToArray() : [];
 
@@ -888,7 +979,6 @@ public partial class MainWindow : Window
             RenderAnalyticsPage();
         }
         if (IsVersusVisible) RenderVersus();
-        DisplayInteractions(state, sample.Root);
     }
 
     private static void SetAutonomyEstimate(JsonElement[] profiles, string pool, int minutes, QuotaSample sample, TextBlock text)
@@ -926,10 +1016,11 @@ public partial class MainWindow : Window
     private void UpdateSourcesView(ProviderState state, QuotaSample sample)
     {
         var isCodex = state.Kind == ProviderKind.Codex;
-        var coverage = sample.Root.Get("historyCoverage");
+        var evidence = state.SourceEvidence;
+        var coverage = evidence.Get("historyCoverage");
         var read = coverage.Count("scannedFiles");
         var discovered = coverage.Count("discoveredFiles");
-        var tokenRecords = sample.Root.Get("tokenRecords");
+        var tokenRecords = evidence.Get("tokenRecords");
         var requestCount = tokenRecords.Get("sameAccount").Count("observedRequests");
         var unverified = tokenRecords.Get("unverifiedAccount").Count("observedRequests");
 
@@ -1421,12 +1512,11 @@ public partial class MainWindow : Window
             };
         }).ToList();
 
-    private void DisplayInteractions(ProviderState state, JsonElement root)
+    private void StoreInteractionIndex(ProviderState state, JsonElement details, long revision)
     {
-        var details = root.Get("interactionDetails");
         if (state.SessionSelectionId != details.Text("selectionId")) return;
-        var actual = details.Text("selectedSession");
         state.PendingSession = null;
+        state.ChatRevision = revision;
         state.CurrentInteractions = details;
         state.AvailableSessions = details.Rows("sessions").Select(session =>
         {
@@ -1437,7 +1527,14 @@ public partial class MainWindow : Window
                 session.Get("partial").ValueKind == JsonValueKind.True,
                 session.Text("projectReference") ?? "", session.Text("projectSource"));
         }).OrderByDescending(session => session.UpdatedAt).ThenBy(session => session.Label, TextOrder).ToArray();
+        if (state.Kind == activeProvider) RenderInteractionIndex(state);
+    }
 
+    private void RenderInteractionIndex(ProviderState state)
+    {
+        var details = state.CurrentInteractions;
+        if (details.ValueKind != JsonValueKind.Object) return;
+        var actual = details.Text("selectedSession");
         var preferredProject = state.SelectedProject;
         var projects = new List<ProjectOption> { new("*", $"Todos los proyectos ({state.AvailableSessions.Length})", null) };
         foreach (var project in details.Rows("projects"))
@@ -1468,15 +1565,10 @@ public partial class MainWindow : Window
         finally { updatingSessionPicker = false; }
         SyncActivityScopeVisibility();
         if (SessionPicker.SelectedItem is SessionOption session && session.Reference != "*" && session.Reference != actual &&
-            state.Recording && state.Active is not null && !state.Stopping && !closing)
+            state.WatchProcess && state.Active is not null && !state.Stopping && !closing)
             _ = RequestSession(state, session);
         else if (IsSingleChatSelected())
             RenderInteractions();
-        else if (ActivityPanel.IsVisible)
-        {
-            RenderCostAnalytics();
-            RenderAnalyticsPage();
-        }
     }
 
     private void UpdateSessionPicker(ProviderState state, string? actual)
@@ -1563,11 +1655,14 @@ public partial class MainWindow : Window
 
     private async Task RequestSession(ProviderState state, SessionOption session)
     {
-        if (!state.Recording || state.Stopping || state.Active is not { } process) return;
+        if (!state.WatchProcess || state.Stopping || state.Active is not { } process) return;
         var previousSelectionId = state.SessionSelectionId;
         var selectionId = (++sessionSelectionSequence).ToString(System.Globalization.CultureInfo.InvariantCulture);
         state.SessionSelectionId = selectionId;
         state.PendingSession = session.Reference;
+        state.TurnDetail = default;
+        state.TurnDetailRequest = null;
+        state.TurnDetailError = null;
         SetChatStatus("Cargando chat…");
         InteractionCoverage.Text = "";
         InteractionsGrid.ItemsSource = null;
@@ -1575,8 +1670,7 @@ public partial class MainWindow : Window
         RenderSessionComparison();
         try
         {
-            await process.StandardInput.WriteLineAsync($"session {session.Reference} {selectionId}");
-            await process.StandardInput.FlushAsync();
+            await SendMonitorCommandAsync(state, process, $"session {session.Reference} {selectionId}");
         }
         catch (Exception error) when (error is IOException or InvalidOperationException)
         {
@@ -2145,6 +2239,7 @@ public partial class MainWindow : Window
             {
                 Current.ToolsPager.Reset();
                 Current.RequestsPager.Reset();
+                Current.TurnDetailError = null;
             }
             lastOpenedPromptKey = row.Key;
         }
@@ -2166,6 +2261,7 @@ public partial class MainWindow : Window
     private void CloseInteractionDetail(object sender, RoutedEventArgs e)
     {
         Current.PromptDetailOpen = false;
+        Current.TurnDetailRequest = null;
         lastOpenedPromptKey = null;
         suppressPromptSelection = true;
         try { InteractionsGrid.SelectedItem = null; }
@@ -2182,7 +2278,23 @@ public partial class MainWindow : Window
             return;
         }
 
-        var turn = row.Raw;
+        var state = Current;
+        var detail = state.TurnDetail;
+        var matchesRow = detail.Text("reference") == row.Key &&
+            detail.Text("lastRequestAt") == row.Raw.Text("lastRequestAt") &&
+            detail.Text("endedAt") == row.Raw.Text("endedAt") &&
+            detail.Count("observedRequests") == row.Count;
+        var turn = matchesRow ? detail : row.Raw;
+        var hasDetails = turn.Get("requests").ValueKind == JsonValueKind.Array;
+        TurnDetailStatus.Visibility = hasDetails ? Visibility.Collapsed : Visibility.Visible;
+        CallsExpander.Visibility = hasDetails ? Visibility.Visible : Visibility.Collapsed;
+        if (!hasDetails)
+        {
+            TurnDetailStatus.Text = state.TurnDetailError == row.Key ? "No se pudo cargar el detalle de llamadas."
+                : state.Active is null || state.Stopping ? "Reanudá el monitor para consultar las llamadas."
+                : "Cargando llamadas y herramientas…";
+            if (state.TurnDetailError != row.Key) _ = RequestTurnDetailAsync(state, row.Key);
+        }
         var duration = turn.Count("durationMs");
         var elapsed = duration is { } ms && ms >= 0 && ms <= TimeSpan.MaxValue.TotalMilliseconds
             ? TimeSpan.FromMilliseconds(ms).ToString(@"mm\:ss") : "—";
@@ -2296,8 +2408,8 @@ public partial class MainWindow : Window
         ShortImpactCol.Width = hideShortImpact ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
         ImpactSpacerCol.Width = hideShortImpact ? new GridLength(0) : new GridLength(12);
 
-        SetImpact(Impact(turn, 300, activePool), turn.Text("status") == "end-unobserved", ShortImpact, ShortReadings, ShortExplanation);
-        SetImpact(Impact(turn, 10080, activePool), turn.Text("status") == "end-unobserved", WeekImpact, WeekReadings, WeekExplanation);
+        SetImpact(Impact(row.Raw, 300, activePool), row.Raw.Text("status") == "end-unobserved", ShortImpact, ShortReadings, ShortExplanation);
+        SetImpact(Impact(row.Raw, 10080, activePool), row.Raw.Text("status") == "end-unobserved", WeekImpact, WeekReadings, WeekExplanation);
 
         var requests = turn.Rows("requests").ToList();
         var actors = turn.Rows("activity").ToArray();
@@ -2401,6 +2513,26 @@ public partial class MainWindow : Window
         sp.Children.Add(new TextBlock { Text = value, FontSize = 11, FontWeight = FontWeights.SemiBold });
         border.Child = sp;
         InteractionChips.Children.Add(border);
+    }
+
+    private async Task RequestTurnDetailAsync(ProviderState state, string key)
+    {
+        if (state.ChatRevision <= 0 || state.Stopping || state.Active is not { } process ||
+            (state.TurnDetailRequest is { } pending && pending.Key == key && pending.Revision == state.ChatRevision)) return;
+        var id = (++turnDetailSequence).ToString(System.Globalization.CultureInfo.InvariantCulture);
+        var revision = state.ChatRevision;
+        state.TurnDetailRequest = (key, id, revision);
+        try
+        {
+            await SendMonitorCommandAsync(state, process, FormattableString.Invariant($"turn {key} {id} {revision}"));
+        }
+        catch (Exception error) when (error is IOException or InvalidOperationException)
+        {
+            if (state.TurnDetailRequest?.Id != id) return;
+            state.TurnDetailRequest = null;
+            state.TurnDetailError = key;
+            if (state.Kind == activeProvider) UpdateSelectedInteractionDetail();
+        }
     }
 
     private static JsonElement Impact(JsonElement turn, int minutes, string? pool = null) =>

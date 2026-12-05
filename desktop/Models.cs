@@ -11,6 +11,8 @@ internal sealed class ProviderState(ProviderKind kind, Brush initialColor)
     public QuotaSample? LatestSample { get; set; }
     public Collector? Collector { get; set; }
     public Process? Active { get; set; }
+    public SemaphoreSlim CommandLock { get; } = new(1, 1);
+    public bool WatchProcess { get; set; }
     public bool Busy { get; set; }
     public bool Recording { get; set; }
     public bool ManualRefreshPending { get; set; }
@@ -22,9 +24,15 @@ internal sealed class ProviderState(ProviderKind kind, Brush initialColor)
     public string SubLabel { get; set; } = "Iniciando…";
     public JsonElement CurrentInteractions { get; set; }
     public JsonElement CurrentAnalytics { get; set; }
+    public JsonElement SourceEvidence { get; set; }
     public SessionOption[] AvailableSessions { get; set; } = [];
     public string? PendingSession { get; set; }
     public string? SessionSelectionId { get; set; }
+    public long QuotaRevision { get; set; }
+    public long ChatRevision { get; set; }
+    public JsonElement TurnDetail { get; set; }
+    public (string Key, string Id, long Revision)? TurnDetailRequest { get; set; }
+    public string? TurnDetailError { get; set; }
     public string SelectedProject { get; set; } = "*";
     public string SelectedChatFilter { get; set; } = "*"; // "*" = all chats (aggregate/project view), else session reference
     public ChatBlockSelection? SelectedChatBlock { get; set; }

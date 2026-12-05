@@ -1067,71 +1067,86 @@ function interactionCalls(reference, requests, history, provider, quotaTurn, quo
     tools: tools.slice(-50).map(tool => ({ name: tool.name, actor: tool.actor, at: new Date(tool.time).toISOString() })) };
 }
 
-export function interactionSummary(history, since, until, live = [], bySession = false, quotaOptions = undefined, prepared = undefined) {
+function interactionRow(group, history, provider, until, bySession, quota, summariesOnly) {
+  const { turn, messages, started, sent, knownEnd, requests, quotaTurn } = group;
+  const { reference, members, question, firstRequest: firstActivity, lastRequest: lastActivity } = quotaTurn;
+  const firstMain = requests.find(request => request.turn === reference);
+  const confirmedMessages = messages.length || (question ? 1 : 0);
+  const pricedAll = requests.map(request => {
+    const reqTurn = history.turns.get(request.turn);
+    const model = request.model
+      ?? (reqTurn?.models?.length === 1 ? reqTurn.models[0] : null)
+      ?? (turn?.models?.length === 1 ? turn.models[0] : null);
+    return priceRequest(request.usage, model, { provider, at: request.time });
+  });
+  const apiCost = aggregateCosts(pricedAll);
+  const recentSliceStart = Math.max(0, requests.length - 80);
+  const calls = bySession && !summariesOnly ? interactionCalls(reference, requests, history, provider, quotaTurn, quota) : null;
+  const detail = {
+    reference,
+    kind: question ? 'question' : 'other',
+    sentAt: sent === null ? null : new Date(sent).toISOString(),
+    messageCount: confirmedMessages,
+    messages: bySession && question ? messages.map(message => ({
+      sentAt: new Date(message.time).toISOString(), preview: message.preview,
+    })) : undefined,
+    promptPreview: question ? messages[0]?.preview : undefined,
+    firstRequestAt: requests.length ? new Date(firstActivity).toISOString() : null,
+    lastRequestAt: new Date(lastActivity).toISOString(),
+    startedAt: started !== null && started <= until ? new Date(started).toISOString() : null,
+    endedAt: knownEnd === null ? null : new Date(knownEnd).toISOString(),
+    status: knownEnd === null ? 'end-unobserved' : turn?.outcome,
+    durationMs: knownEnd === null ? null : members.size > 1 && started !== null ? knownEnd - started : turn?.durationMs ?? null,
+    configuredModels: turn?.models ?? [],
+    reasoningEfforts: turn?.efforts ?? [],
+    ...summarizeRequests(requests, provider),
+    apiCost,
+    additionalRequests: requests.length - Number(Boolean(firstMain)),
+    childRequests: requests.filter(request => request.turn !== reference).length,
+    ...(calls ? { activity: calls.activity,
+      ...(provider === 'codex' ? { toolCalls: calls.tools, observedTools: calls.observedTools } : {}) } : {}),
+    requests: summariesOnly ? undefined : requests.slice(recentSliceStart).map((request, idx) => {
+      const priced = pricedAll[recentSliceStart + idx];
+      return {
+        at: new Date(request.time).toISOString(), usage: request.usage,
+        ...(calls ? { actor: calls.labels.get(request),
+          model: resolveReqModel(request, history.turns.get(request.turn)) } : {}),
+        ...(priced?.available ? {
+          costUsd: priced.usd,
+          tier: priced.tier,
+          contextTokens: priced.contextTokens,
+        } : {}),
+        ...(question ? { kind: request.turn !== reference ? 'related'
+          : request === firstMain ? 'first' : 'followup' } : {}),
+      };
+    }),
+  };
+  return { ...detail, quota };
+}
+
+export function interactionDetail(history, prepared, provider, reference) {
+  const group = prepared.groups.find(entry => entry.quotaTurn.reference === reference
+    && entry.quotaTurn.session === history.selectedSession);
+  if (!group) return null;
+  return interactionRow(group, history, provider, group.quotaTurn.until, true, prepared.impacts.get(reference) ?? [], false);
+}
+
+export function interactionSummary(history, since, until, live = [], bySession = false, quotaOptions = undefined,
+  prepared = undefined, { summariesOnly = false } = {}) {
   const provider = quotaOptions?.provider ?? (quotaOptions?.buckets ? 'antigravity' : 'codex');
   const roots = new Map();
   const { groups, windows, impacts } = prepared ?? prepareQuotaReport(history, until, provider, live, quotaOptions);
-  const interactions = groups.flatMap(({ turn, messages, started, sent, knownEnd, requests, quotaTurn }) => {
-    const { reference, members, question, firstRequest: firstActivity, lastRequest: lastActivity } = quotaTurn;
-    if (bySession && quotaTurn.session !== history.selectedSession) return [];
-    if (!bySession && Math.max(lastActivity, knownEnd ?? -Infinity) <= since) return [];
-    const firstMain = requests.find(request => request.turn === reference);
-    const confirmedMessages = messages.length || (question ? 1 : 0);
-    const pricedAll = requests.map(request => {
-      const reqTurn = history.turns.get(request.turn);
-      const model = request.model
-        ?? (reqTurn?.models?.length === 1 ? reqTurn.models[0] : null)
-        ?? (turn?.models?.length === 1 ? turn.models[0] : null);
-      return priceRequest(request.usage, model, { provider, at: request.time });
-    });
-    const apiCost = aggregateCosts(pricedAll);
-    const recentSliceStart = Math.max(0, requests.length - 80);
-    const quota = impacts.get(reference) ?? [];
-    const calls = bySession ? interactionCalls(reference, requests, history, provider, quotaTurn, quota) : null;
-    const detail = {
-      reference,
-      kind: question ? 'question' : 'other',
-      sentAt: sent === null ? null : new Date(sent).toISOString(),
-      messageCount: confirmedMessages,
-      messages: bySession && question ? messages.map(message => ({
-        sentAt: new Date(message.time).toISOString(), preview: message.preview,
-      })) : undefined,
-      promptPreview: question ? messages[0]?.preview : undefined,
-      firstRequestAt: requests.length ? new Date(firstActivity).toISOString() : null,
-      lastRequestAt: new Date(lastActivity).toISOString(),
-      startedAt: started !== null && started <= until ? new Date(started).toISOString() : null,
-      endedAt: knownEnd === null ? null : new Date(knownEnd).toISOString(),
-      status: knownEnd === null ? 'end-unobserved' : turn?.outcome,
-      durationMs: knownEnd === null ? null : members.size > 1 && started !== null ? knownEnd - started : turn?.durationMs ?? null,
-      configuredModels: turn?.models ?? [],
-      reasoningEfforts: turn?.efforts ?? [],
-      ...summarizeRequests(requests, provider),
-      apiCost,
-      additionalRequests: requests.length - Number(Boolean(firstMain)),
-      childRequests: requests.filter(request => request.turn !== reference).length,
-      ...(calls ? { activity: calls.activity,
-        ...(provider === 'codex' ? { toolCalls: calls.tools, observedTools: calls.observedTools } : {}) } : {}),
-      requests: requests.slice(recentSliceStart).map((request, idx) => {
-        const priced = pricedAll[recentSliceStart + idx];
-        return {
-          at: new Date(request.time).toISOString(), usage: request.usage,
-          ...(calls ? { actor: calls.labels.get(request),
-            model: resolveReqModel(request, history.turns.get(request.turn)) } : {}),
-          ...(priced?.available ? {
-            costUsd: priced.usd,
-            tier: priced.tier,
-            contextTokens: priced.contextTokens,
-          } : {}),
-          ...(question ? { kind: request.turn !== reference ? 'related'
-            : request === firstMain ? 'first' : 'followup' } : {}),
-        };
-      }),
-    };
+  const interactions = [];
+  for (const group of groups) {
+    const { knownEnd, quotaTurn } = group;
+    if (bySession && quotaTurn.session !== history.selectedSession) continue;
+    if (!bySession && Math.max(quotaTurn.lastRequest, knownEnd ?? -Infinity) <= since) continue;
     if (bySession) {
-      for (const member of members) roots.set(member, reference);
+      for (const member of quotaTurn.members) roots.set(member, quotaTurn.reference);
     }
-    return [{ ...detail, quota }];
-  });
+    interactions.push(interactionRow(group, history, provider, until, bySession,
+      impacts.get(quotaTurn.reference) ?? [], summariesOnly));
+  }
   interactions.sort((left, right) => (right.sentAt ?? right.lastRequestAt).localeCompare(left.sentAt ?? left.lastRequestAt));
   const questions = interactions.filter(row => row.kind === 'question');
   const other = interactions.filter(row => row.kind === 'other');

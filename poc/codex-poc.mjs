@@ -3,7 +3,6 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { appendFile, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { setTimeout as wait } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline';
 import { liveQuotaPoints } from './interaction-quota.mjs';
@@ -13,7 +12,8 @@ import { openCodex } from './app-server.mjs';
 import { applyExternalPricing } from './pricing.mjs';
 import { readPricingCache, syncPricingCache } from './pricing-sync.mjs';
 import { recentHistory } from './rollouts.mjs';
-import { analyticsSummary, changesBetween, interactionSummary, reconcile, requestSummary } from './report.mjs';
+import { analyticsSummary, changesBetween, interactionSummary, prepareQuotaReport, reconcile, requestSummary } from './report.mjs';
+import { MonitorCadence, MonitorStream } from './monitor-stream.mjs';
 
 const HELP = `node poc/codex-poc.mjs
 node poc/codex-poc.mjs --watch --interval 90 [--samples 10]
@@ -36,6 +36,7 @@ async function main() {
     details: { type: 'boolean' },
     'question-previews': { type: 'boolean' },
     'session-view': { type: 'boolean' },
+    'desktop-stream': { type: 'boolean' },
     'stop-on-stdin-close': { type: 'boolean' },
     interval: { type: 'string', default: '90' },
     samples: { type: 'string' },
@@ -79,21 +80,26 @@ async function main() {
   void syncPricingCache(pricingCachePath).then(updated => { if (updated) applyExternalPricing(updated); });
   let nextPricingSyncAt = Date.now() + 24 * 60 * 60 * 1000;
   const salt = randomBytes(32);
+  const stream = values['desktop-stream'] ? new MonitorStream() : null;
   const workspace = values['session-view']
     ? { selected: null, cache: new Map(), recentCache: new Map(), headerCache: new Map() }
     : undefined;
   const shutdown = new AbortController();
-  let delay;
-  let pendingRefresh = false;
+  const cadence = new MonitorCadence();
   const abort = () => {
     shutdown.abort();
-    delay?.abort();
+    cadence.wake();
   };
   process.once('SIGINT', abort);
   process.once('SIGTERM', abort);
   const input = values['stop-on-stdin-close'] ? createInterface({ input: process.stdin }) : null;
   input?.on('line', line => {
     if (!values.watch) return;
+    if (stream?.handle(line)) return;
+    if (stream && (line === 'pause' || line === 'resume')) {
+      cadence.pause(line === 'pause');
+      return;
+    }
     const selection = /^session ([a-f0-9]{16})(?: ([0-9]+))?$/.exec(line);
     const session = selection?.[1];
     if (session && workspace) {
@@ -102,8 +108,7 @@ async function main() {
     }
     else if (line !== 'sample') return;
     if (line === 'sample' && workspace) workspace.projectRefreshAt = 0;
-    pendingRefresh = true;
-    delay?.abort();
+    cadence.refresh();
   });
   input?.once('close', abort);
 
@@ -120,6 +125,7 @@ async function main() {
     if (output) {
       await appendFile(output, JSON.stringify(frame) + '\n', { mode: 0o600 });
     }
+    if (stream) return;
     const rendered = {
       ...frame,
       ...(interactionDetails ? { interactionDetails } : {}),
@@ -136,20 +142,25 @@ async function main() {
       console.error('Grabación local: ' + output);
     }
     for (let index = 0; index < (values.watch ? samples : 1) && !shutdown.signal.aborted; index++) {
+      if (!await cadence.next(index === 0 ? 0 : interval * 1000, shutdown.signal)) break;
+      let quotaPublished = false;
       try {
         if (Date.now() >= nextPricingSyncAt) {
           nextPricingSyncAt = Date.now() + 24 * 60 * 60 * 1000;
           void syncPricingCache(pricingCachePath).then(updated => { if (updated) applyExternalPricing(updated); });
         }
         client ??= await openCodex(executable, home, Boolean(workspace));
-        pendingRefresh = false;
         const current = await client.snapshot();
-        if (currentAccount !== current.accountId) {
+        const accountChanged = currentAccount !== current.accountId;
+        if (accountChanged) {
           currentAccount = current.accountId;
           accountScope = values.watch || values.details ? await recordingScope(dataFolder, currentAccount) : null;
-          recordings = accountScope && values.details ? await readQuotaRecordings(recordingsFolder) : [];
           live.length = 0;
         }
+        const quotaFrame = quotaReadingFrame('codex', current.sample, accountScope);
+        stream?.begin(quotaFrame);
+        quotaPublished = Boolean(stream);
+        if (accountChanged) recordings = accountScope && values.details ? await readQuotaRecordings(recordingsFolder) : [];
         live.push(current);
         if (live.length > 20000) live.shift();
         if (workspace && current.accountId) {
@@ -191,8 +202,9 @@ async function main() {
           ...recordedQuotaPoints(recordings, accountScope, history),
           ...liveQuotaPoints(live, current.accountId),
         ];
+        const prepared = prepareQuotaReport(history, until, 'codex', quotaPoints);
         const details = values.details
-          ? interactionSummary(history, since, until, quotaPoints, Boolean(workspace))
+          ? interactionSummary(history, since, until, quotaPoints, Boolean(workspace), undefined, prepared, { summariesOnly: Boolean(stream) })
           : undefined;
         if (details && workspace) {
           details.requestedSession = requested;
@@ -200,31 +212,32 @@ async function main() {
           details.projectCatalogAt = workspace.projectCatalogAt;
           details.projectCatalogStale = workspace.projectCatalogStale;
         }
-        await record({
-          ...quotaReadingFrame('codex', current.sample, accountScope),
+        const evidence = {
           historyCoverage: history.coverage,
           tokenRecords: requestSummary(history, since, until),
           reconciliation: reconcile(current.sample, history),
           intervalStartedAt: previous?.sample.observedAt ?? null,
           changes: changesBetween(previous, current, history),
-        }, details, analyticsSummary(history, until, 'codex', quotaPoints));
+        };
+        if (details) stream?.publishChats(details, { history, prepared, provider: 'codex' });
+        const analytics = analyticsSummary(history, until, 'codex', quotaPoints, undefined, prepared);
+        stream?.report('analytics', { analytics, ...evidence });
+        await record({ ...quotaFrame, ...evidence }, details, analytics);
         previous = current;
       } catch (error) {
-        if (!values.watch) throw error;
-        await record({ type: 'collection-error', observedAt: new Date().toISOString(), source: 'codex-poc' });
+        if (!values.watch && !stream) throw error;
+        const failure = quotaReadingFrame('codex', null, null);
+        if (stream) {
+          if (quotaPublished) stream.report('analysis-error', { reason: 'analysis-unavailable' });
+          else stream.begin(failure);
+        }
+        await record(failure);
         console.error(error.message);
         await client?.close();
         client = undefined;
         previous = undefined;
         live.length = 0;
         process.exitCode = 1;
-      }
-      if (values.watch && index + 1 < samples && !shutdown.signal.aborted && !pendingRefresh) {
-        delay = new AbortController();
-        await wait(interval * 1000, undefined, { signal: delay.signal }).catch(error => {
-          if (error.name !== 'AbortError') throw error;
-        });
-        delay = undefined;
       }
     }
   } finally {

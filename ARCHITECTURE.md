@@ -2,6 +2,8 @@
 
 AI Usage Intelligence separa estrictamente la **recolección y análisis de datos** (sondas desacopladas en Node.js 24) de la **interfaz gráfica nativa** (WPF sobre .NET 10), comunicadas mediante un stream NDJSON por `stdin`/`stdout`.
 
+El monitor publica la captura de cuota antes del índice de chats y de la analítica. Cada captura lleva una revisión. Los informes grandes se transmiten por tramos de tamaño acotado y el escritorio los ensambla fuera del hilo de la interfaz. La tabla recibe resúmenes. Las llamadas y herramientas se solicitan por turno con la revisión del índice y un identificador de solicitud. Una pausa suspende las consultas automáticas y deja disponible la consulta del detalle ya indexado.
+
 ```mermaid
 flowchart LR
     subgraph Providers["Fuentes locales y CLI oficiales"]
@@ -45,12 +47,13 @@ flowchart LR
 | `antigravity-proto.mjs` | Decodificador Protobuf sin dependencias para `trajectory_metadata_blob`, `steps.metadata` y vista previa de mensajes. |
 | `antigravity-db.mjs` | Lector SQLite de solo lectura (`node:sqlite`) con caché por archivo (`mtime + size + WAL`) y short-circuit de snapshot completo (`< 1 ms` sin cambios). |
 | `pricing.mjs` / `pricing-sync.mjs` | Tarifario oficial fechado por proveedor/SKU/contexto y sincronizador HTTPS cada 24 h con validación estricta y límite de 15 MB. |
-| `interaction-quota.mjs` | Correlación de lecturas de cuota con intervalos de turnos usando índice ordenado y búsqueda binaria $O(\log T)$. |
+| `interaction-quota.mjs` | Identidad de ventanas, cobertura y atribución. Ubica por búsqueda binaria el primer solapamiento posible antes de recorrer candidatos. |
 | `report.mjs` | Generación de resúmenes `24h / 7d / 30d`, desglose `Modelo × Esfuerzo`, promedios por sesión/turno y comparativa intrasesión. |
+| `monitor-stream.mjs` | Eventos separados de cuota, índice, analítica y detalle por turno. Consulta automática, pausa y actualización puntual. |
 
 ## Módulos de escritorio (`desktop/`)
 
-- **`Collector.cs`**: administra procesos independientes por proveedor, valida límites de tamaño de línea JSON (16 MB) y decodifica en background (`Task.Run`) para mantener la UI libre de bloqueos.
+- **`Collector.cs` / `MonitorInbox.cs`**: administran procesos por proveedor, recuperan grabaciones de la cuenta actual y validan el orden y tamaño de los tramos NDJSON.
 - **`Models.cs`**: estado aislado por proveedor (`ProviderState`) y records inmutables de tablas/filtros.
 - **`MainWindow.xaml(.cs)`**: coordinación de navegación (`Resumen`, `Preguntas`, `Análisis`, `Historial`, `Fuentes`), *debounce* de 50 ms al redimensionar y actualización perezosa del historial.
 - **`ChartRenderer.cs`**: renderizado vectorial puro (barras temporales, donut de composición, barras comparativas multimétricas, filas expandibles `Modelo × Esfuerzo` y área escalonada de cuota) con brochas congeladas (`Freeze()`).
