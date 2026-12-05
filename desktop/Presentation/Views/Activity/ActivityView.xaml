@@ -1,0 +1,133 @@
+<UserControl x:Class="AIUsage.Presentation.Views.Activity.ActivityView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:AIUsage.Presentation.Shared"
+             xmlns:act="clr-namespace:AIUsage.Presentation.Views.Activity">
+    <StackPanel>
+        <!-- Row 0: Prominent Provider Switcher with Official Brand Logos & Live Availability -->
+        <Grid Margin="0,0,0,12">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition/>
+                <ColumnDefinition Width="12"/>
+                <ColumnDefinition/>
+            </Grid.ColumnDefinitions>
+            <Button x:Name="ActProvCodexBtn" Grid.Column="0" Style="{StaticResource ProviderCardTab}" Tag="codex" Click="SwitchProvider">
+                <DockPanel LastChildFill="True">
+                    <Border x:Name="ActProvCodexActivePill" DockPanel.Dock="Right" Background="{DynamicResource AccentPrimary}"
+                            CornerRadius="6" Padding="8,2.5" VerticalAlignment="Center" Margin="10,0,0,0">
+                        <TextBlock Text="Viendo" Foreground="#FFFFFF" FontSize="10.5" FontWeight="SemiBold"/>
+                    </Border>
+                    <Border DockPanel.Dock="Left" Width="38" Height="38" CornerRadius="10"
+                            Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
+                            Margin="0,0,12,0" VerticalAlignment="Center">
+                        <Viewbox Width="21" Height="21" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Path Width="24" Height="24" Fill="{DynamicResource TextPrimary}" Data="{StaticResource OpenAiBrandGeo}"/>
+                        </Viewbox>
+                    </Border>
+                    <StackPanel VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="Codex" FontSize="15.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <Border Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}"
+                                    BorderThickness="1" CornerRadius="5" Padding="7,1.5" Margin="8,0,0,0" VerticalAlignment="Center">
+                                <TextBlock x:Name="ActCodexPlanText" Text="ChatGPT" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimary}"/>
+                            </Border>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,3,0,0" VerticalAlignment="Center">
+                            <Ellipse x:Name="ActProvCodexDot" Width="7" Height="7" Fill="#65738A" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="ActProvCodexSub" Text="Conectando…" Style="{StaticResource Meta}" FontSize="11.5" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </StackPanel>
+                </DockPanel>
+            </Button>
+
+            <Button x:Name="ActProvAgBtn" Grid.Column="2" Style="{StaticResource ProviderCardTab}" Tag="antigravity" Click="SwitchProvider">
+                <DockPanel LastChildFill="True">
+                    <Border x:Name="ActProvAgActivePill" DockPanel.Dock="Right" Background="{DynamicResource AccentPrimary}"
+                            CornerRadius="6" Padding="8,2.5" VerticalAlignment="Center" Margin="10,0,0,0" Visibility="Collapsed">
+                        <TextBlock Text="Viendo" Foreground="#FFFFFF" FontSize="10.5" FontWeight="SemiBold"/>
+                    </Border>
+                    <Border DockPanel.Dock="Left" Width="38" Height="38" CornerRadius="10"
+                            Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
+                            Margin="0,0,12,0" VerticalAlignment="Center">
+                        <Viewbox Width="21" Height="21" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Path Width="24" Height="24" Fill="{StaticResource AntigravityBrandBrush}" Data="{StaticResource AntigravityBrandGeo}"/>
+                        </Viewbox>
+                    </Border>
+                    <StackPanel VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="Antigravity" FontSize="15.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <Border Background="{DynamicResource BgSurfaceMint}" BorderBrush="{DynamicResource BorderMint}"
+                                    BorderThickness="1" CornerRadius="5" Padding="7,1.5" Margin="8,0,0,0" VerticalAlignment="Center">
+                                <TextBlock x:Name="ActAgPlanText" Text="Gemini &amp; Claude/GPT" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentSecondary}"/>
+                            </Border>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,3,0,0" VerticalAlignment="Center">
+                            <Ellipse x:Name="ActProvAgDot" Width="7" Height="7" Fill="#65738A" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="ActProvAgSub" Text="Conectando…" Style="{StaticResource Meta}" FontSize="11.5" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </StackPanel>
+                </DockPanel>
+            </Button>
+        </Grid>
+
+        <!-- Row 1: Progressive Granularity Scope Bar (Project -> Chat + Period) -->
+        <Border Style="{StaticResource Card}" Padding="14,12" Margin="0,0,0,14">
+            <StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.1*"/>
+                        <ColumnDefinition Width="1.65*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Margin="0,0,10,0">
+                        <StackPanel Orientation="Horizontal" Margin="2,0,0,4">
+                            <Viewbox Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center">
+                                <Path Width="16" Height="16" Stroke="{DynamicResource AccentPrimary}" StrokeThickness="1.6" StrokeLineJoin="Round"
+                                      Data="{StaticResource IconFolderGeo}"/>
+                            </Viewbox>
+                            <TextBlock Text="Proyecto" Style="{StaticResource Meta}" FontSize="11" FontWeight="SemiBold"/>
+                        </StackPanel>
+                        <ComboBox x:Name="ProjectPicker" DisplayMemberPath="Label" SelectionChanged="SelectProject"
+                                  ToolTip="{Binding SelectedItem.Label, RelativeSource={RelativeSource Self}}"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="1">
+                        <StackPanel Orientation="Horizontal" Margin="2,0,0,4">
+                            <Viewbox Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center">
+                                <Path Width="16" Height="16" Stroke="{DynamicResource AccentSecondary}" StrokeThickness="1.6" StrokeLineJoin="Round"
+                                      Data="{StaticResource IconChatGeo}"/>
+                            </Viewbox>
+                            <TextBlock Text="Chat" Style="{StaticResource Meta}" FontSize="11" FontWeight="SemiBold"/>
+                        </StackPanel>
+                        <ComboBox x:Name="SessionPicker" DisplayMemberPath="Label" SelectionChanged="SelectSession"
+                                  ToolTip="{Binding SelectedItem.Label, RelativeSource={RelativeSource Self}}"/>
+                    </StackPanel>
+                    <StackPanel Grid.Column="2" Margin="10,0,0,0" VerticalAlignment="Bottom" Orientation="Horizontal">
+                        <Border x:Name="ActivityPeriodBox" Style="{StaticResource SegmentedGroupBorder}">
+                            <StackPanel Orientation="Horizontal">
+                                <Button x:Name="AnPeriod24hBtn" Style="{StaticResource SegmentButton}" Content="24 h" Tag="24h" Click="SelectPeriod" Padding="10,5"/>
+                                <Button x:Name="AnPeriod7dBtn" Style="{StaticResource SegmentButton}" Content="7 días" Tag="7d" Click="SelectPeriod" Padding="10,5"/>
+                                <Button x:Name="AnPeriod30dBtn" Style="{StaticResource SegmentButton}" Content="30 días" Tag="30d" Click="SelectPeriod" Padding="10,5"/>
+                            </StackPanel>
+                        </Border>
+                        <Button x:Name="ResetActivityFiltersBtn" Click="ResetActivityFilters"
+                                Visibility="Collapsed" Padding="11,6" FontSize="12" Margin="8,0,0,0"
+                                ToolTip="Mostrar todos los proyectos y todos los chats">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Viewbox Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                                    <Path Width="16" Height="16" Stroke="{DynamicResource AccentPrimary}" StrokeThickness="1.7"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                          Data="{StaticResource IconResetGeo}"/>
+                                </Viewbox>
+                                <TextBlock Text="Restablecer filtros" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
+                    </StackPanel>
+                </Grid>
+                <TextBlock x:Name="ChatState" Text="" Style="{StaticResource Meta}" FontSize="11.5" Margin="2,6,0,0" Visibility="Collapsed"/>
+            </StackPanel>
+        </Border>
+
+        <act:ActivityAggregateView x:Name="AggregateView"/>
+        <act:ActivitySingleChatView x:Name="SingleChatView" Visibility="Collapsed"/>
+    </StackPanel>
+</UserControl>

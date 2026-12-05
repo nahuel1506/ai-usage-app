@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aggregateCosts, applyExternalPricing, priceRequest, resolveTariff } from './pricing.mjs';
-import { parseExternalPricingJson } from './pricing-sync.mjs';
-import { analyticsSummary, interactionSummary } from './report.mjs';
+import { aggregateCosts, applyExternalPricing, priceRequest, resolveTariff } from './analytics/pricing.mjs';
+import { parseExternalPricingJson } from './analytics/pricing-sync.mjs';
+import { analyticsSummary, interactionSummary } from './analytics/report.mjs';
 
 test('calcula costo de Gemini 4 Neon con entrada exclusiva de caché y salida inclusiva de razonamiento', () => {
   const result = priceRequest({
@@ -190,4 +190,59 @@ test('desglosa gasto por modelo×esfuerzo, promedios de cuota por turno/sesión 
   assert.equal(p24.quotaAverages.calibrated5hTurns, 2);
   assert.ok(p24.quotaAverages.usdPer1Pct5h > 0);
   assert.equal(p24.quotaAverages.activeDays, 1);
+});
+
+
+test('la equivalencia de un benchmark usa un rango si el contexto por llamada no se conoce', async () => {
+  const { priceBenchmarkTokens } = await import('./benchmark-value.mjs');
+  const tokens = { Input: 400_000, CacheRead: 300_000, Output: 10_000 };
+  const model = 'GPT-6.2-Sol';
+  const at = Date.UTC(2026, 11, 5);
+  assert.deepEqual(priceBenchmarkTokens(tokens, model, 'Codex', 4, at), { low: 0.33, high: 0.61 });
+  assert.deepEqual(priceBenchmarkTokens(tokens, model, 'Codex', 1, at), { low: 0.61, high: 0.61 });
+  assert.equal(priceBenchmarkTokens({ Input: 400_000, Output: 10_000 }, model, 'Codex', 4, at), null);
+  assert.equal(priceBenchmarkTokens({ ...tokens, CacheRead: 500_000 }, model, 'Codex', 4, at), null);
+  assert.equal(priceBenchmarkTokens(tokens, 'gpt-6.9-unknown', 'Codex', 4, at), null);
+});
+
+test('la equivalencia por cuota requiere tres pares aislados de la misma ventana', async () => {
+  const { estimateBenchmarkValue } = await import('./benchmark-value.mjs');
+  const sample = (rate, drop, status, elapsedMs = 60000) => ({
+    usd: { low: rate, high: rate * 2 }, durationMs: elapsedMs,
+    hours: { Status: status, Drop: drop }, week: { Status: 'observed', Drop: drop / 10 },
+  });
+  const attempts = [
+    sample(1, 5, 'observed'), sample(2, 7, 'observed'), sample(3, 8, 'observed'),
+    sample(4, 30, 'shared'), sample(5, 40, 'discontinuity'), sample(6, 0, 'observed'),
+  ];
+  const value = estimateBenchmarkValue(attempts);
+  assert.deepEqual(value.block, { low: 30, high: 60, samples: 3, attempts: 15 });
+  assert.equal(value.week.samples, 5);
+  assert.equal(estimateBenchmarkValue(attempts.slice(0, 2)).block.low, null);
+  assert.equal(estimateBenchmarkValue([sample(1, 5, 'observed', 5 * 3600000 + 1)]).block.samples, 0);
+});
+
+test('aplica la tarifa oficial de GPT-6.2 Astra con su propio tramo de contexto', () => {
+  const tariff = resolveTariff('GPT-6.2-Astra', Date.UTC(2026, 11, 5));
+  assert.equal(tariff.sku, 'gpt-6.2-astra');
+  assert.deepEqual(tariff.standard, { input: 8, cacheRead: 0.4, cacheWrite: 10, output: 40 });
+  assert.deepEqual(tariff.longContext, { threshold: 272_000, input: 16, cacheRead: 0.8, cacheWrite: 20, output: 60 });
+});
+
+test('estimateBenchmarkValue expone estimación preliminar con 1-2 lecturas y mantiene el umbral estricto de 3', async () => {
+  const { estimateBenchmarkValue } = await import('./benchmark-value.mjs');
+  const single = estimateBenchmarkValue([{
+    usd: { low: 0.5, high: 0.8 },
+    durationMs: 120_000,
+    hours: { Status: 'observed', Drop: 10 },
+    week: { Status: 'observed', Drop: 1 },
+  }]);
+  assert.equal(single.block.low, null);
+  assert.equal(single.block.samples, 1);
+  assert.equal(single.blockEstimate.low, 5);
+  assert.equal(single.blockEstimate.high, 8);
+  assert.equal(single.blockEstimate.perPctLow, 0.05);
+  assert.equal(single.blockEstimate.attempts, 10);
+  assert.equal(single.weekEstimate.low, 50);
+  assert.equal(single.weekEstimate.high, 80);
 });

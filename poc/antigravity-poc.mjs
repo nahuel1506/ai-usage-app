@@ -3,18 +3,27 @@
 // monitor both providers with the same UI and attribution semantics.
 
 import { randomBytes, randomUUID } from 'node:crypto';
-import { appendFile, mkdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
-import { createInterface } from 'node:readline';
+import { appendFile, mkdir, readFile } from 'node:fs/promises';
+import { isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { findAgyExecutable, readAgyModels, readAgyUsage } from './antigravity-cli.mjs';
-import { recentAntigravityHistory } from './antigravity-db.mjs';
-import { applyExternalPricing } from './pricing.mjs';
-import { readPricingCache, syncPricingCache } from './pricing-sync.mjs';
-import { analyticsSummary, interactionSummary, prepareQuotaReport, requestSummary } from './report.mjs';
-import { quotaReadingFrame } from './quota-recordings.mjs';
-import { MonitorCadence, MonitorStream } from './monitor-stream.mjs';
+import { findAgyExecutable, readAgyModels, readAgyUsage } from './providers/antigravity/cli.mjs';
+import { recentAntigravityHistory } from './providers/antigravity/db.mjs';
+import { resolveAntigravityHome } from './shared/config.mjs';
+import {
+  createMonitorLifecycle,
+  createPricingSyncController,
+  defaultDataFolder,
+  numberInRange,
+  prepareMonitorReports,
+} from './shared/collector-runtime.mjs';
+import { analyticsSummary, requestSummary } from './analytics/report.mjs';
+import {
+  antigravityQuotaPoints,
+  quotaReadingFrame,
+  readAntigravityRecordings,
+  recordingScope,
+} from './shared/quota-recordings.mjs';
+import { MonitorStream } from './shared/monitor-stream.mjs';
 
 const HELP = `node poc/antigravity-poc.mjs
 node poc/antigravity-poc.mjs --watch --interval 30 [--samples 10]
@@ -27,11 +36,14 @@ const AG_BUCKETS = [
   { pool: 'claude_gpt', minutes: 10080 },
 ];
 
-function numberInRange(value, name, min, max) {
-  if (!/^\d+$/.test(value ?? '')) throw new Error(name + ' requiere un número entero.');
-  const number = Number(value);
-  if (number < min || number > max) throw new Error(name + ' admite de ' + min + ' a ' + max + '.');
-  return number;
+async function readAntigravityProfileScope(agHome, dataFolder) {
+  let profileId = null;
+  try {
+    const raw = (await readFile(join(agHome, 'installation_id'), 'utf8')).trim();
+    if (raw) profileId = `antigravity-installation:${raw}`;
+  } catch { /* Fallback to resolved profile folder */ }
+  if (!profileId) profileId = `antigravity-home:${resolve(agHome).toLowerCase()}`;
+  return recordingScope(dataFolder, profileId);
 }
 
 async function main() {
@@ -66,27 +78,47 @@ async function main() {
   if (values.home && !isAbsolute(values.home)) throw new Error('--home requiere una ruta absoluta.');
   if (values.agy && !isAbsolute(values.agy)) throw new Error('--agy requiere una ruta absoluta.');
 
-  const agHome = values.home || process.env.ANTIGRAVITY_HOME || join(homedir(), '.gemini', 'antigravity');
+  const agHome = resolveAntigravityHome(values.home);
   const agyExecutable = await findAgyExecutable(values.agy);
+  const dataFolder = defaultDataFolder();
+  const accountScope = await readAntigravityProfileScope(agHome, dataFolder);
   if (values['benchmark-models']) {
     console.log(JSON.stringify({ models: await readAgyModels(agyExecutable) }));
     return;
   }
   if (values['quota-only']) {
-    console.log(JSON.stringify(quotaReadingFrame('antigravity', await readAgyUsage(agyExecutable), null)));
+    console.log(JSON.stringify(quotaReadingFrame('antigravity', await readAgyUsage(agyExecutable), accountScope)));
     return;
   }
-  const dataFolder = join(process.env.LOCALAPPDATA || join(homedir(), '.local', 'state'), 'AIUsageIntelligence');
+
   const recordingsFolder = join(dataFolder, 'poc');
-  const pricingCachePath = join(dataFolder, 'pricing-cache.json');
-  const cachedPricing = await readPricingCache(pricingCachePath);
-  if (cachedPricing) applyExternalPricing(cachedPricing);
-  void syncPricingCache(pricingCachePath).then(updated => { if (updated) applyExternalPricing(updated); });
-  let nextPricingSyncAt = Date.now() + 24 * 60 * 60 * 1000;
+  const pricingSync = await createPricingSyncController(dataFolder);
   const salt = randomBytes(32);
   const stream = values['desktop-stream'] ? new MonitorStream() : null;
 
-  const workspace = { selected: null, dbCache: new Map() };
+  const workspace = { selected: null, dbCache: new Map(), catalogCache: null };
+  const recordedHistory = await readAntigravityRecordings(recordingsFolder, accountScope);
+  const liveRecords = [];
+  const quotaOptions = { buckets: AG_BUCKETS };
+  let hasFullReport = false;
+
+  async function readHistory() {
+    const selection = values['session-view'] ? {
+      requestedSession: workspace.selected ?? null,
+      selectionId: workspace.selectionId,
+    } : undefined;
+    const history = await recentAntigravityHistory(agHome, salt, Boolean(values.details && values['question-previews']), workspace);
+    return { history, selection };
+  }
+
+  function prepareReport(history, selection) {
+    const quotaPoints = antigravityQuotaPoints([...recordedHistory, ...liveRecords]);
+    const report = prepareMonitorReports(history, {
+      hours, provider: 'antigravity', quotaPoints, quotaOptions, selection,
+      includeDetails: values.details, summariesOnly: Boolean(stream),
+    });
+    return { quotaPoints, ...report };
+  }
 
   let watchOutput = null;
   if (values.watch) {
@@ -94,82 +126,60 @@ async function main() {
     watchOutput = join(recordingsFolder, 'antigravity-' + randomUUID() + '.jsonl');
   }
 
-  const shutdown = new AbortController();
-  const cadence = new MonitorCadence();
-  const abort = () => {
-    shutdown.abort();
-    cadence.wake();
-  };
-  process.once('SIGINT', abort);
-  process.once('SIGTERM', abort);
-
-  const input = values['stop-on-stdin-close'] ? createInterface({ input: process.stdin }) : null;
-  input?.on('line', line => {
-    if (!values.watch) return;
-    if (stream?.handle(line)) return;
-    if (stream && (line === 'pause' || line === 'resume')) {
-      cadence.pause(line === 'pause');
-      return;
-    }
-    const selection = /^session ([a-f0-9]{16})(?: ([0-9]+))?$/.exec(line);
-    const session = selection?.[1];
-    if (session) {
+  const { nextCycle, finishFullCycle, cleanup } = createMonitorLifecycle({
+    watch: Boolean(values.watch),
+    intervalMs: interval * 1000,
+    stopOnStdinClose: Boolean(values['stop-on-stdin-close']),
+    stream,
+    onSession(session, selectionId) {
       workspace.selected = session;
-      workspace.selectionId = selection[2];
-      cadence.refresh();
-      return;
-    }
-    if (line === 'sample') {
-      cadence.refresh();
-    }
+      workspace.selectionId = selectionId;
+      return true;
+    },
   });
-  input?.once('close', abort);
 
   try {
-    for (let index = 0; index < (values.watch ? samples : 1) && !shutdown.signal.aborted; index++) {
-      if (!await cadence.next(index === 0 ? 0 : interval * 1000, shutdown.signal)) break;
+    for (let fullSamples = 0; fullSamples < (values.watch ? samples : 1);) {
+      const cycle = await nextCycle();
+      if (!cycle) break;
+      if (cycle === 'session' && stream && values['session-view'] && values.details && hasFullReport) {
+        try {
+          const { history, selection } = await readHistory();
+          const { prepared, details } = prepareReport(history, selection);
+          stream.publishChats(details, { history, prepared, provider: 'antigravity' });
+          continue;
+        } catch { /* Retry through the full collection path. */ }
+      }
       let quotaPublished = false;
       try {
-        if (Date.now() >= nextPricingSyncAt) {
-          nextPricingSyncAt = Date.now() + 24 * 60 * 60 * 1000;
-          void syncPricingCache(pricingCachePath).then(updated => { if (updated) applyExternalPricing(updated); });
-        }
-        const requested = workspace.selected ?? null;
-        const selectionId = workspace.selectionId;
+        pricingSync.maybeRefresh();
 
         // Read official `agy /usage` quota and local SQLite conversations in parallel
         const [agyResult, historyResult] = await Promise.allSettled([
           readAgyUsage(agyExecutable).catch(() => null).then(result => {
-            stream?.begin(quotaReadingFrame('antigravity', result, null));
+            stream?.begin(quotaReadingFrame('antigravity', result, accountScope));
             quotaPublished = Boolean(stream);
             return result;
           }),
-          recentAntigravityHistory(
-            agHome,
-            salt,
-            Boolean(values.details && values['question-previews']),
-            workspace,
-          ),
+          readHistory(),
         ]);
         if (agyResult.status === 'rejected') throw agyResult.reason;
         if (historyResult.status === 'rejected') throw historyResult.reason;
-        const history = historyResult.value;
-        const quotaFrame = quotaReadingFrame('antigravity', agyResult.value, null);
-        const until = Date.now();
-        const since = until - hours * 3_600_000;
-        // The live balance stays outside the ledger until its account can be verified.
-        const quotaPoints = [];
-        const quotaOptions = { buckets: AG_BUCKETS };
-        const prepared = prepareQuotaReport(history, until, 'antigravity', quotaPoints, quotaOptions);
-
-        const details = values.details
-          ? interactionSummary(history, since, until, quotaPoints, Boolean(values['session-view']),
-              quotaOptions, prepared, { summariesOnly: Boolean(stream) })
-          : undefined;
-        if (details && values['session-view']) {
-          details.requestedSession = requested;
-          details.selectionId = selectionId;
+        const { history, selection } = historyResult.value;
+        const quotaFrame = quotaReadingFrame('antigravity', agyResult.value, accountScope);
+        if (agyResult.value?.windows?.length) {
+          const observedMs = Date.parse(agyResult.value.observedAt);
+          if (Number.isFinite(observedMs)) {
+            liveRecords.push({
+              time: observedMs,
+              quota: agyResult.value,
+              accountScope,
+              recorded: Boolean(watchOutput),
+            });
+            if (liveRecords.length > 20_000) liveRecords.shift();
+          }
         }
+        const { quotaPoints, until, since, prepared, details } = prepareReport(history, selection);
 
         const evidence = {
           historyCoverage: history.coverage,
@@ -190,22 +200,23 @@ async function main() {
           const rendered = { ...quotaFrame, ...evidence, ...(details ? { interactionDetails: details } : {}), analytics };
           console.log(values.watch || values.json ? JSON.stringify(rendered) : JSON.stringify(rendered, null, 2));
         }
+        hasFullReport = true;
       } catch (error) {
+        hasFullReport = false;
         if (!values.watch && !stream) throw error;
-        const failure = quotaReadingFrame('antigravity', null, null);
+        const failure = quotaReadingFrame('antigravity', null, accountScope);
         if (stream) {
           if (quotaPublished) stream.report('analysis-error', { reason: 'analysis-unavailable' });
           else stream.begin(failure);
         } else console.log(JSON.stringify(failure));
         console.error(error.message);
+      } finally {
+        fullSamples++;
+        finishFullCycle();
       }
-
     }
   } finally {
-    process.removeListener('SIGINT', abort);
-    process.removeListener('SIGTERM', abort);
-    input?.removeListener('close', abort);
-    input?.close();
+    cleanup();
   }
 }
 

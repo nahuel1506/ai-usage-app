@@ -1,0 +1,18 @@
+<UserControl x:Class="AIUsage.Presentation.Views.Benchmarks.BenchmarksView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:bm="clr-namespace:AIUsage.Presentation.Views.Benchmarks">
+    <StackPanel>
+        <TabControl x:Name="BenchmarksTabControl" Style="{StaticResource ChatTabs}" SelectionChanged="SelectBenchmarkTab">
+            <TabItem x:Name="BmRunTab" Header="Pruebas">
+                <bm:BenchmarkRunTabView x:Name="RunTab"/>
+            </TabItem>
+            <TabItem x:Name="BmResultsTab" Header="Resultados">
+                <bm:BenchmarkResultsTabView x:Name="ResultsTab"/>
+            </TabItem>
+            <TabItem x:Name="BmValueTab" Header="Equivalencia del plan">
+                <bm:BenchmarkValueTabView x:Name="ValueTab"/>
+            </TabItem>
+        </TabControl>
+    </StackPanel>
+</UserControl>

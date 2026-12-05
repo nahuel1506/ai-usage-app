@@ -1,69 +1,103 @@
 # Arquitectura
 
-AI Usage Intelligence separa estrictamente la **recolección y análisis de datos** (sondas desacopladas en Node.js 24) de la **interfaz gráfica nativa** (WPF sobre .NET 10), comunicadas mediante un stream NDJSON por `stdin`/`stdout`.
+AI Usage Intelligence utiliza una **arquitectura modular en capas con fronteras estrictas y unidireccionales**, tanto en los colectores y motores de cálculo (`poc/` + `config/`) como en la aplicación de escritorio nativa (`desktop/`).
 
-El monitor publica la captura de cuota antes del índice de chats y de la analítica. Cada captura lleva una revisión. Los informes grandes se transmiten por tramos de tamaño acotado y el escritorio los ensambla fuera del hilo de la interfaz. La tabla recibe resúmenes. Las llamadas y herramientas se solicitan por turno con la revisión del índice y un identificador de solicitud. Una pausa suspende las consultas automáticas y deja disponible la consulta del detalle ya indexado.
+El objetivo de esta estructura es aislar responsabilidades para que **un fallo visual nunca corrompa la lógica**, **un error de recolección de un proveedor nunca afecte al otro ni a los cálculos**, y **los cambios de entornos, rutas, versiones o tareas se resuelvan editando configuración externa en lugar de recompilar código**.
 
 ```mermaid
-flowchart LR
-    subgraph Providers["Fuentes locales y CLI oficiales"]
-        C1["Codex App Server (stdio RPC)"]
-        C2["Codex Rollouts (.jsonl / .zst)"]
-        A1["Antigravity CLI (agy /usage)"]
-        A2["Antigravity SQLite (conversations/*.db)"]
-        P1["Catálogo público HTTPS (cada 24 h)"]
+flowchart TB
+    CFG["config/ (app-config.json · benchmarks.json) + AIUSAGE_* env + overrides de usuario"]
+
+    subgraph POC["Colectores, Cálculo y Harness (Node.js 24 + Python 3.12 · poc/)"]
+        PS["shared/ (config, async, monitor-stream, collector-runtime, quota-recordings, projects)"]
+        PC["providers/codex/ (app-server, rollouts)"]
+        PA["providers/antigravity/ (cli, db, proto)"]
+        PAN["analytics/ (pricing, pricing-sync, interaction-quota, quota-explorer, cost-analytics, report, benchmark-value)"]
+        PBM["benchmarks/ (config, process_io, evaluators, runner, isolation, antigravity_adapter, tasks_*)"]
     end
 
-    subgraph Collectors["Colectores desacoplados (Node.js 24 · poc/)"]
-        CP["codex-poc.mjs"]
-        AP["antigravity-poc.mjs"]
-        PR["pricing.mjs + pricing-sync.mjs"]
-        RP["report.mjs + interaction-quota.mjs"]
+    subgraph DESKTOP["Aplicación de Escritorio WPF (.NET 10 · desktop/)"]
+        CORE["Core/ (Config, Formatting, Json, Models) — núcleo puro sin WPF"]
+        MCOL["Modules/Collection/ (Collector, MonitorInbox, ProviderState)"]
+        MAN["Modules/Analytics/ (InteractionAnalyticsService, QuotaHierarchyService)"]
+        MPR["Modules/Pricing/ (PlanValueEngine)"]
+        MBD["Modules/Benchmarks/Domain/ (Models, Catalog, LeaderboardEngine, VersusEngine)"]
+        MBS["Modules/Benchmarks/Storage/ (BenchmarkStore, Attempts)"]
+        MBE["Modules/Benchmarks/Execution/ (BenchmarkExecutionService)"]
+        PRES["Presentation/ (Shared, Themes, Charts, Views)"]
     end
 
-    subgraph Desktop["App de escritorio WPF (.NET 10 · desktop/)"]
-        COL["Collector.cs (multi-proceso + DecodeAsync)"]
-        MW["MainWindow.xaml.cs (estado y vistas)"]
-        CR["ChartRenderer.cs (Canvas SVG/vector)"]
-        TM["ThemeManager.cs + Formatters.cs"]
-    end
+    CFG --> PS & PBM & CORE
+    PS --> PC & PA & PAN
+    PC & PA -.->|NDJSON stdout| MCOL
+    PAN -.->|NDJSON / CLI| MPR & MCOL
+    PBM -.->|Subproceso| MBE
 
-    C1 & C2 --> CP
-    A1 & A2 --> AP
-    P1 --> PR
-    CP & AP --> PR --> RP
-    RP -->|NDJSON stdout| COL
-    COL --> MW
-    MW --> CR & TM
+    CORE --> MCOL & MAN & MBD
+    MBD --> MPR & MBS
+    MCOL & MAN & MBD & MBS --> MBE
+    CORE & MCOL & MAN & MPR & MBD & MBS & MBE --> PRES
 ```
 
-## Módulos de recolección (`poc/`)
+## Reglas de dependencia verificadas automáticamente
 
-| Módulo | Responsabilidad |
+Las fronteras entre capas y módulos se verifican automáticamente en cada corrida de `node --test` mediante [`poc/architecture.test.mjs`](poc/architecture.test.mjs):
+
+- **`desktop/Core/`**: núcleo puro .NET (configuración, formateo, JSON, modelos base). **0** dependencias de WPF (`System.Windows`), `Modules` ni `Presentation`.
+- **`desktop/Modules/`**: lógica de negocio, almacenamiento e infraestructura. **0** dependencias de WPF ni `Presentation`.
+  - `Modules/Collection/` depende solo de `Core` (aislado de cálculo, pricing y benchmarks).
+  - `Modules/Analytics/` es cálculo puro dependiente solo de `Core` (sin I/O ni procesos).
+  - `Modules/Pricing/` depende solo de `Core` y `Modules/Benchmarks/Domain` (aislado de Collection y Analytics).
+  - `Modules/Benchmarks/Domain/` depende solo de `Core` (sin Storage, Execution ni Collection).
+  - `Modules/Benchmarks/Storage/` depende solo de `Core` y `Domain` (aislado de Collection y Execution).
+  - `Modules/Benchmarks/Execution/` coordina prerrequisitos, subprocesos y verificación de cuota.
+- **`desktop/Presentation/`**: única capa con WPF (`Shared/`, `Themes/`, `Charts/`, `Views/`). Dentro de ella, `Charts/` nunca depende de `Views/`, `MainWindow.xaml` es una carcasa delgada (<= 160 líneas) y los `UserControl`s modulares (`*View.xaml.cs`) son vistas puras sin referencia a `MainWindow`, `Core` ni `Modules`.
+- **`poc/analytics/`**: cálculo puro de tarifas, atribución de cuota y resúmenes. **0** dependencias de `poc/providers/`.
+- **`poc/providers/codex/` y `poc/providers/antigravity/`**: estrictamente aislados entre sí y respecto a `poc/analytics/`.
+
+## Configuración externalizada (`config/`)
+
+La resolución de parámetros sigue una jerarquía determinista en los tres runtimes (`desktop/Core/Config/AppConfig.cs`, `poc/shared/config.mjs` y `poc/benchmarks/config.py`):
+
+1. Variables de entorno (`AIUSAGE_DATA_DIR`, `AIUSAGE_CONFIG_DIR`, `AIUSAGE_INTERVAL_SECONDS`, `AIUSAGE_NODE_BIN`, `AIUSAGE_PYTHON_BIN`, `AIUSAGE_CODEX_BIN`, `AIUSAGE_AGY_BIN`, `AIUSAGE_DOCKER_BIN`, `AIUSAGE_UVX_BIN`, `AIUSAGE_DOCKER_CONTEXT`, `AIUSAGE_HARBOR_PACKAGE`, `AIUSAGE_PRICING_URL`, etc.).
+2. Overrides opcionales del usuario en `%LOCALAPPDATA%\AIUsageIntelligence\config\app-config.json` y `benchmarks.json`.
+3. Configuración base incluida en `config/app-config.json` y `config/benchmarks.json`.
+4. Valores seguros por defecto en caso de ausencia de archivo.
+
+## Mapa de módulos
+
+### Colectores, cálculo y harness (`poc/`)
+
+| Módulo | Contenido y responsabilidad |
 |---|---|
-| `app-server.mjs` | Cliente stdio JSON-RPC oficial de `codex app-server` (`account/read`, `account/rateLimits/read`, `project/list`, `thread/list`). |
-| `rollouts.mjs` | Lector incremental de rollouts `.jsonl` y `.jsonl.zst` con caché por `mtime + size + ino` para encabezados y archivos recientes. |
-| `antigravity-cli.mjs` | Invocación segura (`execFile`, sin shell) de `agy -p "/usage" --output-format json` para obtener las 4 ventanas de cuota en precisión decimal. |
-| `antigravity-proto.mjs` | Decodificador Protobuf sin dependencias para `trajectory_metadata_blob`, `steps.metadata` y vista previa de mensajes. |
-| `antigravity-db.mjs` | Lector SQLite de solo lectura (`node:sqlite`) con caché por archivo (`mtime + size + WAL`) y short-circuit de snapshot completo (`< 1 ms` sin cambios). |
-| `pricing.mjs` / `pricing-sync.mjs` | Tarifario oficial fechado por proveedor/SKU/contexto y sincronizador HTTPS cada 24 h con validación estricta y límite de 15 MB. |
-| `interaction-quota.mjs` | Identidad de ventanas, cobertura y atribución. Ubica por búsqueda binaria el primer solapamiento posible antes de recorrer candidatos. |
-| `report.mjs` | Generación de resúmenes `24h / 7d / 30d`, desglose `Modelo × Esfuerzo`, promedios por sesión/turno y comparativa intrasesión. |
-| `monitor-stream.mjs` | Eventos separados de cuota, índice, analítica y detalle por turno. Consulta automática, pausa y actualización puntual. |
+| `shared/` | `config.mjs` (carga unificada de `config/app-config.json`), `async.mjs` (`mapConcurrent`), `monitor-stream.mjs` (streaming NDJSON por tramos acotados), `collector-runtime.mjs` (cadencia, `stdin`, sincronización de precios), `quota-recordings.mjs` (lectura de grabaciones y seudonimización HMAC), `projects.mjs` (resolución de carpetas de proyectos). |
+| `providers/codex/` | `app-server.mjs` (cliente JSON-RPC oficial de `codex app-server`) y `rollouts.mjs` (lector incremental `.jsonl`/`.jsonl.zst` con caché por firma de archivo). |
+| `providers/antigravity/` | `cli.mjs` (wrapper oficial de `agy /usage` y `agy models`), `db.mjs` (lector SQLite de solo lectura con caché por archivo + WAL) y `proto.mjs` (decodificador Protobuf sin dependencias). |
+| `analytics/` | `pricing.mjs` (tarifario oficial fechado + tramos de contexto largo), `pricing-sync.mjs` (sincronización HTTPS cada 24 h con escritura atómica), `interaction-quota.mjs` (atribución de ventanas por búsqueda binaria), `quota-explorer.mjs` (jerarquía semana/5 h, rankings y perfil típico por prompt), `cost-analytics.mjs` (rollups `24h/7d/30d`, buckets de contexto, esfuerzo y `Modelo × Esfuerzo`), `report.mjs` (fachada pública, reconciliación y detalle de interacciones) y `benchmark-value.mjs` (equivalencia API y proyecciones por ventana). |
+| `benchmarks/` | Paquete Python: `config.py` (cargador unificado de `config/app-config.json` y overrides `AIUSAGE_*`), `process_io.py` (staging de workspace/skills, exportación de artefactos y streaming de procesos con timeout real), `evaluators.py` (parsers TAP/unittest/pytest y ejecución de tests ocultos/personalizados), `runner.py` (invocación nativa de Codex y Antigravity), `isolation.py` (aislamiento Harbor/Codex y nonces anti-caché), `antigravity_adapter.py` (adaptador Harbor one-shot), `tasks_standard.py` y `tasks_large.py` (suites con tests ocultos). |
+| Raíz `poc/` | Puntos de entrada CLI delgados (`codex-poc.mjs`, `antigravity-poc.mjs`, `benchmark-value.mjs`, `native_benchmark_runner.py`, `benchmark_isolation.py`, `benchmark_antigravity.py`) y suites de pruebas (`*.test.mjs`, `test_benchmarks.py`). |
 
-## Módulos de escritorio (`desktop/`)
+### Escritorio WPF (`desktop/`)
 
-- **`Collector.cs` / `MonitorInbox.cs`**: administran procesos por proveedor, recuperan grabaciones de la cuenta actual y validan el orden y tamaño de los tramos NDJSON.
-- **`Models.cs`**: estado aislado por proveedor (`ProviderState`) y records inmutables de tablas/filtros.
-- **`MainWindow.xaml(.cs)`**: coordinación de navegación (`Resumen`, `Preguntas`, `Análisis`, `Historial`, `Fuentes`), *debounce* de 50 ms al redimensionar y actualización perezosa del historial.
-- **`ChartRenderer.cs`**: renderizado vectorial puro (barras temporales, donut de composición, barras comparativas multimétricas, filas expandibles `Modelo × Esfuerzo` y área escalonada de cuota) con brochas congeladas (`Freeze()`).
-- **`ThemeManager.cs` / `Formatters.cs`**: tokens Claro/Oscuro y formateo regional.
+| Capa / Módulo | Contenido y responsabilidad |
+|---|---|
+| `Core/` | `Config/` (`AppConfig.cs`, `AppSettings.cs`), `Formatting/` (`Formatters.cs`), `Json/` (`JsonFields.cs`), `Models/` (`ProviderModels.cs`, `PaginatorState.cs`). |
+| `Modules/Collection/` | `Collector.cs` (ciclo de procesos Node y descubrimiento de Codex), `MonitorInbox.cs` (ensamblado y validación NDJSON) y `ProviderState.cs` (estado vivo por proveedor). |
+| `Modules/Analytics/` | `InteractionAnalyticsService.cs` (resúmenes de chat, bloques filtrados, promedios por ventana) y `QuotaHierarchyService.cs` (consultas y ordenamiento de la jerarquía semanal/5 h). |
+| `Modules/Pricing/` | `PlanValueEngine.cs` (calibración empírica del plan, puente Node de equivalencia API y traductor de costos). |
+| `Modules/Benchmarks/` | Submódulos `Domain/` (`BenchmarkModels.cs`, `BenchmarkCatalog.cs`, `BenchmarkLeaderboardEngine.cs`, `VersusModels.cs`), `Storage/` (`BenchmarkStore.cs`, `BenchmarkStore.Attempts.cs`) y `Execution/` (`BenchmarkExecutionService.cs`). |
+| `Presentation/` | `Shared/` (`ThemeManager.cs`, `UiPrimitives.cs`, `Paginator.cs`), `Themes/` (`Icons.xaml`, `Styles.xaml`), `Charts/` (`ChartPrimitives.cs`, `UsageCharts.cs`, `BenchmarkScatterChart.cs`) y `Views/` (`MainWindow.xaml` delgado + `MainWindow.Shell.cs` y 8 `UserControl`s modulares con sus parciales divididos por responsabilidad en `Overview/`, `Activity/`, `Benchmarks/` y `Collector/`). |
+| Raíz `desktop/` | `App.xaml` / `App.xaml.cs` (arranque y escudo global contra excepciones en `crash.log`) y `Assets/App.ico`. |
 
 ## Almacenamiento local (fuera del repositorio)
 
-Todos los datos generados por el usuario se guardan exclusivamente bajo `%LOCALAPPDATA%\AIUsageIntelligence\`:
+Todos los datos generados por el usuario se guardan bajo `%LOCALAPPDATA%\AIUsageIntelligence\` (o el directorio indicado en `AIUSAGE_DATA_DIR`):
 
-- `poc/codex-*.jsonl` y `poc/antigravity-*.jsonl`: series históricas de cuota (sin prompts, sin vistas previas, sin bloque `analytics` ni rutas locales).
+- `poc/codex-*.jsonl` y `poc/antigravity-*.jsonl`: series históricas de cuota (sin prompts ni rutas locales).
 - `pricing-cache.json`: copia local del catálogo público de precios sincronizado cada 24 h.
+- `settings.json`: preferencia de tema Claro/Oscuro y abonos mensuales configurados por plan.
+- `config/` (opcional): overrides locales de `app-config.json` y `benchmarks.json`.
+- `crash.log`: registro rotado (máx. 128 KB) de excepciones recuperadas.
+- `benchmarks.json`, `benchmark-attempts/`, `benchmark-jobs/` y `benchmark-artifacts/`: historial de corridas, recuperación ante cierres y artefactos locales.
 - `quota-scope.key`: secreto HMAC local por usuario para seudonimizar el identificador de cuenta.
 - `project-folders.json` (opcional): alias locales de carpetas movidas para Codex.

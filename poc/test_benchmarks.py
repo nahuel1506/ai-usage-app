@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import sys
 import tempfile
+import tomllib
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -13,6 +14,7 @@ from benchmark_isolation import (
     extract_codex_usage_from_logs,
     load_skills_bundle,
     normalize_usage_summary,
+    remove_legacy_verifier_network_flag,
 )
 from benchmark_antigravity import (
     AGENT_NAME,
@@ -27,6 +29,30 @@ from benchmark_antigravity import (
 
 
 class BenchmarkAdaptersTests(unittest.TestCase):
+    def test_docker_verifier_network_compatibility_only_changes_legacy_flag(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "task.toml"
+            config.write_text(
+                '[verifier]\nenvironment_mode = "separate"\n\n'
+                '[verifier.environment]\ncpus = 2\nallow_internet = false # VM configuration\n\n'
+                '[environment]\nallow_internet = false\n',
+                encoding="utf-8",
+            )
+            remove_legacy_verifier_network_flag(config)
+            parsed = tomllib.loads(config.read_text(encoding="utf-8"))
+            self.assertEqual(parsed["verifier"]["environment"], {"cpus": 2})
+            self.assertFalse(parsed["environment"]["allow_internet"])
+            self.assertEqual(parsed["verifier"]["environment_mode"], "separate")
+
+    def test_antigravity_usage_preserves_reported_cache_writes(self):
+        result = extract_antigravity_usage({"usage": {
+            "input_tokens": 100, "cache_read_input_tokens": 50,
+            "cache_creation_input_tokens": 25, "output_tokens": 5,
+        }})
+        self.assertEqual(result["cache_write_input_tokens"], 25)
+        self.assertEqual(result["total_tokens"], 180)
+        self.assertEqual(result["cache_hit_rate_pct"], 28.57)
+
     def test_semver_accepts_current_and_newer_versions(self):
         self.assertEqual(parse_semver("1.5.19"), (1, 5, 19))
         self.assertEqual(parse_semver("1.5.24"), (1, 5, 24))
@@ -144,11 +170,17 @@ class BenchmarkAdaptersTests(unittest.TestCase):
 
     def test_native_tasks_starter_code_fails_hidden_eval_cleanly(self):
         import subprocess
-        from native_tasks import NATIVE_TASKS, inject_hidden_tests, stage_native_workspace
-        from native_benchmark_runner import parse_test_output
+        from benchmarks.tasks_standard import NATIVE_TASKS, inject_hidden_tests, stage_native_workspace
+        from benchmarks.runner import parse_test_output
 
         self.assertEqual(len(NATIVE_TASKS), 8)
         expected_totals = {
+            "session-replay-engine": 15,
+            "billing-proration-engine": 14,
+            "legacy-pipeline-refactor": 12,
+            "graph-index-speedup": 6,
+            "mini-api-bugfix": 10,
+            "cron-dsl-compiler": 11,
             "propflow-rbac-ledger": 28,
             "incident-ops-platform": 20,
         }
@@ -158,7 +190,7 @@ class BenchmarkAdaptersTests(unittest.TestCase):
                 stage_native_workspace(key, work)
                 self.assertFalse((work / "_hidden_eval").exists())
                 # Verify public smoke tests pass out of the box on large multi-module repos
-                if key in expected_totals:
+                if key in {"propflow-rbac-ledger", "incident-ops-platform"}:
                     smoke_cmd = (
                         ["node", "--test", "tests/smoke.test.mjs"]
                         if task.runtime == "node"
@@ -180,22 +212,59 @@ class BenchmarkAdaptersTests(unittest.TestCase):
                 combined = (proc.stdout or "") + "\n" + (proc.stderr or "")
                 passed, t_pass, t_total, passed_list, failed = parse_test_output(combined, proc.returncode)
                 self.assertFalse(passed, f"Starter code for {key} unexpectedly passed hidden tests!")
-                self.assertIsNotNone(t_total, f"Could not parse test count for {key}: {combined[:300]}")
-                self.assertGreater(t_total or 0, 0)
-                if key in expected_totals:
-                    self.assertEqual(t_total, expected_totals[key], f"Unexpected hidden test total for {key}: {combined[:500]}")
+                self.assertEqual(t_total, expected_totals[key], f"Unexpected hidden test total for {key}: {combined[:500]}")
+                self.assertEqual(len(passed_list) + len(failed), t_total)
                 self.assertLess(t_pass or 0, t_total or 0)
                 self.assertGreater(len(failed), 0)
                 self.assertIsInstance(passed_list, list)
 
+    def test_native_attempt_preserves_logs_and_score_after_console_disconnect(self):
+        from unittest.mock import patch
+        from benchmarks import runner
+
+        def run_provider(**kwargs):
+            self.assertFalse((kwargs["work_dir"] / "_hidden_eval").exists())
+            runner.log_line("[FASE] Proveedor de prueba terminado")
+            return 0, {"calls": 1}, None
+
+        with tempfile.TemporaryDirectory() as tmp:
+            result = Path(tmp) / "result.json"
+            log = Path(tmp) / "log.txt"
+            args = ["runner", "--provider", "codex", "--binary", "unused", "--model", "fixture",
+                    "--task", "propflow-rbac-ledger", "--nonce", "fixture", "--result-out", str(result),
+                    "--log-out", str(log)]
+            with patch.object(sys, "argv", args), patch.object(runner, "run_codex_native", side_effect=run_provider), \
+                 patch.object(sys, "stdout") as closed_stdout:
+                closed_stdout.write.side_effect = BrokenPipeError
+                self.assertEqual(runner.main(), 0)
+
+            payload = json.loads(result.read_text(encoding="utf-8"))
+            self.assertEqual(payload["status"], "ok")
+            self.assertEqual(payload["tests_total"], 28)
+            self.assertFalse(payload["passed"])
+            self.assertIn("Proveedor de prueba terminado", log.read_text(encoding="utf-8"))
+            self.assertIn("/28 tests aprobados", log.read_text(encoding="utf-8"))
+
     def test_parse_test_output_formats_and_skills_staging(self):
-        from native_benchmark_runner import detect_entry_file, parse_test_output, stage_skills_into_workspace
+        from benchmarks.runner import detect_entry_file, parse_test_output, stage_skills_into_workspace
 
         tap = "TAP version 13\nok 1 - a\nnot ok 2 - b\n# tests 2\n# pass 1\n# fail 1\n"
         self.assertEqual(parse_test_output(tap, 1), (False, 1, 2, ["a"], ["b"]))
 
         ut = "test_a (m.T.test_a) ... ok\nFAIL: test_b (m.T.test_b)\nRan 2 tests in 0.01s\nFAILED (failures=1)\n"
         self.assertEqual(parse_test_output(ut, 1), (False, 1, 2, ["test_a"], ["test_b"]))
+
+        ut_subtests = (
+            "test_01 (m.T.test_01) ... ok\n"
+            "test_02 (m.T.test_02) ... ok\n"
+            "FAIL: test_03 (m.T.test_03) (expr='a')\n"
+            "FAIL: test_03 (m.T.test_03) (expr='b')\n"
+            "FAIL: test_03 (m.T.test_03) (expr='c')\n"
+            "FAIL: test_03 (m.T.test_03) (expr='d')\n"
+            "Ran 3 tests in 0.01s\n"
+            "FAILED (failures=4)\n"
+        )
+        self.assertEqual(parse_test_output(ut_subtests, 1), (False, 2, 3, ["test_01", "test_02"], ["test_03"]))
 
         pt = "tests/t.py::test_ok PASSED\nFAILED tests/t.py::test_speed\n59 passed, 1 failed in 41.4s\n"
         self.assertEqual(parse_test_output(pt, 1), (False, 59, 60, ["tests/t.py::test_ok"], ["tests/t.py::test_speed"]))
@@ -228,6 +297,125 @@ class BenchmarkAdaptersTests(unittest.TestCase):
         seen, activated = set(), []
         detect_activated_skills(win_json_line, {"implementar": "implementar"}, seen, activated)
         self.assertEqual(activated, ["implementar"])
+
+    def test_codex_host_skill_isolation_scan_override_and_leak_detection(self):
+        import tomllib
+        from native_benchmark_runner import (
+            build_codex_disabled_skills_override,
+            detect_unexpected_skill_reads,
+            scan_codex_host_skill_paths,
+            stage_skills_into_workspace,
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fake_home = root / "home"
+            fake_codex = root / "codex_home"
+            (fake_home / ".agents" / "skills" / "implementar").mkdir(parents=True)
+            (fake_home / ".agents" / "skills" / "implementar" / "SKILL.md").write_text("# impl", encoding="utf-8")
+            (fake_codex / "skills" / ".system" / "openai-docs").mkdir(parents=True)
+            (fake_codex / "skills" / ".system" / "openai-docs" / "SKILL.md").write_text("# docs", encoding="utf-8")
+
+            found = scan_codex_host_skill_paths(fake_codex, user_home=fake_home)
+            self.assertEqual(len(found), 2)
+            override = build_codex_disabled_skills_override(found + [found[0]])
+            self.assertIsNotNone(override)
+            parsed = tomllib.loads(override)
+            entries = parsed["skills"]["config"]
+            self.assertEqual(len(entries), 2)
+            self.assertTrue(all(e["enabled"] is False for e in entries))
+            self.assertIsNone(build_codex_disabled_skills_override([]))
+
+            # Codex stages benchmark skills strictly in work_dir/.agents/skills (repo scope)
+            bundle = root / "bundle"
+            (bundle / "pruebas-primero").mkdir(parents=True)
+            (bundle / "pruebas-primero" / "SKILL.md").write_text("# tdd", encoding="utf-8")
+            prof, work = root / "prof", root / "work"
+            prof.mkdir()
+            work.mkdir()
+            loaded = stage_skills_into_workspace(bundle, prof, work, "codex")
+            self.assertEqual(loaded, ["pruebas-primero"])
+            self.assertTrue((work / ".agents" / "skills" / "pruebas-primero" / "SKILL.md").is_file())
+            self.assertFalse((prof / "skills").exists())
+
+        # Unexpected external SKILL.md read during a "Sin skills" run is flagged
+        seen_unexp, unexpected = set(), []
+        detect_unexpected_skill_reads(r"Get-Content C:/Users/demo/.agents/skills/implementar/SKILL.md", {}, seen_unexp, unexpected)
+        self.assertEqual(unexpected, ["implementar"])
+        # Expected bundle skill does NOT trigger unexpected warning
+        seen_unexp2, unexpected2 = set(), []
+        detect_unexpected_skill_reads(r"Get-Content work/.agents/skills/implementar/SKILL.md", {"implementar": "implementar"}, seen_unexp2, unexpected2)
+        self.assertEqual(unexpected2, [])
+
+    def test_stream_process_with_timeout_handles_silent_hang_and_stderr_drain(self):
+        import subprocess
+        from native_benchmark_runner import stream_process_with_timeout
+
+        # Normal run emitting both stdout and stderr drains cleanly without deadlock
+        proc_ok = subprocess.Popen(
+            [sys.executable, "-c", "import sys; print('ok-1'); print('err-1', file=sys.stderr); print('ok-2')"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        lines: list[str] = []
+        rc, err_tail = stream_process_with_timeout(proc_ok, 10, "TestOK", lambda l: lines.append(l.strip()))
+        self.assertEqual(rc, 0)
+        self.assertEqual(lines, ["ok-1", "ok-2"])
+        self.assertEqual(err_tail, ["err-1"])
+
+        # Silent hanging process must hit real wall-clock deadline (not block forever on stdout)
+        proc_hang = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(30)"],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        with self.assertRaises(TimeoutError):
+            stream_process_with_timeout(proc_hang, 1, "TestHang", lambda _: None)
+        self.assertIsNotNone(proc_hang.poll())
+
+    def test_inherited_run_dir_preserves_windows_user_acl_and_cleans_up(self):
+        import os
+        import subprocess
+        from native_benchmark_runner import extract_eval_error_snippet, inherited_run_dir
+
+        parent = Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "AIUsageIntelligence" / "benchmark-work"
+        created_path = None
+        with inherited_run_dir(parent) as root:
+            created_path = root
+            self.assertTrue(root.is_dir())
+            if os.name == "nt":
+                acl = subprocess.run(["icacls", str(root)], capture_output=True, text=True, timeout=10)
+                self.assertEqual(acl.returncode, 0)
+                # Must inherit explicit user ACE rather than Python 0o700's OWNER RIGHTS-only DACL
+                self.assertNotIn("OWNER RIGHTS", acl.stdout)
+        self.assertIsNotNone(created_path)
+        self.assertFalse(created_path.exists())
+
+        snippet = extract_eval_error_snippet("# Error: EPERM: operation not permitted, open 'src/x.mjs'\n")
+        self.assertEqual(snippet, "Error: EPERM: operation not permitted, open 'src/x.mjs'")
+
+    def test_python_config_loader_reads_shared_config_and_env_overrides(self):
+        import os
+        from unittest.mock import patch
+        from benchmarks import config as bm_config
+
+        cfg = bm_config.load_app_config(force_reload=True)
+        self.assertGreater(cfg["benchmarks"]["nativeEvalTimeoutSeconds"], 0)
+        self.assertIn("session-window-debug", cfg["benchmarks"]["harborTaskDigests"])
+        self.assertEqual(bm_config.min_agy_version_tuple(), (1, 5, 19))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            override_dir = Path(tmp) / "cfg"
+            override_dir.mkdir()
+            (override_dir / "app-config.json").write_text(
+                json.dumps({"benchmarks": {"nativeEvalTimeoutSeconds": 321, "minAgyVersion": "2.1.0"}}),
+                encoding="utf-8",
+            )
+            data_dir = Path(tmp) / "data"
+            with patch.dict(os.environ, {"AIUSAGE_CONFIG_DIR": str(override_dir), "AIUSAGE_DATA_DIR": str(data_dir)}):
+                overridden = bm_config.load_app_config(force_reload=True)
+                self.assertEqual(overridden["benchmarks"]["nativeEvalTimeoutSeconds"], 321)
+                self.assertEqual(bm_config.min_agy_version_tuple(), (2, 1, 0))
+                self.assertEqual(bm_config.resolve_benchmark_work_dir(), data_dir.resolve() / "benchmark-work")
+        bm_config.load_app_config(force_reload=True)
 
 
 if __name__ == "__main__":

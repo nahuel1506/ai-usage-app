@@ -3,15 +3,17 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { appendFile, mkdir, mkdtemp, rm, rmdir, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { PassThrough } from 'node:stream';
 import { join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
-import { prepareProjectIndex, projectPath, sessionProject } from './projects.mjs';
-import { recordedQuotaPoints, readQuotaRecordings, recordingScope } from './quota-recordings.mjs';
-import { windowsFrom } from './app-server.mjs';
-import { analyticsSummary, changesBetween, interactionSummary, prepareQuotaReport, reconcile, requestSummary } from './report.mjs';
-import { MonitorCadence, MonitorStream } from './monitor-stream.mjs';
-import { recentHistory, summarizeRollout } from './rollouts.mjs';
-import { interactionQuota, liveQuotaPoints, quotaObservations } from './interaction-quota.mjs';
+import { prepareProjectIndex, projectPath, sessionProject } from './shared/projects.mjs';
+import { recordedQuotaPoints, readQuotaRecordings, recordingScope } from './shared/quota-recordings.mjs';
+import { windowsFrom } from './providers/codex/app-server.mjs';
+import { analyticsSummary, changesBetween, interactionSummary, prepareQuotaReport, reconcile, requestSummary } from './analytics/report.mjs';
+import { createMonitorLifecycle } from './shared/collector-runtime.mjs';
+import { MonitorCadence, MonitorStream } from './shared/monitor-stream.mjs';
+import { recentHistory, summarizeRollout } from './providers/codex/rollouts.mjs';
+import { interactionQuota, liveQuotaPoints, quotaObservations } from './analytics/interaction-quota.mjs';
 
 const at = seconds => new Date(Date.UTC(2026, 0, 1) + seconds * 1000).toISOString();
 const row = (usedPercent, resetsAt = at(60)) => ({ pool: 'codex', minutes: 300, usedPercent, resetsAt });
@@ -43,6 +45,49 @@ test('la pausa suspende consultas automáticas y admite una lectura puntual sin 
   const timeout = setTimeout(() => { stop.abort(); cadence.wake(); }, 100);
   try { assert.equal(await cadence.next(0, stop.signal), true); }
   finally { clearTimeout(timeout); }
+});
+
+test('seleccionar chats no reemplaza la próxima lectura ni una actualización manual', async () => {
+  const commands = new PassThrough();
+  const stream = new MonitorStream(() => {});
+  const selections = [];
+  const monitor = createMonitorLifecycle({
+    watch: true, stream, commands, intervalMs: 30_000,
+    onSession: (session, id) => selections.push([session, id]),
+  });
+  try {
+    assert.equal(await monitor.nextCycle(), 'full');
+    monitor.finishFullCycle();
+    commands.write('session 0000000000000001 1\nsession 0000000000000002 2\n');
+    assert.equal(await monitor.nextCycle(), 'session');
+    assert.deepEqual(selections.at(-1), ['0000000000000002', '2']);
+    commands.write('sample\nsession 0000000000000001 3\n');
+    assert.equal(await monitor.nextCycle(), 'full');
+    monitor.finishFullCycle();
+    commands.write('pause\nsession 0000000000000002 4\n');
+    assert.equal(await monitor.nextCycle(), 'session');
+    commands.write('resume\n');
+    assert.equal(await monitor.nextCycle(), 'full');
+    commands.end();
+    assert.equal(await monitor.nextCycle(), null);
+  } finally {
+    monitor.cleanup();
+    commands.destroy();
+  }
+});
+
+test('una selección pendiente al vencer el intervalo mantiene la lectura de cuota', async () => {
+  const commands = new PassThrough();
+  const monitor = createMonitorLifecycle({ watch: true, stream: new MonitorStream(() => {}), commands, intervalMs: 0 });
+  try {
+    assert.equal(await monitor.nextCycle(), 'full');
+    monitor.finishFullCycle();
+    commands.write('session 0000000000000001 1\n');
+    assert.equal(await monitor.nextCycle(), 'full');
+  } finally {
+    monitor.cleanup();
+    commands.destroy();
+  }
 });
 
 test('el stream entrega cuota, índice liviano y detalle paginado en eventos independientes y limitados', () => {
@@ -106,6 +151,60 @@ test('el ranking usa la misma ventana que el desglose e ignora automatizaciones 
   assert.deepEqual([chat.blocks, chat.maxBlockDrop], [1, 70]);
   assert.equal(period.quotaAverages.avg5hPerTurnPp, 35);
   assert.equal(period.quotaAverages.measured5hTurns, 2);
+});
+
+test('la comparación y el promedio por proyecto cuentan preguntas raíz y conservan bajas de 0 %', () => {
+  const history = quotaLedgerFixture([
+    { key: 'alpha1', start: 120, end: 160 },
+    { key: 'alpha2', start: 500, end: 550 },
+    { key: 'beta', start: 700, end: 750 },
+    { key: 'automatic', start: 900, end: 950, automatic: true },
+  ], [
+    [119, 0, 18000], [161, 30, 18000],
+    [499, 30, 18000], [551, 30, 18000],
+    [699, 30, 18000], [751, 90, 18000],
+    [899, 90, 18000], [951, 100, 18000],
+  ]);
+  history.projects = [{ reference: 'p1', name: 'Proyecto' }, { reference: 'p2', name: 'Proyecto' }];
+  history.sessionCatalog = [
+    { reference: 'chat', projectReference: 'p1' },
+    { reference: 'other-chat', projectReference: 'p2' },
+  ];
+  history.turns.get('alpha1').family = 'family';
+  history.turns.get('beta').session = 'other-chat';
+  history.turns.get('automatic').session = 'ungrouped-chat';
+  history.requests.get('beta').effort = 'high';
+  history.turns.set('child', {
+    ...history.turns.get('alpha1'), key: 'child', session: 'other-chat',
+    composer: false, child: true, started: Date.parse(at(130)), ended: Date.parse(at(150)),
+  });
+  history.requests.set('child', {
+    ...history.requests.get('alpha1'), turn: 'child', time: Date.parse(at(140)),
+  });
+  history.snapshots.push(...history.snapshots.map(reading => ({
+    ...reading, minutes: 10080, resetsAt: at(604800), usedPercent: reading.usedPercent / 2,
+  })));
+
+  const { periods } = analyticsSummary(history, Date.parse(at(1100)));
+  for (const period of Object.values(periods)) {
+    const rows = period.byModelEffort;
+    const count = property => rows.reduce((sum, row) => sum + row[property], 0);
+    assert.equal(count('turns'), 3);
+    assert.equal(period.observedQuestions, 3);
+    assert.equal(count('measured5hTurns'), 3);
+    assert.equal(period.quotaAverages.avg5hPerTurnPp, 30);
+    assert.equal(period.quotaAverages.measured5hTurns, 3);
+    assert.equal(count('measuredWeekTurns'), 3);
+    assert.equal(period.quotaAverages.avgWeekPerTurnPp, 15);
+
+    const { p1, p2, '': ungrouped } = period.byProjectModelEffort;
+    assert.deepEqual([p1.observedSessions, p1.observedQuestions, p1.quotaAverages.avg5hPerTurnPp], [1, 2, 15]);
+    assert.deepEqual([p2.observedSessions, p2.observedQuestions, p2.quotaAverages.avg5hPerTurnPp], [1, 1, 60]);
+    assert.equal(p1.byModelEffort[0].requests, 3);
+    assert.equal(p2.byModelEffort[0].requests, 1);
+    assert.equal(ungrouped.observedQuestions, 0);
+    assert.equal(ungrouped.byModelEffort[0].measured5hTurns, 0);
+  }
 });
 
 test('el período conserva el pico aunque haya más de 32 ventanas de 5 h', () => {
@@ -231,6 +330,10 @@ test('excluye de la cuota por modelo una pregunta mixta con un subagente a ambos
   const { periods } = analyticsSummary(history, time(86405));
   assert.equal(periods['24h'].byModel[0].measured5hTurns, 0);
   assert.ok(periods['7d'].byModel.every(model => model.measured5hTurns === 0));
+  assert.equal(periods['24h'].observedQuestions, 1);
+  assert.equal(periods['24h'].byModelEffort.find(row => row.model === 'gpt-6.2-sol').turns, 1);
+  assert.equal(periods['24h'].byModelEffort.find(row => row.model === 'gpt-6.2-astra').turns, 0);
+  assert.equal(periods['7d'].quotaAverages.measured5hTurns, 0);
   assert.equal(periods['7d'].quotaRankings[0].prompts[0].drop, 7);
 });
 

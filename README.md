@@ -19,7 +19,7 @@ Aplicación de escritorio **local-first** para Windows que monitorea en vivo el 
   - **Resumen:** cuota disponible en vivo, reinicios, autonomía estimada, gráfico de evolución, historial desplegable de lecturas y panel unificado de fuentes, privacidad y glosario.
   - **Chats y análisis:** elegí un proyecto o chat. Cada turno muestra las bajas de 5 h y semanal en la misma fila. La ventana en curso aparece encima del historial y podés elegir una para filtrar los turnos.
   - **Vista general:** explorá `24 h / 7 días / 30 días` por chat, por prompt o por ventana de cuota. El gráfico y el detalle comparten la selección y el desglose distingue el uso de cuenta de las bajas exactas y parciales. También podés comparar modelos, niveles de esfuerzo y equivalente API.
-  - **Benchmarks & Versus:** hub unificado con tres sub-pestañas: **Ejecutar** (harness nativo real sin Docker + benchmarks personalizados/visuales + Terminal-Bench 4.1 opcional en Docker), **Versus** (selectores en cascada Familia → Modelo → Esfuerzo, carreras concretas vs histórico, desglose legible de tests y ejecución paralela entre pools independientes) y **Resultados** (KPIs, delta A/B de skills y exportación CSV).
+  - **Benchmarks.** En **Pruebas**, configurá una tarea, elegí uno o más modelos y decidí si corrés con skills, sin skills o ambas condiciones A/B. La comparación muestra veredicto, tests, bajas de 5 horas y semanal, tiempo y tokens. En **Resultados** podés revisar el histórico y exportarlo. El equivalente API del plan se calcula al desplegarlo en Pruebas.
   - **Tema claro y oscuro:** detecta automáticamente la preferencia de Windows y permite alternar con un clic.
 
 ## Requisitos
