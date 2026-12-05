@@ -927,8 +927,10 @@ public partial class MainWindow
     private static BenchmarkReading SuiteReading(QuotaSample before, QuotaSample? after, int minutes, string pool, bool concurrentLocal = false)
     {
         if (after is null || before.Provider != after.Provider || before.Quota.Text("source") != after.Quota.Text("source") ||
-            before.Root.Text("accountScope") != after.Root.Text("accountScope") || before.At >= after.At)
+            before.AccountScope != after.AccountScope || before.At >= after.At)
             return BenchmarkReading.Unavailable;
+        if (before.AccountScope is null)
+            return new BenchmarkReading("unverified", null, before.At, after.At, null);
         var oldWindow = before.Window(minutes, pool);
         var newWindow = after.Window(minutes, pool);
         if (oldWindow.Number("usedPercent") is not { } oldUsed || newWindow.Number("usedPercent") is not { } newUsed)

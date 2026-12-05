@@ -419,6 +419,7 @@ export async function recentAntigravityHistory(home = defaultAntigravityHome(), 
     skippedFiles: skipped,
     unavailableRoots,
     sameAccountFiles: 0,
+    localProfileFiles: 0,
     unverifiedFiles: 0,
     otherAccountFiles: 0,
     malformedLines: 0,
@@ -456,7 +457,7 @@ export async function recentAntigravityHistory(home = defaultAntigravityHome(), 
     }
 
     coverage.scannedFiles++;
-    coverage.sameAccountFiles++;
+    coverage.localProfileFiles++;
     coverage.malformedLines += parsed.malformed;
     parsedEntries.push({ file, parsed });
     if (parsed.rawId) parsedByRawId.set(parsed.rawId.toLowerCase(), parsed);

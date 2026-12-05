@@ -1022,6 +1022,7 @@ public partial class MainWindow
         "combined" => "Varios envíos",
         "shared" => "Compartida",
         "partial" => "Parcial",
+        "unverified" => "Cuenta sin verificar",
         "discontinuity" => "Reinicio o cambio",
         "split" => "Varios reinicios",
         _ => "Sin lectura",

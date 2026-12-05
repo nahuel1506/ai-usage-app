@@ -113,34 +113,8 @@ public partial class MainWindow : Window
             InitializeProviderAsync(providers[ProviderKind.Antigravity]));
     }
 
-    private async Task InitializeProviderAsync(ProviderState state)
-    {
-        if (state.Busy || state.Collector is not null) return;
-        state.Busy = true;
-        UpdateButtons();
-        try
-        {
-            var saved = await Collector.LoadSavedAsync(state.Kind);
-            state.Samples.AddRange(saved);
-            state.HistoryDirty = true;
-            if (state.Samples.LastOrDefault() is { } last)
-            {
-                state.LatestSample = last;
-                UpdateProviderLiveBadges(state, last);
-                RenderOverviewProvider(state, last);
-                if (state.Kind == overviewChartProvider) RefreshHistoryIfVisible();
-                if (state.Kind == activeProvider) Display(state, last);
-            }
-            state.Busy = false;
-            await CollectAsync(state, watch: true);
-        }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
-        {
-            SetProviderStatus(state, "Sin grabaciones previas.", Amber);
-            state.Busy = false;
-            await CollectAsync(state, watch: true);
-        }
-    }
+    private Task InitializeProviderAsync(ProviderState state) =>
+        state.Busy || state.Collector is not null ? Task.CompletedTask : CollectAsync(state, watch: true);
 
     private void SwitchProvider(object sender, RoutedEventArgs e)
     {
@@ -610,6 +584,8 @@ public partial class MainWindow : Window
                 if (await Collector.DecodeAsync(line) is not { } root) continue;
                 if (QuotaSample.From(root, watch, state.Kind) is { } sample)
                 {
+                    if (sample.AccountScope != state.LatestSample?.AccountScope)
+                        await ChangeQuotaAccountAsync(state, sample);
                     state.LatestSucceeded = true;
                     state.ManualRefreshPending = false;
                     state.LatestSample = sample;
@@ -637,7 +613,12 @@ public partial class MainWindow : Window
                     state.LatestSucceeded = false;
                     state.ManualRefreshPending = false;
                     UpdateButtons();
-                    SetProviderStatus(state, "Reintentando…", Amber);
+                    SetProviderStatus(state, state.LatestSample is null ? "Esperando lectura" : "Lectura anterior", Amber);
+                    if (root.Get("analytics").ValueKind == JsonValueKind.Object)
+                        state.CurrentAnalytics = root.Get("analytics");
+                    if (state.LatestSample is { } last) RenderOverviewProvider(state, last);
+                    if (state.Kind == activeProvider && root.Get("interactionDetails").ValueKind == JsonValueKind.Object)
+                        DisplayInteractions(state, root);
                 }
             }
             await process.WaitForExitAsync();
@@ -661,6 +642,32 @@ public partial class MainWindow : Window
             state.Stopping = false;
             UpdateButtons();
             CheckCloseComplete();
+        }
+    }
+
+    private async Task ChangeQuotaAccountAsync(ProviderState state, QuotaSample sample)
+    {
+        state.Samples.Clear();
+        state.CurrentInteractions = default;
+        state.CurrentAnalytics = default;
+        state.AvailableSessions = [];
+        state.PendingSession = null;
+        state.SelectedProject = "*";
+        state.SelectedChatFilter = "*";
+        state.SelectedChatBlock = null;
+        state.PromptDetailOpen = false;
+        hierarchySelections[state.Kind].ResetAll();
+        if (sample.AccountScope is { } scope)
+        {
+            try
+            {
+                var saved = await Collector.LoadSavedAsync(state.Kind, scope);
+                state.Samples.AddRange(saved.Where(s => s.At < sample.At).DistinctBy(s => s.At));
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+            {
+                // A live reading is usable even when saved readings cannot be loaded.
+            }
         }
     }
 
@@ -829,7 +836,9 @@ public partial class MainWindow : Window
     {
         if (OvCodexShortQuota is null) return;
         var weeklyOnly = sample.IsWeeklyOnly;
-        var profiles = state.CurrentAnalytics.Rows("promptQuota").ToArray();
+        var profiles = state.LatestSucceeded && sample.AccountScope is not null &&
+            sample.At >= DateTimeOffset.UtcNow.AddSeconds(-2 * Collector.IntervalSeconds)
+            ? state.CurrentAnalytics.Rows("promptQuota").ToArray() : [];
 
         if (state.Kind == ProviderKind.Codex)
         {
@@ -889,7 +898,7 @@ public partial class MainWindow : Window
         var left = sample.Left(minutes, pool == "codex" ? null : pool);
         var low = profile.Number("low");
         var high = profile.Number("high");
-        text.Visibility = left.HasValue ? Visibility.Visible : Visibility.Collapsed;
+        text.Visibility = left.HasValue && profiles.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (!left.HasValue || count < 8 || high is not > 0)
         {
             text.Text = count < 8 ? "Estimación sin muestra suficiente" : "Sin baja medible aún";
@@ -947,6 +956,7 @@ public partial class MainWindow : Window
             AgSourceDetail.Text = (sample.Quota.Text("source") == "agy-cli"
                     ? $"agy /usage: {LocalTime(sample.At)} ({Number(sample.Quota.Count("readMs"))} ms · 0 tokens).\n"
                     : "Esperando lectura de agy /usage.\n")
+                + (sample.AccountScope is null ? "Cuenta sin verificar. La cuota disponible corresponde a la lectura indicada.\n" : "")
                 + $"SQLite: {Number(read)}/{Number(discovered)} chats · {Number(requestCount)} pasos en las últimas 24 h.";
         }
     }
@@ -1638,8 +1648,10 @@ public partial class MainWindow : Window
             RenderSessionComparison();
             return;
         }
-        SetChatStatus(state.CurrentInteractions.Get("projectCatalogStale").ValueKind == JsonValueKind.True
-            ? "Catálogo de proyectos pendiente de actualizar." : null);
+        SetChatStatus(state.Kind == ProviderKind.Antigravity && state.LatestSample?.AccountScope is null
+            ? "Cuenta sin verificar. La cuota disponible se muestra en Resumen."
+            : state.CurrentInteractions.Get("projectCatalogStale").ValueKind == JsonValueKind.True
+                ? "Catálogo de proyectos pendiente de actualizar." : null);
         SyncWindowMode(state);
         var allTurns = state.CurrentInteractions.Rows("turns").ToArray();
 
@@ -2465,8 +2477,9 @@ public partial class MainWindow : Window
 
     private void AddSample(ProviderState state, QuotaSample sample)
     {
-        if (state.Kind == ProviderKind.Antigravity && !sample.Quota.Rows("windows").Any()) return;
-        state.Samples.Add(sample with { Root = JsonSerializer.SerializeToElement(new { quota = sample.Quota }) });
+        if (sample.AccountScope is null) state.Samples.Clear();
+        state.Samples.Add(sample with { Root = JsonSerializer.SerializeToElement(new
+            { quota = sample.Quota, accountScope = sample.AccountScope }) });
         if (state.Samples.Count > 500) state.Samples.RemoveRange(0, state.Samples.Count - 500);
         state.HistoryDirty = true;
         if (state.Kind == overviewChartProvider)
@@ -2494,20 +2507,24 @@ public partial class MainWindow : Window
         var weeklyOnly = IsWeeklyOnly(state);
         var ordered = state.Samples.OrderBy(s => s.At).ToList();
         var rows = new List<object>(ordered.Count);
+        var minutes = weeklyOnly ? 10080 : 300;
+        var pool = isCodex ? "codex" : "gemini";
+        QuotaSample? previous = null;
         double? prevTracked = null;
 
         foreach (var sample in ordered)
         {
             var shortVal = isCodex ? sample.Left(300) : sample.Left(300, "gemini");
             var weekVal = isCodex ? sample.Left(10080) : sample.Left(10080, "gemini");
-            var tracked = weeklyOnly ? weekVal : (shortVal ?? weekVal);
+            var tracked = sample.Left(minutes, pool);
             string deltaStr = "—";
-            if (tracked.HasValue && prevTracked.HasValue)
+            if (tracked.HasValue && prevTracked.HasValue && previous?.IsComparableTo(sample, minutes, pool) == true)
             {
                 var diff = tracked.Value - prevTracked.Value;
                 deltaStr = Math.Abs(diff) < 0.005 ? "0 %" : diff.ToString("+0.##;-0.##;0", Locale) + " %";
             }
             prevTracked = tracked;
+            previous = sample;
             rows.Add(new
             {
                 Time = LocalTime(sample.At),

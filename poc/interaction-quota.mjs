@@ -173,6 +173,7 @@ function measureWindow(minutes, samples, turn, turnIndex, pool = null) {
     otherTurns: 0,
   };
   if (!left || !right || left.time >= right.time) return result;
+  if (left.accountComparable === false || right.accountComparable === false) return result;
 
   const reset = Date.parse(left.resetsAt);
   const usedBySource = new Map();

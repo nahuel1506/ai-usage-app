@@ -3,7 +3,7 @@
 // monitor both providers with the same UI and attribution semantics.
 
 import { randomBytes, randomUUID } from 'node:crypto';
-import { appendFile, mkdir, readdir, readFile, stat } from 'node:fs/promises';
+import { appendFile, mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -14,6 +14,7 @@ import { recentAntigravityHistory } from './antigravity-db.mjs';
 import { applyExternalPricing } from './pricing.mjs';
 import { readPricingCache, syncPricingCache } from './pricing-sync.mjs';
 import { analyticsSummary, interactionSummary, requestSummary } from './report.mjs';
+import { quotaReadingFrame, unverifiedQuotaPoints } from './quota-recordings.mjs';
 
 const HELP = `node poc/antigravity-poc.mjs
 node poc/antigravity-poc.mjs --watch --interval 30 [--samples 10]
@@ -31,71 +32,6 @@ function numberInRange(value, name, min, max) {
   const number = Number(value);
   if (number < min || number > max) throw new Error(name + ' admite de ' + min + ' a ' + max + '.');
   return number;
-}
-
-async function readSavedRecordings(folder) {
-  let entries;
-  try { entries = await readdir(folder, { withFileTypes: true }); }
-  catch { return []; }
-  const files = [];
-  for (const entry of entries) {
-    if (!entry.isFile() || !/^antigravity-[a-z0-9-]+\.jsonl$/i.test(entry.name)) continue;
-    const path = join(folder, entry.name);
-    try { files.push({ path, mtimeMs: (await stat(path)).mtimeMs }); }
-    catch { /* Ignore removed file */ }
-  }
-  files.sort((a, b) => b.mtimeMs - a.mtimeMs);
-
-  const items = [];
-  for (const file of files.slice(0, 256)) {
-    try {
-      const text = await readFile(file.path, 'utf8');
-      for (const line of text.split(/\r?\n/)) {
-        if (!line.trim()) continue;
-        try {
-          const row = JSON.parse(line);
-          const time = Date.parse(row.quota?.observedAt ?? row.observedAt);
-          if (row.type === 'sample' && Array.isArray(row.quota?.windows) && row.quota.windows.length && Number.isFinite(time)) {
-            items.push({ time, quota: row.quota, recorded: true });
-          }
-        } catch { /* Ignore partial line */ }
-      }
-    } catch { /* Ignore unreadable file */ }
-  }
-  items.sort((a, b) => a.time - b.time);
-  return items.slice(-50_000);
-}
-
-function latestWindowsFrom(records) {
-  const byKey = new Map();
-  for (const rec of records) {
-    for (const w of rec.quota?.windows ?? []) {
-      const key = `${w.pool || 'gemini'}/${w.minutes ?? 300}`;
-      byKey.set(key, w);
-    }
-  }
-  return [...byKey.values()];
-}
-
-function toQuotaPoints(records) {
-  return records.flatMap(rec => {
-    const time = rec.time ?? Date.parse(rec.quota?.observedAt);
-    if (!Number.isFinite(time)) return [];
-    const source = rec.quota?.source || 'manual-settings';
-    return (rec.quota?.windows ?? [])
-      .filter(w => Number.isFinite(w.usedPercent) && w.usedPercent >= 0)
-      .map(w => ({
-        pool: w.pool || 'gemini',
-        minutes: w.minutes ?? 300,
-        usedPercent: w.usedPercent,
-        resetsAt: w.resetsAt ?? new Date(time + (w.minutes ?? 300) * 60_000).toISOString(),
-        time,
-        scope: 'same',
-        plan: 'Antigravity',
-        source,
-        recorded: Boolean(rec.recorded),
-      }));
-  });
 }
 
 async function main() {
@@ -136,7 +72,7 @@ async function main() {
     return;
   }
   if (values['quota-only']) {
-    console.log(JSON.stringify({ type: 'sample', quota: await readAgyUsage(agyExecutable) }));
+    console.log(JSON.stringify(quotaReadingFrame('antigravity', await readAgyUsage(agyExecutable), null)));
     return;
   }
   const dataFolder = join(process.env.LOCALAPPDATA || join(homedir(), '.local', 'state'), 'AIUsageIntelligence');
@@ -149,8 +85,6 @@ async function main() {
   const salt = randomBytes(32);
 
   const workspace = { selected: null, dbCache: new Map() };
-  const recordedHistory = await readSavedRecordings(recordingsFolder);
-  const liveRecords = [];
 
   let watchOutput = null;
   if (values.watch) {
@@ -208,25 +142,11 @@ async function main() {
             workspace,
           ),
         ]);
-        let quotaSample;
-        if (agyResult && agyResult.windows.length > 0) {
-          quotaSample = agyResult;
-          liveRecords.push({ time: Date.parse(agyResult.observedAt), quota: agyResult, recorded: Boolean(watchOutput) });
-          if (liveRecords.length > 20_000) liveRecords.shift();
-        } else {
-          const fallbackWindows = latestWindowsFrom([...recordedHistory, ...liveRecords]);
-          quotaSample = {
-            source: fallbackWindows.length ? 'manual-settings' : 'none',
-            observedAt: new Date().toISOString(),
-            readMs: 0,
-            plan: 'Antigravity',
-            windows: fallbackWindows,
-          };
-        }
-
+        const quotaFrame = quotaReadingFrame('antigravity', agyResult, null);
         const until = Date.now();
         const since = until - hours * 3_600_000;
-        const quotaPoints = toQuotaPoints([...recordedHistory, ...liveRecords]);
+        // The usage command confirms the balance, but carries no account identity.
+        const quotaPoints = unverifiedQuotaPoints(agyResult);
 
         const details = values.details
           ? interactionSummary(history, since, until, quotaPoints, Boolean(values['session-view']), {
@@ -239,10 +159,7 @@ async function main() {
         }
 
         const baseFrame = {
-          type: 'sample',
-          provider: 'antigravity',
-          quota: quotaSample,
-          accountComparable: true,
+          ...quotaFrame,
           historyCoverage: history.coverage,
           tokenRecords: requestSummary(history, since, until, 'antigravity'),
           reconciliation: [],
@@ -250,7 +167,7 @@ async function main() {
           changes: [],
         };
 
-        if (watchOutput && quotaSample.source === 'agy-cli') {
+        if (watchOutput && quotaFrame.type === 'sample') {
           await appendFile(watchOutput, JSON.stringify(baseFrame) + '\n', { mode: 0o600 });
         }
 

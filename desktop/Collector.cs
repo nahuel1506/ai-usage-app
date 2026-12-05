@@ -178,7 +178,7 @@ internal sealed class Collector
     internal static Task<JsonElement?> DecodeAsync(string line) =>
         Task.Run(() => Decode(line));
 
-    internal static Task<List<QuotaSample>> LoadSavedAsync(ProviderKind provider) => Task.Run(async () =>
+    internal static Task<List<QuotaSample>> LoadSavedAsync(ProviderKind provider, string accountScope) => Task.Run(async () =>
     {
         var result = new List<QuotaSample>();
         if (!Directory.Exists(Recordings)) return result;
@@ -194,7 +194,8 @@ internal sealed class Collector
                 if (stream.Length > 512 * 1024) stream.Seek(-512 * 1024, SeekOrigin.End);
                 using var reader = new StreamReader(stream);
                 while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
-                    if (Decode(line) is { } root && QuotaSample.From(root, true, provider) is { } sample)
+                    if (Decode(line) is { } root && QuotaSample.From(root, true, provider) is { } sample &&
+                        sample.AccountScope == accountScope)
                         result.Add(sample);
             }
             catch (IOException) { }
@@ -241,10 +242,22 @@ internal static class JsonFields
 internal sealed record QuotaSample(DateTimeOffset At, JsonElement Root, bool Saved, ProviderKind Provider)
 {
     internal JsonElement Quota => Root.Get("quota");
+    internal string? AccountScope => Root.Text("accountScope");
 
     internal static QuotaSample? From(JsonElement root, bool saved, ProviderKind provider) =>
-        root.Text("type") == "sample" && root.Get("quota").Date("observedAt") is { } time
+        root.Text("type") == "sample" && root.Get("quota").Date("observedAt") is { } time &&
+        root.Get("quota").Rows("windows").Any()
             ? new QuotaSample(time, root, saved, provider) : null;
+
+    internal bool IsComparableTo(QuotaSample next, int minutes, string pool)
+    {
+        if (Provider != next.Provider || AccountScope is null || AccountScope != next.AccountScope ||
+            Quota.Text("plan") != next.Quota.Text("plan") || At >= next.At) return false;
+        var reset = Window(minutes, pool).Date("resetsAt");
+        var nextReset = next.Window(minutes, pool).Date("resetsAt");
+        return reset is { } before && nextReset is { } after &&
+            before > next.At && after > next.At && Math.Abs((after - before).TotalSeconds) <= 2;
+    }
 
     internal JsonElement Window(int minutes, string? pool = null)
     {

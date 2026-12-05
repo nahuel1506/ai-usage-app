@@ -7,7 +7,7 @@ import { setTimeout as wait } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline';
 import { liveQuotaPoints } from './interaction-quota.mjs';
-import { recordedQuotaPoints, readQuotaRecordings, recordingScope } from './quota-recordings.mjs';
+import { quotaReadingFrame, recordedQuotaPoints, readQuotaRecordings, recordingScope } from './quota-recordings.mjs';
 import { prepareProjectIndex, readProjectFolders } from './projects.mjs';
 import { openCodex } from './app-server.mjs';
 import { applyExternalPricing } from './pricing.mjs';
@@ -66,7 +66,7 @@ async function main() {
     try {
       const { accountId, sample } = await client.snapshot();
       const accountScope = await recordingScope(dataFolder, accountId);
-      console.log(JSON.stringify({ type: 'sample', quota: sample, accountScope }));
+      console.log(JSON.stringify(quotaReadingFrame('codex', sample, accountScope)));
     } finally {
       await client.close();
     }
@@ -118,8 +118,7 @@ async function main() {
   async function record(frame, interactionDetails, analytics) {
 
     if (output) {
-      const stored = frame.type === 'sample' && accountScope ? { ...frame, accountScope } : frame;
-      await appendFile(output, JSON.stringify(stored) + '\n', { mode: 0o600 });
+      await appendFile(output, JSON.stringify(frame) + '\n', { mode: 0o600 });
     }
     const rendered = {
       ...frame,
@@ -202,9 +201,7 @@ async function main() {
           details.projectCatalogStale = workspace.projectCatalogStale;
         }
         await record({
-          type: 'sample',
-          quota: current.sample,
-          accountComparable: Boolean(current.accountId),
+          ...quotaReadingFrame('codex', current.sample, accountScope),
           historyCoverage: history.coverage,
           tokenRecords: requestSummary(history, since, until),
           reconciliation: reconcile(current.sample, history),
