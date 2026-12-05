@@ -110,6 +110,8 @@ public partial class MainWindow : Window
 
     private void WireChildViews()
     {
+        OverviewUi.CodexSetupButton.Click += LocateCodex;
+        OverviewUi.ProviderLocateCodexButton.Click += LocateCodex;
         OverviewUi.AntigravitySetupButton.Click += SetupAntigravity;
         OverviewUi.JumpToProviderActivityRequested += JumpToProviderActivity;
         OverviewUi.SelectOverviewChartProviderRequested += SelectOverviewChartProvider;

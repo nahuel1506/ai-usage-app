@@ -221,7 +221,13 @@ public partial class MainWindow
             var previousGemini = state.QuotaFor("gemini");
             var previousOther = state.QuotaFor("claude_gpt");
             var sample = QuotaSample.From(body, watch, state.Kind);
-            if (state.Kind == ProviderKind.Antigravity)
+            if (state.Kind == ProviderKind.Codex)
+            {
+                codexQuotaFailure = sample is null ? body.Text("reason") : null;
+                if (sample is not null) codexSetupError = null;
+                UpdateCodexSetup();
+            }
+            else if (state.Kind == ProviderKind.Antigravity)
             {
                 antigravityQuotaFailure = sample is null ? body.Text("reason") : null;
                 if (sample is not null)

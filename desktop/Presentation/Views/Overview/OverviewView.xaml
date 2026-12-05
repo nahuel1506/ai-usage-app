@@ -5,8 +5,12 @@
     <StackPanel>
         <Border x:Name="ProviderDiscoveryCard" Style="{StaticResource Card}" Padding="16" Margin="0,0,0,14">
             <StackPanel>
-                <TextBlock x:Name="ProviderDiscoveryTitle" Text="Buscando agentes…" Style="{StaticResource CardTitle}"/>
-                <TextBlock x:Name="ProviderDiscoveryHint" Text="Abrí el agente que usás y volvé a consultar." Margin="0,5,0,0"
+                <DockPanel>
+                    <Button x:Name="ProviderLocateCodexButton" DockPanel.Dock="Right" Content="Ubicar codex.exe…"
+                            Style="{StaticResource SegmentButton}" Padding="10,4" Margin="10,0,0,0" Visibility="Collapsed"/>
+                    <TextBlock x:Name="ProviderDiscoveryTitle" Text="Buscando agentes…" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBlock x:Name="ProviderDiscoveryHint" Text="Abrí el agente que usás y volvé a consultar, o indicá dónde tenés codex.exe." Margin="0,5,0,0"
                            Style="{StaticResource Meta}" TextWrapping="Wrap" Visibility="Collapsed"/>
             </StackPanel>
         </Border>
@@ -30,6 +34,11 @@
                         </Border>
                         <TextBlock x:Name="OvCodexMeta" Text="Conectando…" Style="{StaticResource Meta}" FontSize="11.5" Margin="10,0,0,0" VerticalAlignment="Center"/>
                     </StackPanel>
+                </DockPanel>
+                <DockPanel x:Name="CodexSetupRow" Margin="0,0,0,10" Visibility="Collapsed">
+                    <Button x:Name="CodexSetupButton" DockPanel.Dock="Right" Margin="10,0,0,0" VerticalAlignment="Center"
+                            Style="{StaticResource SegmentButton}" Content="Ubicar codex.exe…" Padding="10,4"/>
+                    <TextBlock x:Name="CodexSetupHint" Style="{StaticResource Meta}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                 </DockPanel>
                 <UniformGrid x:Name="OvCodexQuotaGrid" Rows="1" Columns="2" Margin="-6,0,-6,0" Visibility="Collapsed">
                     <Border x:Name="OvCodexShortCard" Style="{StaticResource SubCard}" Padding="15" Margin="6,0">

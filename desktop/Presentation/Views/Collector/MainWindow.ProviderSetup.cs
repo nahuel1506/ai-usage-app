@@ -19,6 +19,8 @@ public partial class MainWindow
     private string? antigravityInstallProgress;
     private string? antigravitySetupError;
     private string? antigravityQuotaFailure;
+    private string? codexSetupError;
+    private string? codexQuotaFailure;
     private bool agyAvailable;
     private string? detectedCodexPath;
 
@@ -100,6 +102,7 @@ public partial class MainWindow
         OverviewUi.ProviderDiscoveryCard.Visibility = VisibleWhen(!any);
         OverviewUi.ProviderDiscoveryTitle.Text = providersChecked ? "No se detectaron agentes" : "Buscando agentes…";
         OverviewUi.ProviderDiscoveryHint.Visibility = VisibleWhen(providersChecked && !any);
+        OverviewUi.ProviderLocateCodexButton.Visibility = VisibleWhen(providersChecked && !any);
         ActivityUi.ActProvCodexBtn.Visibility = VisibleWhen(codex);
         ActivityUi.ActProvAgBtn.Visibility = VisibleWhen(antigravity);
         ActivityUi.CodexColumn.Width = new GridLength(codex ? 1 : 0, GridUnitType.Star);
@@ -128,8 +131,57 @@ public partial class MainWindow
             RenderBenchmarks();
             if (IsVersusVisible) RenderVersus();
         }
+        UpdateCodexSetup();
         UpdateAntigravitySetup();
         RefreshTopStatus();
+    }
+
+    private void UpdateCodexSetup()
+    {
+        if (OverviewUi.CodexSetupRow is null) return;
+        var missing = detectedCodexPath is null || codexQuotaFailure == "codex-missing";
+        var offer = providers[ProviderKind.Codex].Detected && (missing || codexSetupError is not null);
+        OverviewUi.CodexSetupRow.Visibility = VisibleWhen(offer);
+        OverviewUi.CodexSetupHint.Text = codexSetupError ??
+            "No se encontró codex.exe automáticamente. Elegí el archivo codex.exe (o Codex.exe / codex.cmd) donde está instalado.";
+        if (!providers[ProviderKind.Codex].Detected && codexSetupError is not null && OverviewUi.ProviderDiscoveryHint is not null)
+        {
+            OverviewUi.ProviderDiscoveryHint.Text = codexSetupError;
+            OverviewUi.ProviderDiscoveryHint.Visibility = Visibility.Visible;
+        }
+    }
+
+    private async void LocateCodex(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Seleccioná codex.exe (o Codex.exe / codex.cmd)",
+                Filter = "Codex (codex.exe;codex.cmd)|codex.exe;codex.cmd|Todos los ejecutables (*.exe;*.cmd)|*.exe;*.cmd",
+                CheckFileExists = true,
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            var resolved = Collector.ResolveCodexCliFromCandidate(dialog.FileName);
+            if (resolved is null)
+            {
+                codexSetupError = "Ese archivo no contiene un ejecutable CLI de Codex válido. Buscá codex.exe (por ejemplo en resources\\codex.exe).";
+                UpdateCodexSetup();
+                return;
+            }
+            codexSetupError = null;
+            codexQuotaFailure = null;
+            AppSettings.SaveCodexExecutablePath(resolved);
+            Collector.SetCodexPath(resolved);
+            await DetectProvidersAsync();
+            await RefreshProviderAsync(providers[ProviderKind.Codex]);
+        }
+        catch (Exception error)
+        {
+            App.LogCrash("LocateCodex", error);
+            codexSetupError = "No se pudo configurar la ruta de Codex. Probá de nuevo.";
+            UpdateCodexSetup();
+        }
     }
 
     private void UpdateAntigravitySetup()

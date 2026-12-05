@@ -16,6 +16,7 @@ internal static class AppSettings
     internal sealed class State
     {
         public bool? DarkTheme { get; set; }
+        public string? CodexExecutablePath { get; set; }
         public Dictionary<string, double> MonthlyPlanPrices { get; } = new(StringComparer.OrdinalIgnoreCase);
     }
 
@@ -44,6 +45,11 @@ internal static class AppSettings
 
                 if (root.TryGetProperty("DarkTheme", out var dark) && dark.ValueKind is JsonValueKind.True or JsonValueKind.False)
                     state.DarkTheme = dark.GetBoolean();
+                if (root.TryGetProperty("CodexExecutablePath", out var codexBin) && codexBin.ValueKind == JsonValueKind.String)
+                {
+                    var trimmed = codexBin.GetString()?.Trim();
+                    if (!string.IsNullOrEmpty(trimmed)) state.CodexExecutablePath = trimmed;
+                }
                 if (root.TryGetProperty("CodexMonthlyUsd", out var codex) && codex.TryGetDouble(out var cv) && double.IsFinite(cv) && cv >= 0)
                     state.MonthlyPlanPrices["Codex"] = cv;
                 if (root.TryGetProperty("AntigravityMonthlyUsd", out var ag) && ag.TryGetDouble(out var av) && double.IsFinite(av) && av >= 0)
@@ -70,6 +76,16 @@ internal static class AppSettings
         }
     }
 
+    internal static void SaveCodexExecutablePath(string? path)
+    {
+        lock (Sync)
+        {
+            var current = Load();
+            current.CodexExecutablePath = string.IsNullOrWhiteSpace(path) ? null : path.Trim();
+            WriteLocked(current);
+        }
+    }
+
     internal static void SaveMonthlyPlanPrices(IReadOnlyDictionary<string, double> prices)
     {
         lock (Sync)
@@ -90,6 +106,7 @@ internal static class AppSettings
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
             var payload = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
             if (state.DarkTheme.HasValue) payload["DarkTheme"] = state.DarkTheme.Value;
+            if (!string.IsNullOrWhiteSpace(state.CodexExecutablePath)) payload["CodexExecutablePath"] = state.CodexExecutablePath;
             if (state.MonthlyPlanPrices.TryGetValue("Codex", out var cv)) payload["CodexMonthlyUsd"] = cv;
             if (state.MonthlyPlanPrices.TryGetValue("Antigravity", out var av)) payload["AntigravityMonthlyUsd"] = av;
             var specific = state.MonthlyPlanPrices
