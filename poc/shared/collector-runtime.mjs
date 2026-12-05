@@ -3,14 +3,11 @@
 
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { mapConcurrent } from './async.mjs';
 import { loadAppConfig, resolveDataFolder } from './config.mjs';
 import { applyExternalPricing } from '../analytics/pricing.mjs';
 import { readPricingCache, syncPricingCache } from '../analytics/pricing-sync.mjs';
 import { MonitorCadence } from './monitor-stream.mjs';
 import { interactionSummary, prepareQuotaReport } from '../analytics/report.mjs';
-
-export { mapConcurrent };
 
 const PRICING_REFRESH_MS = loadAppConfig().pricing.syncIntervalHours * 60 * 60 * 1000;
 const SESSION_CMD_RE = /^session ([a-f0-9]{16})(?: ([0-9]+))?$/;

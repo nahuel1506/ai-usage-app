@@ -224,6 +224,11 @@ public partial class MainWindow
             if (state.Kind == ProviderKind.Codex)
             {
                 codexQuotaFailure = sample is null ? body.Text("reason") : null;
+                if (codexQuotaFailure == "codex-missing")
+                {
+                    detectedCodexPath = null;
+                    Collector.InvalidateCodexPath();
+                }
                 if (sample is not null) codexSetupError = null;
                 UpdateCodexSetup();
             }

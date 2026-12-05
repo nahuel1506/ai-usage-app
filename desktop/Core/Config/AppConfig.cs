@@ -59,7 +59,6 @@ internal sealed class AppConfig
         public string DockerContext { get; set; } = "desktop-linux";
         public string MinAgyVersion { get; set; } = "1.5.19";
         public int NativeAgentTimeoutSeconds { get; set; } = 1500;
-        public int NativeEvalTimeoutSeconds { get; set; } = 180;
         public int NativeAttemptTimeoutSeconds { get; set; } = 1800;
         public int HarborAttemptTimeoutSeconds { get; set; } = 7200;
         public int HarborPrepareTimeoutSeconds { get; set; } = 180;
@@ -311,7 +310,6 @@ internal sealed class AppConfig
                 if (TryStr(bm, "dockerContext", out var dc)) cfg.Benchmarks.DockerContext = dc;
                 if (TryStr(bm, "minAgyVersion", out var mav)) cfg.Benchmarks.MinAgyVersion = mav;
                 if (TryInt(bm, "nativeAgentTimeoutSeconds", 60, 14400, out var nat)) cfg.Benchmarks.NativeAgentTimeoutSeconds = nat;
-                if (TryInt(bm, "nativeEvalTimeoutSeconds", 15, 3600, out var net)) cfg.Benchmarks.NativeEvalTimeoutSeconds = net;
                 if (TryInt(bm, "nativeAttemptTimeoutSeconds", 60, 14400, out var natt)) cfg.Benchmarks.NativeAttemptTimeoutSeconds = natt;
                 if (TryInt(bm, "harborAttemptTimeoutSeconds", 300, 28800, out var hat)) cfg.Benchmarks.HarborAttemptTimeoutSeconds = hat;
                 if (TryInt(bm, "harborPrepareTimeoutSeconds", 30, 1800, out var hpt)) cfg.Benchmarks.HarborPrepareTimeoutSeconds = hpt;

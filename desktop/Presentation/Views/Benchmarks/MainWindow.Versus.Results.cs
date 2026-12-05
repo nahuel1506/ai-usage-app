@@ -20,7 +20,7 @@ namespace AIUsage;
 
 public partial class MainWindow
 {
-    private void RenderVersusCards(VersusContenderSnapshot[] snapshots, bool isRaceMode)
+    private void RenderVersusCards(VersusContenderSnapshot[] snapshots)
     {
         RunUi.VersusCardsGrid.Columns = Math.Clamp(snapshots.Length, 1, 2);
         RunUi.VersusCardsGrid.Children.Clear();
@@ -158,9 +158,7 @@ public partial class MainWindow
                 {
                     stack.Children.Add(new TextBlock
                     {
-                        Text = latest.Evaluation is { Completed: { } c, Total: > 0 }
-                            ? $"✓  Validaciones aprobadas ({c}/{latest.Evaluation.Total})"
-                            : "✓  Prueba aprobada",
+                        Text = "✓  Prueba aprobada",
                         Foreground = success,
                         FontSize = 11.5,
                         FontWeight = FontWeights.SemiBold,

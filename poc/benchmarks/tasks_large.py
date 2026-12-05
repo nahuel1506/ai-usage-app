@@ -8,7 +8,6 @@ event/audit trails, and API routing across 18-23 files.
 from __future__ import annotations
 
 from dataclasses import dataclass
-import hashlib
 import json
 
 
@@ -23,19 +22,6 @@ class LargeNativeTaskSpec:
     workspace_files: dict[str, str]
     hidden_files: dict[str, str]
     test_command: tuple[str, ...]
-
-    @property
-    def digest(self) -> str:
-        payload = json.dumps(
-            {
-                "id": self.id,
-                "prompt": self.prompt,
-                "workspace": sorted(self.workspace_files.items()),
-                "hidden": sorted(self.hidden_files.items()),
-            },
-            sort_keys=True,
-        ).encode("utf-8")
-        return "sha256:" + hashlib.sha256(payload).hexdigest()
 
 
 # =============================================================================

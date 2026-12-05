@@ -339,7 +339,7 @@ class IsolatedCodex(Codex):
         skills = load_skills_bundle(self.skills_bundle)
         if not skills:
             return
-        for skill_name, content in skills:
+        for skill_name, _ in skills:
             self._loaded_skill_names.append(skill_name)
             for base in ("/root/.codex/skills", "/app/.agents/skills"):
                 target_dir = f"{base}/{skill_name}"

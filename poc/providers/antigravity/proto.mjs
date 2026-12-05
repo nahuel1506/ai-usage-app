@@ -58,7 +58,7 @@ export function decodeFields(buf) {
   return fields;
 }
 
-export function decodeTimestampMs(buf) {
+function decodeTimestampMs(buf) {
   const fields = decodeFields(buf);
   if (!fields) return null;
   const seconds = fields.find(item => item.field === 1 && item.wire === 0)?.value;
@@ -67,7 +67,7 @@ export function decodeTimestampMs(buf) {
   return seconds * 1000 + Math.floor(nanos / 1_000_000);
 }
 
-export function decodeUtf8(buf, maxBytes = 512) {
+function decodeUtf8(buf, maxBytes = 512) {
   if (!buf || !buf.length) return null;
   const slice = buf.length > maxBytes ? buf.subarray(0, maxBytes) : buf;
   return slice.toString('utf8');

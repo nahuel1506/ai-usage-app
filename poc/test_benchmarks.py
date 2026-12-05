@@ -173,7 +173,7 @@ class BenchmarkAdaptersTests(unittest.TestCase):
         from benchmarks.tasks_standard import NATIVE_TASKS, inject_hidden_tests, stage_native_workspace
         from benchmarks.runner import parse_test_output
 
-        self.assertEqual(len(NATIVE_TASKS), 8)
+        self.assertEqual(len(NATIVE_TASKS), 12)
         expected_totals = {
             "session-replay-engine": 15,
             "billing-proration-engine": 14,
@@ -183,14 +183,26 @@ class BenchmarkAdaptersTests(unittest.TestCase):
             "cron-dsl-compiler": 11,
             "propflow-rbac-ledger": 28,
             "incident-ops-platform": 20,
+            "mvcc-serializable-kv": 20,
+            "reactive-spreadsheet-engine": 20,
+            "mini-typechecker-hm": 20,
+            "raft-consensus-sim": 18,
+        }
+        smoke_required = {
+            "propflow-rbac-ledger",
+            "incident-ops-platform",
+            "mvcc-serializable-kv",
+            "reactive-spreadsheet-engine",
+            "mini-typechecker-hm",
+            "raft-consensus-sim",
         }
         for key, task in NATIVE_TASKS.items():
             with self.subTest(task=key), tempfile.TemporaryDirectory() as tmp:
                 work = Path(tmp)
                 stage_native_workspace(key, work)
                 self.assertFalse((work / "_hidden_eval").exists())
-                # Verify public smoke tests pass out of the box on large multi-module repos
-                if key in {"propflow-rbac-ledger", "incident-ops-platform"}:
+                # Verify public smoke tests pass out of the box on multi-module & extreme repos
+                if key in smoke_required:
                     smoke_cmd = (
                         ["node", "--test", "tests/smoke.test.mjs"]
                         if task.runtime == "node"

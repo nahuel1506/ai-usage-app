@@ -336,7 +336,7 @@ internal static partial class BenchmarkStore
                             var group = parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[0]) && parts[0] != "."
                                 ? parts[0]
                                 : sourceLabel;
-                            found.Add(new SkillOption(name, full, dir, hash, sourceLabel, group));
+                            found.Add(new SkillOption(name, full, hash, sourceLabel, group));
                         }
                     }
                 }

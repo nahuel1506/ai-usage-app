@@ -248,7 +248,7 @@ public partial class MainWindow
         RunUi.VersusDetails.Visibility = currentVersusSnapshots.Any(s => s.LatestRun is not null) ? Visibility.Visible : Visibility.Collapsed;
         if (showResults)
         {
-            RenderVersusCards(currentVersusSnapshots, isRaceMode);
+            RenderVersusCards(currentVersusSnapshots);
             RenderVersusMatrices(currentVersusSnapshots, isRaceMode, selectedRace, taskFilter, skillsFilter);
         }
         UpdateBenchmarkControls();

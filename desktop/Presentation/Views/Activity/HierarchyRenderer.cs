@@ -36,9 +36,6 @@ internal static class HierarchyRenderer
     private static JsonElement[] ProjectRows(JsonElement window, string field, string? filter) =>
         QuotaHierarchyService.ProjectRows(window, field, filter);
 
-    internal static IOrderedEnumerable<JsonElement> RecentFirst(IEnumerable<JsonElement> windows) =>
-        QuotaHierarchyService.RecentFirst(windows);
-
     internal static IOrderedEnumerable<JsonElement> ChronoOrder(IEnumerable<JsonElement> windows) =>
         QuotaHierarchyService.ChronoOrder(windows);
 

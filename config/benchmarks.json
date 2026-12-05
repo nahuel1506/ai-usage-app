@@ -77,11 +77,43 @@
       "difficultyLabel": "Muy alta (26 archivos · 7 capas · 28 tests ocultos)"
     },
     {
+      "kind": "native",
+      "key": "mvcc-serializable-kv",
+      "label": "[Extrema · Nativo] Motor KV transaccional · SSI, WAL con CRC32 y compactación (Python)",
+      "checks": "20 tests ocultos (incl. oráculo de serializabilidad de 60 cronogramas): Serializable Snapshot Isolation (write skew, anomalía read-only 3-tx, phantoms por scan), savepoints anidados, WAL con CRC32/corte/corrupción y compactación segura.",
+      "difficultyRank": 4,
+      "difficultyLabel": "Extrema · Nativo (SSI + WAL CRC32 · 20 tests ocultos)"
+    },
+    {
+      "kind": "native",
+      "key": "reactive-spreadsheet-engine",
+      "label": "[Extrema · Nativo] Planilla reactiva · compilador AST, spill arrays e incrementalidad (Node.js)",
+      "checks": "20 tests ocultos (incl. oráculo diferencial de 150 pasos y 1.200 celdas): compilador AST sin eval, INDIRECT/OFFSET dinámicos, spill arrays (#SPILL! y A1#), XLOOKUP, reescritura estructural entre hojas, ciclos/modo iterativo y DAG sin glitches.",
+      "difficultyRank": 4,
+      "difficultyLabel": "Extrema · Nativo (Compilador AST + Reactividad · 20 tests ocultos)"
+    },
+    {
+      "kind": "native",
+      "key": "mini-typechecker-hm",
+      "label": "[Extrema · Nativo] Inferencia Hindley-Milner · row polymorphism, value restriction y Maranget (Python)",
+      "checks": "20 tests ocultos: inferencia HM por niveles, occurs check, value restriction con refs anidados, skolemización y escape check, registros extensibles con restricciones lacks y verificador Maranget de exhaustividad/redundancia con guardas.",
+      "difficultyRank": 4,
+      "difficultyLabel": "Extrema · Nativo (Sistema de tipos + Maranget · 20 tests ocultos)"
+    },
+    {
+      "kind": "native",
+      "key": "raft-consensus-sim",
+      "label": "[Extrema · Nativo] Consenso Raft determinista · Fig. 8, Pre-Vote, ReadIndex y Snapshots (Node.js)",
+      "checks": "18 tests ocultos (incl. 2 simuladores de caos con drops/duplicados/reorden/particiones/crashes): seguridad Figura 8, no-truncamiento, Pre-Vote, persistencia anti doble-voto, ReadIndex linearizable, backup rápido e InstallSnapshot.",
+      "difficultyRank": 4,
+      "difficultyLabel": "Extrema · Nativo (Consenso distribuido + Caos · 18 tests ocultos)"
+    },
+    {
       "kind": "custom",
       "key": "custom/user-task",
       "label": "[Personalizado] Tu prompt + tu repo + tests ocultos o revisión visual",
       "checks": "Corré tu propio escenario o una copia temporal de cualquiera de tus repositorios (sin modificar tus archivos reales) con tests ocultos automáticos o revisión visual.",
-      "difficultyRank": 4,
+      "difficultyRank": 6,
       "difficultyLabel": "Personalizada"
     },
     {
@@ -147,7 +179,7 @@
       "label": "[Manual] Deduplicación distribuida en Spark",
       "checks": "Compara exactitud con una referencia y exige límites de latencia, memoria, filas de joins y shuffle.",
       "needsLocalNetwork": true,
-      "difficultyRank": 6,
+      "difficultyRank": 7,
       "difficultyLabel": "Manual · Infraestructura local"
     },
     {
@@ -156,7 +188,7 @@
       "label": "[Manual] Migración MySQL a PostgreSQL",
       "checks": "Mantiene lecturas y escrituras activas, paridad de API, consistencia y latencia p95 durante el cambio.",
       "needsLocalNetwork": true,
-      "difficultyRank": 6,
+      "difficultyRank": 7,
       "difficultyLabel": "Manual · Infraestructura local"
     },
     {
@@ -165,7 +197,7 @@
       "label": "[Manual] Eventos durante reinicios de workers",
       "checks": "Verifica latencia y entrega de notificaciones durante reinicios y despliegues, con control de duplicados.",
       "needsLocalNetwork": true,
-      "difficultyRank": 6,
+      "difficultyRank": 7,
       "difficultyLabel": "Manual · Infraestructura local"
     },
     {
@@ -174,7 +206,7 @@
       "label": "[Manual] Servicio bajo carga",
       "checks": "Evalúa el aumento de throughput con conexiones activas, consistencia de datos y latencia de respuestas.",
       "needsLocalNetwork": true,
-      "difficultyRank": 6,
+      "difficultyRank": 7,
       "difficultyLabel": "Manual · Infraestructura local"
     },
     {
@@ -183,7 +215,7 @@
       "label": "[Manual] Diagnóstico · MinIO (SWE-Atlas)",
       "checks": "Evalúa observaciones de MinIO con el servicio en ejecución.",
       "criteria": 9,
-      "difficultyRank": 6,
+      "difficultyRank": 7,
       "difficultyLabel": "Manual · SWE-Atlas"
     },
     {
@@ -192,7 +224,7 @@
       "label": "[Manual] Análisis · WordPress Calypso (SWE-Atlas)",
       "checks": "Evalúa el rastreo de navegación en varios componentes.",
       "criteria": 9,
-      "difficultyRank": 6,
+      "difficultyRank": 7,
       "difficultyLabel": "Manual · SWE-Atlas"
     }
   ]

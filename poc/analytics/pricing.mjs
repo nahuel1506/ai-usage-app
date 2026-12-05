@@ -5,7 +5,7 @@
 // - Per-request context-size tiering (e.g., >272K for GPT-5.4/GPT-6.x, >200K for Gemini Pro)
 // - Full component breakdown (fresh input, cache read, cache write, output incl. reasoning)
 
-export const CATALOG_VERSION = '2026-11-24';
+const CATALOG_VERSION = '2026-11-24';
 
 const DEC_1_2026 = Date.UTC(2026, 11, 1);
 const JAN_1_2027 = Date.UTC(2027, 0, 1);

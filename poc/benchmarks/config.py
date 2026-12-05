@@ -16,17 +16,9 @@ import tempfile
 
 _DEFAULTS: dict = {
     "benchmarks": {
-        "harborPackage": "harbor==0.27.0",
-        "harborTerminalBenchVersion": "4.1.0",
-        "harborTerminalBenchCommit": "4070d6cef56a7d20cb5dc98d5e10ada88a6b9440",
-        "harborAllowedRefs": ["4.1.0", "v4.1.0"],
-        "dockerContext": "desktop-linux",
         "minAgyVersion": "1.5.19",
         "nativeAgentTimeoutSeconds": 1500,
         "nativeEvalTimeoutSeconds": 180,
-        "nativeAttemptTimeoutSeconds": 1800,
-        "harborAttemptTimeoutSeconds": 7200,
-        "harborPrepareTimeoutSeconds": 180,
         "harborAntigravityTimeoutSeconds": 1230,
         "cliVersionTimeoutSeconds": 15,
         "processStopWaitSeconds": 15,
@@ -65,8 +57,6 @@ _DEFAULTS: dict = {
     "tools": {
         "codexHomeEnvVar": "CODEX_HOME",
         "codexDefaultHomeDir": ".codex",
-        "antigravityHomeEnvVar": "ANTIGRAVITY_HOME",
-        "antigravityDefaultHomeDir": ".gemini/antigravity",
     },
 }
 

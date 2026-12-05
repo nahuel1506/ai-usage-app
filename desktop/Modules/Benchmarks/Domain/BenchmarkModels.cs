@@ -35,7 +35,7 @@ internal sealed record TaskTemplate(
     bool NeedsLocalNetwork = false,
     string? NativeTask = null,
     bool IsCustom = false,
-    int DifficultyRank = 2, // 1=Media, 2=Alta, 3=Muy alta, 4=Personalizado, 5=Extrema (Docker), 6=Manual
+    int DifficultyRank = 2, // 1=Media, 2=Alta, 3=Muy alta, 4=Extrema (Nativo), 5=Extrema (Docker), 6=Personalizado, 7=Manual
     string DifficultyLabel = "Media",
     string Methodology = "",
     string? EmpiricalSummary = null,
@@ -62,7 +62,6 @@ internal sealed record CustomBenchmarkSpec(
 internal sealed record SkillOption(
     string Name,
     string FilePath,
-    string FolderPath,
     string ShortHash,
     string SourceLabel,
     string Group)
@@ -81,7 +80,6 @@ internal sealed class SkillCheckItem : System.ComponentModel.INotifyPropertyChan
     }
 
     public SkillOption Skill { get; }
-    public string Name => Skill.Name;
     public string Group => Skill.Group;
     public string PillLabel => Skill.Name;
     public string Hint => Skill.DetailHint;
@@ -104,10 +102,9 @@ internal sealed record BenchmarkModelOption(
     string Id,
     string Label,
     string? Pool,
-    string? DefaultEffort,
     BenchmarkEffortOption[] Efforts);
 
-internal sealed record BenchmarkEffortOption(string Id, string Label, string Variant);
+internal sealed record BenchmarkEffortOption(string Id, string Variant);
 
 internal sealed record BenchmarkRun(
     string Task,
@@ -243,8 +240,6 @@ internal sealed record SkillDeltaRow(
 
 internal sealed record BenchmarkApiCost(double Low, double High)
 {
-    internal double Mid => (Low + High) / 2.0;
-
     internal string FormatCompact() => Formatters.MoneyRange(Low, High);
 
     internal string FormatTooltip() =>
@@ -281,8 +276,6 @@ internal sealed record LeaderboardEntry(
     double? MedianApiHigh = null,
     int ApiPricedCount = 0)
 {
-    public double? MedianApiMid => MedianApiLow.HasValue && MedianApiHigh.HasValue
-        ? (MedianApiLow.Value + MedianApiHigh.Value) / 2.0 : null;
     public BenchmarkApiCost? MedianApiCost => MedianApiLow.HasValue && MedianApiHigh.HasValue
         ? new BenchmarkApiCost(MedianApiLow.Value, MedianApiHigh.Value) : null;
     public string RankText => $"#{Rank}";

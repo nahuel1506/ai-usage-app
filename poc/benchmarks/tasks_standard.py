@@ -1590,20 +1590,22 @@ NATIVE_TASKS: dict[str, NativeTask] = {
 
 
 def _register_large_native_tasks() -> None:
+    from .tasks_extreme import EXTREME_NATIVE_TASKS
     from .tasks_large import LARGE_NATIVE_TASKS
 
-    for key, spec in LARGE_NATIVE_TASKS.items():
-        NATIVE_TASKS[key] = NativeTask(
-            id=spec.id,
-            label=spec.label,
-            category=spec.category,
-            runtime=spec.runtime,
-            summary=spec.summary,
-            prompt=spec.prompt,
-            workspace_files=spec.workspace_files,
-            hidden_files=spec.hidden_files,
-            test_command=spec.test_command,
-        )
+    for registry in (LARGE_NATIVE_TASKS, EXTREME_NATIVE_TASKS):
+        for key, spec in registry.items():
+            NATIVE_TASKS[key] = NativeTask(
+                id=spec.id,
+                label=spec.label,
+                category=spec.category,
+                runtime=spec.runtime,
+                summary=spec.summary,
+                prompt=spec.prompt,
+                workspace_files=spec.workspace_files,
+                hidden_files=spec.hidden_files,
+                test_command=spec.test_command,
+            )
 
 
 _register_large_native_tasks()

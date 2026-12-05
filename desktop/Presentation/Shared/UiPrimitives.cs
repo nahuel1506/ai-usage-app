@@ -244,10 +244,9 @@ internal static class Ui
                     .Where(e => IsSafeModelId(e.Text("variant")))
                     .Select(e => new BenchmarkEffortOption(
                         e.Text("id") ?? "default",
-                        e.Text("id") is { } level && level != "default" ? EffortLabel(level) : "Predeterminado",
                         e.Text("variant")!))
                     .ToArray();
-                return new BenchmarkModelOption(id, m.Text("label") ?? id, m.Text("pool"), m.Text("defaultEffort"), efforts);
+                return new BenchmarkModelOption(id, m.Text("label") ?? id, m.Text("pool"), efforts);
             })
             .Where(o => IsSafeModelId(o.Id) && o.Efforts.Length > 0)
             .ToArray();

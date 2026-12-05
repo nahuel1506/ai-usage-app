@@ -347,9 +347,7 @@ async function appendSession(state, path, size) {
 async function readSelectedRollout(entry, accountId, salt, includePreviews, cache, verifiedThreads = null) {
   const info = await stat(entry.path);
   const compressed = entry.path.endsWith('.zst');
-  const verified = Boolean(accountId && verifiedThreads && (
-    (entry.thread && verifiedThreads.has(entry.thread)) || (entry.parentThread && verifiedThreads.has(entry.parentThread))
-  ));
+  const verified = Boolean(accountId && verifiedThreads && entry.thread && verifiedThreads.has(entry.thread));
   let state = cache.get(entry.path);
   if (!state || state.accountId !== accountId || state.includePreviews !== includePreviews
       || state.verified !== verified
