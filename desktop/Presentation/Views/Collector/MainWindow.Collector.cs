@@ -255,6 +255,10 @@ public partial class MainWindow
                     "agy-no-windows" => "Sin ventanas de cuota reportadas",
                     "agy-timeout" => "La consulta de cuota tardó demasiado",
                     "agy-unavailable" => "No se pudo consultar la cuota",
+                    "codex-missing" => "No se encontró codex.exe",
+                    "codex-sign-in-required" => "Iniciá sesión en Codex con ChatGPT",
+                    "codex-timeout" => "La consulta de Codex tardó demasiado",
+                    "codex-unavailable" => "No se pudo iniciar Codex",
                     _ => "Esperando lectura",
                 };
                 SetProviderStatus(state, state.LatestSample is null ? unavailable : "Lectura anterior", ProviderStatusLevel.Warning);

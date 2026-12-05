@@ -25,6 +25,7 @@
       "plus": 20,
       "prolite": 100,
       "pro100": 100,
+      "prostandard": 100,
       "team": 30,
       "business": 30,
       "pro": 200
@@ -102,6 +103,8 @@
       "%USERPROFILE%\\.local\\bin\\agy"
     ],
     "agyFallback": "agy.exe",
+    "agyManifestRoot": "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/",
+    "agyMaxDownloadBytes": 1073741824,
     "agyUsageTimeoutMs": 15000,
     "agyModelsTimeoutMs": 15000,
     "agyPrintTimeout": "12s",

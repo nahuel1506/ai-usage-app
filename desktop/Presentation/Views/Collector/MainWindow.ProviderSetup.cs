@@ -16,9 +16,11 @@ public partial class MainWindow
     private bool detectingProviders;
     private bool providersChecked;
     private bool installingAntigravityReader;
+    private string? antigravityInstallProgress;
     private string? antigravitySetupError;
     private string? antigravityQuotaFailure;
     private bool agyAvailable;
+    private string? detectedCodexPath;
 
     private ProviderState[] DetectedProviders() => providers.Values.Where(state => state.Detected).ToArray();
 
@@ -26,6 +28,18 @@ public partial class MainWindow
         activePage == "overview" ? DetectedProviders() : Current.Detected ? [Current] : [];
 
     private static Visibility VisibleWhen(bool condition) => condition ? Visibility.Visible : Visibility.Collapsed;
+
+    private static bool HasLocalCodexHome()
+    {
+        try
+        {
+            var authPath = AppConfig.Current.ResolveCodexAuthPath();
+            if (File.Exists(authPath)) return true;
+            var homeDir = Path.GetDirectoryName(authPath);
+            return homeDir is not null && Directory.Exists(Path.Combine(homeDir, "sessions"));
+        }
+        catch { return false; }
+    }
 
     private async Task DetectProvidersAsync()
     {
@@ -36,8 +50,17 @@ public partial class MainWindow
         {
             var codex = Collector.GetCodexPathAsync();
             var antigravityDesktop = await Task.Run(AntigravitySetup.FindDesktop);
-            var hasCodex = await codex is not null;
+            var codexPath = await codex;
+            var hasCodex = codexPath is not null || HasLocalCodexHome();
             if (lifetime.IsCancellationRequested) return;
+
+            var codexPathChanged = !string.Equals(codexPath, detectedCodexPath, StringComparison.OrdinalIgnoreCase);
+            detectedCodexPath = codexPath;
+            if (codexPathChanged && codexPath is not null && providers[ProviderKind.Codex].Active is { } staleCodex)
+            {
+                providers[ProviderKind.Codex].Stopping = true;
+                await StopSafeAsync(staleCodex);
+            }
 
             var wasAgyAvailable = agyAvailable;
             agyAvailable = AppConfig.Current.ResolveAgy() is not null;
@@ -118,7 +141,7 @@ public partial class MainWindow
         OverviewUi.AntigravitySetupButton.Content = installingAntigravityReader ? "Instalando…" : missing ? "Instalar lector de cuota" : "Iniciar sesión";
         OverviewUi.AntigravitySetupButton.IsEnabled = !installingAntigravityReader;
         OverviewUi.AntigravitySetupHint.Text = antigravitySetupError ?? (installingAntigravityReader
-            ? "Descargando la herramienta oficial de Google."
+            ? (antigravityInstallProgress ?? "Descargando la herramienta oficial de Google…")
             : missing ? "Para leer tu cuota hace falta la herramienta oficial de Antigravity."
             : "Iniciá sesión en Antigravity y volvé a consultar la cuota.");
     }
@@ -137,9 +160,16 @@ public partial class MainWindow
                 return;
             }
             installingAntigravityReader = true;
+            antigravityInstallProgress = "Descargando la herramienta oficial de Google…";
             UpdateAntigravitySetup();
             UpdateAppUpdateButton();
-            await AntigravitySetup.InstallCliAsync(token);
+            var progress = new Progress<string>(status =>
+            {
+                if (!installingAntigravityReader || lifetime.IsCancellationRequested) return;
+                antigravityInstallProgress = status;
+                UpdateAntigravitySetup();
+            });
+            await AntigravitySetup.InstallCliAsync(token, progress);
             token.ThrowIfCancellationRequested();
             agyAvailable = AppConfig.Current.ResolveAgy() is not null;
             antigravityQuotaFailure = null;
@@ -150,11 +180,20 @@ public partial class MainWindow
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidDataException or UnauthorizedAccessException or
             OperationCanceledException or Win32Exception or InvalidOperationException or JsonException)
         {
-            antigravitySetupError = "No se pudo preparar el lector de cuota. Probá de nuevo.";
+            App.LogCrash("SetupAntigravity", error);
+            antigravitySetupError = error switch
+            {
+                InvalidDataException => error.Message,
+                OperationCanceledException => "Se agotó el tiempo de descarga. Revisá tu conexión y probá de nuevo.",
+                HttpRequestException => "No se pudo descargar desde Google. Revisá tu conexión y probá de nuevo.",
+                UnauthorizedAccessException => "Sin permisos para guardar en la carpeta local del usuario.",
+                _ => "No se pudo preparar el lector de cuota. Revisá crash.log y probá de nuevo.",
+            };
         }
         finally
         {
             installingAntigravityReader = false;
+            antigravityInstallProgress = null;
             UpdateAntigravitySetup();
             UpdateAppUpdateButton();
         }

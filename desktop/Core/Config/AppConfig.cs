@@ -100,6 +100,8 @@ internal sealed class AppConfig
             @"%USERPROFILE%\.local\bin\agy.exe",
         ];
         public string AgyFallback { get; set; } = "agy.exe";
+        public string AgyManifestRoot { get; set; } = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/";
+        public long AgyMaxDownloadBytes { get; set; } = 1024L * 1024L * 1024L;
 
         public string DockerEnvVar { get; set; } = "AIUSAGE_DOCKER_BIN";
         public string[] DockerCandidates { get; set; } = [@"%ProgramFiles%\Docker\Docker\resources\bin\docker.exe"];
@@ -335,6 +337,8 @@ internal sealed class AppConfig
                 if (TryStr(tools, "agyEnvVar", out var aev)) cfg.Tools.AgyEnvVar = aev;
                 if (TryStrArray(tools, "agyCandidates", out var ac)) cfg.Tools.AgyCandidates = ac;
                 if (TryStr(tools, "agyFallback", out var af)) cfg.Tools.AgyFallback = af;
+                if (TryStr(tools, "agyManifestRoot", out var amr)) cfg.Tools.AgyManifestRoot = amr;
+                if (TryLong(tools, "agyMaxDownloadBytes", 64L * 1024 * 1024, 4L * 1024 * 1024 * 1024, out var amdb)) cfg.Tools.AgyMaxDownloadBytes = amdb;
                 if (TryStr(tools, "dockerEnvVar", out var dev)) cfg.Tools.DockerEnvVar = dev;
                 if (TryStrArray(tools, "dockerCandidates", out var dcs)) cfg.Tools.DockerCandidates = dcs;
                 if (TryStr(tools, "dockerFallback", out var df)) cfg.Tools.DockerFallback = df;
@@ -382,6 +386,13 @@ internal sealed class AppConfig
         value = 0;
         return obj.TryGetProperty(key, out var prop) && prop.ValueKind == JsonValueKind.Number
             && prop.TryGetInt32(out value) && value >= min && value <= max;
+    }
+
+    private static bool TryLong(JsonElement obj, string key, long min, long max, out long value)
+    {
+        value = 0;
+        return obj.TryGetProperty(key, out var prop) && prop.ValueKind == JsonValueKind.Number
+            && prop.TryGetInt64(out value) && value >= min && value <= max;
     }
 
     private static bool TryDouble(JsonElement obj, string key, double min, double max, out double value)

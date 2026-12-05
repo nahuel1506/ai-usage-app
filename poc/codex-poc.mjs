@@ -213,7 +213,8 @@ async function main() {
         if (process.exitCode === 1) process.exitCode = 0;
       } catch (error) {
         if (!values.watch && !stream) throw error;
-        const failure = quotaReadingFrame('codex', null, null);
+        const baseFailure = quotaReadingFrame('codex', null, null);
+        const failure = error?.reason ? { ...baseFailure, reason: error.reason } : baseFailure;
         if (stream) {
           if (quotaPublished) stream.report('analysis-error', { reason: 'analysis-unavailable' });
           else stream.begin(failure);

@@ -1,5 +1,6 @@
 
 import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { loadAppConfig } from '../../shared/config.mjs';
 
@@ -42,10 +43,11 @@ export function windowsFromLog(row) {
 }
 
 export async function openCodex(executable, cwd, projects = false) {
+  const safeCwd = cwd && existsSync(cwd) ? cwd : undefined;
   const child = spawn(executable, [
     '--disable', 'plugins', '--disable', 'remote_control',
     '-c', 'analytics.enabled=false', 'app-server', '--listen', 'stdio://',
-  ], { cwd, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
+  ], { cwd: safeCwd, stdio: ['pipe', 'pipe', 'ignore'], windowsHide: true });
   const reader = createInterface({ input: child.stdout, crlfDelay: Infinity });
   let nextId = 0;
   const pending = new Map();
@@ -57,7 +59,11 @@ export async function openCodex(executable, cwd, projects = false) {
     failure = error;
     for (const entry of pending.values()) entry.reject(error);
   }
-  child.on('error', error => fail(new Error('No se pudo iniciar Codex (' + error.code + ').')));
+  child.on('error', error => {
+    const err = new Error('No se pudo iniciar Codex (' + error.code + ').');
+    err.reason = error.code === 'ENOENT' ? 'codex-missing' : 'codex-unavailable';
+    fail(err);
+  });
   child.stdin.on('error', () => fail(new Error('Se cerró la entrada del App Server.')));
   child.on('close', code => {
     closed = true;
@@ -90,7 +96,9 @@ export async function openCodex(executable, cwd, projects = false) {
     const id = nextId++;
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
-        pending.get(id)?.reject(new Error('Tiempo de espera agotado en ' + method + '.'));
+        const err = new Error('Tiempo de espera agotado en ' + method + '.');
+        err.reason = 'codex-timeout';
+        pending.get(id)?.reject(err);
       }, rpcTimeoutMs);
       const finish = callback => value => {
         clearTimeout(timer);
@@ -133,7 +141,9 @@ export async function openCodex(executable, cwd, projects = false) {
     const details = await request('account/read', { refreshToken: false });
     const account = details?.account;
     if (!account || !['chatgpt', 'chatgptAuthTokens'].includes(account.type)) {
-      throw new Error('La sesión local de Codex no reportó una cuenta ChatGPT compatible.');
+      const err = new Error('La sesión local de Codex no reportó una cuenta ChatGPT compatible.');
+      err.reason = 'codex-sign-in-required';
+      throw err;
     }
     return {
       close,
@@ -159,8 +169,9 @@ export async function openCodex(executable, cwd, projects = false) {
       async snapshot() {
         const started = Date.now();
         const result = await request('account/rateLimits/read');
+        const rateRow = Object.values(result?.rateLimitsByLimitId ?? {}).find(row => row?.planType || row?.plan_type);
         const ratePlan = result?.rateLimits?.planType ?? result?.rateLimits?.plan_type
-          ?? Object.values(result?.rateLimitsByLimitId ?? {}).find(row => row?.planType || row?.plan_type)?.planType
+          ?? rateRow?.planType ?? rateRow?.plan_type
           ?? null;
         return {
           accountId: result?.accountId ?? null,
