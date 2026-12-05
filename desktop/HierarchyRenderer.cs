@@ -38,7 +38,8 @@ internal static class HierarchyRenderer
         IEnumerable<JsonElement> weeks,
         HierarchySelectionState selection,
         bool showPoolBadge,
-        Action onSelectionChanged)
+        Action onSelectionChanged,
+        bool weeklyOnly = false)
     {
         container.Children.Clear();
         var weekList = weeks.ToArray();
@@ -155,7 +156,7 @@ internal static class HierarchyRenderer
             var valRow = new DockPanel { Margin = new Thickness(0, 2, 0, 5) };
             var subMeta = new TextBlock
             {
-                Text = blocksCount > 0 ? $"{blocksCount} bl. · {Number(promptsCount)} pr." : $"{Number(promptsCount)} pr.",
+                Text = !weeklyOnly && blocksCount > 0 ? $"{blocksCount} bl. · {Number(promptsCount)} pr." : $"{Number(promptsCount)} pr.",
                 Foreground = muted,
                 FontSize = 10.5,
                 VerticalAlignment = VerticalAlignment.Bottom,
@@ -192,11 +193,91 @@ internal static class HierarchyRenderer
         container.Children.Add(weekStripScroll);
 
         // =========================================================================
-        // 2. MASTER-DETAIL SPLIT FOR THE SELECTED WEEK
+        // 2. MASTER-DETAIL SPLIT FOR THE SELECTED WEEK (or direct full-width week inspector for weekly-only plans)
         // =========================================================================
-        var blocks5h = selectedWeek.Rows("blocks5h").ToArray();
+        var blocks5h = weeklyOnly ? [] : selectedWeek.Rows("blocks5h").ToArray();
         var directProjects = selectedWeek.Rows("directProjects").ToArray();
         var weekPool = selectedWeek.Text("pool") ?? "codex";
+
+        // When weeklyOnly is active and older history still had blocks5h, merge all projects from the week cleanly
+        if (weeklyOnly && directProjects.Length == 0)
+        {
+            directProjects = selectedWeek.Rows("blocks5h").SelectMany(b => b.Rows("projects")).ToArray();
+        }
+
+        // If weekly-only OR this week has no 5h blocks at all, skip the intermediate 5h column completely!
+        if (weeklyOnly || blocks5h.Length == 0)
+        {
+            var weekInspectorWrap = new StackPanel();
+            weekInspectorWrap.Children.Add(new TextBlock
+            {
+                Text = "2. PROYECTOS, CHATS Y PROMPTS DE LA SEMANA",
+                Foreground = muted,
+                FontSize = 10,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(2, 0, 0, 6),
+            });
+
+            var weekCard = new Border
+            {
+                Background = surfaceAlt,
+                BorderBrush = border,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(12),
+                Padding = new Thickness(15, 13, 15, 14),
+            };
+            var ws = new StackPanel();
+            var wUsed = selectedWeek.Number("usedPct") ?? 0;
+            var wAttr = Math.Min(wUsed, selectedWeek.Number("attributedWeekPp") ?? 0);
+            var wActive = selectedWeek.Get("active").ValueKind == JsonValueKind.True;
+            var wColor = PctBrush(wUsed, weekPool == "claude_gpt" ? purple : teal, warn, danger);
+
+            var hDock = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+            var bigPct = new TextBlock
+            {
+                Text = Percent(wUsed),
+                Foreground = wColor,
+                FontSize = 22,
+                FontWeight = FontWeights.Bold,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            DockPanel.SetDock(bigPct, Dock.Right);
+            hDock.Children.Add(bigPct);
+
+            var titleCol = new StackPanel();
+            titleCol.Children.Add(new TextBlock
+            {
+                Text = $"Semana · {FormatShortWeekRange(selectedWeek.Date("startsAt"), selectedWeek.Date("endsAt"))}" + (wActive ? " · En curso" : ""),
+                Foreground = primary,
+                FontSize = 14,
+                FontWeight = FontWeights.SemiBold,
+            });
+            var unattr = Math.Max(0, wUsed - wAttr);
+            titleCol.Children.Add(new TextBlock
+            {
+                Text = wAttr > 0
+                    ? unattr >= 2.0
+                        ? $"Atribuido a prompts locales: {Percent(wAttr)} · Otros/compartidos: {Percent(unattr)}"
+                        : $"Atribuido a prompts locales: {Percent(wAttr)} de {Percent(wUsed)}"
+                    : "Mostrando todos los prompts locales registrados en esta semana.",
+                Foreground = muted,
+                FontSize = 11,
+                Margin = new Thickness(0, 2, 0, 0),
+                TextWrapping = TextWrapping.Wrap,
+            });
+            hDock.Children.Add(titleCol);
+            ws.Children.Add(hDock);
+            ws.Children.Add(BuildStackedBlockBar(wAttr, wUsed, wColor, trackBg));
+            ws.Children.Add(new Border { Height = 1, Background = border, Margin = new Thickness(0, 12, 0, 11) });
+
+            RenderProjectsAndPrompts(ws, directProjects, preferWeekly: true, selection, onSelectionChanged,
+                surface, surfaceTint, border, muted, primary, accent, teal, warn, trackBg);
+
+            weekCard.Child = ws;
+            weekInspectorWrap.Children.Add(weekCard);
+            container.Children.Add(weekInspectorWrap);
+            return;
+        }
 
         // Build selectable left-pane entries (5h blocks + optional "Solo semanal" entry)
         var entries = new List<(string Key, bool IsDirectWeek, JsonElement Block)>();
@@ -476,8 +557,35 @@ internal static class HierarchyRenderer
             ds.Children.Add(new Border { Height = 1, Background = border, Margin = new Thickness(0, 12, 0, 11) });
         }
 
-        // Flatten (Project -> Chat) entries for clean clickable filter pills
-        var chatSlices = new List<(string FilterKey, string Project, string ChatTitle, double? Drop5h, double? DropWeek, long Prompts, JsonElement[] Items)>();
+        RenderProjectsAndPrompts(ds, projects, preferWeekly, selection, onSelectionChanged,
+            surface, surfaceTint, border, muted, primary, accent, teal, warn, trackBg);
+
+        detailCard.Child = ds;
+        rightWrap.Children.Add(detailCard);
+        Grid.SetColumn(rightWrap, 2);
+        splitGrid.Children.Add(rightWrap);
+
+        container.Children.Add(splitGrid);
+    }
+
+    private static void RenderProjectsAndPrompts(
+        StackPanel ds,
+        JsonElement[] projects,
+        bool preferWeekly,
+        HierarchySelectionState selection,
+        Action onSelectionChanged,
+        Brush surface,
+        Brush surfaceTint,
+        Brush border,
+        Brush muted,
+        Brush primary,
+        Brush accent,
+        Brush teal,
+        Brush warn,
+        Brush trackBg)
+    {
+        // Flatten (Project -> Chat) entries for clean clickable filter pills (merge duplicate chat keys if flattened across blocks)
+        var mergedSlices = new Dictionary<string, (string FilterKey, string Project, string ChatTitle, double Drop5h, bool Has5h, double DropWeek, bool HasWeek, long Prompts, List<JsonElement> Items)>();
         foreach (var proj in projects)
         {
             var projName = proj.Text("project") ?? "Sin proyecto";
@@ -485,9 +593,33 @@ internal static class HierarchyRenderer
             {
                 var chatTitle = chat.Text("title") ?? "Chat local";
                 var key = $"{projName}|{chat.Text("session") ?? chatTitle}";
-                chatSlices.Add((key, projName, chatTitle, chat.Number("drop5h"), chat.Number("dropWeek"), chat.Count("prompts") ?? 0, chat.Rows("items").ToArray()));
+                var d5 = chat.Number("drop5h");
+                var dw = chat.Number("dropWeek");
+                var prm = chat.Count("prompts") ?? 0;
+                var items = chat.Rows("items").ToArray();
+                if (mergedSlices.TryGetValue(key, out var existing))
+                {
+                    existing.Items.AddRange(items);
+                    mergedSlices[key] = (key, projName, chatTitle,
+                        existing.Drop5h + (d5 ?? 0), existing.Has5h || d5.HasValue,
+                        existing.DropWeek + (dw ?? 0), existing.HasWeek || dw.HasValue,
+                        existing.Prompts + prm, existing.Items);
+                }
+                else
+                {
+                    mergedSlices[key] = (key, projName, chatTitle,
+                        d5 ?? 0, d5.HasValue, dw ?? 0, dw.HasValue, prm, [.. items]);
+                }
             }
         }
+        var chatSlices = mergedSlices.Values
+            .Select(v => (v.FilterKey, v.Project, v.ChatTitle,
+                Drop5h: v.Has5h ? (double?)Math.Min(100, v.Drop5h) : null,
+                DropWeek: v.HasWeek ? (double?)Math.Min(100, v.DropWeek) : null,
+                v.Prompts, Items: v.Items.ToArray()))
+            .OrderByDescending(v => (preferWeekly ? v.DropWeek : v.Drop5h) ?? -1)
+            .ThenByDescending(v => v.Prompts)
+            .ToList();
 
         if (chatSlices.Count == 0)
         {
@@ -498,216 +630,208 @@ internal static class HierarchyRenderer
                 FontSize = 12,
                 Margin = new Thickness(2, 4, 0, 4),
             });
+            return;
         }
-        else
+
+        // Clickable Project + Chat Cards / Pills (if > 1 chat, include "Todos" chip!)
+        var pillWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
+
+        if (chatSlices.Count > 1)
         {
-            // Clickable Project + Chat Cards / Pills (if > 1 chat, include "Todos" chip!)
-            var pillWrap = new WrapPanel { Margin = new Thickness(0, 0, 0, 10) };
-
-            if (chatSlices.Count > 1)
+            var allSelected = string.IsNullOrEmpty(selection.ChatFilterKey);
+            var allChip = new Border
             {
-                var allSelected = string.IsNullOrEmpty(selection.ChatFilterKey);
-                var allChip = new Border
+                Background = allSelected ? accent : surface,
+                BorderBrush = allSelected ? accent : border,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(10, 6, 10, 6),
+                Margin = new Thickness(0, 0, 7, 7),
+                Cursor = Cursors.Hand,
+                Child = new TextBlock
                 {
-                    Background = allSelected ? accent : surface,
-                    BorderBrush = allSelected ? accent : border,
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(8),
-                    Padding = new Thickness(10, 6, 10, 6),
-                    Margin = new Thickness(0, 0, 7, 7),
-                    Cursor = Cursors.Hand,
-                    Child = new TextBlock
-                    {
-                        Text = $"Todos ({chatSlices.Count} chats)",
-                        Foreground = allSelected ? Brushes.White : primary,
-                        FontSize = 11.5,
-                        FontWeight = FontWeights.SemiBold,
-                        VerticalAlignment = VerticalAlignment.Center,
-                    },
-                };
-                allChip.MouseLeftButtonUp += (_, _) =>
-                {
-                    if (selection.ChatFilterKey is null) return;
-                    selection.ChatFilterKey = null;
-                    onSelectionChanged();
-                };
-                pillWrap.Children.Add(allChip);
-            }
-
-            foreach (var slice in chatSlices)
-            {
-                var isChipSel = chatSlices.Count == 1 || slice.FilterKey == selection.ChatFilterKey;
-                var chip = new Border
-                {
-                    Background = isChipSel ? surfaceTint : surface,
-                    BorderBrush = isChipSel ? accent : border,
-                    BorderThickness = new Thickness(isChipSel ? 1.5 : 1),
-                    CornerRadius = new CornerRadius(8),
-                    Padding = new Thickness(10, 6, 10, 6),
-                    Margin = new Thickness(0, 0, 7, 7),
-                    Cursor = chatSlices.Count > 1 ? Cursors.Hand : Cursors.Arrow,
-                    MaxWidth = 340,
-                };
-                if (chatSlices.Count > 1)
-                {
-                    var capturedFilter = slice.FilterKey;
-                    chip.MouseLeftButtonUp += (_, _) =>
-                    {
-                        selection.ChatFilterKey = selection.ChatFilterKey == capturedFilter ? null : capturedFilter;
-                        onSelectionChanged();
-                    };
-                }
-
-                var cs = new StackPanel();
-                var line1 = new DockPanel();
-                var dText = FormatDropBadge(slice.Drop5h, slice.DropWeek, preferWeekly);
-                var dropLbl = new TextBlock
-                {
-                    Text = dText,
-                    Foreground = preferWeekly ? teal : accent,
-                    FontSize = 11.5,
-                    FontWeight = FontWeights.Bold,
-                    Margin = new Thickness(8, 0, 0, 0),
-                };
-                DockPanel.SetDock(dropLbl, Dock.Right);
-                line1.Children.Add(dropLbl);
-                line1.Children.Add(new TextBlock
-                {
-                    Text = slice.ChatTitle,
-                    Foreground = primary,
+                    Text = $"Todos ({chatSlices.Count} chats)",
+                    Foreground = allSelected ? Brushes.White : primary,
                     FontSize = 11.5,
                     FontWeight = FontWeights.SemiBold,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                });
-                cs.Children.Add(line1);
-                cs.Children.Add(new TextBlock
-                {
-                    Text = $"{slice.Project} · {Number(slice.Prompts)} {(slice.Prompts == 1 ? "prompt" : "prompts")}",
-                    Foreground = muted,
-                    FontSize = 10,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    Margin = new Thickness(0, 1, 0, 0),
-                });
-                chip.Child = cs;
-                pillWrap.Children.Add(chip);
-            }
-            ds.Children.Add(pillWrap);
-
-            // Collect prompts for active filter
-            var visibleSlices = string.IsNullOrEmpty(selection.ChatFilterKey)
-                ? chatSlices
-                : chatSlices.Where(s => s.FilterKey == selection.ChatFilterKey).ToList();
-            if (visibleSlices.Count == 0) visibleSlices = chatSlices;
-
-            var flatPrompts = visibleSlices
-                .SelectMany(s => s.Items.Select(item => (Slice: s, Item: item)))
-                .OrderByDescending(x => (preferWeekly ? x.Item.Number("dropWeek") : x.Item.Number("drop5h")) ?? -1)
-                .ThenByDescending(x => x.Item.Date("at") ?? DateTimeOffset.MinValue)
-                .ToArray();
-
-            var maxPromptDrop = flatPrompts
-                .Select(x => (preferWeekly ? x.Item.Number("dropWeek") : x.Item.Number("drop5h")) ?? 0)
-                .DefaultIfEmpty(0)
-                .Max();
-
-            var promptsStack = new StackPanel();
-            foreach (var (slice, item) in flatPrompts)
-            {
-                var atStr = item.Date("at") is { } dt ? dt.ToLocalTime().ToString("HH:mm", Locale) : "—";
-                var rawPreview = item.Text("preview") ?? "Prompt sin vista previa";
-                var cleanPreview = CleanPromptPreview(rawPreview);
-                var model = item.Text("model") ?? "—";
-                var effRaw = item.Text("effort");
-                var eff = effRaw is null or "" or "unspecified" ? "" : $" ({EffortLabel(effRaw)})";
-                var steps = item.Count("steps") ?? 0;
-                var tokens = item.Count("tokens") ?? 0;
-                var pd5 = item.Number("drop5h");
-                var pdw = item.Number("dropWeek");
-                var st5 = item.Text("status5h");
-
-                var mainDrop = preferWeekly ? pdw : pd5;
-                var dropText = FormatPromptDrop(pd5, pdw, st5, preferWeekly);
-                var isHigh = mainDrop is >= 10;
-                var barFill = isHigh ? warn : (preferWeekly ? teal : accent);
-
-                var rowCard = new Border
-                {
-                    Background = surface,
-                    BorderBrush = border,
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(8),
-                    Padding = new Thickness(11, 8, 11, 8),
-                    Margin = new Thickness(0, 0, 0, 6),
-                    ToolTip = rawPreview,
-                };
-                var rowStack = new StackPanel();
-
-                var rTop = new DockPanel();
-                var rightGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
-                if (maxPromptDrop > 0 && mainDrop is > 0)
-                {
-                    var relPct = Math.Clamp(100.0 * mainDrop.Value / maxPromptDrop, 8, 100);
-                    var mini = BuildMiniBar(relPct, barFill, trackBg, height: 6);
-                    mini.Width = 58;
-                    mini.Margin = new Thickness(0, 0, 8, 0);
-                    mini.VerticalAlignment = VerticalAlignment.Center;
-                    rightGroup.Children.Add(mini);
-                }
-                rightGroup.Children.Add(new TextBlock
-                {
-                    Text = dropText,
-                    Foreground = mainDrop is > 0 ? barFill : muted,
-                    FontSize = 12,
-                    FontWeight = FontWeights.Bold,
-                    MinWidth = 72,
-                    TextAlignment = TextAlignment.Right,
                     VerticalAlignment = VerticalAlignment.Center,
-                });
-                DockPanel.SetDock(rightGroup, Dock.Right);
-                rTop.Children.Add(rightGroup);
-
-                rTop.Children.Add(new TextBlock
-                {
-                    Text = cleanPreview,
-                    Foreground = primary,
-                    FontSize = 12,
-                    FontWeight = FontWeights.Medium,
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                    VerticalAlignment = VerticalAlignment.Center,
-                });
-                rowStack.Children.Add(rTop);
-
-                var metaParts = new List<string> { atStr, $"{model}{eff}", $"{Number(steps)} {(steps == 1 ? "paso" : "pasos")}" };
-                if (tokens > 0) metaParts.Add(ShortNumber(tokens) + " tok");
-                if (visibleSlices.Count > 1) metaParts.Add(slice.ChatTitle);
-                rowStack.Children.Add(new TextBlock
-                {
-                    Text = string.Join(" · ", metaParts),
-                    Foreground = muted,
-                    FontSize = 10.5,
-                    Margin = new Thickness(0, 3, 0, 0),
-                    TextTrimming = TextTrimming.CharacterEllipsis,
-                });
-
-                rowCard.Child = rowStack;
-                promptsStack.Children.Add(rowCard);
-            }
-
-            ds.Children.Add(new ScrollViewer
+                },
+            };
+            allChip.MouseLeftButtonUp += (_, _) =>
             {
-                MaxHeight = 330,
-                VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
-                HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
-                Content = promptsStack,
-            });
+                if (selection.ChatFilterKey is null) return;
+                selection.ChatFilterKey = null;
+                onSelectionChanged();
+            };
+            pillWrap.Children.Add(allChip);
         }
 
-        detailCard.Child = ds;
-        rightWrap.Children.Add(detailCard);
-        Grid.SetColumn(rightWrap, 2);
-        splitGrid.Children.Add(rightWrap);
+        foreach (var slice in chatSlices)
+        {
+            var isChipSel = chatSlices.Count == 1 || slice.FilterKey == selection.ChatFilterKey;
+            var chip = new Border
+            {
+                Background = isChipSel ? surfaceTint : surface,
+                BorderBrush = isChipSel ? accent : border,
+                BorderThickness = new Thickness(isChipSel ? 1.5 : 1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(10, 6, 10, 6),
+                Margin = new Thickness(0, 0, 7, 7),
+                Cursor = chatSlices.Count > 1 ? Cursors.Hand : Cursors.Arrow,
+                MaxWidth = 340,
+            };
+            if (chatSlices.Count > 1)
+            {
+                var capturedFilter = slice.FilterKey;
+                chip.MouseLeftButtonUp += (_, _) =>
+                {
+                    selection.ChatFilterKey = selection.ChatFilterKey == capturedFilter ? null : capturedFilter;
+                    onSelectionChanged();
+                };
+            }
 
-        container.Children.Add(splitGrid);
+            var cs = new StackPanel();
+            var line1 = new DockPanel();
+            var dText = FormatDropBadge(slice.Drop5h, slice.DropWeek, preferWeekly);
+            var dropLbl = new TextBlock
+            {
+                Text = dText,
+                Foreground = preferWeekly ? teal : accent,
+                FontSize = 11.5,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(8, 0, 0, 0),
+            };
+            DockPanel.SetDock(dropLbl, Dock.Right);
+            line1.Children.Add(dropLbl);
+            line1.Children.Add(new TextBlock
+            {
+                Text = slice.ChatTitle,
+                Foreground = primary,
+                FontSize = 11.5,
+                FontWeight = FontWeights.SemiBold,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+            cs.Children.Add(line1);
+            cs.Children.Add(new TextBlock
+            {
+                Text = $"{slice.Project} · {Number(slice.Prompts)} {(slice.Prompts == 1 ? "prompt" : "prompts")}",
+                Foreground = muted,
+                FontSize = 10,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 1, 0, 0),
+            });
+            chip.Child = cs;
+            pillWrap.Children.Add(chip);
+        }
+        ds.Children.Add(pillWrap);
+
+        // Collect prompts for active filter
+        var visibleSlices = string.IsNullOrEmpty(selection.ChatFilterKey)
+            ? chatSlices
+            : chatSlices.Where(s => s.FilterKey == selection.ChatFilterKey).ToList();
+        if (visibleSlices.Count == 0) visibleSlices = chatSlices;
+
+        var flatPrompts = visibleSlices
+            .SelectMany(s => s.Items.Select(item => (Slice: s, Item: item)))
+            .OrderByDescending(x => (preferWeekly ? x.Item.Number("dropWeek") : x.Item.Number("drop5h")) ?? -1)
+            .ThenByDescending(x => x.Item.Date("at") ?? DateTimeOffset.MinValue)
+            .ToArray();
+
+        var maxPromptDrop = flatPrompts
+            .Select(x => (preferWeekly ? x.Item.Number("dropWeek") : x.Item.Number("drop5h")) ?? 0)
+            .DefaultIfEmpty(0)
+            .Max();
+
+        var promptsStack = new StackPanel();
+        foreach (var (slice, item) in flatPrompts)
+        {
+            var atStr = item.Date("at") is { } dt ? dt.ToLocalTime().ToString("dd/MM HH:mm", Locale) : "—";
+            var rawPreview = item.Text("preview") ?? "Prompt sin vista previa";
+            var cleanPreview = CleanPromptPreview(rawPreview);
+            var model = item.Text("model") ?? "—";
+            var effRaw = item.Text("effort");
+            var eff = effRaw is null or "" or "unspecified" ? "" : $" ({EffortLabel(effRaw)})";
+            var steps = item.Count("steps") ?? 0;
+            var tokens = item.Count("tokens") ?? 0;
+            var pd5 = item.Number("drop5h");
+            var pdw = item.Number("dropWeek");
+            var st5 = item.Text("status5h");
+
+            var mainDrop = preferWeekly ? pdw : pd5;
+            var dropText = FormatPromptDrop(pd5, pdw, st5, preferWeekly);
+            var isHigh = mainDrop is >= 10;
+            var barFill = isHigh ? warn : (preferWeekly ? teal : accent);
+
+            var rowCard = new Border
+            {
+                Background = surface,
+                BorderBrush = border,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(11, 8, 11, 8),
+                Margin = new Thickness(0, 0, 0, 6),
+                ToolTip = rawPreview,
+            };
+            var rowStack = new StackPanel();
+
+            var rTop = new DockPanel();
+            var rightGroup = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+            if (maxPromptDrop > 0 && mainDrop is > 0)
+            {
+                var relPct = Math.Clamp(100.0 * mainDrop.Value / maxPromptDrop, 8, 100);
+                var mini = BuildMiniBar(relPct, barFill, trackBg, height: 6);
+                mini.Width = 58;
+                mini.Margin = new Thickness(0, 0, 8, 0);
+                mini.VerticalAlignment = VerticalAlignment.Center;
+                rightGroup.Children.Add(mini);
+            }
+            rightGroup.Children.Add(new TextBlock
+            {
+                Text = dropText,
+                Foreground = mainDrop is > 0 ? barFill : muted,
+                FontSize = 12,
+                FontWeight = FontWeights.Bold,
+                MinWidth = 72,
+                TextAlignment = TextAlignment.Right,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            DockPanel.SetDock(rightGroup, Dock.Right);
+            rTop.Children.Add(rightGroup);
+
+            rTop.Children.Add(new TextBlock
+            {
+                Text = cleanPreview,
+                Foreground = primary,
+                FontSize = 12,
+                FontWeight = FontWeights.Medium,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            rowStack.Children.Add(rTop);
+
+            var metaParts = new List<string> { atStr, $"{model}{eff}", $"{Number(steps)} {(steps == 1 ? "paso" : "pasos")}" };
+            if (tokens > 0) metaParts.Add(ShortNumber(tokens) + " tok");
+            if (visibleSlices.Count > 1) metaParts.Add(slice.ChatTitle);
+            rowStack.Children.Add(new TextBlock
+            {
+                Text = string.Join(" · ", metaParts),
+                Foreground = muted,
+                FontSize = 10.5,
+                Margin = new Thickness(0, 3, 0, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+
+            rowCard.Child = rowStack;
+            promptsStack.Children.Add(rowCard);
+        }
+
+        ds.Children.Add(new ScrollViewer
+        {
+            MaxHeight = 330,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = promptsStack,
+        });
     }
 
     internal static string WeekKey(JsonElement wk) => $"wk:{wk.Text("pool")}:{wk.Text("endsAt")}";

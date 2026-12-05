@@ -805,9 +805,10 @@ function buildPeriodAnalytics(sameRequests, history, since, until, provider, buc
   }
 
   // Remaining turns without a 5h block (e.g. Codex weekly-only plan or weekly-only measured turns)
+  const weeklyOnlyMode = blocks5hRaw.length === 0;
   for (const t of hierarchyTurns) {
     if (assignedTurnRefs.has(t.reference)) continue;
-    if (t.dropWeek === null && t.drop5h === null) continue;
+    if (!weeklyOnlyMode && t.dropWeek === null && t.drop5h === null) continue;
     const parentWeek = findOrCreateWeek(t.pool, t.time, t.keyWeek);
     parentWeek.directTurns.push(t);
   }

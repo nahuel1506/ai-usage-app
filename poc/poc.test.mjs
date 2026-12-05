@@ -208,6 +208,57 @@ test('ignora sondeos ociosos al 0 % de Codex y arma jerarquía semana → 5 h �
   assert.equal(b5.projects[0].chats[0].items[0].dropWeek, 8);
 });
 
+test('plan solo semanal (sin ventana de 5 h) arma jerarquía semanal directa con proyectos, chats y prompts', () => {
+  const base = Date.parse('2026-06-15T12:00:00.000Z');
+  const iso = min => new Date(base + min * 60_000).toISOString();
+  const resetWeek = iso(10080);
+
+  const history = {
+    turns: new Map([
+      ['t1', {
+        key: 't1', session: 's1', composer: true, scope: 'same',
+        started: base + 10 * 60_000, ended: base + 12 * 60_000,
+        first: base + 10 * 60_000, last: base + 12 * 60_000,
+        models: ['gpt-6.2-sol'], efforts: ['high'],
+        messages: new Map([['m1', { time: base + 10 * 60_000, preview: 'Refactorizar módulo de pagos' }]]),
+      }],
+      ['t2', {
+        key: 't2', session: 's1', composer: true, scope: 'same',
+        started: base + 20 * 60_000, ended: base + 21 * 60_000,
+        first: base + 20 * 60_000, last: base + 21 * 60_000,
+        models: ['gpt-6.2-sol'], efforts: ['medium'],
+        messages: new Map([['m2', { time: base + 20 * 60_000, preview: 'Agregar tests' }]]),
+      }],
+    ]),
+    requests: new Map([
+      ['r1', { turn: 't1', time: base + 11 * 60_000, scope: 'same', model: 'gpt-6.2-sol', usage: { input_tokens: 4000, output_tokens: 600 } }],
+      ['r2', { turn: 't2', time: base + 20.5 * 60_000, scope: 'same', model: 'gpt-6.2-sol', usage: { input_tokens: 2000, output_tokens: 300 } }],
+    ]),
+    sessionCatalog: [{ reference: 's1', nativeTitle: 'Pagos SaaS', projectReference: 'p1' }],
+    projects: [{ reference: 'p1', name: 'Backend Core' }],
+    snapshots: [
+      { pool: 'codex', minutes: 10080, usedPercent: 12, resetsAt: resetWeek, plan: 'prolite', source: 'app-server', scope: 'same', time: base + 9.5 * 60_000 },
+      { pool: 'codex', minutes: 10080, usedPercent: 16, resetsAt: resetWeek, plan: 'prolite', source: 'app-server', scope: 'same', time: base + 12.5 * 60_000 },
+    ],
+  };
+
+  const result = analyticsSummary(history, base + 60 * 60_000, 'codex', []);
+  const period = result.periods['24h'];
+  assert.equal(period.quotaBlocks.find(b => b.minutes === 300).blocks.length, 0);
+  const weekBlocks = period.quotaBlocks.find(b => b.minutes === 10080).blocks;
+  assert.equal(weekBlocks.length, 1);
+  assert.equal(weekBlocks[0].usedPct, 16);
+
+  assert.equal(period.quotaHierarchy.length, 1);
+  const wk = period.quotaHierarchy[0];
+  assert.equal(wk.blocks5h.length, 0);
+  assert.equal(wk.directProjects.length, 1);
+  assert.equal(wk.directProjects[0].project, 'Backend Core');
+  assert.equal(wk.directProjects[0].chats[0].title, 'Pagos SaaS');
+  assert.equal(wk.directProjects[0].chats[0].items.length, 2);
+  assert.equal(wk.directProjects[0].chats[0].items[0].dropWeek, 4);
+});
+
 test('cuotas por pool deduplican la copia principal y mantienen las ventanas devueltas', () => {
   const primary = { usedPercent: 0, windowDurationMins: 10080, resetsAt: 1767225660 };
   const limit = { limitId: 'codex', primary };

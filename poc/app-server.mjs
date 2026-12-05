@@ -154,13 +154,16 @@ export async function openCodex(executable, cwd, projects = false) {
       async snapshot() {
         const started = Date.now();
         const result = await request('account/rateLimits/read');
+        const ratePlan = result?.rateLimits?.planType ?? result?.rateLimits?.plan_type
+          ?? Object.values(result?.rateLimitsByLimitId ?? {}).find(row => row?.planType || row?.plan_type)?.planType
+          ?? null;
         return {
           accountId: result?.accountId ?? null,
           sample: {
             source: 'codex-app-server',
             observedAt: new Date().toISOString(),
             readMs: Date.now() - started,
-            plan: account.planType ?? null,
+            plan: ratePlan ?? account.planType ?? null,
             windows: windowsFrom(result),
           },
         };

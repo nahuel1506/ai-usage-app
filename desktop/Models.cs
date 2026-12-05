@@ -26,7 +26,18 @@ internal sealed class ProviderState(ProviderKind kind, Brush initialColor)
     public string? PendingSession { get; set; }
     public string? SessionSelectionId { get; set; }
     public string SelectedProject { get; set; } = "*";
+    public ChatBlockSelection? SelectedChatBlock { get; set; }
+    public string? SelectedChatBlockSession { get; set; }
 }
+
+internal sealed record ChatBlockSelection(
+    string Key,
+    string Label,
+    string Pool,
+    int Minutes,
+    DateTimeOffset Start,
+    DateTimeOffset End,
+    DateTimeOffset? ResetsAt);
 
 internal sealed record ProjectOption(string Reference, string Label);
 

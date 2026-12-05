@@ -472,22 +472,13 @@
                             <TextBlock Text="Resumen" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
-                    <Button x:Name="InteractionsNav" Style="{StaticResource Nav}" Click="Navigate" Tag="interactions" AutomationProperties.Name="Chats">
+                    <Button x:Name="ActivityNav" Style="{StaticResource Nav}" Click="Navigate" Tag="activity" AutomationProperties.Name="Chats y análisis">
                         <StackPanel Orientation="Horizontal">
                             <Viewbox Width="15" Height="15" Margin="0,0,10,0" VerticalAlignment="Center">
                                 <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4"
-                                      StrokeLineJoin="Round" Data="M1,2 H16 V12 H7 L3,16 V12 H1 Z M5,6 H12 M5,9 H10"/>
+                                      StrokeLineJoin="Round" Data="M1,2 H16 V11 H7 L3,15 V11 H1 Z M5,8 V6 M8.5,8 V4.5 M12,8 V5.5"/>
                             </Viewbox>
-                            <TextBlock Text="Chats" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </Button>
-                    <Button x:Name="AnalyticsNav" Style="{StaticResource Nav}" Click="Navigate" Tag="analytics" AutomationProperties.Name="Análisis">
-                        <StackPanel Orientation="Horizontal">
-                            <Viewbox Width="15" Height="15" Margin="0,0,10,0" VerticalAlignment="Center">
-                                <Path Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4"
-                                      StrokeLineJoin="Round" Data="M2,15 V9 H5 V15 Z M7,15 V5 H10 V15 Z M12,15 V2 H15 V15 Z"/>
-                            </Viewbox>
-                            <TextBlock Text="Análisis" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" VerticalAlignment="Center"/>
+                            <TextBlock Text="Chats y análisis" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" VerticalAlignment="Center"/>
                         </StackPanel>
                     </Button>
                     <Button x:Name="BenchmarksNav" Style="{StaticResource Nav}" Click="Navigate" Tag="benchmarks" AutomationProperties.Name="Benchmarks y Versus">
@@ -532,59 +523,128 @@
                     </StackPanel>
                 </Grid>
 
-                <!-- ======================== OVERVIEW PANEL ======================== -->
+                <!-- ======================== UNIFIED OVERVIEW PANEL (Codex + Antigravity) ======================== -->
                 <StackPanel x:Name="OverviewPanel">
-                    <!-- Row 1: Live Quotas + Estimated Autonomy -->
-                    <UniformGrid x:Name="QuotaStrip" Rows="1" Margin="-6,0,-6,18">
-                        <Border x:Name="ShortQuotaCard" Style="{StaticResource Card}" Padding="16" Margin="6,0">
-                            <StackPanel>
-                                <TextBlock x:Name="ShortQuotaTitle" Text="Ventana de 5 horas" Style="{StaticResource Meta}" FontSize="12"/>
-                                <TextBlock x:Name="ShortQuota" Text="—" FontSize="32" FontWeight="SemiBold" Margin="0,4,0,8" Foreground="{DynamicResource AccentPrimary}"/>
-                                <ProgressBar x:Name="ShortBar"/>
-                                <TextBlock x:Name="ShortReset" Text="Sin datos" Style="{StaticResource Meta}" FontSize="11" Margin="0,8,0,0"/>
-                                <TextBlock x:Name="ShortAutonomy" Text="" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimary}" Margin="0,3,0,0" Visibility="Collapsed"/>
-                            </StackPanel>
-                        </Border>
-                        <Border Style="{StaticResource Card}" Padding="16" Margin="6,0">
-                            <StackPanel>
-                                <TextBlock x:Name="WeekQuotaTitle" Text="Ventana semanal" Style="{StaticResource Meta}" FontSize="12"/>
-                                <TextBlock x:Name="WeekQuota" Text="—" FontSize="32" FontWeight="SemiBold" Margin="0,4,0,8" Foreground="{DynamicResource AccentSecondary}"/>
-                                <ProgressBar x:Name="WeekBar" Foreground="{DynamicResource AccentSecondary}"/>
-                                <TextBlock x:Name="WeekReset" Text="Sin datos" Style="{StaticResource Meta}" FontSize="11" Margin="0,8,0,0"/>
-                                <TextBlock x:Name="WeekAutonomy" Text="" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentSecondary}" Margin="0,3,0,0" Visibility="Collapsed"/>
-                            </StackPanel>
-                        </Border>
-                        <Border x:Name="AltQuotaCard1" Visibility="Collapsed" Style="{StaticResource Card}" Padding="16" Margin="6,0">
-                            <StackPanel>
-                                <TextBlock Text="Claude / GPT · 5 horas" Style="{StaticResource Meta}" FontSize="12"/>
-                                <TextBlock x:Name="AltShortQuota" Text="—" FontSize="32" FontWeight="SemiBold" Margin="0,4,0,8" Foreground="{DynamicResource AccentPurple}"/>
-                                <ProgressBar x:Name="AltShortBar" Foreground="{DynamicResource AccentPurple}"/>
-                                <TextBlock x:Name="AltShortReset" Text="Sin datos" Style="{StaticResource Meta}" FontSize="11" Margin="0,8,0,0"/>
-                                <TextBlock x:Name="AltShortAutonomy" Style="{StaticResource Meta}" FontSize="11" Margin="0,3,0,0" Visibility="Collapsed"/>
-                            </StackPanel>
-                        </Border>
-                        <Border x:Name="AltQuotaCard2" Visibility="Collapsed" Style="{StaticResource Card}" Padding="16" Margin="6,0">
-                            <StackPanel>
-                                <TextBlock Text="Claude / GPT · Semanal" Style="{StaticResource Meta}" FontSize="12"/>
-                                <TextBlock x:Name="AltWeekQuota" Text="—" FontSize="32" FontWeight="SemiBold" Margin="0,4,0,8" Foreground="{DynamicResource AccentAmber}"/>
-                                <ProgressBar x:Name="AltWeekBar" Foreground="{DynamicResource AccentAmber}"/>
-                                <TextBlock x:Name="AltWeekReset" Text="Sin datos" Style="{StaticResource Meta}" FontSize="11" Margin="0,8,0,0"/>
-                                <TextBlock x:Name="AltWeekAutonomy" Style="{StaticResource Meta}" FontSize="11" Margin="0,3,0,0" Visibility="Collapsed"/>
-                            </StackPanel>
-                        </Border>
-                    </UniformGrid>
+                    <!-- Section 1: Codex Live Status & Quotas -->
+                    <Border Style="{StaticResource Card}" Padding="16" Margin="0,0,0,14">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,12">
+                                <Button DockPanel.Dock="Right" Style="{StaticResource SegmentButton}" Content="Ver chats y análisis →"
+                                        Tag="codex" Click="JumpToProviderActivity" Padding="10,4"/>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse x:Name="OvCodexDot" Width="8" Height="8" Fill="#65738A" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Codex" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <Border x:Name="OvCodexPlanBadge" Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}"
+                                            BorderThickness="1" CornerRadius="6" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock x:Name="OvCodexPlanText" Text="ChatGPT" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimary}"/>
+                                    </Border>
+                                    <TextBlock x:Name="OvCodexMeta" Text="Conectando…" Style="{StaticResource Meta}" FontSize="11.5" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </DockPanel>
+                            <UniformGrid x:Name="OvCodexQuotaGrid" Rows="1" Columns="2" Margin="-6,0,-6,0">
+                                <Border x:Name="OvCodexShortCard" Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
+                                        BorderThickness="1" CornerRadius="11" Padding="15" Margin="6,0">
+                                    <StackPanel>
+                                        <TextBlock Text="Ventana de 5 horas" Style="{StaticResource Meta}" FontSize="12"/>
+                                        <TextBlock x:Name="OvCodexShortQuota" Text="—" FontSize="30" FontWeight="SemiBold" Margin="0,4,0,8" Foreground="{DynamicResource AccentPrimary}"/>
+                                        <ProgressBar x:Name="OvCodexShortBar"/>
+                                        <TextBlock x:Name="OvCodexShortReset" Text="Sin datos" Style="{StaticResource Meta}" FontSize="11" Margin="0,7,0,0"/>
+                                        <TextBlock x:Name="OvCodexShortAutonomy" Text="" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimary}" Margin="0,3,0,0" Visibility="Collapsed"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border x:Name="OvCodexWeekCard" Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
+                                        BorderThickness="1" CornerRadius="11" Padding="15" Margin="6,0">
+                                    <StackPanel>
+                                        <TextBlock Text="Ventana semanal" Style="{StaticResource Meta}" FontSize="12"/>
+                                        <TextBlock x:Name="OvCodexWeekQuota" Text="—" FontSize="30" FontWeight="SemiBold" Margin="0,4,0,8" Foreground="{DynamicResource AccentSecondary}"/>
+                                        <ProgressBar x:Name="OvCodexWeekBar" Foreground="{DynamicResource AccentSecondary}"/>
+                                        <TextBlock x:Name="OvCodexWeekReset" Text="Sin datos" Style="{StaticResource Meta}" FontSize="11" Margin="0,7,0,0"/>
+                                        <TextBlock x:Name="OvCodexWeekAutonomy" Text="" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentSecondary}" Margin="0,3,0,0" Visibility="Collapsed"/>
+                                    </StackPanel>
+                                </Border>
+                            </UniformGrid>
+                        </StackPanel>
+                    </Border>
 
-                    <!-- Quota evolution chart + expandable reading log -->
+                    <!-- Section 2: Antigravity Live Status & Quotas -->
+                    <Border Style="{StaticResource Card}" Padding="16" Margin="0,0,0,14">
+                        <StackPanel>
+                            <DockPanel Margin="0,0,0,12">
+                                <Button DockPanel.Dock="Right" Style="{StaticResource SegmentButton}" Content="Ver chats y análisis →"
+                                        Tag="antigravity" Click="JumpToProviderActivity" Padding="10,4"/>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse x:Name="OvAgDot" Width="8" Height="8" Fill="#65738A" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="Antigravity" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <Border Background="{DynamicResource BgSurfaceMint}" BorderBrush="{DynamicResource BorderMint}"
+                                            BorderThickness="1" CornerRadius="6" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
+                                        <TextBlock x:Name="OvAgPlanText" Text="Gemini &amp; Claude/GPT" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentSecondary}"/>
+                                    </Border>
+                                    <TextBlock x:Name="OvAgMeta" Text="Conectando…" Style="{StaticResource Meta}" FontSize="11.5" Margin="10,0,0,0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </DockPanel>
+                            <UniformGrid x:Name="OvAgQuotaGrid" Rows="1" Columns="4" Margin="-6,0,-6,0">
+                                <Border x:Name="OvAgGemShortCard" Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
+                                        BorderThickness="1" CornerRadius="11" Padding="14" Margin="6,0">
+                                    <StackPanel>
+                                        <TextBlock Text="Gemini · 5 horas" Style="{StaticResource Meta}" FontSize="12"/>
+                                        <TextBlock x:Name="OvAgGemShortQuota" Text="—" FontSize="28" FontWeight="SemiBold" Margin="0,4,0,8" Foreground="{DynamicResource AccentPrimary}"/>
+                                        <ProgressBar x:Name="OvAgGemShortBar"/>
+                                        <TextBlock x:Name="OvAgGemShortReset" Text="Sin datos" Style="{StaticResource Meta}" FontSize="11" Margin="0,7,0,0"/>
+                                        <TextBlock x:Name="OvAgGemShortAutonomy" Text="" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimary}" Margin="0,3,0,0" Visibility="Collapsed"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border x:Name="OvAgGemWeekCard" Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
+                                        BorderThickness="1" CornerRadius="11" Padding="14" Margin="6,0">
+                                    <StackPanel>
+                                        <TextBlock Text="Gemini · Semanal" Style="{StaticResource Meta}" FontSize="12"/>
+                                        <TextBlock x:Name="OvAgGemWeekQuota" Text="—" FontSize="28" FontWeight="SemiBold" Margin="0,4,0,8" Foreground="{DynamicResource AccentSecondary}"/>
+                                        <ProgressBar x:Name="OvAgGemWeekBar" Foreground="{DynamicResource AccentSecondary}"/>
+                                        <TextBlock x:Name="OvAgGemWeekReset" Text="Sin datos" Style="{StaticResource Meta}" FontSize="11" Margin="0,7,0,0"/>
+                                        <TextBlock x:Name="OvAgGemWeekAutonomy" Text="" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentSecondary}" Margin="0,3,0,0" Visibility="Collapsed"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border x:Name="OvAgAltShortCard" Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
+                                        BorderThickness="1" CornerRadius="11" Padding="14" Margin="6,0">
+                                    <StackPanel>
+                                        <TextBlock Text="Claude / GPT · 5 horas" Style="{StaticResource Meta}" FontSize="12"/>
+                                        <TextBlock x:Name="OvAgAltShortQuota" Text="—" FontSize="28" FontWeight="SemiBold" Margin="0,4,0,8" Foreground="{DynamicResource AccentPurple}"/>
+                                        <ProgressBar x:Name="OvAgAltShortBar" Foreground="{DynamicResource AccentPurple}"/>
+                                        <TextBlock x:Name="OvAgAltShortReset" Text="Sin datos" Style="{StaticResource Meta}" FontSize="11" Margin="0,7,0,0"/>
+                                        <TextBlock x:Name="OvAgAltShortAutonomy" Text="" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentPurple}" Margin="0,3,0,0" Visibility="Collapsed"/>
+                                    </StackPanel>
+                                </Border>
+                                <Border x:Name="OvAgAltWeekCard" Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
+                                        BorderThickness="1" CornerRadius="11" Padding="14" Margin="6,0">
+                                    <StackPanel>
+                                        <TextBlock Text="Claude / GPT · Semanal" Style="{StaticResource Meta}" FontSize="12"/>
+                                        <TextBlock x:Name="OvAgAltWeekQuota" Text="—" FontSize="28" FontWeight="SemiBold" Margin="0,4,0,8" Foreground="{DynamicResource AccentAmber}"/>
+                                        <ProgressBar x:Name="OvAgAltWeekBar" Foreground="{DynamicResource AccentAmber}"/>
+                                        <TextBlock x:Name="OvAgAltWeekReset" Text="Sin datos" Style="{StaticResource Meta}" FontSize="11" Margin="0,7,0,0"/>
+                                        <TextBlock x:Name="OvAgAltWeekAutonomy" Text="" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentAmber}" Margin="0,3,0,0" Visibility="Collapsed"/>
+                                    </StackPanel>
+                                </Border>
+                            </UniformGrid>
+                        </StackPanel>
+                    </Border>
+
+                    <!-- Section 3: Quota Evolution Chart with quick provider switcher -->
                     <Border Style="{StaticResource Card}" Padding="16" Margin="0,0,0,14">
                         <StackPanel>
                             <DockPanel Margin="0,0,0,8">
-                                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center">
-                                    <TextBlock x:Name="OverviewLegend1" Text="●  5 h" Foreground="{DynamicResource AccentPrimary}" FontWeight="SemiBold" FontSize="12" Margin="0,0,14,0"/>
-                                    <TextBlock x:Name="OverviewLegend2" Text="●  Semanal" Foreground="{DynamicResource AccentSecondary}" FontWeight="SemiBold" FontSize="12"/>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <TextBlock x:Name="OverviewLegend1" Text="●  5 h" Foreground="{DynamicResource AccentPrimary}" FontWeight="SemiBold" FontSize="12" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="OverviewLegend2" Text="●  Semanal" Foreground="{DynamicResource AccentSecondary}" FontWeight="SemiBold" FontSize="12" Margin="0,0,14,0" VerticalAlignment="Center"/>
+                                    <Border Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
+                                            BorderThickness="1" CornerRadius="8" Padding="2">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button x:Name="OvChartCodexBtn" Style="{StaticResource SegmentButton}" Content="Codex" Tag="codex" Click="SelectOverviewChartProvider" Padding="10,3"/>
+                                            <Button x:Name="OvChartAgBtn" Style="{StaticResource SegmentButton}" Content="Antigravity" Tag="antigravity" Click="SelectOverviewChartProvider" Padding="10,3"/>
+                                        </StackPanel>
+                                    </Border>
                                 </StackPanel>
-                                <TextBlock Text="Evolución de cuota disponible (%)" Style="{StaticResource CardTitle}"/>
+                                <TextBlock Text="Evolución de cuota disponible (%)" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
                             </DockPanel>
-                            <Grid Height="195">
+                            <Grid Height="185">
                                 <Canvas x:Name="OverviewChart" SizeChanged="ChartSizeChanged" ClipToBounds="True"/>
                                 <TextBlock x:Name="OverviewEmpty" Text="Esperando muestras de cuota." Style="{StaticResource Meta}"
                                            HorizontalAlignment="Center" VerticalAlignment="Center"/>
@@ -592,12 +652,13 @@
                         </StackPanel>
                     </Border>
 
+                    <!-- Section 4: Expandable Reading History + Unified Sources & Glossary -->
                     <Border Style="{StaticResource Card}" Padding="14" Margin="0,0,0,12">
-                        <Expander Header="Historial de lecturas de cuota">
+                        <Expander x:Name="HistoryExpander" Header="Historial de lecturas de cuota">
                             <DataGrid x:Name="HistoryGrid" AutoGenerateColumns="False" IsReadOnly="True" Margin="0,10,0,0"
                                       Background="Transparent" Foreground="{DynamicResource TextPrimary}" BorderThickness="0"
                                       GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource GridLine}"
-                                      HeadersVisibility="Column" RowHeaderWidth="0" CanUserAddRows="False" MaxHeight="340" RowHeight="33">
+                                      HeadersVisibility="Column" RowHeaderWidth="0" CanUserAddRows="False" MaxHeight="320" RowHeight="33">
                                 <DataGrid.Columns>
                                     <DataGridTextColumn Header="Captura" Binding="{Binding Time}" Width="1.3*"/>
                                     <DataGridTextColumn x:Name="HistoryCol1" Header="5 h disponible" Binding="{Binding Short}" Width="*" ElementStyle="{StaticResource QuotaValueCell}"/>
@@ -609,22 +670,20 @@
                         </Expander>
                     </Border>
 
-                    <!-- Unified Sources, Diagnostics & Glossary (previously separate static tab) -->
                     <Border Style="{StaticResource Card}" Padding="14">
                         <Expander Header="Fuentes de datos, privacidad y glosario">
                             <StackPanel Margin="0,12,0,0">
                                 <UniformGrid Columns="2" Margin="-6,0,-6,10">
                                     <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceAlt}" Padding="13" Margin="6,0,6,10">
                                         <StackPanel>
-                                            <TextBlock x:Name="OfficialSourceTitle" Text="Cuota oficial" FontWeight="SemiBold" FontSize="12.5"/>
-                                            <TextBlock x:Name="OfficialDetail" Text="Esperando primera lectura." Style="{StaticResource Meta}" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                                            <TextBlock x:Name="ExtraWindows" Style="{StaticResource Meta}" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                            <TextBlock Text="Codex · App Server + Rollouts" FontWeight="SemiBold" FontSize="12.5"/>
+                                            <TextBlock x:Name="CodexSourceDetail" Text="Esperando primera lectura." Style="{StaticResource Meta}" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
                                         </StackPanel>
                                     </Border>
                                     <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceAlt}" Padding="13" Margin="6,0,6,10">
                                         <StackPanel>
-                                            <TextBlock x:Name="LocalSourceTitle" Text="Historial local" FontWeight="SemiBold" FontSize="12.5"/>
-                                            <TextBlock x:Name="LocalDetail" Text="Esperando lectura del historial." Style="{StaticResource Meta}" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                            <TextBlock Text="Antigravity · agy CLI + SQLite" FontWeight="SemiBold" FontSize="12.5"/>
+                                            <TextBlock x:Name="AgSourceDetail" Text="Esperando primera lectura." Style="{StaticResource Meta}" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
                                         </StackPanel>
                                     </Border>
                                     <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceAlt}" Padding="13" Margin="6,0">
@@ -635,9 +694,8 @@
                                     </Border>
                                     <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceAlt}" Padding="13" Margin="6,0">
                                         <StackPanel>
-                                            <TextBlock x:Name="ComparisonTitle" Text="Verificación y privacidad" FontWeight="SemiBold" FontSize="12.5"/>
-                                            <TextBlock x:Name="Comparison" Text="—" Style="{StaticResource Meta}" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                                            <TextBlock x:Name="Attribution" Style="{StaticResource Meta}" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
+                                            <TextBlock Text="Privacidad y alcance" FontWeight="SemiBold" FontSize="12.5"/>
+                                            <TextBlock Text="Lectura pasiva y oficial (sin credenciales privadas ni RPCs internos). Las vistas previas de prompts viven solo en memoria y nunca se escriben en disco." Style="{StaticResource Meta}" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
                                         </StackPanel>
                                     </Border>
                                 </UniformGrid>
@@ -654,28 +712,93 @@
                     </Border>
                 </StackPanel>
 
-                <!-- ======================== PROMPTS (INTERACTIONS) PANEL ======================== -->
-                <StackPanel x:Name="InteractionsPanel" Visibility="Collapsed">
-                    <Grid Margin="0,0,0,12">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="1.1*"/>
-                            <ColumnDefinition Width="1.75*"/>
-                        </Grid.ColumnDefinitions>
-                        <StackPanel Margin="0,0,8,0">
-                            <TextBlock Text="Proyecto" Style="{StaticResource Meta}" FontSize="11" Margin="2,0,0,4"/>
-                            <ComboBox x:Name="ProjectPicker" DisplayMemberPath="Label" SelectionChanged="SelectProject"
-                                      ToolTip="{Binding SelectedItem.Label, RelativeSource={RelativeSource Self}}"/>
+                <!-- ======================== UNIFIED CHATS & ANALYSIS PANEL ======================== -->
+                <StackPanel x:Name="ActivityPanel" Visibility="Collapsed">
+                    <!-- Unified Provider + Sub-view Control Bar -->
+                    <DockPanel Margin="0,0,0,14">
+                        <Border DockPanel.Dock="Right" Background="{DynamicResource BgSurface}" BorderBrush="{DynamicResource BorderSubtle}"
+                                BorderThickness="1" CornerRadius="9" Padding="3" VerticalAlignment="Center">
+                            <StackPanel Orientation="Horizontal">
+                                <Button x:Name="ActModeChatsBtn" Style="{StaticResource SegmentButton}" Content="Por proyecto y chat" Tag="chats" Click="SelectActivityMode"/>
+                                <Button x:Name="ActModeTrendsBtn" Style="{StaticResource SegmentButton}" Content="Bloques y tendencias" Tag="trends" Click="SelectActivityMode"/>
+                            </StackPanel>
+                        </Border>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Border Background="{DynamicResource BgSurface}" BorderBrush="{DynamicResource BorderSubtle}"
+                                    BorderThickness="1" CornerRadius="9" Padding="3" Margin="0,0,12,0">
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="ActProvCodexBtn" Style="{StaticResource SegmentButton}" Content="Codex" Tag="codex" Click="SwitchProvider"/>
+                                    <Button x:Name="ActProvAgBtn" Style="{StaticResource SegmentButton}" Content="Antigravity" Tag="antigravity" Click="SwitchProvider"/>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="ActPlanBadge" Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}"
+                                    BorderThickness="1" CornerRadius="7" Padding="9,3" VerticalAlignment="Center">
+                                <TextBlock x:Name="ActPlanText" Text="ChatGPT" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimary}"/>
+                            </Border>
                         </StackPanel>
-                        <StackPanel Grid.Column="1" Margin="0,0,8,0">
-                            <TextBlock Text="Chat" Style="{StaticResource Meta}" FontSize="11" Margin="2,0,0,4"/>
-                            <ComboBox x:Name="SessionPicker" DisplayMemberPath="Label" SelectionChanged="SelectSession"
-                                      ToolTip="{Binding SelectedItem.Label, RelativeSource={RelativeSource Self}}"/>
-                        </StackPanel>
-                    </Grid>
-                    <TextBlock x:Name="ChatState" Text="Buscando chats…" Style="{StaticResource Meta}" Margin="0,0,0,8"/>
-                    <TabControl x:Name="ChatViewTabs" Style="{StaticResource ChatTabs}" SelectionChanged="SelectChatView">
-                        <TabItem Header="Prompts">
+                    </DockPanel>
+
+                    <!-- ==================== SUB-VIEW 1: POR PROYECTO Y CHAT ==================== -->
+                    <StackPanel x:Name="ActivityChatsView">
+                        <!-- Project & Chat Selector -->
+                        <Grid Margin="0,0,0,12">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="1.1*"/>
+                                <ColumnDefinition Width="1.8*"/>
+                            </Grid.ColumnDefinitions>
+                            <StackPanel Margin="0,0,10,0">
+                                <TextBlock Text="Proyecto" Style="{StaticResource Meta}" FontSize="11" Margin="2,0,0,4"/>
+                                <ComboBox x:Name="ProjectPicker" DisplayMemberPath="Label" SelectionChanged="SelectProject"
+                                          ToolTip="{Binding SelectedItem.Label, RelativeSource={RelativeSource Self}}"/>
+                            </StackPanel>
+                            <StackPanel Grid.Column="1">
+                                <TextBlock Text="Chat" Style="{StaticResource Meta}" FontSize="11" Margin="2,0,0,4"/>
+                                <ComboBox x:Name="SessionPicker" DisplayMemberPath="Label" SelectionChanged="SelectSession"
+                                          ToolTip="{Binding SelectedItem.Label, RelativeSource={RelativeSource Self}}"/>
+                            </StackPanel>
+                        </Grid>
+                        <TextBlock x:Name="ChatState" Text="Buscando chats…" Style="{StaticResource Meta}" Margin="0,0,0,10"/>
+
+                        <!-- Unified Chat Summary: Interactive Quota Blocks -> Clicking a block inspects its Prompts -->
+                        <Border x:Name="SessionQuotaCard" Style="{StaticResource Card}" Visibility="Collapsed" Padding="15" Margin="0,0,0,12"
+                                ToolTip="Cada tarjeta corresponde a una ventana real hasta su reinicio (sin sumar reinicios). Hacé clic en un bloque para ver sus prompts abajo.">
                             <StackPanel>
+                                <DockPanel Margin="0,0,0,6">
+                                    <Border x:Name="ChatBlocksModeBox" DockPanel.Dock="Right" Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
+                                            BorderThickness="1" CornerRadius="8" Padding="2">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button x:Name="ChatBlocks5hBtn" Style="{StaticResource SegmentButton}" Content="Bloques 5 h" Tag="300" Click="SelectChatBlockGranularity" Padding="10,3"/>
+                                            <Button x:Name="ChatBlocksWeekBtn" Style="{StaticResource SegmentButton}" Content="Semanas" Tag="10080" Click="SelectChatBlockGranularity" Padding="10,3"/>
+                                        </StackPanel>
+                                    </Border>
+                                    <StackPanel>
+                                        <TextBlock x:Name="SessionBlocksTitle" Text="Bloques reales de este chat" Style="{StaticResource CardTitle}"/>
+                                        <TextBlock x:Name="SessionBlocksHint" Text="Elegí un bloque para filtrar y ver el detalle de sus prompts abajo." Style="{StaticResource Meta}" FontSize="11.5" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Margin="0,4,0,0">
+                                    <StackPanel x:Name="ChatBlocksStrip" Orientation="Horizontal"/>
+                                </ScrollViewer>
+                                <TextBlock x:Name="SessionQuotaBlocksEmpty" Text="Todavía no hay bloques registrados con actividad de este chat." Style="{StaticResource Meta}" Margin="0,4,0,0" Visibility="Collapsed"/>
+                            </StackPanel>
+                        </Border>
+
+                        <!-- Prompts inside the selected Block (or All prompts of this chat) -->
+                        <Border Style="{StaticResource Card}" Padding="15" Margin="0,0,0,12">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,10">
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Button x:Name="ClearBlockFilterBtn" Content="Ver todos los bloques" Click="ClearChatBlockFilter"
+                                                Visibility="Collapsed" Padding="10,4" FontSize="11.5" Margin="0,0,6,0"/>
+                                        <Button x:Name="ResetInteractionSortButton" Content="Más recientes"
+                                                Click="ResetInteractionSort" Visibility="Collapsed" Padding="9,4" FontSize="11.5"/>
+                                    </StackPanel>
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock x:Name="ChatPromptsHeading" Text="Prompts de este chat" Style="{StaticResource CardTitle}"/>
+                                        <TextBlock x:Name="InteractionCoverage" Text="Buscando chats locales…" Style="{StaticResource Meta}" FontSize="11.5" Margin="0,2,0,0"/>
+                                    </StackPanel>
+                                </DockPanel>
+
                                 <Grid Margin="0,0,0,10">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition/>
@@ -704,20 +827,13 @@
                                     </StackPanel>
                                 </Grid>
 
-                                <DockPanel Margin="0,0,0,8">
-                                    <Button x:Name="ResetInteractionSortButton" DockPanel.Dock="Right" Content="Más recientes"
-                                            Click="ResetInteractionSort" Visibility="Collapsed" Margin="8,0,0,0" Padding="9,3" FontSize="12"/>
-                                    <TextBlock x:Name="InteractionCoverage" Text="Buscando chats locales…"
-                                               Style="{StaticResource Meta}" FontSize="12" VerticalAlignment="Center"/>
-                                </DockPanel>
-
-                                <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="12" Background="{DynamicResource BgSurface}" Padding="1">
+                                <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="10" Background="{DynamicResource BgSurfaceAlt}" Padding="1">
                                     <DataGrid x:Name="InteractionsGrid" AutoGenerateColumns="False" IsReadOnly="True"
                                               SelectionChanged="SelectInteraction" Sorting="SortInteractions" SelectionMode="Single" CanUserAddRows="False"
                                               ColumnHeaderStyle="{StaticResource InteractionHeader}"
                                               Background="Transparent" Foreground="{DynamicResource TextPrimary}" BorderThickness="0"
                                               GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource GridLine}"
-                                              HeadersVisibility="Column" RowHeaderWidth="0" MaxHeight="360" RowHeight="37">
+                                              HeadersVisibility="Column" RowHeaderWidth="0" MaxHeight="340" RowHeight="36">
                                         <DataGrid.Columns>
                                             <DataGridTextColumn Header="Fecha" Binding="{Binding Time}" SortMemberPath="At" Width="1.05*">
                                                 <DataGridTextColumn.ElementStyle>
@@ -758,8 +874,9 @@
                                     </DataGrid>
                                 </Border>
 
-                                <!-- Prompt Detail Inspector (expanded by default when a prompt is selected) -->
-                                <Border x:Name="InteractionDetail" Visibility="Collapsed" Style="{StaticResource Card}" Padding="14" Margin="0,12,0,0">
+                                <!-- Prompt Detail Inspector -->
+                                <Border x:Name="InteractionDetail" Visibility="Collapsed" Background="{DynamicResource BgSurfaceAlt}"
+                                        BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="11" Padding="14" Margin="0,12,0,0">
                                     <Expander Header="Detalle del prompt" IsExpanded="True" Foreground="{DynamicResource TextPrimary}">
                                         <StackPanel Margin="0,12,0,0">
                                             <DockPanel Margin="0,0,0,4">
@@ -769,10 +886,10 @@
                                                     <Button Style="{StaticResource SegmentButton}" Margin="6,0,0,0"
                                                             Content="Benchmark del chat" Click="UseBenchmarkChat"/>
                                                 </StackPanel>
-                                                <TextBlock x:Name="InteractionTitle" FontWeight="SemiBold" FontSize="16" TextWrapping="Wrap"/>
+                                                <TextBlock x:Name="InteractionTitle" FontWeight="SemiBold" FontSize="15.5" TextWrapping="Wrap"/>
                                             </DockPanel>
                                             <WrapPanel x:Name="InteractionChips" Margin="0,8,0,10"/>
-                                            <Border x:Name="TurnMessagesBox" Visibility="Collapsed" Background="{DynamicResource BgSurfaceAlt}"
+                                            <Border x:Name="TurnMessagesBox" Visibility="Collapsed" Background="{DynamicResource BgSurface}"
                                                     BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="8"
                                                     Padding="11,8" Margin="0,0,0,12">
                                                 <StackPanel x:Name="TurnMessagesPanel"/>
@@ -802,7 +919,7 @@
                                                 </Border>
                                             </Grid>
 
-                                            <Border Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
+                                            <Border Background="{DynamicResource BgSurface}" BorderBrush="{DynamicResource BorderSubtle}"
                                                     BorderThickness="1" CornerRadius="10" Padding="13,10" Margin="0,0,0,12">
                                                 <StackPanel>
                                                     <DockPanel Margin="0,0,0,6">
@@ -877,286 +994,250 @@
                                     </Expander>
                                 </Border>
                             </StackPanel>
-                        </TabItem>
-                        <TabItem Header="Resumen del chat (bloques y modelos)">
-                            <StackPanel>
-                                <Border x:Name="SessionQuotaCard" Style="{StaticResource Card}" Visibility="Collapsed" Padding="15" Margin="0,0,0,12"
-                                        ToolTip="Cada fila corresponde a una ventana real hasta su reinicio (sin sumar reinicios).">
-                                    <StackPanel>
-                                        <TextBlock Text="Bloques de 5 horas en este chat" Style="{StaticResource CardTitle}" Margin="0,0,0,6"/>
-                                        <TextBlock x:Name="SessionQuotaBlocksEmpty" Text="Todavía no hay bloques registrados con actividad de este chat." Style="{StaticResource Meta}"/>
-                                        <DataGrid x:Name="SessionQuotaBlocks" Style="{StaticResource ChatQuotaGrid}" MaxHeight="200">
-                                            <DataGrid.Columns>
-                                                <DataGridTextColumn Header="Bloque (hora local)" Binding="{Binding Range}" Width="2.5*"/>
-                                                <DataGridTextColumn x:Name="SessionQuotaBlockPool" Header="Cuota de" Binding="{Binding Pool}" Width="*"/>
-                                                <DataGridTextColumn Header="Bajó en 5 h" Binding="{Binding Drop}" Width="*" ElementStyle="{StaticResource QuotaValueCell}"/>
-                                                <DataGridTextColumn Header="Bajó de la semanal" Binding="{Binding WeekDrop}" Width="1.25*">
-                                                    <DataGridTextColumn.ElementStyle>
-                                                        <Style TargetType="TextBlock" BasedOn="{StaticResource QuotaValueCell}">
-                                                            <Setter Property="ToolTip" Value="{Binding WeekHint}"/>
-                                                        </Style>
-                                                    </DataGridTextColumn.ElementStyle>
-                                                </DataGridTextColumn>
-                                                <DataGridTextColumn Header="Medición de 5 h" Binding="{Binding Coverage}" Width="1.5*"/>
-                                            </DataGrid.Columns>
-                                        </DataGrid>
-                                        <TextBlock Text="Acumulado por semana de cuota" Style="{StaticResource CardTitle}" Margin="0,16,0,6"/>
-                                        <TextBlock x:Name="SessionQuotaWeeksEmpty" Text="Todavía no hay lecturas de la ventana semanal." Style="{StaticResource Meta}"/>
-                                        <DataGrid x:Name="SessionQuotaWeeks" Style="{StaticResource ChatQuotaGrid}" MaxHeight="140">
-                                            <DataGrid.Columns>
-                                                <DataGridTextColumn Header="Semana de cuota" Binding="{Binding Range}" Width="2.5*"/>
-                                                <DataGridTextColumn x:Name="SessionQuotaWeekPool" Header="Cuota de" Binding="{Binding Pool}" Width="*"/>
-                                                <DataGridTextColumn Header="Bajó en el chat" Binding="{Binding Drop}" Width="*" ElementStyle="{StaticResource QuotaValueCell}"/>
-                                                <DataGridTextColumn Header="Medición" Binding="{Binding Coverage}" Width="1.5*"/>
-                                            </DataGrid.Columns>
-                                        </DataGrid>
-                                    </StackPanel>
-                                </Border>
-
-                                <Border x:Name="SessionComparisonCard" Visibility="Collapsed" Style="{StaticResource Card}" Padding="15" Margin="0,0,0,12">
-                                    <StackPanel>
-                                        <TextBlock Text="Modelos usados en este chat" Style="{StaticResource CardTitle}" Margin="0,0,0,8"/>
-                                        <Grid x:Name="SessionCompChartPanel" Height="125" Margin="0,0,0,10">
-                                            <Canvas x:Name="SessionCompChart" SizeChanged="ChartSizeChanged" ClipToBounds="True"/>
-                                            <TextBlock x:Name="SessionCompEmpty" Text="Sin datos comparables en este chat." Style="{StaticResource Meta}"
-                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Grid>
-                                        <DataGrid x:Name="SessionCompGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False"
-                                                  Background="Transparent" Foreground="{DynamicResource TextPrimary}" BorderBrush="{DynamicResource BorderSubtle}"
-                                                  GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource GridLine}"
-                                                  HeadersVisibility="Column" RowHeaderWidth="0" MaxHeight="190" RowHeight="31">
-                                            <DataGrid.Columns>
-                                                <DataGridTextColumn Header="Modelo" Binding="{Binding Model}" Width="1.45*"/>
-                                                <DataGridTextColumn Header="Esfuerzo" Binding="{Binding Effort}" Width="0.88*"/>
-                                                <DataGridTextColumn Header="Prompts" Binding="{Binding Turns}" Width="0.68*"/>
-                                                <DataGridTextColumn Header="Pasos/prompt" Binding="{Binding AvgSteps}" Width="0.85*"/>
-                                                <DataGridTextColumn Header="Caché" Binding="{Binding Cache}" Width="0.68*"/>
-                                                <DataGridTextColumn Header="5 h / prompt" Binding="{Binding Drop5h}" Width="0.88*" ElementStyle="{StaticResource QuotaValueCell}"/>
-                                                <DataGridTextColumn Header="Sem. / prompt" Binding="{Binding DropWeek}" Width="0.9*" ElementStyle="{StaticResource QuotaValueCell}"/>
-                                            </DataGrid.Columns>
-                                        </DataGrid>
-                                    </StackPanel>
-                                </Border>
-                                <TextBlock x:Name="SessionComparisonEmpty" Text="Sin datos de modelos para este chat." Style="{StaticResource Meta}" Margin="2,4"/>
-                            </StackPanel>
-                        </TabItem>
-                    </TabControl>
-                </StackPanel>
-
-                <!-- ======================== ANALYTICS PANEL ======================== -->
-                <StackPanel x:Name="AnalyticsPanel" Visibility="Collapsed">
-                    <DockPanel Margin="0,0,0,14">
-                        <Border DockPanel.Dock="Right" Background="{DynamicResource BgSurface}" BorderBrush="{DynamicResource BorderSubtle}"
-                                BorderThickness="1" CornerRadius="9" Padding="3">
-                            <StackPanel Orientation="Horizontal">
-                                <Button x:Name="AnPeriod24hBtn" Style="{StaticResource SegmentButton}" Content="24 horas" Tag="24h" Click="SelectPeriod"/>
-                                <Button x:Name="AnPeriod7dBtn" Style="{StaticResource SegmentButton}" Content="7 días" Tag="7d" Click="SelectPeriod"/>
-                                <Button x:Name="AnPeriod30dBtn" Style="{StaticResource SegmentButton}" Content="30 días" Tag="30d" Click="SelectPeriod"/>
-                            </StackPanel>
                         </Border>
-                        <StackPanel VerticalAlignment="Center">
-                            <TextBlock x:Name="AnalyticsCoverage" Style="{StaticResource Meta}" FontSize="11"/>
-                        </StackPanel>
-                    </DockPanel>
 
-                    <!-- Row 1: Chat-First Averages (per real quota block, never distorted across resets) -->
-                    <UniformGrid Columns="2" Margin="-6,0,-6,14">
-                        <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}" Padding="15" Margin="6,0">
-                            <StackPanel>
-                                <TextBlock Text="5 horas · promedio por chat (en 1 bloque)" Style="{StaticResource Meta}" FontSize="12"/>
-                                <TextBlock x:Name="Avg5hSessionValue" Text="—" Style="{StaticResource KpiValue}" Foreground="{DynamicResource AccentPrimary}"/>
-                                <TextBlock x:Name="Avg5hTurnSub" Text="Sin chats con cuota medida" Style="{StaticResource Meta}" FontSize="11"/>
-                            </StackPanel>
+                        <!-- Models Used in This Chat -->
+                        <Border x:Name="SessionComparisonCard" Visibility="Collapsed" Style="{StaticResource Card}" Padding="14">
+                            <Expander Header="Modelos usados en este chat" IsExpanded="True" Foreground="{DynamicResource TextPrimary}" Expanded="ExpandAnalyticsSection">
+                                <StackPanel Margin="0,10,0,0">
+                                    <Grid x:Name="SessionCompChartPanel" Height="125" Margin="0,0,0,10">
+                                        <Canvas x:Name="SessionCompChart" SizeChanged="ChartSizeChanged" ClipToBounds="True"/>
+                                        <TextBlock x:Name="SessionCompEmpty" Text="Sin datos comparables en este chat." Style="{StaticResource Meta}"
+                                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Grid>
+                                    <DataGrid x:Name="SessionCompGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False"
+                                              Background="Transparent" Foreground="{DynamicResource TextPrimary}" BorderBrush="{DynamicResource BorderSubtle}"
+                                              GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource GridLine}"
+                                              HeadersVisibility="Column" RowHeaderWidth="0" MaxHeight="190" RowHeight="31">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="Modelo" Binding="{Binding Model}" Width="1.45*"/>
+                                            <DataGridTextColumn Header="Esfuerzo" Binding="{Binding Effort}" Width="0.88*"/>
+                                            <DataGridTextColumn Header="Prompts" Binding="{Binding Turns}" Width="0.68*"/>
+                                            <DataGridTextColumn Header="Pasos/prompt" Binding="{Binding AvgSteps}" Width="0.85*"/>
+                                            <DataGridTextColumn Header="Caché" Binding="{Binding Cache}" Width="0.68*"/>
+                                            <DataGridTextColumn x:Name="SessionCompCol5h" Header="5 h / prompt" Binding="{Binding Drop5h}" Width="0.88*" ElementStyle="{StaticResource QuotaValueCell}"/>
+                                            <DataGridTextColumn Header="Sem. / prompt" Binding="{Binding DropWeek}" Width="0.9*" ElementStyle="{StaticResource QuotaValueCell}"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </StackPanel>
+                            </Expander>
                         </Border>
-                        <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceMint}" BorderBrush="{DynamicResource BorderMint}" Padding="15" Margin="6,0">
+                        <TextBlock x:Name="SessionComparisonEmpty" Text="Sin datos de modelos para este chat." Style="{StaticResource Meta}" Margin="2,4" Visibility="Collapsed"/>
+                    </StackPanel>
+
+                    <!-- ==================== SUB-VIEW 2: BLOQUES Y TENDENCIAS ==================== -->
+                    <StackPanel x:Name="ActivityTrendsView" Visibility="Collapsed">
+                        <DockPanel Margin="0,0,0,14">
+                            <Border DockPanel.Dock="Right" Background="{DynamicResource BgSurface}" BorderBrush="{DynamicResource BorderSubtle}"
+                                    BorderThickness="1" CornerRadius="9" Padding="3">
+                                <StackPanel Orientation="Horizontal">
+                                    <Button x:Name="AnPeriod24hBtn" Style="{StaticResource SegmentButton}" Content="24 horas" Tag="24h" Click="SelectPeriod"/>
+                                    <Button x:Name="AnPeriod7dBtn" Style="{StaticResource SegmentButton}" Content="7 días" Tag="7d" Click="SelectPeriod"/>
+                                    <Button x:Name="AnPeriod30dBtn" Style="{StaticResource SegmentButton}" Content="30 días" Tag="30d" Click="SelectPeriod"/>
+                                </StackPanel>
+                            </Border>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock x:Name="AnalyticsCoverage" Style="{StaticResource Meta}" FontSize="11.5"/>
+                            </StackPanel>
+                        </DockPanel>
+
+                        <!-- Row 1: Chat-First Averages (hides 5h card completely on weekly-only plans!) -->
+                        <UniformGrid x:Name="AnalyticsKpiGrid" Rows="1" Columns="2" Margin="-6,0,-6,14">
+                            <Border x:Name="Avg5hKpiCard" Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}" Padding="15" Margin="6,0">
+                                <StackPanel>
+                                    <TextBlock Text="5 horas · promedio por chat (en 1 bloque)" Style="{StaticResource Meta}" FontSize="12"/>
+                                    <TextBlock x:Name="Avg5hSessionValue" Text="—" Style="{StaticResource KpiValue}" Foreground="{DynamicResource AccentPrimary}"/>
+                                    <TextBlock x:Name="Avg5hTurnSub" Text="Sin chats con cuota medida" Style="{StaticResource Meta}" FontSize="11"/>
+                                </StackPanel>
+                            </Border>
+                            <Border x:Name="AvgWeekKpiCard" Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceMint}" BorderBrush="{DynamicResource BorderMint}" Padding="15" Margin="6,0">
+                                <StackPanel>
+                                    <TextBlock Text="Semanal · promedio por chat (en 1 bloque)" Style="{StaticResource Meta}" FontSize="12"/>
+                                    <TextBlock x:Name="AvgWeekSessionValue" Text="—" Style="{StaticResource KpiValue}" Foreground="{DynamicResource AccentSecondary}"/>
+                                    <TextBlock x:Name="AvgWeekTurnSub" Text="Sin muestras semanales" Style="{StaticResource Meta}" FontSize="11"/>
+                                </StackPanel>
+                            </Border>
+                        </UniformGrid>
+
+                        <!-- Row 2 (Hero): Real Quota Blocks Historical Chart (0-100%, never sums across resets) -->
+                        <Border Style="{StaticResource Card}" Padding="16" Margin="0,0,0,14">
                             <StackPanel>
-                                <TextBlock Text="Semanal · promedio por chat (en 1 bloque)" Style="{StaticResource Meta}" FontSize="12"/>
-                                <TextBlock x:Name="AvgWeekSessionValue" Text="—" Style="{StaticResource KpiValue}" Foreground="{DynamicResource AccentSecondary}"/>
-                                <TextBlock x:Name="AvgWeekTurnSub" Text="Sin muestras semanales" Style="{StaticResource Meta}" FontSize="11"/>
-                            </StackPanel>
-                        </Border>
-                    </UniformGrid>
-
-                    <!-- Row 2 (Hero): Real Quota Blocks Historical Chart (0-100%, never sums across resets) -->
-                    <Border Style="{StaticResource Card}" Padding="16" Margin="0,0,0,14">
-                        <StackPanel>
-                            <DockPanel Margin="0,0,0,4">
-                                <Border DockPanel.Dock="Right" Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
-                                        BorderThickness="1" CornerRadius="8" Padding="2">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Button x:Name="BlockWin5hBtn" Style="{StaticResource SegmentButton}" Content="Bloques de 5 h" Tag="300" Click="SelectAnalyticsBlockWindow" Padding="11,4"/>
-                                        <Button x:Name="BlockWinWeekBtn" Style="{StaticResource SegmentButton}" Content="Bloques semanales" Tag="10080" Click="SelectAnalyticsBlockWindow" Padding="11,4"/>
-                                    </StackPanel>
-                                </Border>
-                                <TextBlock Text="Consumo histórico por bloque de cuota" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
-                            </DockPanel>
-                            <TextBlock x:Name="QuotaBlocksSubtitle" Style="{StaticResource Meta}" FontSize="11.5" Margin="0,0,0,10" TextWrapping="Wrap"/>
-                            <Grid Height="195">
-                                <Canvas x:Name="QuotaBlocksChart" SizeChanged="ChartSizeChanged" ClipToBounds="True"/>
-                                <TextBlock x:Name="QuotaBlocksEmpty" Text="Todavía no hay bloques reales medidos en este período." Style="{StaticResource Meta}"
-                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                            </Grid>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Row 3: Progressive Drill-Down (Week -> 5h Block -> Project -> Chat -> Prompt) + Flat Views -->
-                    <Border Style="{StaticResource Card}" Padding="16" Margin="0,0,0,12">
-                        <StackPanel>
-                            <DockPanel Margin="0,0,0,6">
-                                <Border DockPanel.Dock="Right" Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
-                                        BorderThickness="1" CornerRadius="8" Padding="2">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Button x:Name="RankModeTreeBtn" Style="{StaticResource SegmentButton}" Content="Por semanas" Tag="tree" Click="SelectUsageRankingMode" Padding="11,4"/>
-                                        <Button x:Name="RankModeChatsBtn" Style="{StaticResource SegmentButton}" Content="Por chats" Tag="chats" Click="SelectUsageRankingMode" Padding="11,4"/>
-                                        <Button x:Name="RankModePromptsBtn" Style="{StaticResource SegmentButton}" Content="Por prompts" Tag="prompts" Click="SelectUsageRankingMode" Padding="11,4"/>
-                                    </StackPanel>
-                                </Border>
-                                <TextBlock x:Name="UsageRankingTitle" Text="Desglose por semana y bloque de 5 h" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
-                            </DockPanel>
-                            <TextBlock x:Name="UsageRankingHint" Style="{StaticResource Meta}" FontSize="11.5" Margin="0,0,0,10" TextWrapping="Wrap"/>
-
-                            <!-- Expandable Tree View: Week -> 5h -> Project -> Chat -> Prompt -->
-                            <StackPanel x:Name="UsageHierarchyContainer">
-                                <StackPanel x:Name="UsageHierarchyPanel"/>
-                                <TextBlock x:Name="UsageHierarchyEmpty" Text="Todavía no hay bloques registrados en este período."
-                                           Style="{StaticResource Meta}" FontSize="12" Margin="2,4" Visibility="Collapsed"/>
-                            </StackPanel>
-
-                            <!-- Flat Table View (for Por chats / Por prompts) -->
-                            <DataGrid x:Name="UsageRankingGrid" Style="{StaticResource ChatQuotaGrid}" MaxHeight="310" Visibility="Collapsed">
-                                <DataGrid.Columns>
-                                    <DataGridTextColumn x:Name="UsageRankingTitleCol" Header="Chat" Binding="{Binding Title}" Width="3.1*"/>
-                                    <DataGridTextColumn Header="Cuota de" Binding="{Binding Pool}" Width="0.85*"/>
-                                    <DataGridTextColumn x:Name="UsageRankingDrop" Header="Máx. en 1 bloque" Binding="{Binding Drop}" Width="1.05*" ElementStyle="{StaticResource QuotaValueCell}"/>
-                                    <DataGridTextColumn x:Name="UsageRankingDetailCol" Header="Detalle" Binding="{Binding Detail}" Width="1.5*"/>
-                                    <DataGridTextColumn x:Name="UsageRankingDate" Header="Último envío" Binding="{Binding Time}" Width="1.05*"/>
-                                </DataGrid.Columns>
-                            </DataGrid>
-                        </StackPanel>
-                    </Border>
-
-                    <!-- Row 4: Unified Models, Effort & Chat Size Efficiency -->
-                    <Border Style="{StaticResource Card}" Padding="14" Margin="0,0,0,12">
-                        <Expander Header="Modelos, esfuerzo y tamaño del chat" Foreground="{DynamicResource TextPrimary}" Expanded="ExpandAnalyticsSection">
-                            <StackPanel Margin="0,12,0,0">
-                                <Grid Margin="0,0,0,14">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition/>
-                                        <ColumnDefinition Width="14"/>
-                                        <ColumnDefinition/>
-                                    </Grid.ColumnDefinitions>
-                                    <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceAlt}" Padding="14">
-                                        <StackPanel>
-                                            <TextBlock Text="Impacto según tamaño del chat" FontWeight="SemiBold" FontSize="13"/>
-                                            <TextBlock x:Name="ContextImpactInsight" Style="{StaticResource Meta}" FontSize="11.5" Margin="0,3,0,8" TextWrapping="Wrap"/>
-                                            <Grid Height="175">
-                                                <Canvas x:Name="ContextImpactChart" SizeChanged="ChartSizeChanged" ClipToBounds="True"/>
-                                                <TextBlock x:Name="ContextImpactEmpty" Text="Sin suficientes prompts tarifados." Style="{StaticResource Meta}"
-                                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                            </Grid>
+                                <DockPanel Margin="0,0,0,4">
+                                    <Border x:Name="BlockWinToggleBox" DockPanel.Dock="Right" Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
+                                            BorderThickness="1" CornerRadius="8" Padding="2">
+                                        <StackPanel Orientation="Horizontal">
+                                            <Button x:Name="BlockWin5hBtn" Style="{StaticResource SegmentButton}" Content="Bloques de 5 h" Tag="300" Click="SelectAnalyticsBlockWindow" Padding="11,4"/>
+                                            <Button x:Name="BlockWinWeekBtn" Style="{StaticResource SegmentButton}" Content="Bloques semanales" Tag="10080" Click="SelectAnalyticsBlockWindow" Padding="11,4"/>
                                         </StackPanel>
                                     </Border>
-                                    <Border Grid.Column="2" Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceAlt}" Padding="14">
-                                        <StackPanel>
-                                            <TextBlock Text="Impacto por nivel de esfuerzo" FontWeight="SemiBold" FontSize="13"/>
-                                            <TextBlock x:Name="EffortImpactInsight" Style="{StaticResource Meta}" FontSize="11.5" Margin="0,3,0,8" TextWrapping="Wrap"/>
-                                            <Grid Height="175">
-                                                <Canvas x:Name="EffortImpactChart" SizeChanged="ChartSizeChanged" ClipToBounds="True"/>
-                                                <TextBlock x:Name="EffortImpactEmpty" Text="Sin niveles de esfuerzo registrados." Style="{StaticResource Meta}"
-                                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                            </Grid>
-                                        </StackPanel>
-                                    </Border>
+                                    <TextBlock Text="Consumo histórico por bloque de cuota" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <TextBlock x:Name="QuotaBlocksSubtitle" Style="{StaticResource Meta}" FontSize="11.5" Margin="0,0,0,10" TextWrapping="Wrap"/>
+                                <Grid Height="195">
+                                    <Canvas x:Name="QuotaBlocksChart" SizeChanged="ChartSizeChanged" ClipToBounds="True"/>
+                                    <TextBlock x:Name="QuotaBlocksEmpty" Text="Todavía no hay bloques reales medidos en este período." Style="{StaticResource Meta}"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
                                 </Grid>
+                            </StackPanel>
+                        </Border>
 
-                                <DockPanel Margin="0,0,0,10">
+                        <!-- Row 3: Visual Master-Detail Explorer (Week -> 5h Block -> Project -> Chat -> Prompt; or Week -> Project -> Chat -> Prompt for weekly-only!) -->
+                        <Border Style="{StaticResource Card}" Padding="16" Margin="0,0,0,12">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,6">
                                     <Border DockPanel.Dock="Right" Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
                                             BorderThickness="1" CornerRadius="8" Padding="2">
                                         <StackPanel Orientation="Horizontal">
-                                            <Button x:Name="MetricDrop5hBtn" Style="{StaticResource SegmentButton}" Content="5 h / prompt" Tag="drop5h" Click="SelectComparisonMetric" Padding="11,4"/>
-                                            <Button x:Name="MetricDropWeekBtn" Style="{StaticResource SegmentButton}" Content="Semanal / prompt" Tag="dropWeek" Click="SelectComparisonMetric" Padding="11,4"/>
+                                            <Button x:Name="RankModeTreeBtn" Style="{StaticResource SegmentButton}" Content="Por semanas" Tag="tree" Click="SelectUsageRankingMode" Padding="11,4"/>
+                                            <Button x:Name="RankModeChatsBtn" Style="{StaticResource SegmentButton}" Content="Por chats" Tag="chats" Click="SelectUsageRankingMode" Padding="11,4"/>
+                                            <Button x:Name="RankModePromptsBtn" Style="{StaticResource SegmentButton}" Content="Por prompts" Tag="prompts" Click="SelectUsageRankingMode" Padding="11,4"/>
                                         </StackPanel>
                                     </Border>
-                                    <TextBlock Text="Modelos y esfuerzo observados" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="UsageRankingTitle" Text="Explorador de consumo" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
                                 </DockPanel>
-                                <Grid Height="185" Margin="0,0,0,12">
-                                    <Canvas x:Name="ModelComparisonChart" SizeChanged="ChartSizeChanged" ClipToBounds="True"/>
-                                    <TextBlock x:Name="ModelComparisonEmpty" Text="Sin datos suficientes para esta métrica en el período seleccionado."
-                                               Style="{StaticResource Meta}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                </Grid>
-                                <DataGrid x:Name="ModelEffortGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False"
-                                          Background="Transparent" Foreground="{DynamicResource TextPrimary}" BorderBrush="{DynamicResource BorderSubtle}"
-                                          GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource GridLine}"
-                                          HeadersVisibility="Column" RowHeaderWidth="0" MaxHeight="280" RowHeight="33">
+                                <TextBlock x:Name="UsageRankingHint" Style="{StaticResource Meta}" FontSize="11.5" Margin="0,0,0,10" TextWrapping="Wrap"/>
+
+                                <StackPanel x:Name="UsageHierarchyContainer">
+                                    <StackPanel x:Name="UsageHierarchyPanel"/>
+                                    <TextBlock x:Name="UsageHierarchyEmpty" Text="Todavía no hay bloques registrados en este período."
+                                               Style="{StaticResource Meta}" FontSize="12" Margin="2,4" Visibility="Collapsed"/>
+                                </StackPanel>
+
+                                <DataGrid x:Name="UsageRankingGrid" Style="{StaticResource ChatQuotaGrid}" MaxHeight="310" Visibility="Collapsed">
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="Modelo" Binding="{Binding Model}" Width="1.45*"/>
-                                        <DataGridTextColumn Header="Esfuerzo" Binding="{Binding Effort}" Width="0.9*"/>
-                                        <DataGridTextColumn Header="Prompts" Binding="{Binding Turns}" Width="0.68*"/>
-                                        <DataGridTextColumn Header="Pasos/prompt" Binding="{Binding AvgSteps}" Width="0.88*"/>
-                                        <DataGridTextColumn Header="5 h / prompt" Binding="{Binding Drop5h}" Width="0.95*" ElementStyle="{StaticResource QuotaValueCell}"/>
-                                        <DataGridTextColumn Header="Sem. / prompt" Binding="{Binding DropWeek}" Width="0.98*" ElementStyle="{StaticResource QuotaValueCell}"/>
-                                        <DataGridTextColumn Header="Caché" Binding="{Binding Cache}" Width="0.68*"/>
+                                        <DataGridTextColumn x:Name="UsageRankingTitleCol" Header="Chat" Binding="{Binding Title}" Width="3.1*"/>
+                                        <DataGridTextColumn Header="Cuota de" Binding="{Binding Pool}" Width="0.85*"/>
+                                        <DataGridTextColumn x:Name="UsageRankingDrop" Header="Máx. en 1 bloque" Binding="{Binding Drop}" Width="1.05*" ElementStyle="{StaticResource QuotaValueCell}"/>
+                                        <DataGridTextColumn x:Name="UsageRankingDetailCol" Header="Detalle" Binding="{Binding Detail}" Width="1.5*"/>
+                                        <DataGridTextColumn x:Name="UsageRankingDate" Header="Último envío" Binding="{Binding Time}" Width="1.05*"/>
                                     </DataGrid.Columns>
                                 </DataGrid>
                             </StackPanel>
-                        </Expander>
-                    </Border>
+                        </Border>
 
-                    <!-- Row 5: Clean API Equivalent & Cache (zero duplicated prompt/chat rankings) -->
-                    <Border Style="{StaticResource Card}" Padding="14">
-                        <Expander Header="Equivalente API, caché y tendencia diaria" Foreground="{DynamicResource TextPrimary}" Expanded="ExpandAnalyticsSection">
-                            <StackPanel Margin="0,12,0,0">
-                                <UniformGrid Columns="4" Margin="-6,0,-6,14">
-                                    <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}" Padding="14" Margin="6,0">
+                        <!-- Row 4: Models, Effort & Chat Size Efficiency -->
+                        <Border Style="{StaticResource Card}" Padding="14" Margin="0,0,0,12">
+                            <Expander Header="Modelos, esfuerzo y tamaño del chat" Foreground="{DynamicResource TextPrimary}" Expanded="ExpandAnalyticsSection">
+                                <StackPanel Margin="0,12,0,0">
+                                    <Grid Margin="0,0,0,14">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition/>
+                                            <ColumnDefinition Width="14"/>
+                                            <ColumnDefinition/>
+                                        </Grid.ColumnDefinitions>
+                                        <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceAlt}" Padding="14">
+                                            <StackPanel>
+                                                <TextBlock Text="Impacto según tamaño del chat" FontWeight="SemiBold" FontSize="13"/>
+                                                <TextBlock x:Name="ContextImpactInsight" Style="{StaticResource Meta}" FontSize="11.5" Margin="0,3,0,8" TextWrapping="Wrap"/>
+                                                <Grid Height="175">
+                                                    <Canvas x:Name="ContextImpactChart" SizeChanged="ChartSizeChanged" ClipToBounds="True"/>
+                                                    <TextBlock x:Name="ContextImpactEmpty" Text="Sin suficientes prompts tarifados." Style="{StaticResource Meta}"
+                                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Grid.Column="2" Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceAlt}" Padding="14">
+                                            <StackPanel>
+                                                <TextBlock Text="Impacto por nivel de esfuerzo" FontWeight="SemiBold" FontSize="13"/>
+                                                <TextBlock x:Name="EffortImpactInsight" Style="{StaticResource Meta}" FontSize="11.5" Margin="0,3,0,8" TextWrapping="Wrap"/>
+                                                <Grid Height="175">
+                                                    <Canvas x:Name="EffortImpactChart" SizeChanged="ChartSizeChanged" ClipToBounds="True"/>
+                                                    <TextBlock x:Name="EffortImpactEmpty" Text="Sin niveles de esfuerzo registrados." Style="{StaticResource Meta}"
+                                                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                                </Grid>
+                                            </StackPanel>
+                                        </Border>
+                                    </Grid>
+
+                                    <DockPanel Margin="0,0,0,10">
+                                        <Border x:Name="MetricToggleBox" DockPanel.Dock="Right" Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
+                                                BorderThickness="1" CornerRadius="8" Padding="2">
+                                            <StackPanel Orientation="Horizontal">
+                                                <Button x:Name="MetricDrop5hBtn" Style="{StaticResource SegmentButton}" Content="5 h / prompt" Tag="drop5h" Click="SelectComparisonMetric" Padding="11,4"/>
+                                                <Button x:Name="MetricDropWeekBtn" Style="{StaticResource SegmentButton}" Content="Semanal / prompt" Tag="dropWeek" Click="SelectComparisonMetric" Padding="11,4"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <TextBlock Text="Modelos y esfuerzo observados" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center"/>
+                                    </DockPanel>
+                                    <Grid Height="185" Margin="0,0,0,12">
+                                        <Canvas x:Name="ModelComparisonChart" SizeChanged="ChartSizeChanged" ClipToBounds="True"/>
+                                        <TextBlock x:Name="ModelComparisonEmpty" Text="Sin datos suficientes para esta métrica en el período seleccionado."
+                                                   Style="{StaticResource Meta}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                    </Grid>
+                                    <DataGrid x:Name="ModelEffortGrid" AutoGenerateColumns="False" IsReadOnly="True" CanUserAddRows="False"
+                                              Background="Transparent" Foreground="{DynamicResource TextPrimary}" BorderBrush="{DynamicResource BorderSubtle}"
+                                              GridLinesVisibility="Horizontal" HorizontalGridLinesBrush="{DynamicResource GridLine}"
+                                              HeadersVisibility="Column" RowHeaderWidth="0" MaxHeight="280" RowHeight="33">
+                                        <DataGrid.Columns>
+                                            <DataGridTextColumn Header="Modelo" Binding="{Binding Model}" Width="1.45*"/>
+                                            <DataGridTextColumn Header="Esfuerzo" Binding="{Binding Effort}" Width="0.9*"/>
+                                            <DataGridTextColumn Header="Prompts" Binding="{Binding Turns}" Width="0.68*"/>
+                                            <DataGridTextColumn Header="Pasos/prompt" Binding="{Binding AvgSteps}" Width="0.88*"/>
+                                            <DataGridTextColumn x:Name="ModelEffortCol5h" Header="5 h / prompt" Binding="{Binding Drop5h}" Width="0.95*" ElementStyle="{StaticResource QuotaValueCell}"/>
+                                            <DataGridTextColumn Header="Sem. / prompt" Binding="{Binding DropWeek}" Width="0.98*" ElementStyle="{StaticResource QuotaValueCell}"/>
+                                            <DataGridTextColumn Header="Caché" Binding="{Binding Cache}" Width="0.68*"/>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                </StackPanel>
+                            </Expander>
+                        </Border>
+
+                        <!-- Row 5: API Equivalent & Cache -->
+                        <Border Style="{StaticResource Card}" Padding="14">
+                            <Expander Header="Equivalente API, caché y tendencia diaria" Foreground="{DynamicResource TextPrimary}" Expanded="ExpandAnalyticsSection">
+                                <StackPanel Margin="0,12,0,0">
+                                    <UniformGrid Columns="4" Margin="-6,0,-6,14">
+                                        <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}" Padding="14" Margin="6,0">
+                                            <StackPanel>
+                                                <TextBlock Text="Equivalente API" Style="{StaticResource Meta}" FontSize="12"/>
+                                                <TextBlock x:Name="ApiCostValue" Text="—" Style="{StaticResource KpiValue}" Foreground="{DynamicResource AccentPrimary}"/>
+                                                <TextBlock x:Name="ApiCostSub" Text="Entrada · Caché · Salida" Style="{StaticResource Meta}" FontSize="11"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border x:Name="QuotaRateCard" Style="{StaticResource Card}" Padding="14" Margin="6,0"
+                                                ToolTip="Calibrado empíricamente con prompts aislados de tu cuenta y plan actual (sin asumir multiplicadores fijos).">
+                                            <StackPanel>
+                                                <TextBlock x:Name="QuotaRateTitle" Text="1 % de cuota 5 h (tu plan)" Style="{StaticResource Meta}" FontSize="12"/>
+                                                <TextBlock x:Name="QuotaRateValue" Text="—" Style="{StaticResource KpiValue}" Foreground="{DynamicResource AccentPurple}"/>
+                                                <TextBlock x:Name="QuotaRateSub" Text="Calibrando con prompts medidos…" Style="{StaticResource Meta}" FontSize="11"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceMint}" BorderBrush="{DynamicResource BorderMint}" Padding="14" Margin="6,0">
+                                            <StackPanel>
+                                                <DockPanel>
+                                                    <TextBlock x:Name="CacheHitRateLabel" DockPanel.Dock="Right" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentSecondary}"/>
+                                                    <TextBlock Text="Ahorro por caché" Style="{StaticResource Meta}" FontSize="12"/>
+                                                </DockPanel>
+                                                <TextBlock x:Name="CacheSavingsValue" Text="—" Style="{StaticResource KpiValue}" Foreground="{DynamicResource AccentSecondary}"/>
+                                                <ProgressBar x:Name="CacheHitBar" Foreground="{DynamicResource AccentSecondary}" Height="5" Margin="0,4,0,0"/>
+                                            </StackPanel>
+                                        </Border>
+                                        <Border Style="{StaticResource Card}" Padding="14" Margin="6,0">
+                                            <StackPanel>
+                                                <TextBlock Text="Ritmo por prompt" Style="{StaticResource Meta}" FontSize="12"/>
+                                                <TextBlock x:Name="PaceValue" Text="—" Style="{StaticResource KpiValue}"/>
+                                                <TextBlock x:Name="PaceSub" Text="—" Style="{StaticResource Meta}" FontSize="11"/>
+                                            </StackPanel>
+                                        </Border>
+                                    </UniformGrid>
+
+                                    <Border x:Name="DailyTrendCard" Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceAlt}" Padding="15">
                                         <StackPanel>
-                                            <TextBlock Text="Equivalente API" Style="{StaticResource Meta}" FontSize="12"/>
-                                            <TextBlock x:Name="ApiCostValue" Text="—" Style="{StaticResource KpiValue}" Foreground="{DynamicResource AccentPrimary}"/>
-                                            <TextBlock x:Name="ApiCostSub" Text="Entrada · Caché · Salida" Style="{StaticResource Meta}" FontSize="11"/>
-                                        </StackPanel>
-                                    </Border>
-                                    <Border x:Name="QuotaRateCard" Style="{StaticResource Card}" Padding="14" Margin="6,0"
-                                            ToolTip="Calibrado empíricamente con prompts aislados de tu cuenta y plan actual (sin asumir multiplicadores fijos).">
-                                        <StackPanel>
-                                            <TextBlock x:Name="QuotaRateTitle" Text="1 % de cuota 5 h (tu plan)" Style="{StaticResource Meta}" FontSize="12"/>
-                                            <TextBlock x:Name="QuotaRateValue" Text="—" Style="{StaticResource KpiValue}" Foreground="{DynamicResource AccentPurple}"/>
-                                            <TextBlock x:Name="QuotaRateSub" Text="Calibrando con prompts medidos…" Style="{StaticResource Meta}" FontSize="11"/>
-                                        </StackPanel>
-                                    </Border>
-                                    <Border Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceMint}" BorderBrush="{DynamicResource BorderMint}" Padding="14" Margin="6,0">
-                                        <StackPanel>
-                                            <DockPanel>
-                                                <TextBlock x:Name="CacheHitRateLabel" DockPanel.Dock="Right" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentSecondary}"/>
-                                                <TextBlock Text="Ahorro por caché" Style="{StaticResource Meta}" FontSize="12"/>
+                                            <DockPanel Margin="0,0,0,8">
+                                                <TextBlock x:Name="CostChartSub" DockPanel.Dock="Right" Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center"/>
+                                                <TextBlock x:Name="CostChartTitle" Text="Tendencia diaria de gasto API" FontWeight="SemiBold" FontSize="13"/>
                                             </DockPanel>
-                                            <TextBlock x:Name="CacheSavingsValue" Text="—" Style="{StaticResource KpiValue}" Foreground="{DynamicResource AccentSecondary}"/>
-                                            <ProgressBar x:Name="CacheHitBar" Foreground="{DynamicResource AccentSecondary}" Height="5" Margin="0,4,0,0"/>
+                                            <Grid Height="175">
+                                                <Canvas x:Name="CostBarChart" SizeChanged="ChartSizeChanged" ClipToBounds="True"/>
+                                                <TextBlock x:Name="CostBarEmpty" Text="Sin días con gasto tarifado en este período." Style="{StaticResource Meta}"
+                                                           HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </Grid>
                                         </StackPanel>
                                     </Border>
-                                    <Border Style="{StaticResource Card}" Padding="14" Margin="6,0">
-                                        <StackPanel>
-                                            <TextBlock Text="Ritmo por prompt" Style="{StaticResource Meta}" FontSize="12"/>
-                                            <TextBlock x:Name="PaceValue" Text="—" Style="{StaticResource KpiValue}"/>
-                                            <TextBlock x:Name="PaceSub" Text="—" Style="{StaticResource Meta}" FontSize="11"/>
-                                        </StackPanel>
-                                    </Border>
-                                </UniformGrid>
-
-                                <Border x:Name="DailyTrendCard" Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceAlt}" Padding="15">
-                                    <StackPanel>
-                                        <DockPanel Margin="0,0,0,8">
-                                            <TextBlock x:Name="CostChartSub" DockPanel.Dock="Right" Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center"/>
-                                            <TextBlock x:Name="CostChartTitle" Text="Tendencia diaria de gasto API" FontWeight="SemiBold" FontSize="13"/>
-                                        </DockPanel>
-                                        <Grid Height="175">
-                                            <Canvas x:Name="CostBarChart" SizeChanged="ChartSizeChanged" ClipToBounds="True"/>
-                                            <TextBlock x:Name="CostBarEmpty" Text="Sin días con gasto tarifado en este período." Style="{StaticResource Meta}"
-                                                       HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                                        </Grid>
-                                    </StackPanel>
-                                </Border>
-                            </StackPanel>
-                        </Expander>
-                    </Border>
+                                </StackPanel>
+                            </Expander>
+                        </Border>
+                    </StackPanel>
                 </StackPanel>
 
                 <!-- ======================== BENCHMARKS & VERSUS HUB ======================== -->

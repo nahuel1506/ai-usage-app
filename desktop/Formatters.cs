@@ -69,6 +69,28 @@ internal static class Formatters
         _ => value ?? "—",
     };
 
+    internal static string FormatPlanLabel(string? rawPlan, bool weeklyOnly, ProviderKind provider)
+    {
+        if (provider == ProviderKind.Antigravity)
+            return weeklyOnly ? "Antigravity · Solo semanal" : "Antigravity";
+        var norm = (rawPlan ?? "").Trim().ToLowerInvariant().Replace(" ", "").Replace("-", "").Replace("_", "");
+        var baseName = norm switch
+        {
+            "" => "ChatGPT",
+            "free" => "ChatGPT Free",
+            "plus" => "ChatGPT Plus",
+            "pro" => "ChatGPT Pro",
+            "prolite" or "pro100" or "prostandard" => "ChatGPT Pro Lite",
+            "team" => "ChatGPT Team",
+            "business" => "ChatGPT Business",
+            "enterprise" => "ChatGPT Enterprise",
+            "edu" => "ChatGPT Edu",
+            "go" => "ChatGPT Go",
+            _ => "ChatGPT " + Locale.TextInfo.ToTitleCase(rawPlan!.Trim().Replace('_', ' ').Replace('-', ' ')),
+        };
+        return weeklyOnly ? $"{baseName} · Solo semanal" : baseName;
+    }
+
     internal static SolidColorBrush FrozenBrush(string hex)
     {
         var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));

@@ -252,10 +252,13 @@ internal sealed record QuotaSample(DateTimeOffset At, JsonElement Root, bool Sav
         var match = Quota.Rows("windows").FirstOrDefault(window =>
             window.Text("pool") == targetPool && window.Count("minutes") == minutes);
         if (match.ValueKind != JsonValueKind.Undefined) return match;
-        if (Provider == ProviderKind.Antigravity && pool is null)
+        if (pool is null)
             return Quota.Rows("windows").FirstOrDefault(window => window.Count("minutes") == minutes);
         return default;
     }
+
+    internal bool IsWeeklyOnly =>
+        !Left(300).HasValue && Left(10080).HasValue;
 
     internal double? Left(int minutes, string? pool = null) =>
         Window(minutes, pool).Number("usedPercent") is { } used ? Math.Clamp(100 - used, 0, 100) : null;
