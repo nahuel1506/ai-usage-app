@@ -1584,6 +1584,26 @@ NATIVE_TASKS: dict[str, NativeTask] = {
 }
 
 
+def _register_large_native_tasks() -> None:
+    from native_tasks_large import LARGE_NATIVE_TASKS
+
+    for key, spec in LARGE_NATIVE_TASKS.items():
+        NATIVE_TASKS[key] = NativeTask(
+            id=spec.id,
+            label=spec.label,
+            category=spec.category,
+            runtime=spec.runtime,
+            summary=spec.summary,
+            prompt=spec.prompt,
+            workspace_files=spec.workspace_files,
+            hidden_files=spec.hidden_files,
+            test_command=spec.test_command,
+        )
+
+
+_register_large_native_tasks()
+
+
 def stage_native_workspace(task_key: str, work_dir: Path) -> NativeTask:
     """Write ONLY the agent-visible workspace files for a native task into `work_dir`."""
     if task_key not in NATIVE_TASKS:

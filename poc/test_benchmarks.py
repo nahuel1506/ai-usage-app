@@ -147,12 +147,28 @@ class BenchmarkAdaptersTests(unittest.TestCase):
         from native_tasks import NATIVE_TASKS, inject_hidden_tests, stage_native_workspace
         from native_benchmark_runner import parse_test_output
 
-        self.assertEqual(len(NATIVE_TASKS), 6)
+        self.assertEqual(len(NATIVE_TASKS), 8)
+        expected_totals = {
+            "propflow-rbac-ledger": 28,
+            "incident-ops-platform": 20,
+        }
         for key, task in NATIVE_TASKS.items():
             with self.subTest(task=key), tempfile.TemporaryDirectory() as tmp:
                 work = Path(tmp)
                 stage_native_workspace(key, work)
                 self.assertFalse((work / "_hidden_eval").exists())
+                # Verify public smoke tests pass out of the box on large multi-module repos
+                if key in expected_totals:
+                    smoke_cmd = (
+                        ["node", "--test", "tests/smoke.test.mjs"]
+                        if task.runtime == "node"
+                        else ["python", "-B", "-m", "unittest", "tests/test_smoke.py"]
+                    )
+                    smoke = subprocess.run(smoke_cmd, cwd=str(work), capture_output=True, text=True, timeout=30)
+                    self.assertEqual(
+                        smoke.returncode, 0,
+                        f"Starter public smoke tests failed for {key}:\n{smoke.stdout}\n{smoke.stderr}",
+                    )
                 inject_hidden_tests(task, work)
                 proc = subprocess.run(
                     list(task.test_command),
@@ -166,6 +182,8 @@ class BenchmarkAdaptersTests(unittest.TestCase):
                 self.assertFalse(passed, f"Starter code for {key} unexpectedly passed hidden tests!")
                 self.assertIsNotNone(t_total, f"Could not parse test count for {key}: {combined[:300]}")
                 self.assertGreater(t_total or 0, 0)
+                if key in expected_totals:
+                    self.assertEqual(t_total, expected_totals[key], f"Unexpected hidden test total for {key}: {combined[:500]}")
                 self.assertLess(t_pass or 0, t_total or 0)
                 self.assertGreater(len(failed), 0)
                 self.assertIsInstance(passed_list, list)

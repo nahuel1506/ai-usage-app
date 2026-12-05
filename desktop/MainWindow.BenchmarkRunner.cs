@@ -13,7 +13,7 @@ namespace AIUsage;
 public partial class MainWindow
 {
     private const string HarborPackage = "harbor==0.27.0";
-    private static readonly TimeSpan BenchmarkAttemptTimeout = TimeSpan.FromMinutes(25);
+    private static readonly TimeSpan BenchmarkAttemptTimeout = TimeSpan.FromMinutes(30);
 
     private bool benchmarkSuiteRunning;
     private bool stopBenchmarkSuite;
@@ -484,7 +484,7 @@ public partial class MainWindow
                 "--model", ctx.VariantId,
                 "--effort", ctx.EffortRaw,
                 "--nonce", ctx.CacheNonce,
-                "--timeout", "1200",
+                "--timeout", "1500",
                 "--result-out", resultOut,
             };
             if (isCodex && ctx.CodexAuthPath is not null) { args.Add("--auth-json"); args.Add(ctx.CodexAuthPath); }

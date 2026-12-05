@@ -12,7 +12,13 @@ public partial class MainWindow
     private const string AtlasRevision = "1f28d51b6e191e9f2bfdc22b09d92eecdab6654e";
     private static readonly TaskTemplate[] BenchmarkTasks =
     [
-        // Tier 1: Serious Native Engineering Suite (real harness, no Docker, hidden tests, <1s startup)
+        // Tier 1A: Complex Multi-Module Architectural Benchmarks (23-26 files, real multi-layer changes)
+        NativeTask("propflow-rbac-ledger", "[Nativo · Complejo] Arquitectura SaaS · alquileres, RBAC y ledger (26 archivos · Node.js)",
+            "28 tests ocultos en 26 archivos (7 capas): multi-tenancy, RBAC por propiedad, máquina de estados de contratos, rollback transaccional, prorrateo bisiesto, ledger doble partida inmutable, créditos, reversiones y mora idempotente."),
+        NativeTask("incident-ops-platform", "[Nativo · Complejo] Plataforma multi-módulo · SLAs, DAG workflows y RBAC (23 archivos · Python)",
+            "20 tests ocultos en 23 archivos (7 módulos): calendario laboral de SLAs (feriados, timezone, pausas), RBAC por equipo, bloqueo optimista, motor DAG topológico con dry-run y webhooks idempotentes fuera de orden."),
+
+        // Tier 1B: Focused Native Engineering Suite (real harness, no Docker, hidden tests, <1s startup)
         NativeTask("session-replay-engine", "[Nativo] Debugging · eventos tardíos, splits y watermarks (Python)",
             "15 tests ocultos: deduplicación, eventos fuera de orden, merges/splits por logout, watermarks multi-fuente, heartbeats y snapshot JSON."),
         NativeTask("billing-proration-engine", "[Nativo] Feature · facturación, prorrateo y cupones (Node.js)",
