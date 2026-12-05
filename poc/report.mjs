@@ -1,6 +1,6 @@
 import {
-  antigravityRequestPool, interactionQuota, quotaObservations, quotaWindowDates, quotaWindowHistory,
-  sessionQuotaHistory, summarizeQuotaWindow,
+  antigravityRequestPool, quotaObservations, quotaWindowDates, quotaWindowHistory,
+  sessionQuotaHistory, summarizeQuotaWindow, turnQuotaLedger,
 } from './interaction-quota.mjs';
 import { aggregateCosts, priceRequest, pricingCatalogStatus } from './pricing.mjs';
 
@@ -136,12 +136,6 @@ function resolveReqEffort(req, turn) {
 
 function resolveReqModel(req, turn) {
   return req.model ?? (turn?.models?.length === 1 ? turn.models[0] : null) ?? 'Sin identificar';
-}
-
-function quotaPool(provider, requests, history) {
-  if (provider === 'codex') return 'codex';
-  const pools = new Set(requests.map(req => antigravityRequestPool(req, history.turns.get(req.turn))));
-  return pools.size === 1 ? [...pools][0] : null;
 }
 
 function pickQuotaDelta(quotaList, minutes, provider, modelName) {
@@ -422,7 +416,7 @@ function buildPeriodAnalytics(sameRequests, history, since, until, provider, buc
     }
 
     // Track observed quota drops per root turn & per session
-    const q = turnQuotaMap?.get(rootTurnKey);
+    const q = isQuestion(rootTurn ?? {}) ? turnQuotaMap.get(rootTurnKey) : null;
     if (q) {
       if (!turnDrops5h.has(rootTurnKey)) {
         const d5 = pickQuotaDelta(q, 300, provider, tAgg.model);
@@ -494,78 +488,8 @@ function buildPeriodAnalytics(sameRequests, history, since, until, provider, buc
       dropWeekPp: t.dropWeekPp,
     }));
 
-  const blockBucketMs = 120_000;
-  const resetBucketKey = (pool, resetsAt) => {
-    const ms = Date.parse(resetsAt);
-    return Number.isFinite(ms) ? `${pool}|${Math.round(ms / blockBucketMs)}` : null;
-  };
-
   const { quotaBlocks, quotaHierarchy } = quotaExplorer(measuredWindows, windowPrompts, since, until);
-
-  const quotaRankings = [300, 10080].map(minutes => {
-    const metric = minutes === 300 ? 'drop5hPp' : 'dropWeekPp';
-    const prompts = [];
-    const chats = new Map();
-    const timeline = new Map();
-    for (const turn of turnAggs.values()) {
-      if (turn.time <= since || turn.time > until || !(turn[metric] > 0) || !isQuestion(history.turns.get(turn.reference) ?? {})) continue;
-      const impact = turnQuotaMap.get(turn.reference)?.find(q => q.minutes === minutes && q.status === 'observed');
-      const pool = impact?.pool ?? 'codex';
-      const at = new Date(turn.time).toISOString();
-      const drop = turn[metric];
-      prompts.push({
-        title: turn.preview || 'Prompt sin vista previa',
-        at,
-        drop: Number(drop.toFixed(2)),
-        pool,
-        model: turn.model,
-        project: turn.project || 'Sin proyecto',
-        session: turn.session || null,
-      });
-      if (turn.session) {
-        const key = JSON.stringify([pool, turn.session]);
-        const row = chats.get(key) ?? {
-          session: turn.session,
-          project: turn.project || 'Sin proyecto',
-          title: sessionTitles.get(turn.session) || 'Chat local',
-          pool,
-          at,
-          prompts: 0,
-          byBlock: new Map(),
-        };
-        const blkKey = impact?.resetsAt ? resetBucketKey(pool, impact.resetsAt) : localDayKey(turn.time);
-        row.byBlock.set(blkKey, (row.byBlock.get(blkKey) ?? 0) + drop);
-        row.prompts++;
-        if (at > row.at) row.at = at;
-        chats.set(key, row);
-      }
-      const day = localDayKey(turn.time);
-      const key = JSON.stringify([pool, day]);
-      const point = timeline.get(key) ?? { title: day, pool, drop: 0, at };
-      point.drop += drop;
-      timeline.set(key, point);
-    }
-    const chatRows = [...chats.values()].map(c => {
-      const blockDrops = [...c.byBlock.values()].map(v => Math.min(100, v));
-      const maxBlock = blockDrops.length > 0 ? Math.max(...blockDrops) : 0;
-      const avgBlock = blockDrops.length > 0 ? blockDrops.reduce((a, b) => a + b, 0) / blockDrops.length : 0;
-      return {
-        session: c.session,
-        project: c.project,
-        title: c.title,
-        pool: c.pool,
-        at: c.at,
-        drop: Number(maxBlock.toFixed(2)),
-        maxBlockDrop: Number(maxBlock.toFixed(2)),
-        avgBlockDrop: Number(avgBlock.toFixed(2)),
-        blocks: blockDrops.length,
-        prompts: c.prompts,
-      };
-    });
-    const rank = rows => [...rows].sort((a, b) => b.drop - a.drop || b.at.localeCompare(a.at)).slice(0, 200);
-    return { minutes, prompts: rank(prompts), chats: rank(chatRows),
-      timeline: [...timeline.values()].sort((a, b) => b.title.localeCompare(a.title) || a.pool.localeCompare(b.pool)) };
-  });
+  const quotaRankings = rankQuotaWindows(measuredWindows, windowPrompts, since, until);
 
   // 2. Context-size impact buckets (<50k, 50-150k, 150-250k, >250k)
   const rawBuckets = CONTEXT_BUCKET_DEFS.map(def => ({
@@ -727,6 +651,7 @@ function buildPeriodAnalytics(sameRequests, history, since, until, provider, buc
     until: new Date(until).toISOString(),
     observedRequests: summary.observedRequests,
     observedTurns: turnCount,
+    observedQuestions: [...turnIds].filter(key => isQuestion(history.turns.get(key) ?? {})).length,
     observedSessions: sessionCount,
     observedCounts: summary.observedCounts,
     tokensObserved: summary.tokensObserved,
@@ -839,7 +764,7 @@ function quotaExplorer(windows, prompts, since, until) {
     return fallback;
   };
 
-  for (const w of relevant.filter(w => w.minutes === 300).slice(0, 32)) {
+  for (const w of relevant.filter(w => w.minutes === 300)) {
     const records = questions(w);
     const parent = weeks.find(week => week.data.hasOfficialWeek && week.window.pool === w.pool
       && week.window.start < w.end && week.window.end > w.start) ?? fallbackFor(w.pool, w.start);
@@ -878,7 +803,66 @@ function quotaExplorer(windows, prompts, since, until) {
   return { quotaBlocks, quotaHierarchy };
 }
 
-export function analyticsSummary(history, until, provider = 'codex', live = [], quotaOptions = undefined) {
+function rankQuotaWindows(windows, labels, since, until) {
+  return [300, 10080].map(minutes => {
+    const prompts = new Map();
+    const chats = new Map();
+    const timeline = new Map();
+    for (const window of windows) {
+      if (window.minutes !== minutes || window.end <= since || window.start > until) continue;
+      const byChat = new Map();
+      for (const row of window.records) {
+        const prompt = labels.get(row.reference);
+        if (!prompt || !(row.deltaPp > 0) || prompt.time <= since || prompt.time > until) continue;
+        const { reference, session, time, preview, project, model, chatTitle } = prompt;
+        const { pool } = window;
+        const at = new Date(time).toISOString();
+        const drop = row.deltaPp;
+        const promptKey = JSON.stringify([reference, pool]);
+        if (drop > (prompts.get(promptKey)?.drop ?? 0))
+          prompts.set(promptKey, { title: preview || 'Prompt sin vista previa', at, drop, pool, model, project, session });
+        const day = localDayKey(time);
+        const dayKey = JSON.stringify([pool, day]);
+        const point = timeline.get(dayKey) ?? { title: day, pool, drop: 0, at };
+        point.drop += drop;
+        timeline.set(dayKey, point);
+        if (!session) continue;
+        const key = JSON.stringify([pool, session]);
+        const chat = chats.get(key) ?? { session, project, title: chatTitle, pool, at, prompts: new Set(), drops: [] };
+        if (at > chat.at) chat.at = at;
+        chat.prompts.add(reference);
+        chats.set(key, chat);
+        const rows = byChat.get(key) ?? [];
+        rows.push(row);
+        byChat.set(key, rows);
+      }
+      for (const [key, rows] of byChat)
+        chats.get(key).drops.push(summarizeQuotaWindow(window.usedPct, rows).deltaPp);
+    }
+    const rank = items => [...items].sort((a, b) => b.drop - a.drop || b.at.localeCompare(a.at)).slice(0, 200);
+    return {
+      minutes, prompts: rank(prompts.values()),
+      chats: rank([...chats.values()].map(({ prompts, drops, ...chat }) => ({
+        ...chat, prompts: prompts.size, blocks: drops.length,
+        drop: Math.max(...drops), maxBlockDrop: Math.max(...drops),
+        avgBlockDrop: Number((drops.reduce((sum, drop) => sum + drop, 0) / drops.length).toFixed(2)),
+      }))),
+      timeline: [...timeline.values()].sort((a, b) => b.title.localeCompare(a.title) || a.pool.localeCompare(b.pool)),
+    };
+  });
+}
+
+export function prepareQuotaReport(history, until, provider, live, quotaOptions) {
+  const series = quotaObservations(history, live, until, quotaOptions);
+  const groups = interactionGroups(history, -Infinity, until)
+    .map(group => quotaGroup(group, history, provider, until)).filter(Boolean);
+  const turns = groups.map(group => group.quotaTurn);
+  const windows = quotaWindowHistory(series, turns, history, until);
+  const rootByMember = new Map(turns.flatMap(turn => [...turn.members].map(member => [member, turn.reference])));
+  return { series, groups, windows, rootByMember, impacts: turnQuotaLedger(series, turns, history, windows) };
+}
+
+export function analyticsSummary(history, until, provider = 'codex', live = [], quotaOptions = undefined, prepared = undefined) {
   const sameRequests = [...history.requests.values()].filter(row => row.scope === 'same' && row.time <= until);
   const projectNames = new Map();
   for (const p of history.projects ?? []) {
@@ -891,28 +875,15 @@ export function analyticsSummary(history, until, provider = 'codex', live = [], 
     if (s?.reference && (s.nativeTitle || s.title)) sessionTitles.set(s.reference, s.nativeTitle || s.title);
   }
 
-  // Group child/subagent turns with their parent prompt root so quota attribution & averages stay intact
-  const familyRoots = new Map();
-  for (const turn of history.turns.values()) {
-    if (!isQuestion(turn) || !turn.family) continue;
-    familyRoots.set(turn.family, familyRoots.has(turn.family) ? null : turn.key);
-  }
-  const resolveTurnRoot = turnKey => {
-    const t = history.turns.get(turnKey);
-    return (t?.family && !t.familyConflict && t.scope === 'same' && familyRoots.get(t.family)) || turnKey;
-  };
-
-  const series = quotaObservations(history, live, until, quotaOptions);
+  const { series, groups, windows: measuredWindows, impacts, rootByMember } =
+    prepared ?? prepareQuotaReport(history, until, provider, live, quotaOptions);
   const hasAnyQuota = [...series.values()].some(v => (Array.isArray(v) ? v.length : v.samples.length) >= 2);
-  const groups = interactionGroups(history, -Infinity, until)
-    .map(group => quotaGroup(group, history, provider, until)).filter(Boolean);
+  const resolveTurnRoot = key => rootByMember.get(key) ?? key;
   const turnQuotaMap = new Map();
   const windowPrompts = new Map();
-  const cutoff30d = until - 30 * 86_400_000;
   for (const { turn, requests, sent, messages, quotaTurn } of groups) {
-    const { reference, session, question, firstRequest, lastRequest } = quotaTurn;
-    if (hasAnyQuota && lastRequest > cutoff30d)
-      turnQuotaMap.set(reference, interactionQuota(series, quotaTurn, history));
+    const { reference, session, question, firstRequest } = quotaTurn;
+    if (quotaTurn.pool) turnQuotaMap.set(reference, impacts.get(reference));
     if (!question) continue;
     const model = turn.models?.length === 1 ? turn.models[0] : resolveReqModel(requests[0] ?? {}, turn);
     const effort = turn.efforts?.length === 1 ? turn.efforts[0] : resolveReqEffort(requests[0] ?? {}, turn);
@@ -925,11 +896,10 @@ export function analyticsSummary(history, until, provider = 'codex', live = [], 
       pool: quotaTurn.pool,
     });
   }
-  const measuredWindows = quotaWindowHistory(series, groups.map(group => group.quotaTurn), history, until);
 
   return {
     catalog: pricingCatalogStatus(),
-    promptQuota: hasAnyQuota ? promptQuotaProfile(series, history, until, provider) : [],
+    promptQuota: hasAnyQuota ? promptQuotaProfile(series, groups, impacts, until, provider) : [],
     periods: {
       '24h': buildPeriodAnalytics(sameRequests, history, until - 24 * 3_600_000, until, provider, 'hour', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot, measuredWindows, windowPrompts),
       '7d': buildPeriodAnalytics(sameRequests, history, until - 7 * 86_400_000, until, provider, '7d', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot, measuredWindows, windowPrompts),
@@ -1002,29 +972,22 @@ function quotaGroup({ reference, members, requests }, history, provider, until) 
   return { turn, messages, started, sent, knownEnd, requests, quotaTurn };
 }
 
-function promptQuotaProfile(series, history, until, provider) {
+function promptQuotaProfile(series, groups, impacts, until, provider) {
   const cutoff = until - 30 * 86_400_000;
   const pools = new Map();
   const codexPlan = series.get(300)?.findLast(sample => sample.source === 'app-server')?.plan
     ?? series.get(10080)?.findLast(sample => sample.source === 'app-server')?.plan;
-  const groups = interactionGroups(history, cutoff, until).flatMap(({ reference, members, requests }) => {
-    const turn = history.turns.get(reference);
-    if (!turn || !isQuestion(turn) || !requests.length || (turn.messages?.size ?? 0) > 1) return [];
-    const sent = [...(turn.messages?.values() ?? [])][0]?.time ?? turn.started;
-    const ends = [...members].map(key => history.turns.get(key)?.ended);
-    if (!Number.isFinite(sent) || sent < cutoff || !ends.every(end => Number.isFinite(end) && end <= until)) return [];
-    const pool = quotaPool(provider, requests, history);
-    if (!pool) return [];
-    const end = Math.max(...ends);
-    return [{ pool, reference, members, startedAt: new Date(sent).toISOString(), endedAt: new Date(end).toISOString(),
-      lastRequest: Math.max(...requests.map(req => req.time)), end }];
-  }).sort((a, b) => b.end - a.end);
-  for (const turn of groups) {
-    for (const impact of interactionQuota(series, turn, history)) {
+  const eligible = groups.filter(({ messages, sent, knownEnd, requests, quotaTurn }) =>
+    quotaTurn.question && quotaTurn.pool && requests.length && messages.length <= 1 &&
+    Number.isFinite(sent) && sent >= cutoff && knownEnd !== null)
+    .sort((a, b) => b.knownEnd - a.knownEnd);
+  for (const { quotaTurn: turn, knownEnd } of eligible) {
+    const end = Math.max(knownEnd, turn.lastRequest);
+    for (const impact of impacts.get(turn.reference) ?? []) {
       if ((impact.pool ?? 'codex') !== turn.pool || impact.status !== 'observed' || !Number.isFinite(impact.deltaPp)) continue;
       if (codexPlan && impact.plan !== codexPlan) continue;
       if (impact.fluctuated || Date.parse(turn.startedAt) - Date.parse(impact.before.at) > 60_000 ||
-          Date.parse(impact.after.at) - turn.end > 60_000) continue;
+          Date.parse(impact.after.at) - end > 60_000) continue;
       if (provider === 'antigravity' && (impact.before.source !== 'agy-cli' || impact.after.source !== 'agy-cli')) continue;
       const key = `${turn.pool}/${impact.minutes}`;
       const samples = pools.get(key) ?? { pool: turn.pool, minutes: impact.minutes, drops: [], nextStart: Infinity };
@@ -1059,7 +1022,7 @@ function promptQuotaProfile(series, history, until, provider) {
   });
 }
 
-function interactionCalls(reference, requests, history, provider, quotaTurn, series) {
+function interactionCalls(reference, requests, history, provider, quotaTurn, quota) {
   const actors = new Map();
   const poolOwners = new Map();
   const labels = new Map();
@@ -1086,9 +1049,6 @@ function interactionCalls(reference, requests, history, provider, quotaTurn, ser
     poolOwners.get(pool).add(key);
   }
   const separatePools = allPoolsKnown && poolOwners.size > 1;
-  const quota = separatePools
-    ? [...poolOwners.keys()].flatMap(pool => interactionQuota(series, { ...quotaTurn, pool }, history))
-    : interactionQuota(series, quotaTurn, history);
   const activity = [...actors].map(([key, actor]) => ({
     label: actor.label, kind: actor.kind, models: [...actor.models], calls: actor.requests.length,
     firstAt: new Date(actor.requests[0].time).toISOString(),
@@ -1107,15 +1067,14 @@ function interactionCalls(reference, requests, history, provider, quotaTurn, ser
     tools: tools.slice(-50).map(tool => ({ name: tool.name, actor: tool.actor, at: new Date(tool.time).toISOString() })) };
 }
 
-export function interactionSummary(history, since, until, live = [], bySession = false, quotaOptions = undefined) {
+export function interactionSummary(history, since, until, live = [], bySession = false, quotaOptions = undefined, prepared = undefined) {
   const provider = quotaOptions?.provider ?? (quotaOptions?.buckets ? 'antigravity' : 'codex');
-  const series = quotaObservations(history, live, until, quotaOptions);
   const roots = new Map();
-  const groups = interactionGroups(history, bySession ? -Infinity : since, until)
-    .map(group => quotaGroup(group, history, provider, until)).filter(Boolean);
+  const { groups, windows, impacts } = prepared ?? prepareQuotaReport(history, until, provider, live, quotaOptions);
   const interactions = groups.flatMap(({ turn, messages, started, sent, knownEnd, requests, quotaTurn }) => {
     const { reference, members, question, firstRequest: firstActivity, lastRequest: lastActivity } = quotaTurn;
     if (bySession && quotaTurn.session !== history.selectedSession) return [];
+    if (!bySession && Math.max(lastActivity, knownEnd ?? -Infinity) <= since) return [];
     const firstMain = requests.find(request => request.turn === reference);
     const confirmedMessages = messages.length || (question ? 1 : 0);
     const pricedAll = requests.map(request => {
@@ -1127,7 +1086,8 @@ export function interactionSummary(history, since, until, live = [], bySession =
     });
     const apiCost = aggregateCosts(pricedAll);
     const recentSliceStart = Math.max(0, requests.length - 80);
-    const calls = bySession ? interactionCalls(reference, requests, history, provider, quotaTurn, series) : null;
+    const quota = impacts.get(reference) ?? [];
+    const calls = bySession ? interactionCalls(reference, requests, history, provider, quotaTurn, quota) : null;
     const detail = {
       reference,
       kind: question ? 'question' : 'other',
@@ -1170,7 +1130,7 @@ export function interactionSummary(history, since, until, live = [], bySession =
     if (bySession) {
       for (const member of members) roots.set(member, reference);
     }
-    return [{ ...detail, quota: calls?.quota ?? interactionQuota(series, quotaTurn, history) }];
+    return [{ ...detail, quota }];
   });
   interactions.sort((left, right) => (right.sentAt ?? right.lastRequestAt).localeCompare(left.sentAt ?? left.lastRequestAt));
   const questions = interactions.filter(row => row.kind === 'question');
@@ -1195,7 +1155,7 @@ export function interactionSummary(history, since, until, live = [], bySession =
     selectedSession: bySession ? history.selectedSession : undefined,
     sessionModelComparison,
     sessionQuotaHistory: bySession && history.selectedSession
-      ? sessionQuotaHistory(quotaWindowHistory(series, groups.map(group => group.quotaTurn), history, until), history.selectedSession)
+      ? sessionQuotaHistory(windows, history.selectedSession)
       : undefined,
   };
 }

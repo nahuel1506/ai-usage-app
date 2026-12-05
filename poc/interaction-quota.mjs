@@ -90,7 +90,13 @@ function buildTurnIndex(history) {
     });
   }
   list.sort((a, b) => a.start - b.start);
-  return list;
+  const maxEnd = [];
+  let previous = -Infinity;
+  for (const turn of list) {
+    previous = Math.max(previous, turn.end ?? -Infinity);
+    maxEnd.push(previous);
+  }
+  return { list, maxEnd, coverage: history.coverage };
 }
 
 const turnIndexCache = new WeakMap();
@@ -104,26 +110,33 @@ function getTurnIndex(history) {
   return index;
 }
 
-function overlappingTurns(index, members, from, to, pool) {
+function overlappingTurns({ list, maxEnd }, members, from, to, pool) {
+  let low = 0;
+  let high = maxEnd.length;
+  while (low < high) {
+    const mid = (low + high) >>> 1;
+    if (maxEnd[mid] <= from) low = mid + 1;
+    else high = mid;
+  }
   let count = 0;
-  for (let i = 0; i < index.length; i++) {
-    const item = index[i];
+  for (let i = low; i < list.length; i++) {
+    const item = list[i];
     if (item.start > to) break;
     if (item.end > from && !members.has(item.key) && (!pool || !item.pool || item.pool === pool)) count++;
   }
   return count;
 }
 
-function findNextStart(index, members, end, pool) {
+function findNextStart({ list }, members, end, pool) {
   let low = 0;
-  let high = index.length;
+  let high = list.length;
   while (low < high) {
     const mid = (low + high) >>> 1;
-    if (index[mid].start < end) low = mid + 1;
+    if (list[mid].start < end) low = mid + 1;
     else high = mid;
   }
-  for (let i = low; i < index.length; i++) {
-    const item = index[i];
+  for (let i = low; i < list.length; i++) {
+    const item = list[i];
     if (!members.has(item.key) && (!pool || !item.pool || item.pool === pool)) return item.start;
   }
   return Infinity;
@@ -151,6 +164,15 @@ function turnBounds(turn) {
   const start = turn.startedAt ? Date.parse(turn.startedAt) : turn.firstRequest;
   const end = turn.endedAt ? Math.max(Date.parse(turn.endedAt), turn.lastRequest) : turn.lastRequest;
   return { start, end };
+}
+
+function hasCoverageGap(coverage, from) {
+  if (!coverage) return false;
+  if (coverage.quotaGapUnknown) return true;
+  if (Object.hasOwn(coverage, 'quotaGapThrough'))
+    return Number.isFinite(coverage.quotaGapThrough) && from <= coverage.quotaGapThrough;
+  return (coverage.discoveredFiles ?? 0) > (coverage.scannedFiles ?? 0)
+    || coverage.truncatedFiles > 0 || coverage.skippedFiles > 0 || coverage.malformedLines > 0;
 }
 
 function measureWindow(minutes, samples, turn, turnIndex, pool = null) {
@@ -195,6 +217,8 @@ function measureWindow(minutes, samples, turn, turnIndex, pool = null) {
   const deltaPp = Number((right.usedPercent - left.usedPercent).toFixed(6));
   const otherTurns = overlappingTurns(turnIndex, members, left.time, right.time, pool);
   const status = !result.hasStart || !result.hasEnd ? 'partial' : otherTurns ? 'shared' : 'observed';
+  if (!otherTurns && hasCoverageGap(turnIndex.coverage, left.time))
+    return { ...result, status: 'coverage-incomplete', resetsAt: left.resetsAt, plan: right.plan ?? left.plan };
   return { ...result, status, deltaPp, otherTurns, resetsAt: left.resetsAt, plan: right.plan ?? left.plan, ...(fluctuated ? { fluctuated: true } : {}) };
 }
 
@@ -226,8 +250,24 @@ function quotaPeriods(samples, minutes) {
     if (period && period.time <= reset + 2000 && sample.time >= period.start && sample.time < period.time)
       period.samples.push(sample);
   }
-  const confirmed = periods.filter(period => period.samples.some(sample => sample.usedPercent > 0) ||
-    (minutes !== 300 && (period.samples.at(-1)?.time - period.samples[0]?.time) > 2000));
+  const confirmed = periods.flatMap(period => {
+    const segments = [];
+    for (const sample of period.samples) {
+      let active = segments.at(-1);
+      if (!active || (sample.plan && active.plan && sample.plan !== active.plan)) {
+        if (active) active.end = sample.time;
+        active = {
+          ...period, episode: segments.length, plan: sample.plan,
+          start: active ? sample.time : period.start, samples: [],
+        };
+        segments.push(active);
+      }
+      active.plan ??= sample.plan;
+      active.samples.push(sample);
+    }
+    return segments.filter(segment => segment.samples.some(sample => sample.usedPercent > 0) ||
+      (minutes !== 300 && (segment.samples.at(-1)?.time - segment.samples[0]?.time) > 2000));
+  }).sort((a, b) => a.samples[0].time - b.samples[0].time);
   for (let index = 1; index < confirmed.length; index++) {
     const previous = confirmed[index - 1];
     const next = confirmed[index];
@@ -265,13 +305,16 @@ function measurePeriod(period, turns, turnIndex, from = period.start, to = perio
   rejectOverlaps(r => Date.parse(r.impact.before.at), r => Date.parse(r.impact.after.at), measured);
   rejectOverlaps(r => r.impact.before.usedPercent, r => r.impact.after.usedPercent,
     measured.filter(r => r.measured && r.impact.deltaPp > 0));
-  return records.map(({ turn, impact, measured, compatibleTotal }) => ({
-    reference: turn.reference, session: turn.session, question: turn.question,
-    status: !compatibleTotal ? 'discontinuity'
+  return records.map(({ turn, impact, measured, compatibleTotal }) => {
+    const status = !compatibleTotal ? 'discontinuity'
       : impact.otherTurns || (!measured && Number.isFinite(impact.deltaPp)) ? 'shared'
-      : impact.fluctuated ? 'partial' : impact.status,
-    deltaPp: measured ? impact.deltaPp : null,
-  }));
+      : impact.fluctuated ? 'partial' : impact.status;
+    const deltaPp = measured ? impact.deltaPp : null;
+    return {
+      reference: turn.reference, session: turn.session, question: turn.question,
+      status, deltaPp, impact: { ...impact, status, deltaPp },
+    };
+  });
 }
 
 export function summarizeQuotaWindow(usedPct, records) {
@@ -298,10 +341,10 @@ export function quotaWindowHistory(series, quotaTurns, history, until) {
     const periods = quotaPeriods(samples, minutes);
     const latest = latestReading(samples);
     const reset = Date.parse(latest?.resetsAt);
-    const current = periods.find(p => Math.abs(p.time - reset) <= 2000 && p.start <= until && p.end > until);
+    const current = periods.find(p => p.samples.includes(latest) && p.start <= until && p.end > until);
     if (!current && reset > until && latest.usedPercent === 0 && reset - minutes * 60_000 <= until) {
       windows.push({
-        pool, minutes, start: reset - minutes * 60_000, end: reset, time: reset, active: true,
+        pool, minutes, start: reset - minutes * 60_000, end: reset, time: reset, active: true, episode: 'idle',
         usedPct: 0, samples: [latest], records: [],
       });
     }
@@ -330,9 +373,33 @@ export function quotaWindowHistory(series, quotaTurns, history, until) {
 export function quotaWindowDates(window) {
   return {
     pool: window.pool, minutes: window.minutes, active: window.active,
+    windowId: `${window.pool}/${window.minutes}/${window.time}/${window.episode ?? 'calendar'}`,
     startsAt: new Date(window.start).toISOString(), endsAt: new Date(window.end).toISOString(),
     resetsAt: new Date(window.time).toISOString(),
   };
+}
+
+export function turnQuotaLedger(series, turns, history, windows) {
+  const byTurn = new Map();
+  for (const window of windows) {
+    for (const record of window.records) {
+      const entries = byTurn.get(record.reference) ?? [];
+      entries.push({ window, record });
+      byTurn.set(record.reference, entries);
+    }
+  }
+  return new Map(turns.map(turn => {
+    const impacts = turn.pools.flatMap(pool => interactionQuota(series, { ...turn, pool }, history));
+    const entries = byTurn.get(turn.reference) ?? [];
+    return [turn.reference, impacts.map(impact => {
+      if (impact.status === 'shared' || impact.otherTurns || !Number.isFinite(impact.deltaPp)) return impact;
+      const after = Date.parse(impact.after?.at);
+      const reset = Date.parse(impact.resetsAt);
+      const match = entries.find(({ window }) => window.minutes === impact.minutes && window.pool === (impact.pool ?? 'codex')
+        && Math.abs(window.time - reset) <= 2000 && window.start <= after && after < window.end);
+      return match?.record.impact ?? impact;
+    })];
+  }));
 }
 
 export function sessionQuotaHistory(windows, selectedSession) {

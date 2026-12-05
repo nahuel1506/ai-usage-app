@@ -462,6 +462,9 @@ export async function recentAntigravityHistory(home = defaultAntigravityHome(), 
     parsedEntries.push({ file, parsed });
     if (parsed.rawId) parsedByRawId.set(parsed.rawId.toLowerCase(), parsed);
   }
+  const completePaths = new Set(parsedEntries.filter(({ parsed }) => !parsed.malformed).map(({ file }) => file.path));
+  coverage.quotaGapUnknown = skipped > 0 || unavailableRoots > 0;
+  coverage.quotaGapThrough = files.find(file => !completePaths.has(file.path))?.mtime ?? null;
 
   // Build parent map across both DB metadata and conversation_summaries catalog
   const parentByRawId = new Map();

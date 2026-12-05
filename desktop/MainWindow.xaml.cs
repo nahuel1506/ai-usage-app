@@ -914,8 +914,8 @@ public partial class MainWindow : Window
         var fewer = (long)Math.Floor(left.Value / high.Value);
         if (low is not > 0)
         {
-            text.Text = $"≥ {Number(fewer)} prompts restantes";
-            text.ToolTip = $"Cota conservadora (p75: {Percent(high)} / prompt en {Number(count)} prompts aislados). Al menos el 25 % de tus prompts marcó 0 % por redondeo del proveedor, por lo que no se fija tope superior." + validationText;
+            text.Text = "Sin rango estimable";
+            text.ToolTip = $"El cuartil inferior de {Number(count)} prompts medidos es 0 %. Se necesita más resolución para acotar la estimación." + validationText;
             return;
         }
         var more = (long)Math.Floor(left.Value / low.Value);
@@ -1166,6 +1166,7 @@ public partial class MainWindow : Window
             .Select(p => new
             {
                 pool = w.Text("pool"), startsAt = w.Text("startsAt"), endsAt = w.Text("endsAt"), resetsAt = w.Text("resetsAt"),
+                windowId = w.Text("windowId"),
                 active = HierarchyRenderer.IsCurrent(w),
                 usedPct = p.Number(metric), accountUsedPct = w.Number("usedPct"), prompts = p.Count("prompts"),
                 exactPp = p.Number(weekly ? "exactWeekPp" : "exact5hPp"),
@@ -1321,7 +1322,7 @@ public partial class MainWindow : Window
         else
         {
             var chatCount = qa.Count("sessionCount") ?? 0;
-            var promptCount = period.Count("observedTurns") ?? 0;
+            var promptCount = period.Count("observedQuestions") ?? 0;
             var measuredTokens = period.Count("tokenSamples") ?? 0;
             var tokensText = measuredTokens == 0 ? "Sin tokens" : $"{ShortNumber(period.Count("tokensObserved"))} tok";
             var hitRate = period.Get("apiCost").Number("cacheHitRatePct");
@@ -1857,9 +1858,8 @@ public partial class MainWindow : Window
                 var label = useWeekly
                     ? HierarchyRenderer.FormatShortWeekRange(w.Date("startsAt"), w.Date("endsAt"))
                     : HierarchyRenderer.Format5hRange(w.Date("startsAt"), w.Date("endsAt"));
-                var group = w.Text("pool") ?? "codex";
                 var minutes = useWeekly ? 10080 : 300;
-                var key = $"{group}|{minutes}|{w.Text("resetsAt")}";
+                var key = HierarchyRenderer.WindowKey(w, minutes);
                 return new ChatQuotaEntry(new ChatBlockSelection(key, label, minutes), w, total);
             })
             .Where(entry => entry.Active || entry.Total.Count("activities") is > 0)
@@ -2064,6 +2064,7 @@ public partial class MainWindow : Window
             "Compartida" => "La baja de la cuenta coincidió con otra actividad o con lecturas que se superponen.",
             "Parcial" when fluctuated => "La cuota fluctuó. Se muestra la baja neta del tramo con lecturas.",
             "Parcial" => "Se pudo medir un tramo del turno.",
+            _ when impact.Text("status") == "coverage-incomplete" => "Faltan registros locales en ese tramo para atribuir la baja.",
             _ when impact.Text("status") == "discontinuity" => "Las lecturas cruzan un reinicio o corresponden a ventanas incompatibles.",
             _ when running => "El turno sigue en curso y faltan lecturas comparables.",
             _ => "Faltan dos lecturas comparables para calcular la baja.",
@@ -2437,6 +2438,7 @@ public partial class MainWindow : Window
         {
             "discontinuity" => "Ventana reiniciada o incomparable.",
             "unavailable" or null => "Faltan lecturas antes y después del prompt.",
+            "coverage-incomplete" => "Faltan registros locales en ese tramo para atribuir la baja.",
             "shared" => $"Coincide con {others} {(others == 1 ? "otra ejecución local" : "otras ejecuciones locales")}. El reparto no se puede medir.",
             "partial" when others > 0 => "Lecturas parciales con actividad simultánea.",
             "partial" => endUnobserved ? "Prompt en curso o lectura parcial." : "Medición parcial del tramo.",

@@ -19,6 +19,61 @@ const sample = (seconds, window, accountId = 'test-account') => ({
 });
 const emptyHistory = { turns: new Map(), requests: new Map(), snapshots: [] };
 
+function quotaLedgerFixture(entries, readings, plan = 'plus') {
+  return {
+    ...emptyHistory, selectedSession: 'chat', sessionCatalog: [{ reference: 'chat', title: 'Chat de prueba' }],
+    turns: new Map(entries.map(({ key, start, end, automatic }) => [key, {
+      key, scope: 'same', session: 'chat', composer: !automatic, models: ['gpt-6.2-sol'],
+      started: Date.parse(at(start)), first: Date.parse(at(start + 1)),
+      last: Date.parse(at(end - 1)), ended: Date.parse(at(end)),
+    }])),
+    requests: new Map(entries.map(({ key, start }) => [key, {
+      turn: key, scope: 'same', model: 'gpt-6.2-sol', time: Date.parse(at(start + 1)), usage: { input_tokens: 100 },
+    }])),
+    snapshots: readings.map(([time, value, reset, tier]) => ({
+      ...row(value, at(reset)), time: Date.parse(at(time)), source: 'app-server', scope: 'same', plan: tier ?? plan,
+    })),
+  };
+}
+
+test('el ranking usa la misma ventana que el desglose e ignora automatizaciones en el promedio por pregunta', () => {
+  const history = quotaLedgerFixture([
+    { key: 'a', start: 120, end: 160 },
+    { key: 'b', start: 500, end: 550 },
+    { key: 'automatic', start: 900, end: 950, automatic: true },
+  ], [[119, 0, 18059], [161, 30, 18059], [499, 30, 18061],
+    [551, 70, 18061], [899, 70, 18061], [951, 100, 18061]]);
+  const period = analyticsSummary(history, Date.parse(at(1100))).periods['24h'];
+  const chat = period.quotaRankings[0].chats[0];
+  assert.equal(period.quotaBlocks[0].blocks.length, 1);
+  assert.equal(period.quotaBlocks[0].blocks[0].exactPp, 70);
+  assert.deepEqual([chat.blocks, chat.maxBlockDrop], [1, 70]);
+  assert.equal(period.quotaAverages.avg5hPerTurnPp, 35);
+  assert.equal(period.quotaAverages.measured5hTurns, 2);
+});
+
+test('el período conserva el pico aunque haya más de 32 ventanas de 5 h', () => {
+  const history = quotaLedgerFixture([], Array.from({ length: 40 }, (_, i) =>
+    [i * 18000 + 3600, i === 0 ? 100 : 10, (i + 1) * 18000]));
+  const period = analyticsSummary(history, Date.parse(at(40 * 18000 - 10))).periods['30d'];
+  assert.equal(period.quotaBlocks[0].blocks.length, 40);
+  assert.equal(Math.max(...period.quotaBlocks[0].blocks.map(b => b.usedPct)), 100);
+});
+
+test('separa un cambio de plan con el mismo reinicio y degrada una baja con cobertura incompleta', () => {
+  const history = quotaLedgerFixture([{ key: 'a', start: 550, end: 650 }], [
+    [100, 80, 18000, 'plus'], [499, 5, 18000, 'pro'], [651, 9, 18000, 'pro'],
+  ]);
+  history.coverage = { discoveredFiles: 150, scannedFiles: 128 };
+  const until = Date.parse(at(1000));
+  const details = interactionSummary(history, 0, until, [], true);
+  assert.equal(details.turns[0].quota[0].status, 'coverage-incomplete');
+  assert.equal(details.turns[0].quota[0].deltaPp, null);
+  const windows = analyticsSummary(history, until).periods['24h'].quotaBlocks[0].blocks;
+  assert.deepEqual(windows.map(b => [b.usedPct, b.active, b.exactPp]), [[80, false, 0], [9, true, 0]]);
+  assert.notEqual(windows[0].windowId, windows[1].windowId);
+});
+
 test('cuenta tokens de caché una sola vez y conserva la cobertura de los totales', () => {
   const usage = [
     { input_tokens: 100, cached_input_tokens: 70, output_tokens: 20 },

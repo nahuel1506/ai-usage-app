@@ -401,6 +401,7 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
   const files = [];
   let unavailableRoots = 0;
   let skipped = 0;
+  let quotaGapUnknown = false;
   for (const root of ['sessions', 'archived_sessions']) {
     const path = join(home, root);
     try {
@@ -412,7 +413,10 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
           files.push({ absolute, mtime: info.mtimeMs, size: info.size, ino: info.ino });
         } catch { skipped++; }
       }
-    } catch { unavailableRoots++; }
+    } catch (error) {
+      unavailableRoots++;
+      quotaGapUnknown ||= error.code !== 'ENOENT';
+    }
   }
 
   files.sort((a, b) => b.mtime - a.mtime);
@@ -571,6 +575,10 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
     }
   }
 
+  const completePaths = new Set(collected.filter(({ result, truncated, full }) =>
+    full && (result.scope === 'different' || (!truncated && result.scope === 'same' && !result.malformed))).map(item => item.path));
+  coverage.quotaGapUnknown = quotaGapUnknown || skipped > 0;
+  coverage.quotaGapThrough = files.find(file => !completePaths.has(file.absolute))?.mtime ?? null;
   for (const { result, truncated } of collected) {
     coverage.scannedFiles++;
     if (truncated) coverage.truncatedFiles++;

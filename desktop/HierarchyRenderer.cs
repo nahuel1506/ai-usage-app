@@ -531,7 +531,7 @@ internal static class HierarchyRenderer
     }
 
     internal static string WindowKey(JsonElement window, int minutes) =>
-        $"{minutes}:{window.Text("pool")}:{window.Text("resetsAt") ?? window.Text("endsAt")}";
+        window.Text("windowId") ?? $"{minutes}:{window.Text("pool")}:{window.Text("resetsAt") ?? window.Text("endsAt")}";
 
     private static Brush UsageColor(double? used, string? pool, bool weekly) =>
         PctBrush(used, Theme(pool == "claude_gpt" ? "AccentPurple" : weekly ? "AccentSecondary" : "AccentPrimary"),
