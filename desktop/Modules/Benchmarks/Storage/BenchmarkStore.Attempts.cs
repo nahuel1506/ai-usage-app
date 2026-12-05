@@ -1,0 +1,99 @@
+using System.IO;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using AIUsage.Core.Json;
+using AIUsage.Modules.Benchmarks.Domain;
+
+namespace AIUsage.Modules.Benchmarks.Storage;
+
+internal static partial class BenchmarkStore
+{
+    private static string AttemptsFolder => Path.Combine(Path.GetDirectoryName(BenchmarkFile)!, "benchmark-attempts");
+    private static readonly Regex AttemptIdPattern = new(@"\Aaiusage-[a-f0-9]{32}\z");
+
+    internal static string? AttemptFile(string? runId, string extension) =>
+        runId is not null && AttemptIdPattern.IsMatch(runId) ? Path.Combine(AttemptsFolder, runId + extension) : null;
+
+    internal static void DeleteAttemptFiles(string? runId)
+    {
+        foreach (var extension in new[] { ".txt", ".json", ".tmp" })
+        {
+            if (AttemptFile(runId, extension) is not { } path) continue;
+            try { File.Delete(path); }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    internal static (bool Changed, bool Waiting) ReconcileAttempts(Func<BenchmarkRun, BenchmarkRun?> readCompleted)
+    {
+        lock (StoreSync)
+        {
+            if (!Read().Any(row => row.RunStatus == BenchmarkRun.Running && row.Owner?.IsAlive() != true))
+                return (false, false);
+
+            using var updateLock = AcquireFileLock();
+            var rows = ReadUnlocked();
+            var changed = false;
+            var waiting = false;
+            for (var index = 0; index < rows.Count; index++)
+            {
+                var row = rows[index];
+                if (row.RunStatus != BenchmarkRun.Running || row.Owner?.IsAlive() == true) continue;
+                if (row.Runner?.IsAlive() == true)
+                {
+                    waiting = true;
+                    continue;
+                }
+                rows[index] = readCompleted(row) ?? row with { RunStatus = BenchmarkRun.Interrupted, Owner = null, Runner = null };
+                changed = true;
+            }
+            if (changed) WriteLocked(rows);
+            return (changed, waiting);
+        }
+    }
+
+    internal static BenchmarkRun? ReadNativeResult(BenchmarkRun pending, string path, int? exitCode = null)
+    {
+        if (!File.Exists(path)) return null;
+        using var doc = JsonDocument.Parse(File.ReadAllText(path));
+        var result = doc.RootElement;
+        var status = result.Text("status");
+        if (status is not ("ok" or "error")) return null;
+
+        var usage = result.Get("usage");
+        var activated = TextArray(usage, "skills_activated");
+        var attempt = pending.Attempt with
+        {
+            DurationMs = result.Count("duration_ms") ?? pending.Attempt.DurationMs,
+            Calls = usage.Count("calls"),
+            TokensTotal = usage.Count("total_tokens"),
+            CachedTokens = usage.Count("cached_input_tokens"),
+            CacheHitPct = usage.Number("cache_hit_rate_pct"),
+            CliVersion = usage.Text("cli_version") ?? pending.Attempt.CliVersion,
+            ExecutionMode = usage.Text("mode") ?? pending.Attempt.ExecutionMode,
+            SkillsActivated = activated.Length > 0 ? activated : null,
+            BillingTokens = BenchmarkTokenUsage.From(usage),
+        };
+        var passed = status == "ok" ? result.Get("passed").ValueKind switch
+        {
+            JsonValueKind.True => (bool?)true,
+            JsonValueKind.False => false,
+            _ => null,
+        } : null;
+        var passedList = TextArray(result, "passed_tests");
+        var failedList = TextArray(result, "failed_tests");
+        var summary = result.Text("eval_summary") ?? result.Text("error");
+        if (failedList.Length > 0) summary += $"\nFallaron: {string.Join(", ", failedList)}";
+        if (result.Text("eval_hint") is { Length: > 0 } hint) summary += $"\nError: {hint}";
+        var evaluation = new BenchmarkEvaluation(
+            result.Text("method") ?? "Nativo", (int?)result.Count("tests_passed"), (int?)result.Count("tests_total"),
+            result.Text("task_ref"), null, summary, result.Text("artifacts_dir"), result.Text("entry_file"),
+            passedList.Length > 0 ? passedList : null, failedList.Length > 0 ? failedList : null);
+        var runStatus = status == "ok" ? (passed is null ? "Revisar visual" : null)
+            : result.Text("error") ?? (exitCode.HasValue ? $"Error ({exitCode})" : "Error de ejecución");
+        return pending with { Attempt = attempt, Passed = passed, Evaluation = evaluation, RunStatus = runStatus, Owner = null, Runner = null };
+    }
+
+    private static string[] TextArray(JsonElement source, string name) =>
+        source.Rows(name).Where(item => item.ValueKind == JsonValueKind.String).Select(item => item.GetString()!).ToArray();
+}

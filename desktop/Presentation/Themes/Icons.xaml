@@ -1,0 +1,35 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:po="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options">
+    <!-- Official Provider Brand Assets -->
+    <Geometry x:Key="OpenAiBrandGeo" po:Freeze="True">M22.2819 9.8211 a5.9847 5.9847 0 0 0 -0.5157 -4.9108 a6.0462 6.0462 0 0 0 -6.5098 -2.9 a6.0651 6.0651 0 0 0 -10.2757 2.1715 a5.9847 5.9847 0 0 0 -3.9977 2.9 a6.0462 6.0462 0 0 0 0.7427 7.0966 a5.98 5.98 0 0 0 0.511 4.9107 a6.051 6.051 0 0 0 6.5146 2.9001 a5.9847 5.9847 0 0 0 4.5086 2.0108 a6.0557 6.0557 0 0 0 5.7718 -4.2058 a5.9894 5.9894 0 0 0 3.9977 -2.9001 a6.0557 6.0557 0 0 0 -0.7475 -7.0729 z m-9.022 12.6081 a4.4755 4.4755 0 0 1 -2.8764 -1.0408 l0.1419 -0.0804 l4.7783 -2.7582 a0.7948 0.7948 0 0 0 0.3927 -0.6813 v-6.7369 l2.02 1.1686 a0.071 0.071 0 0 1 0.038 0.052 v5.5826 a4.504 4.504 0 0 1 -4.4945 4.4944 z m-9.6607 -4.1254 a4.4708 4.4708 0 0 1 -0.5346 -3.0137 l0.142 0.0852 l4.783 2.7582 a0.7712 0.7712 0 0 0 0.7806 0 l5.8428 -3.3685 v2.3324 a0.0804 0.0804 0 0 1 -0.0332 0.0615 L9.74 19.9502 a4.4992 4.4992 0 0 1 -6.1408 -1.6464 z M2.3408 7.8956 a4.485 4.485 0 0 1 2.3655 -1.9728 V11.6 a0.7664 0.7664 0 0 0 0.3879 0.6765 l5.8144 3.3543 l-2.0201 1.1685 a0.0757 0.0757 0 0 1 -0.071 0 l-4.8303 -2.7865 A4.504 4.504 0 0 1 2.3408 7.872 z m16.5963 3.8558 L13.1038 8.364 L15.1192 7.2 a0.0757 0.0757 0 0 1 0.071 0 l4.8303 2.7913 a4.4944 4.4944 0 0 1 -0.6765 8.1042 v-5.6772 a0.79 0.79 0 0 0 -0.407 -0.667 z m2.0107 -3.0231 l-0.142 -0.0852 l-4.7735 -2.7818 a0.7759 0.7759 0 0 0 -0.7854 0 L9.409 9.2297 V6.8974 a0.0662 0.0662 0 0 1 0.0284 -0.0615 l4.8303 -2.7866 a4.4992 4.4992 0 0 1 6.6802 4.66 z M8.3065 12.863 l-2.02 -1.1638 a0.0804 0.0804 0 0 1 -0.038 -0.0567 V6.0742 a4.4992 4.4992 0 0 1 7.3757 -3.4537 l-0.142 0.0805 L8.704 5.459 a0.7948 0.7948 0 0 0 -0.3927 0.6813 z m1.0976 -2.3654 l2.602 -1.4998 l2.6069 1.4998 v2.9994 l-2.5974 1.4997 l-2.6067 -1.4997 Z</Geometry>
+    <Geometry x:Key="AntigravityBrandGeo" po:Freeze="True">M 12.006,3.020 Q 13.742,3.000 14.688,4.323 Q 15.633,5.646 16.336,7.308 Q 16.948,8.768 17.548,10.596 Q 18.148,12.425 18.804,14.279 Q 19.454,16.058 20.191,17.621 Q 20.927,19.185 21.894,20.264 Q 22.017,20.412 22.012,20.587 Q 22.007,20.762 21.882,20.871 Q 21.740,21.000 21.572,21.006 Q 21.404,21.012 21.262,20.889 Q 19.517,19.262 18.329,17.455 Q 17.140,15.648 16.033,14.435 Q 15.183,13.485 14.210,12.925 Q 13.238,12.365 12.006,12.385 Q 10.773,12.365 9.801,12.925 Q 8.829,13.485 7.979,14.435 Q 6.871,15.648 5.683,17.455 Q 4.495,19.262 2.750,20.889 Q 2.610,21.012 2.440,21.006 Q 2.270,21.000 2.129,20.871 Q 2.006,20.761 2.000,20.587 Q 1.994,20.413 2.117,20.264 Q 3.084,19.204 3.821,17.631 Q 4.558,16.058 5.208,14.279 Q 5.863,12.425 6.463,10.596 Q 7.063,8.767 7.675,7.308 Q 8.379,5.646 9.324,4.323 Q 10.269,3.000 12.006,3.019 Z</Geometry>
+    <LinearGradientBrush x:Key="AntigravityBrandBrush" StartPoint="0,1" EndPoint="1,0" po:Freeze="True">
+        <GradientStop Color="#4285F4" Offset="0.0"/>
+        <GradientStop Color="#34A853" Offset="0.42"/>
+        <GradientStop Color="#FBBC05" Offset="0.72"/>
+        <GradientStop Color="#EA4335" Offset="1.0"/>
+    </LinearGradientBrush>
+
+    <!-- Crisp 16x16 Stroke Icons (shared across XAML headers, cards & programmatic banners) -->
+    <Geometry x:Key="IconClockGeo" po:Freeze="True">M8,1.5 A6.5,6.5 0 1 0 8,14.5 A6.5,6.5 0 1 0 8,1.5 M8,4.3 V8 L10.6,9.6</Geometry>
+    <Geometry x:Key="IconCalendarGeo" po:Freeze="True">M2.5,3.5 H13.5 A1,1 0 0 1 14.5,4.5 V13 A1,1 0 0 1 13.5,14 H2.5 A1,1 0 0 1 1.5,13 V4.5 A1,1 0 0 1 2.5,3.5 Z M1.5,6.5 H14.5 M5,1.8 V4.2 M11,1.8 V4.2</Geometry>
+    <Geometry x:Key="IconChatGeo" po:Freeze="True">M2,2.5 H14 A1,1 0 0 1 15,3.5 V10.5 A1,1 0 0 1 14,11.5 H6.5 L3.2,14.3 V11.5 H2 A1,1 0 0 1 1,10.5 V3.5 A1,1 0 0 1 2,2.5 Z</Geometry>
+    <Geometry x:Key="IconFolderGeo" po:Freeze="True">M1.5,4 A1.5,1.5 0 0 1 3,2.5 H6.3 L7.8,4.2 H13 A1.5,1.5 0 0 1 14.5,5.7 V12 A1.5,1.5 0 0 1 13,13.5 H3 A1.5,1.5 0 0 1 1.5,12 Z</Geometry>
+    <Geometry x:Key="IconBarChartGeo" po:Freeze="True">M2.2,14 V9 H4.8 V14 M6.7,14 V5.5 H9.3 V14 M11.2,14 V2 H13.8 V14</Geometry>
+    <Geometry x:Key="IconPulseGeo" po:Freeze="True">M1.5,8 H4.5 L6.5,3 L9.5,13 L11.5,8 H14.5</Geometry>
+    <Geometry x:Key="IconModelGeo" po:Freeze="True">M4.5,4.5 H11.5 V11.5 H4.5 Z M6.5,1.5 V4.5 M9.5,1.5 V4.5 M6.5,11.5 V14.5 M9.5,11.5 V14.5 M1.5,6.5 H4.5 M1.5,9.5 H4.5 M11.5,6.5 H14.5 M11.5,9.5 H14.5</Geometry>
+    <Geometry x:Key="IconEffortGeo" po:Freeze="True">M2,4 H14 M2,8 H14 M2,12 H14 M5.5,2.2 V5.8 M10.5,6.2 V9.8 M6.5,10.2 V13.8</Geometry>
+    <Geometry x:Key="IconBoltGeo" po:Freeze="True">M9.2,1.5 L3.5,8.8 H8 L6.8,14.5 L12.5,7.2 H8 Z</Geometry>
+    <Geometry x:Key="IconTargetGeo" po:Freeze="True">M8,1.5 A6.5,6.5 0 1 0 8,14.5 A6.5,6.5 0 1 0 8,1.5 M8,4.5 A3.5,3.5 0 1 0 8,11.5 A3.5,3.5 0 1 0 8,4.5 M8,7 A1,1 0 1 0 8,9 A1,1 0 1 0 8,7</Geometry>
+    <Geometry x:Key="IconTrophyGeo" po:Freeze="True">M4.5,2 H11.5 V6.2 A3.5,3.5 0 0 1 4.5,6.2 Z M4.5,3.5 H2.2 V5.5 A2.2,2.2 0 0 0 4.5,7.5 M11.5,3.5 H13.8 V5.5 A2.2,2.2 0 0 1 11.5,7.5 M8,9.7 V13 M5,13.5 H11</Geometry>
+    <Geometry x:Key="IconTimerGeo" po:Freeze="True">M6,1.5 H10 M8,1.5 V3.5 M8,3.8 A5.2,5.2 0 1 0 8,14.2 A5.2,5.2 0 1 0 8,3.8 M8,9 L10.6,6.8</Geometry>
+    <Geometry x:Key="IconCheckGeo" po:Freeze="True">M8,1.5 A6.5,6.5 0 1 0 8,14.5 A6.5,6.5 0 1 0 8,1.5 M5.2,8.2 L7.2,10.2 L11,6</Geometry>
+    <Geometry x:Key="IconListGeo" po:Freeze="True">M2,4 H3.4 M5.5,4 H14 M2,8 H3.4 M5.5,8 H14 M2,12 H3.4 M5.5,12 H14</Geometry>
+    <Geometry x:Key="IconSearchGeo" po:Freeze="True">M7,2 A5,5 0 1 0 7,12 A5,5 0 1 0 7,2 M10.8,10.8 L14.5,14.5</Geometry>
+    <Geometry x:Key="IconResetGeo" po:Freeze="True">M2.5,8 A5.5,5.5 0 1 1 4.2,12 M2.5,4.2 V8 H6.3</Geometry>
+    <Geometry x:Key="IconTrendGeo" po:Freeze="True">M2,13 L5.5,9.5 L8.8,11 L14,4.2 M10.5,4.2 H14 V7.7</Geometry>
+    <Geometry x:Key="IconDollarGeo" po:Freeze="True">M8,1.5 A6.5,6.5 0 1 0 8,14.5 A6.5,6.5 0 1 0 8,1.5 M8,4 V12 M10,5.8 C10,4.8 6,4.8 6,6.3 C6,7.8 10,7.8 10,9.5 C10,11 6,11 6,9.8</Geometry>
+    <Geometry x:Key="IconLayersGeo" po:Freeze="True">M8,2 L14,5.5 L8,9 L2,5.5 Z M2,8.5 L8,12 L14,8.5 M2,11.5 L8,15 L14,11.5</Geometry>
+    <Geometry x:Key="IconTaskGeo" po:Freeze="True">M4,2 H12 A1,1 0 0 1 13,3 V13.5 A1,1 0 0 1 12,14.5 H4 A1,1 0 0 1 3,13.5 V3 A1,1 0 0 1 4,2 Z M5.5,6 H10.5 M5.5,9 H10.5 M5.5,12 H8.5</Geometry>
+</ResourceDictionary>

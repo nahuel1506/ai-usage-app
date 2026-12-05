@@ -1,30 +1,26 @@
-
 import { randomBytes, randomUUID } from 'node:crypto';
 import { appendFile, mkdir } from 'node:fs/promises';
-import { homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
-import { setTimeout as wait } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
-import { createInterface } from 'node:readline';
-import { liveQuotaPoints } from './interaction-quota.mjs';
-import { recordedQuotaPoints, readQuotaRecordings, recordingScope } from './quota-recordings.mjs';
-import { prepareProjectIndex, readProjectFolders } from './projects.mjs';
-import { openCodex } from './app-server.mjs';
-import { applyExternalPricing } from './pricing.mjs';
-import { readPricingCache, syncPricingCache } from './pricing-sync.mjs';
-import { recentHistory } from './rollouts.mjs';
-import { analyticsSummary, changesBetween, interactionSummary, reconcile, requestSummary } from './report.mjs';
+import { liveQuotaPoints } from './analytics/interaction-quota.mjs';
+import { resolveCodexHome } from './shared/config.mjs';
+import { quotaReadingFrame, recordedQuotaPoints, readQuotaRecordings, recordingScope } from './shared/quota-recordings.mjs';
+import { prepareProjectIndex, readProjectFolders } from './shared/projects.mjs';
+import { openCodex } from './providers/codex/app-server.mjs';
+import {
+  createMonitorLifecycle,
+  createPricingSyncController,
+  defaultDataFolder,
+  numberInRange,
+  prepareMonitorReports,
+} from './shared/collector-runtime.mjs';
+import { recentHistory } from './providers/codex/rollouts.mjs';
+import { analyticsSummary, changesBetween, reconcile, requestSummary } from './analytics/report.mjs';
+import { MonitorStream } from './shared/monitor-stream.mjs';
 
 const HELP = `node poc/codex-poc.mjs
 node poc/codex-poc.mjs --watch --interval 90 [--samples 10]
 Opciones adicionales: --hours 24, --codex RUTA_ABSOLUTA, --help`;
-
-function numberInRange(value, name, min, max) {
-  if (!/^\d+$/.test(value ?? '')) throw new Error(name + ' requiere un número entero.');
-  const number = Number(value);
-  if (number < min || number > max) throw new Error(name + ' admite de ' + min + ' a ' + max + '.');
-  return number;
-}
 
 async function main() {
   const { values } = parseArgs({ options: {
@@ -36,6 +32,7 @@ async function main() {
     details: { type: 'boolean' },
     'question-previews': { type: 'boolean' },
     'session-view': { type: 'boolean' },
+    'desktop-stream': { type: 'boolean' },
     'stop-on-stdin-close': { type: 'boolean' },
     interval: { type: 'string', default: '90' },
     samples: { type: 'string' },
@@ -52,9 +49,9 @@ async function main() {
   const hours = numberInRange(values.hours, '--hours', 1, 168);
   if (values.codex && !isAbsolute(values.codex)) throw new Error('--codex requiere una ruta absoluta.');
 
-  const home = process.env.CODEX_HOME || join(homedir(), '.codex');
+  const home = resolveCodexHome();
   const executable = values.codex || (process.platform === 'win32' ? 'codex.exe' : 'codex');
-  const dataFolder = join(process.env.LOCALAPPDATA || join(homedir(), '.local', 'state'), 'AIUsageIntelligence');
+  const dataFolder = defaultDataFolder();
   if (values['benchmark-models']) {
     const client = await openCodex(executable, home, false);
     try { console.log(JSON.stringify({ models: await client.models() })); }
@@ -66,46 +63,36 @@ async function main() {
     try {
       const { accountId, sample } = await client.snapshot();
       const accountScope = await recordingScope(dataFolder, accountId);
-      console.log(JSON.stringify({ type: 'sample', quota: sample, accountScope }));
+      console.log(JSON.stringify(quotaReadingFrame('codex', sample, accountScope)));
     } finally {
       await client.close();
     }
     return;
   }
+
   const recordingsFolder = join(dataFolder, 'poc');
-  const pricingCachePath = join(dataFolder, 'pricing-cache.json');
-  const cachedPricing = await readPricingCache(pricingCachePath);
-  if (cachedPricing) applyExternalPricing(cachedPricing);
-  void syncPricingCache(pricingCachePath).then(updated => { if (updated) applyExternalPricing(updated); });
-  let nextPricingSyncAt = Date.now() + 24 * 60 * 60 * 1000;
+  const pricingSync = await createPricingSyncController(dataFolder);
   const salt = randomBytes(32);
+  const stream = values['desktop-stream'] ? new MonitorStream() : null;
   const workspace = values['session-view']
     ? { selected: null, cache: new Map(), recentCache: new Map(), headerCache: new Map() }
     : undefined;
-  const shutdown = new AbortController();
-  let delay;
-  let pendingRefresh = false;
-  const abort = () => {
-    shutdown.abort();
-    delay?.abort();
-  };
-  process.once('SIGINT', abort);
-  process.once('SIGTERM', abort);
-  const input = values['stop-on-stdin-close'] ? createInterface({ input: process.stdin }) : null;
-  input?.on('line', line => {
-    if (!values.watch) return;
-    const selection = /^session ([a-f0-9]{16})(?: ([0-9]+))?$/.exec(line);
-    const session = selection?.[1];
-    if (session && workspace) {
+
+  const { nextCycle, finishFullCycle, cleanup } = createMonitorLifecycle({
+    watch: Boolean(values.watch),
+    intervalMs: interval * 1000,
+    stopOnStdinClose: Boolean(values['stop-on-stdin-close']),
+    stream,
+    onSession(session, selectionId) {
+      if (!workspace) return false;
       workspace.selected = session;
-      workspace.selectionId = selection[2];
-    }
-    else if (line !== 'sample') return;
-    if (line === 'sample' && workspace) workspace.projectRefreshAt = 0;
-    pendingRefresh = true;
-    delay?.abort();
+      workspace.selectionId = selectionId;
+      return true;
+    },
+    onSample() {
+      if (workspace) workspace.projectRefreshAt = 0;
+    },
   });
-  input?.once('close', abort);
 
   let client;
   let output;
@@ -115,12 +102,31 @@ async function main() {
   let recordings = [];
   const live = [];
 
-  async function record(frame, interactionDetails, analytics) {
+  async function readReport(accountId) {
+    const selection = workspace ? {
+      requestedSession: workspace.selected ?? null,
+      selectionId: workspace.selectionId,
+      projectCatalogAt: workspace.projectCatalogAt,
+      projectCatalogStale: workspace.projectCatalogStale,
+    } : undefined;
+    const history = await recentHistory(home, accountId, salt, Boolean(values.details && values['question-previews']),
+      workspace ? { ...workspace, projectIndex: accountId ? workspace.projectIndex : undefined, selected: selection.requestedSession } : undefined);
+    const quotaPoints = [
+      ...recordedQuotaPoints(recordings, accountScope, history),
+      ...liveQuotaPoints(live, accountId),
+    ];
+    const report = prepareMonitorReports(history, {
+      hours, provider: 'codex', quotaPoints, selection,
+      includeDetails: values.details, summariesOnly: Boolean(stream),
+    });
+    return { history, quotaPoints, ...report };
+  }
 
+  async function record(frame, interactionDetails, analytics) {
     if (output) {
-      const stored = frame.type === 'sample' && accountScope ? { ...frame, accountScope } : frame;
-      await appendFile(output, JSON.stringify(stored) + '\n', { mode: 0o600 });
+      await appendFile(output, JSON.stringify(frame) + '\n', { mode: 0o600 });
     }
+    if (stream) return;
     const rendered = {
       ...frame,
       ...(interactionDetails ? { interactionDetails } : {}),
@@ -131,26 +137,35 @@ async function main() {
 
   try {
     if (values.watch) {
-      const folder = recordingsFolder;
-      await mkdir(folder, { recursive: true, mode: 0o700 });
-      output = join(folder, 'codex-' + randomUUID() + '.jsonl');
+      await mkdir(recordingsFolder, { recursive: true, mode: 0o700 });
+      output = join(recordingsFolder, 'codex-' + randomUUID() + '.jsonl');
       console.error('Grabación local: ' + output);
     }
-    for (let index = 0; index < (values.watch ? samples : 1) && !shutdown.signal.aborted; index++) {
+    for (let fullSamples = 0; fullSamples < (values.watch ? samples : 1);) {
+      const cycle = await nextCycle();
+      if (!cycle) break;
+      if (cycle === 'session' && stream && workspace && values.details && previous && client) {
+        try {
+          const { history, prepared, details } = await readReport(previous.accountId);
+          stream.publishChats(details, { history, prepared, provider: 'codex' });
+          continue;
+        } catch { /* Retry through the full collection path. */ }
+      }
+      let quotaPublished = false;
       try {
-        if (Date.now() >= nextPricingSyncAt) {
-          nextPricingSyncAt = Date.now() + 24 * 60 * 60 * 1000;
-          void syncPricingCache(pricingCachePath).then(updated => { if (updated) applyExternalPricing(updated); });
-        }
+        pricingSync.maybeRefresh();
         client ??= await openCodex(executable, home, Boolean(workspace));
-        pendingRefresh = false;
         const current = await client.snapshot();
-        if (currentAccount !== current.accountId) {
+        const accountChanged = currentAccount !== current.accountId;
+        if (accountChanged) {
           currentAccount = current.accountId;
           accountScope = values.watch || values.details ? await recordingScope(dataFolder, currentAccount) : null;
-          recordings = accountScope && values.details ? await readQuotaRecordings(recordingsFolder) : [];
           live.length = 0;
         }
+        const quotaFrame = quotaReadingFrame('codex', current.sample, accountScope);
+        stream?.begin(quotaFrame);
+        quotaPublished = Boolean(stream);
+        if (accountChanged) recordings = accountScope && values.details ? await readQuotaRecordings(recordingsFolder) : [];
         live.push(current);
         if (live.length > 20000) live.shift();
         if (workspace && current.accountId) {
@@ -182,60 +197,41 @@ async function main() {
             }
           }
         }
-        const requested = workspace?.selected ?? null;
-        const selectionId = workspace?.selectionId;
-        const history = await recentHistory(home, current.accountId, salt, values.details && values['question-previews'],
-          workspace ? { ...workspace, projectIndex: current.accountId ? workspace.projectIndex : undefined, selected: requested } : undefined);
-        const until = Date.now();
-        const since = until - hours * 3600000;
-        const quotaPoints = [
-          ...recordedQuotaPoints(recordings, accountScope, history),
-          ...liveQuotaPoints(live, current.accountId),
-        ];
-        const details = values.details
-          ? interactionSummary(history, since, until, quotaPoints, Boolean(workspace))
-          : undefined;
-        if (details && workspace) {
-          details.requestedSession = requested;
-          details.selectionId = selectionId;
-          details.projectCatalogAt = workspace.projectCatalogAt;
-          details.projectCatalogStale = workspace.projectCatalogStale;
-        }
-        await record({
-          type: 'sample',
-          quota: current.sample,
-          accountComparable: Boolean(current.accountId),
+        const { history, quotaPoints, until, since, prepared, details } = await readReport(current.accountId);
+        const evidence = {
           historyCoverage: history.coverage,
           tokenRecords: requestSummary(history, since, until),
           reconciliation: reconcile(current.sample, history),
           intervalStartedAt: previous?.sample.observedAt ?? null,
           changes: changesBetween(previous, current, history),
-        }, details, analyticsSummary(history, until, 'codex', quotaPoints));
+        };
+        if (details) stream?.publishChats(details, { history, prepared, provider: 'codex' });
+        const analytics = analyticsSummary(history, until, 'codex', quotaPoints, undefined, prepared);
+        stream?.report('analytics', { analytics, ...evidence });
+        await record({ ...quotaFrame, ...evidence }, details, analytics);
         previous = current;
+        if (process.exitCode === 1) process.exitCode = 0;
       } catch (error) {
-        if (!values.watch) throw error;
-        await record({ type: 'collection-error', observedAt: new Date().toISOString(), source: 'codex-poc' });
+        if (!values.watch && !stream) throw error;
+        const failure = quotaReadingFrame('codex', null, null);
+        if (stream) {
+          if (quotaPublished) stream.report('analysis-error', { reason: 'analysis-unavailable' });
+          else stream.begin(failure);
+        }
+        await record(failure);
         console.error(error.message);
         await client?.close();
         client = undefined;
         previous = undefined;
-        live.length = 0;
-        process.exitCode = 1;
-      }
-      if (values.watch && index + 1 < samples && !shutdown.signal.aborted && !pendingRefresh) {
-        delay = new AbortController();
-        await wait(interval * 1000, undefined, { signal: delay.signal }).catch(error => {
-          if (error.name !== 'AbortError') throw error;
-        });
-        delay = undefined;
+        if (!values.watch) process.exitCode = 1;
+      } finally {
+        fullSamples++;
+        finishFullCycle();
       }
     }
   } finally {
     await client?.close();
-    process.removeListener('SIGINT', abort);
-    process.removeListener('SIGTERM', abort);
-    input?.removeListener('close', abort);
-    input?.close();
+    cleanup();
   }
 }
 

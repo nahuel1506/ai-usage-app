@@ -11,10 +11,77 @@ import {
   parseStepMetadata,
   parseTrajectoryMeta,
   parseUserPreview,
-} from './antigravity-proto.mjs';
-import { readConversationDb, recentAntigravityHistory } from './antigravity-db.mjs';
-import { parseAgyModels, parseAgyUsageJson } from './antigravity-cli.mjs';
-import { analyticsSummary, interactionSummary } from './report.mjs';
+} from './providers/antigravity/proto.mjs';
+import { readConversationDb, recentAntigravityHistory } from './providers/antigravity/db.mjs';
+import { parseAgyModels, parseAgyUsageJson } from './providers/antigravity/cli.mjs';
+import { analyticsSummary, interactionSummary } from './analytics/report.mjs';
+import { antigravityQuotaPoints, quotaReadingFrame, readAntigravityRecordings } from './shared/quota-recordings.mjs';
+
+test('la cuota sin identidad conserva el saldo oficial y un fallo no crea otra captura', () => {
+  const observedAt = '2026-12-01T10:00:00.000Z';
+  const sample = {
+    source: 'agy-cli', observedAt, plan: 'Antigravity', windows: [
+      { pool: 'gemini', minutes: 300, usedPercent: 25, resetsAt: '2026-12-01T12:00:00.000Z' },
+      { pool: 'gemini', minutes: 10080, usedPercent: 42, resetsAt: null },
+    ],
+  };
+  assert.deepEqual(quotaReadingFrame('antigravity', sample, null), {
+    type: 'sample', provider: 'antigravity', quota: sample, accountScope: null, accountComparable: false,
+  });
+  const attemptedAt = '2026-12-01T10:00:30.000Z';
+  assert.deepEqual(quotaReadingFrame('antigravity', null, null, attemptedAt), {
+    type: 'collection-error', provider: 'antigravity', reason: 'quota-unavailable', attemptedAt,
+  });
+});
+
+test('readAntigravityRecordings recupera lecturas del perfil local y excluye resets de época 1970 y otros perfiles', async () => {
+  const { writeFile } = await import('node:fs/promises');
+  const root = await mkdtemp(join(tmpdir(), 'ag-rec-'));
+  try {
+    const scopeA = 'a'.repeat(64);
+    const scopeB = 'b'.repeat(64);
+    const lines = [
+      // Legacy recording without accountScope (compatible with local profile)
+      JSON.stringify({
+        type: 'sample', provider: 'antigravity',
+        quota: {
+          source: 'agy-cli', observedAt: '2026-12-04T18:30:00.000Z', plan: 'Antigravity',
+          windows: [
+            { pool: 'gemini', minutes: 300, usedPercent: 10.5, resetsAt: '2026-12-04T23:30:00.000Z' },
+            { pool: 'claude_gpt', minutes: 300, usedPercent: 0, resetsAt: '1970-01-01T00:00:00.000Z' },
+          ],
+        },
+      }),
+      // Same profile recording
+      JSON.stringify({
+        type: 'sample', provider: 'antigravity', accountScope: scopeA,
+        quota: {
+          source: 'agy-cli', observedAt: '2026-12-04T18:35:00.000Z', plan: 'Antigravity',
+          windows: [{ pool: 'gemini', minutes: 300, usedPercent: 18.25, resetsAt: '2026-12-04T23:30:00.000Z' }],
+        },
+      }),
+      // Different profile recording -> must be ignored
+      JSON.stringify({
+        type: 'sample', provider: 'antigravity', accountScope: scopeB,
+        quota: {
+          source: 'agy-cli', observedAt: '2026-12-04T18:40:00.000Z', plan: 'Antigravity',
+          windows: [{ pool: 'gemini', minutes: 300, usedPercent: 99, resetsAt: '2026-12-04T23:30:00.000Z' }],
+        },
+      }),
+    ];
+    await writeFile(join(root, 'antigravity-11111111-1111-1111-1111-111111111111.jsonl'), lines.join('\n') + '\n');
+    const records = await readAntigravityRecordings(root, scopeA);
+    assert.equal(records.length, 2);
+    const points = antigravityQuotaPoints(records);
+    // 1970-01-01 epoch reset window is filtered out; 2 valid gemini 5h points remain
+    assert.equal(points.length, 2);
+    assert.equal(points[0].usedPercent, 10.5);
+    assert.equal(points[1].usedPercent, 18.25);
+    assert.equal(points[1].scope, 'same');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
 
 function encodeVarint(num) {
   let n = BigInt(num);

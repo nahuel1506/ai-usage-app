@@ -1,0 +1,115 @@
+{
+  "version": 1,
+  "collector": {
+    "intervalSeconds": 30,
+    "maxJsonLineBytes": 16777216,
+    "maxSavedFiles": 64,
+    "maxTailBytes": 524288,
+    "stopTimeoutSeconds": 8,
+    "probeTimeoutSeconds": 20,
+    "reconnectBackoffSeconds": [5, 15, 30]
+  },
+  "pricing": {
+    "catalogUrl": "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json",
+    "syncIntervalHours": 24,
+    "fetchTimeoutMs": 8000,
+    "maxResponseBytes": 15728640
+  },
+  "plans": {
+    "codexDefaultUsd": 20,
+    "antigravityPaidUsd": 20,
+    "antigravityWeeklyOnlyUsd": 0,
+    "codexMonthlyUsd": {
+      "free": 0,
+      "go": 8,
+      "plus": 20,
+      "prolite": 100,
+      "pro100": 100,
+      "team": 30,
+      "business": 30,
+      "pro": 200
+    }
+  },
+  "benchmarks": {
+    "harborPackage": "harbor==0.27.0",
+    "harborTerminalBenchVersion": "4.1.0",
+    "harborTerminalBenchCommit": "4070d6cef56a7d20cb5dc98d5e10ada88a6b9440",
+    "harborAllowedRefs": ["4.1.0", "v4.1.0"],
+    "dockerContext": "desktop-linux",
+    "minAgyVersion": "1.5.19",
+    "nativeAgentTimeoutSeconds": 1500,
+    "nativeEvalTimeoutSeconds": 180,
+    "nativeAttemptTimeoutSeconds": 1800,
+    "harborAttemptTimeoutSeconds": 7200,
+    "harborPrepareTimeoutSeconds": 180,
+    "harborAntigravityTimeoutSeconds": 1230,
+    "cliVersionTimeoutSeconds": 15,
+    "processStopWaitSeconds": 15,
+    "quotaSettleNativeSeconds": 6,
+    "quotaSettleHarborSeconds": 8,
+    "quotaRetryDelaySeconds": 5,
+    "strippedEnvVars": [
+      "OPENAI_API_KEY",
+      "CODEX_API_KEY",
+      "OPENAI_BASE_URL",
+      "CODEX_AUTH_JSON_PATH",
+      "CODEX_FORCE_AUTH_JSON",
+      "DOCKER_HOST",
+      "DOCKER_CONTEXT"
+    ],
+    "harborTaskDigests": {
+      "session-window-debug": "2f1a6389c24ab58d0ca4765031fe7c8799ba31284f0af9c7fcd203ad652bfa45",
+      "vf2-speedup-networkx": "180215f27a59c91af95176c47c9cd41a158b5709f75a62ab519482a90123b527",
+      "mvcc-lsm-compaction": "a72c20ba467d6cd8e855ca0cfb00512dc53464ea02d26042e9eb4adc1cb276ce",
+      "risk-scorer-replay": "8817c0b4a542b3f6802a8e4fa72d450a5ae5fb22b15f4cdc9d95b7128af9a955",
+      "wal-recovery-ordering": "79ba48ef2fcf2a9f06243b66ae332eafa93b929a2475a2c6203e71708b41c6e5",
+      "batched-eval-parity": "75aa17c7ae108855cf6fc86387a5e1c05ce2fd32625af39535b6390e258b12fe",
+      "production-planning": "7f7237a15a5a8a677a9ddee8d13e5c1576839f3a06202c45f745d1ffada447da"
+    },
+    "harborTaskAreas": {
+      "session-window-debug": "app",
+      "vf2-speedup-networkx": "fast_networkx",
+      "mvcc-lsm-compaction": "",
+      "risk-scorer-replay": "",
+      "wal-recovery-ordering": "",
+      "batched-eval-parity": ""
+    },
+    "harborRequiredSources": {
+      "session-window-debug": "sessions.py",
+      "wal-recovery-ordering": "app.py",
+      "batched-eval-parity": "evalbench/evaluate.py"
+    }
+  },
+  "tools": {
+    "nodeEnvVar": "AIUSAGE_NODE_BIN",
+    "nodeCandidates": ["%ProgramFiles%\\nodejs\\node.exe"],
+    "nodeFallback": "node.exe",
+    "pythonEnvVar": "AIUSAGE_PYTHON_BIN",
+    "pythonCandidates": [],
+    "pythonFallback": "python",
+    "codexEnvVar": "AIUSAGE_CODEX_BIN",
+    "codexHomeEnvVar": "CODEX_HOME",
+    "codexDefaultHomeDir": ".codex",
+    "codexAppxPackageName": "OpenAI.Codex",
+    "codexRpcTimeoutMs": 15000,
+    "codexCloseTimeoutMs": 1500,
+    "antigravityHomeEnvVar": "ANTIGRAVITY_HOME",
+    "antigravityDefaultHomeDir": ".gemini/antigravity",
+    "agyEnvVar": "AIUSAGE_AGY_BIN",
+    "agyCandidates": [
+      "%LOCALAPPDATA%\\agy\\bin\\agy.exe",
+      "%USERPROFILE%\\.local\\bin\\agy.exe",
+      "%USERPROFILE%\\.local\\bin\\agy"
+    ],
+    "agyFallback": "agy.exe",
+    "agyUsageTimeoutMs": 15000,
+    "agyModelsTimeoutMs": 15000,
+    "agyPrintTimeout": "12s",
+    "dockerEnvVar": "AIUSAGE_DOCKER_BIN",
+    "dockerCandidates": ["%ProgramFiles%\\Docker\\Docker\\resources\\bin\\docker.exe"],
+    "dockerFallback": "docker.exe",
+    "uvxEnvVar": "AIUSAGE_UVX_BIN",
+    "uvxCandidates": ["%USERPROFILE%\\.local\\bin\\uvx.exe"],
+    "uvxFallback": "uvx.exe"
+  }
+}

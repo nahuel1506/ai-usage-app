@@ -3,17 +3,27 @@
 // monitor both providers with the same UI and attribution semantics.
 
 import { randomBytes, randomUUID } from 'node:crypto';
-import { appendFile, mkdir, readdir, readFile, stat } from 'node:fs/promises';
-import { homedir } from 'node:os';
-import { isAbsolute, join } from 'node:path';
-import { createInterface } from 'node:readline';
-import { setTimeout as wait } from 'node:timers/promises';
+import { appendFile, mkdir, readFile } from 'node:fs/promises';
+import { isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { findAgyExecutable, readAgyModels, readAgyUsage } from './antigravity-cli.mjs';
-import { recentAntigravityHistory } from './antigravity-db.mjs';
-import { applyExternalPricing } from './pricing.mjs';
-import { readPricingCache, syncPricingCache } from './pricing-sync.mjs';
-import { analyticsSummary, interactionSummary, requestSummary } from './report.mjs';
+import { findAgyExecutable, readAgyModels, readAgyUsage } from './providers/antigravity/cli.mjs';
+import { recentAntigravityHistory } from './providers/antigravity/db.mjs';
+import { resolveAntigravityHome } from './shared/config.mjs';
+import {
+  createMonitorLifecycle,
+  createPricingSyncController,
+  defaultDataFolder,
+  numberInRange,
+  prepareMonitorReports,
+} from './shared/collector-runtime.mjs';
+import { analyticsSummary, requestSummary } from './analytics/report.mjs';
+import {
+  antigravityQuotaPoints,
+  quotaReadingFrame,
+  readAntigravityRecordings,
+  recordingScope,
+} from './shared/quota-recordings.mjs';
+import { MonitorStream } from './shared/monitor-stream.mjs';
 
 const HELP = `node poc/antigravity-poc.mjs
 node poc/antigravity-poc.mjs --watch --interval 30 [--samples 10]
@@ -26,76 +36,14 @@ const AG_BUCKETS = [
   { pool: 'claude_gpt', minutes: 10080 },
 ];
 
-function numberInRange(value, name, min, max) {
-  if (!/^\d+$/.test(value ?? '')) throw new Error(name + ' requiere un número entero.');
-  const number = Number(value);
-  if (number < min || number > max) throw new Error(name + ' admite de ' + min + ' a ' + max + '.');
-  return number;
-}
-
-async function readSavedRecordings(folder) {
-  let entries;
-  try { entries = await readdir(folder, { withFileTypes: true }); }
-  catch { return []; }
-  const files = [];
-  for (const entry of entries) {
-    if (!entry.isFile() || !/^antigravity-[a-z0-9-]+\.jsonl$/i.test(entry.name)) continue;
-    const path = join(folder, entry.name);
-    try { files.push({ path, mtimeMs: (await stat(path)).mtimeMs }); }
-    catch { /* Ignore removed file */ }
-  }
-  files.sort((a, b) => b.mtimeMs - a.mtimeMs);
-
-  const items = [];
-  for (const file of files.slice(0, 256)) {
-    try {
-      const text = await readFile(file.path, 'utf8');
-      for (const line of text.split(/\r?\n/)) {
-        if (!line.trim()) continue;
-        try {
-          const row = JSON.parse(line);
-          const time = Date.parse(row.quota?.observedAt ?? row.observedAt);
-          if (row.type === 'sample' && Array.isArray(row.quota?.windows) && row.quota.windows.length && Number.isFinite(time)) {
-            items.push({ time, quota: row.quota, recorded: true });
-          }
-        } catch { /* Ignore partial line */ }
-      }
-    } catch { /* Ignore unreadable file */ }
-  }
-  items.sort((a, b) => a.time - b.time);
-  return items.slice(-50_000);
-}
-
-function latestWindowsFrom(records) {
-  const byKey = new Map();
-  for (const rec of records) {
-    for (const w of rec.quota?.windows ?? []) {
-      const key = `${w.pool || 'gemini'}/${w.minutes ?? 300}`;
-      byKey.set(key, w);
-    }
-  }
-  return [...byKey.values()];
-}
-
-function toQuotaPoints(records) {
-  return records.flatMap(rec => {
-    const time = rec.time ?? Date.parse(rec.quota?.observedAt);
-    if (!Number.isFinite(time)) return [];
-    const source = rec.quota?.source || 'manual-settings';
-    return (rec.quota?.windows ?? [])
-      .filter(w => Number.isFinite(w.usedPercent) && w.usedPercent >= 0)
-      .map(w => ({
-        pool: w.pool || 'gemini',
-        minutes: w.minutes ?? 300,
-        usedPercent: w.usedPercent,
-        resetsAt: w.resetsAt ?? new Date(time + (w.minutes ?? 300) * 60_000).toISOString(),
-        time,
-        scope: 'same',
-        plan: 'Antigravity',
-        source,
-        recorded: Boolean(rec.recorded),
-      }));
-  });
+async function readAntigravityProfileScope(agHome, dataFolder) {
+  let profileId = null;
+  try {
+    const raw = (await readFile(join(agHome, 'installation_id'), 'utf8')).trim();
+    if (raw) profileId = `antigravity-installation:${raw}`;
+  } catch { /* Fallback to resolved profile folder */ }
+  if (!profileId) profileId = `antigravity-home:${resolve(agHome).toLowerCase()}`;
+  return recordingScope(dataFolder, profileId);
 }
 
 async function main() {
@@ -107,6 +55,7 @@ async function main() {
       details: { type: 'boolean' },
       'question-previews': { type: 'boolean' },
       'session-view': { type: 'boolean' },
+      'desktop-stream': { type: 'boolean' },
       'stop-on-stdin-close': { type: 'boolean' },
       interval: { type: 'string', default: '30' },
       samples: { type: 'string' },
@@ -129,28 +78,47 @@ async function main() {
   if (values.home && !isAbsolute(values.home)) throw new Error('--home requiere una ruta absoluta.');
   if (values.agy && !isAbsolute(values.agy)) throw new Error('--agy requiere una ruta absoluta.');
 
-  const agHome = values.home || process.env.ANTIGRAVITY_HOME || join(homedir(), '.gemini', 'antigravity');
+  const agHome = resolveAntigravityHome(values.home);
   const agyExecutable = await findAgyExecutable(values.agy);
+  const dataFolder = defaultDataFolder();
+  const accountScope = await readAntigravityProfileScope(agHome, dataFolder);
   if (values['benchmark-models']) {
     console.log(JSON.stringify({ models: await readAgyModels(agyExecutable) }));
     return;
   }
   if (values['quota-only']) {
-    console.log(JSON.stringify({ type: 'sample', quota: await readAgyUsage(agyExecutable) }));
+    console.log(JSON.stringify(quotaReadingFrame('antigravity', await readAgyUsage(agyExecutable), accountScope)));
     return;
   }
-  const dataFolder = join(process.env.LOCALAPPDATA || join(homedir(), '.local', 'state'), 'AIUsageIntelligence');
-  const recordingsFolder = join(dataFolder, 'poc');
-  const pricingCachePath = join(dataFolder, 'pricing-cache.json');
-  const cachedPricing = await readPricingCache(pricingCachePath);
-  if (cachedPricing) applyExternalPricing(cachedPricing);
-  void syncPricingCache(pricingCachePath).then(updated => { if (updated) applyExternalPricing(updated); });
-  let nextPricingSyncAt = Date.now() + 24 * 60 * 60 * 1000;
-  const salt = randomBytes(32);
 
-  const workspace = { selected: null, dbCache: new Map() };
-  const recordedHistory = await readSavedRecordings(recordingsFolder);
+  const recordingsFolder = join(dataFolder, 'poc');
+  const pricingSync = await createPricingSyncController(dataFolder);
+  const salt = randomBytes(32);
+  const stream = values['desktop-stream'] ? new MonitorStream() : null;
+
+  const workspace = { selected: null, dbCache: new Map(), catalogCache: null };
+  const recordedHistory = await readAntigravityRecordings(recordingsFolder, accountScope);
   const liveRecords = [];
+  const quotaOptions = { buckets: AG_BUCKETS };
+  let hasFullReport = false;
+
+  async function readHistory() {
+    const selection = values['session-view'] ? {
+      requestedSession: workspace.selected ?? null,
+      selectionId: workspace.selectionId,
+    } : undefined;
+    const history = await recentAntigravityHistory(agHome, salt, Boolean(values.details && values['question-previews']), workspace);
+    return { history, selection };
+  }
+
+  function prepareReport(history, selection) {
+    const quotaPoints = antigravityQuotaPoints([...recordedHistory, ...liveRecords]);
+    const report = prepareMonitorReports(history, {
+      hours, provider: 'antigravity', quotaPoints, quotaOptions, selection,
+      includeDetails: values.details, summariesOnly: Boolean(stream),
+    });
+    return { quotaPoints, ...report };
+  }
 
   let watchOutput = null;
   if (values.watch) {
@@ -158,91 +126,62 @@ async function main() {
     watchOutput = join(recordingsFolder, 'antigravity-' + randomUUID() + '.jsonl');
   }
 
-  const shutdown = new AbortController();
-  let delay;
-  let pendingRefresh = false;
-  const abort = () => {
-    shutdown.abort();
-    delay?.abort();
-  };
-  process.once('SIGINT', abort);
-  process.once('SIGTERM', abort);
-
-  const input = values['stop-on-stdin-close'] ? createInterface({ input: process.stdin }) : null;
-  input?.on('line', line => {
-    if (!values.watch) return;
-    const selection = /^session ([a-f0-9]{16})(?: ([0-9]+))?$/.exec(line);
-    const session = selection?.[1];
-    if (session) {
+  const { nextCycle, finishFullCycle, cleanup } = createMonitorLifecycle({
+    watch: Boolean(values.watch),
+    intervalMs: interval * 1000,
+    stopOnStdinClose: Boolean(values['stop-on-stdin-close']),
+    stream,
+    onSession(session, selectionId) {
       workspace.selected = session;
-      workspace.selectionId = selection[2];
-      pendingRefresh = true;
-      delay?.abort();
-      return;
-    }
-    if (line === 'sample') {
-      pendingRefresh = true;
-      delay?.abort();
-    }
+      workspace.selectionId = selectionId;
+      return true;
+    },
   });
-  input?.once('close', abort);
 
   try {
-    for (let index = 0; index < (values.watch ? samples : 1) && !shutdown.signal.aborted; index++) {
+    for (let fullSamples = 0; fullSamples < (values.watch ? samples : 1);) {
+      const cycle = await nextCycle();
+      if (!cycle) break;
+      if (cycle === 'session' && stream && values['session-view'] && values.details && hasFullReport) {
+        try {
+          const { history, selection } = await readHistory();
+          const { prepared, details } = prepareReport(history, selection);
+          stream.publishChats(details, { history, prepared, provider: 'antigravity' });
+          continue;
+        } catch { /* Retry through the full collection path. */ }
+      }
+      let quotaPublished = false;
       try {
-        if (Date.now() >= nextPricingSyncAt) {
-          nextPricingSyncAt = Date.now() + 24 * 60 * 60 * 1000;
-          void syncPricingCache(pricingCachePath).then(updated => { if (updated) applyExternalPricing(updated); });
-        }
-        pendingRefresh = false;
-        const requested = workspace.selected ?? null;
-        const selectionId = workspace.selectionId;
+        pricingSync.maybeRefresh();
 
         // Read official `agy /usage` quota and local SQLite conversations in parallel
-        const [agyResult, history] = await Promise.all([
-          readAgyUsage(agyExecutable).catch(() => null),
-          recentAntigravityHistory(
-            agHome,
-            salt,
-            Boolean(values.details && values['question-previews']),
-            workspace,
-          ),
+        const [agyResult, historyResult] = await Promise.allSettled([
+          readAgyUsage(agyExecutable).catch(() => null).then(result => {
+            stream?.begin(quotaReadingFrame('antigravity', result, accountScope));
+            quotaPublished = Boolean(stream);
+            return result;
+          }),
+          readHistory(),
         ]);
-        let quotaSample;
-        if (agyResult && agyResult.windows.length > 0) {
-          quotaSample = agyResult;
-          liveRecords.push({ time: Date.parse(agyResult.observedAt), quota: agyResult, recorded: Boolean(watchOutput) });
-          if (liveRecords.length > 20_000) liveRecords.shift();
-        } else {
-          const fallbackWindows = latestWindowsFrom([...recordedHistory, ...liveRecords]);
-          quotaSample = {
-            source: fallbackWindows.length ? 'manual-settings' : 'none',
-            observedAt: new Date().toISOString(),
-            readMs: 0,
-            plan: 'Antigravity',
-            windows: fallbackWindows,
-          };
+        if (agyResult.status === 'rejected') throw agyResult.reason;
+        if (historyResult.status === 'rejected') throw historyResult.reason;
+        const { history, selection } = historyResult.value;
+        const quotaFrame = quotaReadingFrame('antigravity', agyResult.value, accountScope);
+        if (agyResult.value?.windows?.length) {
+          const observedMs = Date.parse(agyResult.value.observedAt);
+          if (Number.isFinite(observedMs)) {
+            liveRecords.push({
+              time: observedMs,
+              quota: agyResult.value,
+              accountScope,
+              recorded: Boolean(watchOutput),
+            });
+            if (liveRecords.length > 20_000) liveRecords.shift();
+          }
         }
+        const { quotaPoints, until, since, prepared, details } = prepareReport(history, selection);
 
-        const until = Date.now();
-        const since = until - hours * 3_600_000;
-        const quotaPoints = toQuotaPoints([...recordedHistory, ...liveRecords]);
-
-        const details = values.details
-          ? interactionSummary(history, since, until, quotaPoints, Boolean(values['session-view']), {
-              buckets: AG_BUCKETS,
-            })
-          : undefined;
-        if (details && values['session-view']) {
-          details.requestedSession = requested;
-          details.selectionId = selectionId;
-        }
-
-        const baseFrame = {
-          type: 'sample',
-          provider: 'antigravity',
-          quota: quotaSample,
-          accountComparable: true,
+        const evidence = {
           historyCoverage: history.coverage,
           tokenRecords: requestSummary(history, since, until, 'antigravity'),
           reconciliation: [],
@@ -250,35 +189,34 @@ async function main() {
           changes: [],
         };
 
-        if (watchOutput && quotaSample.source === 'agy-cli') {
-          await appendFile(watchOutput, JSON.stringify(baseFrame) + '\n', { mode: 0o600 });
+        if (watchOutput && quotaFrame.type === 'sample') {
+          await appendFile(watchOutput, JSON.stringify({ ...quotaFrame, ...evidence }) + '\n', { mode: 0o600 });
         }
 
-        const rendered = {
-          ...baseFrame,
-          ...(details ? { interactionDetails: details } : {}),
-          analytics: analyticsSummary(history, until, 'antigravity', quotaPoints, { buckets: AG_BUCKETS }),
-        };
-        console.log(values.watch || values.json ? JSON.stringify(rendered) : JSON.stringify(rendered, null, 2));
+        if (details) stream?.publishChats(details, { history, prepared, provider: 'antigravity' });
+        const analytics = analyticsSummary(history, until, 'antigravity', quotaPoints, quotaOptions, prepared);
+        if (stream) stream.report('analytics', { analytics, ...evidence });
+        else {
+          const rendered = { ...quotaFrame, ...evidence, ...(details ? { interactionDetails: details } : {}), analytics };
+          console.log(values.watch || values.json ? JSON.stringify(rendered) : JSON.stringify(rendered, null, 2));
+        }
+        hasFullReport = true;
       } catch (error) {
-        if (!values.watch) throw error;
-        console.log(JSON.stringify({ type: 'collection-error', provider: 'antigravity', observedAt: new Date().toISOString(), source: 'antigravity-poc' }));
+        hasFullReport = false;
+        if (!values.watch && !stream) throw error;
+        const failure = quotaReadingFrame('antigravity', null, accountScope);
+        if (stream) {
+          if (quotaPublished) stream.report('analysis-error', { reason: 'analysis-unavailable' });
+          else stream.begin(failure);
+        } else console.log(JSON.stringify(failure));
         console.error(error.message);
-      }
-
-      if (values.watch && index + 1 < samples && !shutdown.signal.aborted && !pendingRefresh) {
-        delay = new AbortController();
-        await wait(interval * 1000, undefined, { signal: delay.signal }).catch(error => {
-          if (error.name !== 'AbortError') throw error;
-        });
-        delay = undefined;
+      } finally {
+        fullSamples++;
+        finishFullCycle();
       }
     }
   } finally {
-    process.removeListener('SIGINT', abort);
-    process.removeListener('SIGTERM', abort);
-    input?.removeListener('close', abort);
-    input?.close();
+    cleanup();
   }
 }
 
