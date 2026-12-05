@@ -23,19 +23,15 @@ internal static partial class ChartRenderer
         var width = canvas.ActualWidth;
         var height = canvas.ActualHeight;
 
-        var heavy = list.LastOrDefault(b => (b.Count("prompts") ?? 0) > 0 && b.Number("multiplier") is > 1.2);
-        if (heavy.ValueKind == JsonValueKind.Object && heavy.Number("multiplier") is { } heavyMult)
-            insightLabel.Text = $"Prompts en chats {heavy.Text("label")} cuestan {heavyMult.ToString("0.#", Formatters.Locale)}× más por prompt. Considerá abrir un chat nuevo al pasar 150k–200k.";
-        else
-            insightLabel.Text = "Costo promedio por prompt según cuánto historial arrastra el chat.";
+        insightLabel.Text = "Rangos de tamaño en tokens de contexto.";
 
         if (maxAvg <= 0 || width < 140 || height < 80) return;
 
-        var gridBrush = Ui.Theme("GridLine");
+        var gridBrush = Ui.Theme("ChartGrid");
         var muted = Ui.Theme("TextMuted");
         var primary = Ui.Theme("TextPrimary");
 
-        const double left = 46, rightPad = 12, top = 22, bottom = 36;
+        const double left = 55, rightPad = 12, top = 23, bottom = 39;
         var plotW = width - left - rightPad;
         var plotH = height - top - bottom;
 
@@ -48,7 +44,7 @@ internal static partial class ChartRenderer
                 X1 = left, X2 = width - rightPad, Y1 = y, Y2 = y,
                 Stroke = gridBrush, StrokeThickness = 1, StrokeDashArray = step == 0 ? null : DashedStroke,
             });
-            var yl = new TextBlock { Text = Formatters.Money(val), Foreground = muted, FontSize = 10 };
+            var yl = new TextBlock { Text = Formatters.Money(val), Foreground = muted, FontSize = 11 };
             Canvas.SetLeft(yl, 0);
             Canvas.SetTop(yl, y - 7);
             canvas.Children.Add(yl);
@@ -56,7 +52,7 @@ internal static partial class ChartRenderer
 
         var slotW = plotW / list.Length;
         var barW = Math.Clamp(slotW * 0.52, 24, 62);
-        SolidColorBrush[] colors = [Palette[1], Palette[0], WarnBrush, DangerBrush];
+        var apiBrush = Ui.Theme("AccentPurple");
 
         for (var i = 0; i < list.Length; i++)
         {
@@ -73,10 +69,10 @@ internal static partial class ChartRenderer
                 var yBar = top + plotH - bh;
                 var rect = new Border
                 {
-                    Width = barW, Height = bh, Background = colors[i % colors.Length],
+                    Width = barW, Height = bh, Background = apiBrush,
                     CornerRadius = new CornerRadius(6, 6, 2, 2),
-                    ToolTip = $"{b.Text("label")} ({b.Text("subtitle")})\nPromedio: {Formatters.Money(avg)} / prompt\n{Formatters.Number(prompts)} prompts · {avgSteps?.ToString("0.#", Formatters.Locale) ?? "—"} pasos/prompt"
-                        + (mult.HasValue ? $"\n{mult.Value.ToString("0.#", Formatters.Locale)}× respecto a chats cortos" : ""),
+                    ToolTip = $"{b.Text("label")} ({b.Text("subtitle")})\nEquivalente API: {Formatters.Money(avg)} por prompt\n{Formatters.Number(prompts)} prompts · {avgSteps?.ToString("0.#", Formatters.Locale) ?? "—"} pasos/prompt"
+                        + (mult.HasValue ? $"\n{mult.Value.ToString("0.#", Formatters.Locale)}× sobre el rango base" : ""),
                 };
                 Canvas.SetLeft(rect, cx - barW / 2);
                 Canvas.SetTop(rect, yBar);
@@ -85,7 +81,7 @@ internal static partial class ChartRenderer
                 var topLbl = new TextBlock
                 {
                     Text = Formatters.Money(avg) + (mult is > 1.1 ? $" ({mult.Value.ToString("0.#", Formatters.Locale)}×)" : ""),
-                    FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = primary,
+                    FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = primary,
                     Width = slotW, TextAlignment = TextAlignment.Center,
                 };
                 Canvas.SetLeft(topLbl, cx - slotW / 2);
@@ -95,7 +91,7 @@ internal static partial class ChartRenderer
 
             var xLbl = new TextBlock
             {
-                Text = $"{b.Text("label")}\n({prompts})", FontSize = 10, Foreground = muted,
+                Text = $"{b.Text("label")}\n({prompts})", FontSize = 11, Foreground = muted,
                 Width = slotW, TextAlignment = TextAlignment.Center,
             };
             Canvas.SetLeft(xLbl, cx - slotW / 2);
@@ -104,61 +100,56 @@ internal static partial class ChartRenderer
         }
     }
 
-    internal static void DrawEffortComparisonChart(Canvas canvas, TextBlock emptyLabel, TextBlock insightLabel, IEnumerable<JsonElement> rows)
+    internal static void DrawEffortComparisonChart(Canvas canvas, TextBlock emptyLabel, TextBlock insightLabel, IEnumerable<JsonElement> rows,
+        QuotaAvailability quota = default)
     {
         canvas.Children.Clear();
         var list = rows.Where(r => (r.Number("avgCostPerPromptUsd") ?? 0) > 0).ToArray();
         emptyLabel.Visibility = list.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
 
-        var highest = list.OrderByDescending(r => r.Number("avgCostPerPromptUsd") ?? 0).FirstOrDefault();
-        if (highest.ValueKind == JsonValueKind.Object && highest.Number("multiplier") is > 1.2)
-        {
-            var effName = Formatters.EffortLabel(highest.Text("effort"));
-            insightLabel.Text = $"Nivel «{effName}» cuesta {highest.Number("multiplier")!.Value.ToString("0.#", Formatters.Locale)}× más por prompt ({Formatters.Money(highest.Number("avgCostPerPromptUsd"))}) que el nivel base.";
-        }
-        else
-        {
-            insightLabel.Text = "Comparativa de costo, pasos del modelo y cuota 5 h promedio por prompt según nivel.";
-        }
+        insightLabel.Text = "Cada nivel reúne distintos modelos y tipos de tarea.";
 
         if (list.Length == 0) return;
         var maxVal = Math.Max(0.0001, list.Max(r => r.Number("avgCostPerPromptUsd") ?? 0));
-        var barRows = list.Select((r, i) =>
+        var apiBrush = Ui.Theme("AccentPurple");
+        var barRows = list.Select(r =>
         {
             var effRaw = r.Text("effort");
-            var label = effRaw == "unspecified" ? "Sin esp." : Formatters.EffortLabel(effRaw);
+            var label = Formatters.EffortLabel(effRaw);
             var avg = r.Number("avgCostPerPromptUsd") ?? 0;
             var steps = r.Number("avgStepsPerPrompt");
             var mult = r.Number("multiplier");
             var drop5h = r.Number("avg5hDropPp");
-            var tip = $"Esfuerzo: {label}\nCosto prom.: {Formatters.Money(avg)} / prompt"
+            var dropWeek = r.Number("avgWeekDropPp");
+            var tip = $"Esfuerzo: {label}\nEquivalente API: {Formatters.Money(avg)} por prompt"
                 + (mult.HasValue ? $" ({mult.Value.ToString("0.#", Formatters.Locale)}×)" : "")
                 + $"\nPrompts: {Formatters.Number(r.Count("prompts"))} · Pasos prom.: {steps?.ToString("0.#", Formatters.Locale) ?? "—"}/prompt"
-                + (drop5h.HasValue ? $"\nCuota 5 h prom.: -{Formatters.Percent(drop5h)}/prompt" : "");
-            var valText = $"{Formatters.Money(avg)}/prompt"
-                + (mult is > 1.1 ? $" ({mult.Value.ToString("0.#", Formatters.Locale)}×)" : "")
-                + (steps.HasValue ? $" · {steps.Value.ToString("0.#", Formatters.Locale)} p." : "");
-            return new HorizontalBarRow(label, avg / maxVal, valText, tip, Palette[i % Palette.Length]);
+                + (quota.HasFiveHours && drop5h.HasValue ? $"\nCuota 5 h prom.: -{Formatters.Percent(drop5h)}/prompt" : "")
+                + (quota.HasWeekly && dropWeek.HasValue ? $"\nCuota semanal prom.: -{Formatters.Percent(dropWeek)}/prompt" : "");
+            var valText = Formatters.Money(avg)
+                + (mult is > 1.1 ? $" ({mult.Value.ToString("0.#", Formatters.Locale)}×)" : "");
+            return new HorizontalBarRow(label, avg / maxVal, valText, tip, apiBrush);
         }).ToArray();
 
-        DrawHorizontalComparisonBars(canvas, barRows, labelW: 105, valueW: 145, maxRowH: 36, labelFontSize: 12, FontWeights.Medium, 8, 8);
+        DrawHorizontalComparisonBars(canvas, barRows, labelW: 112, valueW: 110, maxRowH: 36, labelFontSize: 12, FontWeights.Medium, 8, 8);
     }
 
-    internal static void DrawModelComparisonChart(Canvas canvas, TextBlock emptyLabel, IEnumerable<JsonElement> rows, string metric)
+    internal static void DrawModelComparisonChart(Canvas canvas, TextBlock emptyLabel, IEnumerable<JsonElement> rows, string metric,
+        QuotaAvailability quota = default)
     {
         canvas.Children.Clear();
         double? MetricValue(JsonElement r) => metric switch
         {
             "avgTurn" => r.Number("avgCostPerTurnUsd"),
-            "drop5h" => r.Number("avg5hDropPp"),
-            "dropWeek" => r.Number("avgWeekDropPp"),
+            "drop5h" => quota.HasFiveHours ? r.Number("avg5hDropPp") : null,
+            "dropWeek" => quota.HasWeekly ? r.Number("avgWeekDropPp") : null,
             _ => r.Number("usd"),
         };
 
         string FormatMetric(double v) => metric switch
         {
             "avgTurn" => Formatters.Money(v) + "/prompt",
-            "drop5h" or "dropWeek" => "Bajó " + Formatters.Percent(v) + "/prompt",
+            "drop5h" or "dropWeek" => Formatters.Percent(v),
             _ => Formatters.Money(v),
         };
 
@@ -170,26 +161,35 @@ internal static partial class ChartRenderer
             .Take(8)
             .ToArray();
 
+        const double rowHeight = 27, padding = 5;
+        var height = Math.Max(34, items.Length * rowHeight + padding * 2);
+        if (canvas.Height != height) canvas.Height = height;
         emptyLabel.Visibility = items.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (items.Length == 0) return;
 
         var maxVal = Math.Max(0.0001, items.Max(x => x.Val!.Value));
-        var barRows = items.Select((x, i) =>
+        var color = Ui.Theme(metric switch
+        {
+            "drop5h" => "AccentPrimary",
+            "dropWeek" => "AccentSecondary",
+            _ => "AccentPurple",
+        });
+        var barRows = items.Select(x =>
         {
             var (row, val) = x;
             var model = row.Text("model") ?? "—";
             var effRaw = row.Text("effort");
             var eff = effRaw == "unspecified" || string.IsNullOrEmpty(effRaw) ? "" : $" ({Formatters.EffortLabel(effRaw)})";
             var fullLabel = model + eff;
-            var tip = $"{fullLabel}\nCosto API: {Formatters.Money(row.Number("usd"))} · {Formatters.Money(row.Number("avgCostPerTurnUsd"))}/prompt\n"
+            var tip = $"{fullLabel}\nEquivalente API: {Formatters.Money(row.Number("usd"))} · {Formatters.Money(row.Number("avgCostPerTurnUsd"))}/prompt\n"
                 + $"Prompts: {Formatters.Number(row.Count("turns"))} · Pasos prom.: {row.Number("avgStepsPerTurn")?.ToString("0.#", Formatters.Locale) ?? "—"}/prompt\n"
                 + $"Caché: {Formatters.Percent(row.Number("cacheHitRatePct"))}"
-                + (row.Number("avg5hDropPp") is { } d5 ? $"\nCuota 5 h: {Formatters.Percent(d5)}/prompt ({row.Count("measured5hTurns")} medidos)" : "")
-                + (row.Number("avgWeekDropPp") is { } dw ? $"\nCuota semanal: {Formatters.Percent(dw)}/prompt ({row.Count("measuredWeekTurns")} medidos)" : "");
-            return new HorizontalBarRow(fullLabel, val!.Value / maxVal, FormatMetric(val.Value), tip, Palette[i % Palette.Length]);
+                + (quota.HasFiveHours && row.Number("avg5hDropPp") is { } d5 ? $"\nCuota 5 h: {Formatters.Percent(d5)}/prompt ({row.Count("measured5hTurns")} medidos)" : "")
+                + (quota.HasWeekly && row.Number("avgWeekDropPp") is { } dw ? $"\nCuota semanal: {Formatters.Percent(dw)}/prompt ({row.Count("measuredWeekTurns")} medidos)" : "");
+            return new HorizontalBarRow(fullLabel, val!.Value / maxVal, FormatMetric(val.Value), tip, color);
         }).ToArray();
 
-        DrawHorizontalComparisonBars(canvas, barRows, labelW: 195, valueW: 104, maxRowH: 30, labelFontSize: 11.5, FontWeights.Normal, 6, 6);
+        DrawHorizontalComparisonBars(canvas, barRows, labelW: 195, valueW: 104, maxRowH: rowHeight, labelFontSize: 11.5, FontWeights.Normal, padding, padding);
     }
 
     internal static void DrawQuotaBlocksChart(
@@ -354,7 +354,7 @@ internal static partial class ChartRenderer
         emptyLabel.Visibility = maxUsd <= 0 ? Visibility.Visible : Visibility.Collapsed;
         if (maxUsd <= 0 || width < 100 || height < 60) return;
 
-        var gridBrush = Ui.Theme("GridLine");
+        var gridBrush = Ui.Theme("ChartGrid");
         var mutedBrush = Ui.Theme("TextMuted");
         var barBrush = Ui.Theme("AccentPrimary");
 
@@ -371,7 +371,7 @@ internal static partial class ChartRenderer
                 X1 = left, X2 = width - rightPad, Y1 = y, Y2 = y,
                 Stroke = gridBrush, StrokeThickness = 1, StrokeDashArray = step == 0 ? null : DashedStroke,
             });
-            var lbl = new TextBlock { Text = Formatters.Money(val), Foreground = mutedBrush, FontSize = 10 };
+            var lbl = new TextBlock { Text = Formatters.Money(val), Foreground = mutedBrush, FontSize = 11 };
             Canvas.SetLeft(lbl, 0);
             Canvas.SetTop(lbl, y - 7);
             canvas.Children.Add(lbl);
@@ -405,7 +405,7 @@ internal static partial class ChartRenderer
 
             if (i % labelStep == 0 || i == buckets.Length - 1)
             {
-                var xl = new TextBlock { Text = label, Foreground = mutedBrush, FontSize = 10 };
+                var xl = new TextBlock { Text = label, Foreground = mutedBrush, FontSize = 11 };
                 Canvas.SetLeft(xl, cx - 12);
                 Canvas.SetTop(xl, height - 16);
                 canvas.Children.Add(xl);
@@ -418,10 +418,10 @@ internal static partial class ChartRenderer
         canvas.Children.Clear();
         var width = canvas.ActualWidth;
         var height = canvas.ActualHeight;
-        var isCodex = state.Kind == ProviderKind.Codex;
-
-        double? Val1(QuotaSample s) => isCodex ? s.Left(300) : s.Left(300, "gemini");
-        double? Val2(QuotaSample s) => isCodex ? s.Left(10080) : s.Left(10080, "gemini");
+        var pool = state.PrimaryQuotaPool;
+        var quota = state.QuotaFor(pool);
+        double? Val1(QuotaSample sample) => quota.HasFiveHours ? sample.Left(300, pool) : null;
+        double? Val2(QuotaSample sample) => quota.HasWeekly ? sample.Left(10080, pool) : null;
 
         var rows = state.Samples.Where(s => Val1(s).HasValue || Val2(s).HasValue).OrderBy(s => s.At).ToArray();
         emptyLabel.Visibility = rows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -429,7 +429,7 @@ internal static partial class ChartRenderer
 
         var primaryBrush = Ui.ThemeSolid("AccentPrimary");
         var secondaryBrush = Ui.ThemeSolid("AccentSecondary");
-        var gridBrush = Ui.Theme("GridLine");
+        var gridBrush = Ui.Theme("ChartGrid");
         var mutedBrush = Ui.Theme("TextMuted");
 
         const double left = 38, top = 10, bottom = 24;
@@ -452,13 +452,12 @@ internal static partial class ChartRenderer
         Label(Formatters.LocalTime(rows[0].At), left, height - 16);
         if (span > 0 && width > 300) Label(Formatters.LocalTime(rows[^1].At), right - 92, height - 16);
 
-        var hasVal1 = state.LatestSample?.IsWeeklyOnly != true && rows.Any(s => Val1(s).HasValue);
-        Series(Val2, 10080, secondaryBrush, withFill: !hasVal1);
-        if (hasVal1) Series(Val1, 300, primaryBrush, withFill: true);
+        if (quota.HasWeekly) Series(Val2, 10080, secondaryBrush, withFill: !quota.HasFiveHours);
+        if (quota.HasFiveHours) Series(Val1, 300, primaryBrush, withFill: true);
 
         void Label(string text, double x, double y)
         {
-            var lbl = new TextBlock { Text = text, Foreground = mutedBrush, FontSize = 10 };
+            var lbl = new TextBlock { Text = text, Foreground = mutedBrush, FontSize = 11 };
             Canvas.SetLeft(lbl, x);
             Canvas.SetTop(lbl, y);
             canvas.Children.Add(lbl);
@@ -475,7 +474,7 @@ internal static partial class ChartRenderer
                 if (getter(row) is not { } value) { prior = null; continue; }
                 var x = X(row);
                 var y = Y(value);
-                var reset = row.Window(minutes, isCodex ? null : "gemini").Date("resetsAt");
+                var reset = row.Window(minutes, pool).Date("resetsAt");
                 var canConnect = prior is { } from &&
                     (reset is null || from.Reset is null || (Math.Abs((reset.Value - from.Reset.Value).TotalSeconds) <= 2 && (row.At - from.Row.At).TotalMinutes <= 5));
                 if (canConnect && prior is { } p)

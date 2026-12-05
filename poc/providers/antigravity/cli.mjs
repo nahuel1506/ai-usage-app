@@ -1,5 +1,5 @@
 // Official Antigravity CLI (`agy`) quota reader.
-// Runs `agy -p "/usage" --output-format json` (0 model turns, 0 tokens).
+// Reads the account meter without starting a model turn.
 
 import { execFile } from 'node:child_process';
 import { access } from 'node:fs/promises';
@@ -76,7 +76,8 @@ export function parseAgyUsageJson(payload, observedAtIso = new Date().toISOStrin
 
   const windows = [];
   for (const group of groups) {
-    for (const bucket of group?.buckets ?? []) {
+    if (!Array.isArray(group?.buckets)) continue;
+    for (const bucket of group.buckets) {
       const rem = bucket?.remaining_fraction;
       if (typeof rem !== 'number' || !Number.isFinite(rem) || rem < 0 || rem > 1) continue;
       const minutes = mapMinutes(bucket.window, bucket.id);
@@ -96,6 +97,7 @@ export function parseAgyUsageJson(payload, observedAtIso = new Date().toISOStrin
     }
   }
 
+  if (!windows.length) return null;
   return {
     source: 'agy-cli',
     observedAt: observedAtIso,
@@ -105,19 +107,47 @@ export function parseAgyUsageJson(payload, observedAtIso = new Date().toISOStrin
   };
 }
 
+function usageError(reason) {
+  return Object.assign(new Error(`Antigravity: ${reason}`), { reason });
+}
+
+function failureReason(error) {
+  if (error.code === 'ENOENT') return 'agy-missing';
+  if (error.killed) return 'agy-timeout';
+  const detail = `${error.stderr ?? ''}\n${error.stdout ?? ''}`;
+  if (/not (?:logged|signed) in|not authenticated|(?:log|sign)\s*in required|(?:no|missing|invalid|expired) credentials|authentication required/i.test(detail))
+    return 'agy-sign-in-required';
+  return 'agy-unavailable';
+}
+
 export async function readAgyUsage(executable, timeoutMs = loadAppConfig().tools.agyUsageTimeoutMs) {
-  const printTimeout = loadAppConfig().tools.agyPrintTimeout || '12s';
   const started = Date.now();
-  const { stdout } = await execFileAsync(
-    executable,
-    ['-p', '/usage', '--output-format', 'json', '--print-timeout', printTimeout],
-    { timeout: timeoutMs, windowsHide: true, maxBuffer: 1024 * 1024 },
-  );
-  const readMs = Date.now() - started;
-  const line = stdout.trim().split(/\r?\n/).findLast(l => l.trim().startsWith('{'));
-  if (!line) throw new Error('agy /usage no devolvió JSON válido.');
-  const payload = JSON.parse(line);
-  const sample = parseAgyUsageJson(payload, new Date().toISOString(), readMs);
-  if (!sample) throw new Error('agy /usage no reportó estado SUCCESS.');
+  const options = { timeout: timeoutMs, windowsHide: true, maxBuffer: 1024 * 1024 };
+  let stdout;
+  try {
+    ({ stdout } = await execFileAsync(executable, ['usage', '--json'], options));
+  } catch (error) {
+    // Older agy releases expose the same meter only as a slash command.
+    if (!/(?:unknown|unrecognized) (?:sub)?command[^\r\n]*\busage\b/i.test(error.stderr ?? ''))
+      throw usageError(failureReason(error));
+    try {
+      const printTimeout = loadAppConfig().tools.agyPrintTimeout || '12s';
+      ({ stdout } = await execFileAsync(executable,
+        ['-p', '/usage', '--output-format', 'json', '--print-timeout', printTimeout], options));
+    } catch (legacyError) {
+      throw usageError(failureReason(legacyError));
+    }
+  }
+  let payload;
+  try {
+    payload = JSON.parse(stdout.trim());
+  } catch {
+    const line = stdout.trim().split(/\r?\n/).findLast(value => value.trim().startsWith('{'));
+    try { payload = JSON.parse(line); }
+    catch { throw usageError(failureReason({ stdout })); }
+  }
+  if (payload?.status !== 'SUCCESS') throw usageError(failureReason({ stdout: payload?.response }));
+  const sample = parseAgyUsageJson(payload, new Date().toISOString(), Date.now() - started);
+  if (!sample) throw usageError('agy-no-windows');
   return sample;
 }

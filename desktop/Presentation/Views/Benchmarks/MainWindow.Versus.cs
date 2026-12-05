@@ -56,7 +56,7 @@ public partial class MainWindow
     private SkillMode SelectedSkillMode => (SkillMode)Math.Max(0, RunUi.BenchmarkSkillMode?.SelectedIndex ?? 0);
 
     private VersusOption[] ConfiguredVersusOptions(bool includeHistory = false) =>
-        versusSlots.Select(slot => versusOptions.FirstOrDefault(option => (includeHistory || option.VariantId is not null)
+        versusSlots.Select(slot => versusOptions.FirstOrDefault(option => (includeHistory || option.VariantId is not null && CanRunProvider(option.Provider))
             && option.Key.Equals(slot.OptionKey, StringComparison.OrdinalIgnoreCase))).OfType<VersusOption>().ToArray();
 
     private void SelectBenchmarkTab(object sender, SelectionChangedEventArgs e)
@@ -95,7 +95,7 @@ public partial class MainWindow
         var refreshed = currentVersusSnapshots.DistinctBy(s => s.Option.Key, StringComparer.OrdinalIgnoreCase)
             .Select(s => VersusEngine.BuildSnapshot(s.ColorIndex, s.Option, analyticsMap, versusPeriod, [], null, "Todas"))
             .ToArray();
-        PopulateComparisonGrid(RunUi.VersusUsageGrid, refreshed, VersusEngine.BuildUsageMatrix(refreshed));
+        PopulateComparisonGrid(RunUi.VersusUsageGrid, refreshed, VersusEngine.BuildUsageMatrix(refreshed, VersusWindows));
     }
 
     private void UpdateVersusPeriodButtons()
@@ -116,7 +116,7 @@ public partial class MainWindow
         if (benchmarkSuiteRunning || versusSlots.Count >= VersusEngine.SlotLetters.Length) return;
         var used = new HashSet<string>(versusSlots.Select(s => s.OptionKey ?? ""), StringComparer.OrdinalIgnoreCase);
         var main = ConfiguredVersusOptions().FirstOrDefault();
-        var available = versusOptions.Where(o => o.VariantId is not null && !used.Contains(o.Key)).ToArray();
+        var available = versusOptions.Where(o => o.VariantId is not null && CanRunProvider(o.Provider) && !used.Contains(o.Key)).ToArray();
         var next = available.FirstOrDefault(o => main is not null && o.FamilyKey == main.FamilyKey && o.Model == main.Model)
             ?? available.FirstOrDefault(o => o.Provider == main?.Provider)
             ?? available.FirstOrDefault();
@@ -124,6 +124,9 @@ public partial class MainWindow
         versusSlots.Add(new VersusSlotState { OptionKey = next.Key });
         RenderVersus();
     }
+
+    private bool CanRunProvider(ProviderKind kind) =>
+        providers[kind].Detected && (kind != ProviderKind.Antigravity || agyAvailable);
 
     private void FilterVersusTask(object sender, SelectionChangedEventArgs e)
     {
@@ -138,7 +141,7 @@ public partial class MainWindow
         UpdateBenchmarkControls();
         try
         {
-            var fetches = new[] { ProviderKind.Codex, ProviderKind.Antigravity }.Select(async kind =>
+            var fetches = DetectedProviders().Select(state => state.Kind).Where(CanRunProvider).Select(async kind =>
                 (kind, options: Ui.ParseModelCatalog(await BenchmarkExecutionService.ReadProviderAsync(kind, models: true, GetOrCreateCollector))));
             foreach (var (kind, options) in await Task.WhenAll(fetches))
                 versusLiveCatalogs[kind] = options;
@@ -171,7 +174,10 @@ public partial class MainWindow
 
         var analyticsMap = AnalyticsByProvider();
         versusOptions = VersusEngine.CollectOptions(analyticsMap, runs, versusLiveCatalogs);
-        var available = versusScopeMode == "history" ? versusOptions : versusOptions.Where(o => o.VariantId is not null).ToArray();
+        var available = versusScopeMode == "history"
+            ? versusOptions.Where(option => providers[option.Provider].Detected ||
+                runs.Any(run => run.Attempt.Provider.Equals(option.Provider.ToString(), StringComparison.OrdinalIgnoreCase))).ToArray()
+            : versusOptions.Where(option => option.VariantId is not null && CanRunProvider(option.Provider)).ToArray();
         if (available.Length > 0)
         {
             var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

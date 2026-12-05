@@ -145,17 +145,12 @@ internal static class HierarchyRenderer
         Padding = new Thickness(10, 6, 10, 6),
     };
 
-    internal static Border CurrentBadge() => new()
+    internal static Border CurrentBadge()
     {
-        Background = Ui.Theme("BgSelected"), BorderBrush = Ui.Theme("AccentPrimary"),
-        BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(4),
-        Padding = new Thickness(5, 1, 5, 1), Margin = new Thickness(6, 0, 0, 0),
-        VerticalAlignment = VerticalAlignment.Center,
-        Child = new TextBlock
-        {
-            Text = "ACTUAL", Foreground = Ui.Theme("TextSelected"), FontSize = 11, FontWeight = FontWeights.SemiBold,
-        },
-    };
+        var badge = Ui.BuildBadge("ACTUAL");
+        badge.Margin = new Thickness(6, 0, 0, 0);
+        return badge;
+    }
 
     private static Border WindowDetail(JsonElement window, JsonElement[] projects, bool weekly, bool showPool, string? projectFilter,
         HierarchySelectionState selection, Action redraw, Action<string> onOpenChat,

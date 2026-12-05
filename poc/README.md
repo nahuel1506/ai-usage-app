@@ -18,7 +18,7 @@ Opciones: `--interval <30..3600>`, `--samples <n>`, `--hours <1..168>`, `--codex
 
 ## Colector de Antigravity (`antigravity-poc.mjs`)
 
-Consulta las 4 ventanas oficiales de cuota vía `agy -p "/usage" --output-format json` (0 tokens consumidos) y lee en modo solo lectura las conversaciones SQLite en `%USERPROFILE%\.gemini\antigravity\conversations`.
+Consulta con `agy usage --json` las ventanas de cuota que Google reporta para la cuenta. También lee las conversaciones SQLite en `%USERPROFILE%\.gemini\antigravity\conversations` en modo solo lectura.
 
 ```powershell
 # Muestra única con analítica 24h / 7d / 30d y detalles de sesión

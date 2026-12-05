@@ -27,6 +27,10 @@
     <Geometry x:Key="IconCheckGeo" po:Freeze="True">M8,1.5 A6.5,6.5 0 1 0 8,14.5 A6.5,6.5 0 1 0 8,1.5 M5.2,8.2 L7.2,10.2 L11,6</Geometry>
     <Geometry x:Key="IconListGeo" po:Freeze="True">M2,4 H3.4 M5.5,4 H14 M2,8 H3.4 M5.5,8 H14 M2,12 H3.4 M5.5,12 H14</Geometry>
     <Geometry x:Key="IconSearchGeo" po:Freeze="True">M7,2 A5,5 0 1 0 7,12 A5,5 0 1 0 7,2 M10.8,10.8 L14.5,14.5</Geometry>
+    <Geometry x:Key="IconDownloadGeo" po:Freeze="True">M8,1.5 V10 M4.5,6.5 L8,10 L11.5,6.5 M2,10.5 V13.5 A1,1 0 0 0 3,14.5 H13 A1,1 0 0 0 14,13.5 V10.5</Geometry>
+    <Geometry x:Key="IconRefreshGeo" po:Freeze="True">M13.5,5.8 A5.9,5.9 0 1 0 13.5,10.2 M13.5,2.1 V5.8 H9.8</Geometry>
+    <Geometry x:Key="IconPauseGeo" po:Freeze="True">M5.5,2.5 V13.5 M10.5,2.5 V13.5</Geometry>
+    <Geometry x:Key="IconPlayGeo" po:Freeze="True">M4.5,2.5 L13,8 L4.5,13.5 Z</Geometry>
     <Geometry x:Key="IconResetGeo" po:Freeze="True">M2.5,8 A5.5,5.5 0 1 1 4.2,12 M2.5,4.2 V8 H6.3</Geometry>
     <Geometry x:Key="IconTrendGeo" po:Freeze="True">M2,13 L5.5,9.5 L8.8,11 L14,4.2 M10.5,4.2 H14 V7.7</Geometry>
     <Geometry x:Key="IconDollarGeo" po:Freeze="True">M8,1.5 A6.5,6.5 0 1 0 8,14.5 A6.5,6.5 0 1 0 8,1.5 M8,4 V12 M10,5.8 C10,4.8 6,4.8 6,6.3 C6,7.8 10,7.8 10,9.5 C10,11 6,11 6,9.8</Geometry>

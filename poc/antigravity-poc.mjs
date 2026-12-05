@@ -79,15 +79,23 @@ async function main() {
   if (values.agy && !isAbsolute(values.agy)) throw new Error('--agy requiere una ruta absoluta.');
 
   const agHome = resolveAntigravityHome(values.home);
-  const agyExecutable = await findAgyExecutable(values.agy);
   const dataFolder = defaultDataFolder();
   const accountScope = await readAntigravityProfileScope(agHome, dataFolder);
   if (values['benchmark-models']) {
-    console.log(JSON.stringify({ models: await readAgyModels(agyExecutable) }));
+    console.log(JSON.stringify({ models: await readAgyModels(await findAgyExecutable(values.agy)) }));
     return;
   }
+  async function readQuota() {
+    try {
+      const quota = await readAgyUsage(await findAgyExecutable(values.agy));
+      return { quota, frame: quotaReadingFrame('antigravity', quota, accountScope) };
+    } catch (error) {
+      const frame = quotaReadingFrame('antigravity', null, accountScope);
+      return { quota: null, frame: { ...frame, reason: error.reason ?? frame.reason } };
+    }
+  }
   if (values['quota-only']) {
-    console.log(JSON.stringify(quotaReadingFrame('antigravity', await readAgyUsage(agyExecutable), accountScope)));
+    console.log(JSON.stringify((await readQuota()).frame));
     return;
   }
 
@@ -156,8 +164,8 @@ async function main() {
 
         // Read official `agy /usage` quota and local SQLite conversations in parallel
         const [agyResult, historyResult] = await Promise.allSettled([
-          readAgyUsage(agyExecutable).catch(() => null).then(result => {
-            stream?.begin(quotaReadingFrame('antigravity', result, accountScope));
+          readQuota().then(result => {
+            stream?.begin(result.frame);
             quotaPublished = Boolean(stream);
             return result;
           }),
@@ -166,13 +174,13 @@ async function main() {
         if (agyResult.status === 'rejected') throw agyResult.reason;
         if (historyResult.status === 'rejected') throw historyResult.reason;
         const { history, selection } = historyResult.value;
-        const quotaFrame = quotaReadingFrame('antigravity', agyResult.value, accountScope);
-        if (agyResult.value?.windows?.length) {
-          const observedMs = Date.parse(agyResult.value.observedAt);
+        const { quota, frame: quotaFrame } = agyResult.value;
+        if (quota) {
+          const observedMs = Date.parse(quota.observedAt);
           if (Number.isFinite(observedMs)) {
             liveRecords.push({
               time: observedMs,
-              quota: agyResult.value,
+              quota,
               accountScope,
               recorded: Boolean(watchOutput),
             });

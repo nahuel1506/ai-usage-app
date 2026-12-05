@@ -26,63 +26,50 @@ public partial class MainWindow
     private void UpdateActivityChrome()
     {
         if (ActivityUi.ActProvCodexBtn is null) return;
-        var surface = Ui.Theme("BgSurface");
-        var surfaceTint = Ui.Theme("BgSurfaceTint");
-        var surfaceMint = Ui.Theme("BgSurfaceMint");
-        var border = Ui.Theme("BorderSubtle");
-        var accent = Ui.Theme("AccentPrimary");
-        var teal = Ui.Theme("AccentSecondary");
-
         var isCodex = activeProvider == ProviderKind.Codex;
 
-        ActivityUi.ActProvCodexBtn.Background = isCodex ? surfaceTint : surface;
-        ActivityUi.ActProvCodexBtn.BorderBrush = isCodex ? accent : border;
+        ActivityUi.ActProvCodexBtn.SetResourceReference(Control.BackgroundProperty, isCodex ? "BgSurfaceTint" : "BgSurface");
+        ActivityUi.ActProvCodexBtn.SetResourceReference(Control.BorderBrushProperty, isCodex ? "AccentPrimary" : "BorderSubtle");
         ActivityUi.ActProvCodexBtn.BorderThickness = new Thickness(isCodex ? 2 : 1.2);
         ActivityUi.ActProvCodexActivePill.Visibility = isCodex ? Visibility.Visible : Visibility.Collapsed;
 
-        ActivityUi.ActProvAgBtn.Background = !isCodex ? surfaceMint : surface;
-        ActivityUi.ActProvAgBtn.BorderBrush = !isCodex ? teal : border;
-        ActivityUi.ActProvAgBtn.BorderThickness = new Thickness(!isCodex ? 2 : 1.2);
-        ActivityUi.ActProvAgActivePill.Visibility = !isCodex ? Visibility.Visible : Visibility.Collapsed;
-        ActivityUi.ActProvAgActivePill.Background = teal;
+        ActivityUi.ActProvAgBtn.SetResourceReference(Control.BackgroundProperty, isCodex ? "BgSurface" : "BgSurfaceMint");
+        ActivityUi.ActProvAgBtn.SetResourceReference(Control.BorderBrushProperty, isCodex ? "BorderSubtle" : "AccentSecondary");
+        ActivityUi.ActProvAgBtn.BorderThickness = new Thickness(isCodex ? 1.2 : 2);
+        ActivityUi.ActProvAgActivePill.Visibility = isCodex ? Visibility.Collapsed : Visibility.Visible;
 
         SyncActivityScopeVisibility();
 
         if (ActivityUi.ActCodexPlanText is not null && providers[ProviderKind.Codex].LatestSample is { } cs)
             ActivityUi.ActCodexPlanText.Text = FormatPlanLabel(cs.Quota.Text("plan"), cs.IsWeeklyOnly, ProviderKind.Codex);
         if (ActivityUi.ActAgPlanText is not null && providers[ProviderKind.Antigravity].LatestSample is { } ags)
-            ActivityUi.ActAgPlanText.Text = ags.IsWeeklyOnly ? "Solo semanal" : "Gemini & Claude/GPT";
+            ActivityUi.ActAgPlanText.Text = AntigravityQuotaLabel(ags);
     }
 
     private void SyncWindowMode(ProviderState state)
     {
         if (state.Kind != activeProvider) return;
-        var weeklyOnly = IsWeeklyOnly(state);
-        var isCodex = state.Kind == ProviderKind.Codex;
+        var quota = state.QuotaFor();
+        var chatQuota = state.QuotaFor(SelectedChatQuotaPool());
+        ChatUi.ChatQuotaPoolBox.Visibility = VisibleWhen(state.Kind == ProviderKind.Antigravity &&
+            state.QuotaFor("gemini").Any && state.QuotaFor("claude_gpt").Any);
+        AggregateUi.UsageRankingCard.Visibility = VisibleWhen(quota.Any);
+        AggregateUi.KpiLiveCard.Visibility = AggregateUi.KpiWindowAvgCard.Visibility =
+            AggregateUi.KpiPromptCard.Visibility = VisibleWhen(quota.Any);
+        ChatUi.ChatKpiLiveCard.Visibility = ChatUi.ChatKpiWindowAvgCard.Visibility =
+            ChatUi.ChatKpiPromptCard.Visibility = VisibleWhen(chatQuota.Any);
+        AggregateUi.BlockWinToggleBox.Visibility = VisibleWhen(quota.Both);
+        AggregateUi.MetricToggleBox.Visibility = VisibleWhen(quota.Both);
+        AggregateUi.ModelEffortCol5h.Visibility = VisibleWhen(quota.HasFiveHours);
+        AggregateUi.ModelEffortColWeek.Visibility = VisibleWhen(quota.HasWeekly);
+        ChatUi.SessionCompCol5h.Visibility = VisibleWhen(chatQuota.HasFiveHours);
+        ChatUi.SessionCompColWeek.Visibility = VisibleWhen(chatQuota.HasWeekly);
 
-        if (AggregateUi.BlockWinToggleBox is not null)
-            AggregateUi.BlockWinToggleBox.Visibility = weeklyOnly ? Visibility.Collapsed : Visibility.Visible;
-        if (AggregateUi.MetricToggleBox is not null)
-            AggregateUi.MetricToggleBox.Visibility = weeklyOnly ? Visibility.Collapsed : Visibility.Visible;
-        if (AggregateUi.ModelEffortCol5h is not null)
-            AggregateUi.ModelEffortCol5h.Visibility = weeklyOnly ? Visibility.Collapsed : Visibility.Visible;
-        if (ChatUi.SessionCompCol5h is not null)
-            ChatUi.SessionCompCol5h.Visibility = weeklyOnly ? Visibility.Collapsed : Visibility.Visible;
-
-        if (weeklyOnly)
-        {
-            if (analyticsBlockMinutes != 10080) analyticsBlockMinutes = 10080;
-            if (activeComparisonMetric == "drop5h")
-            {
-                activeComparisonMetric = "dropWeek";
-                UpdateMetricButtons();
-            }
-        }
-        else if (!userPickedMetric && !isCodex && activeComparisonMetric == "dropWeek")
-        {
-            activeComparisonMetric = "drop5h";
-            UpdateMetricButtons();
-        }
+        if (quota.WeeklyOnly) analyticsBlockMinutes = 10080;
+        else if (quota.HasFiveHours && !quota.HasWeekly) analyticsBlockMinutes = 300;
+        if (!quota.HasFiveHours) activeComparisonMetric = "dropWeek";
+        else if (!quota.HasWeekly || !userPickedMetric) activeComparisonMetric = "drop5h";
+        UpdateMetricButtons();
         UpdateAnalyticsBlockWindowButtons();
     }
 
@@ -405,7 +392,7 @@ public partial class MainWindow
             state.PendingSession = null;
             RenderInteractions();
             SetChatStatus("No se pudo abrir el chat. Volvé a seleccionarlo.");
-            SetProviderStatus(state, "Error al abrir chat", Amber);
+            SetProviderStatus(state, "Error al abrir chat", ProviderStatusLevel.Warning);
         }
     }
 
@@ -415,8 +402,12 @@ public partial class MainWindow
         ActivityUi.ChatState.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
     }
 
-    private string? SelectedChatQuotaPool() => activeProvider == ProviderKind.Codex ? null
-        : ChatUi.ChatQuotaPoolPicker.SelectedIndex == 1 ? "claude_gpt" : "gemini";
+    private string? SelectedChatQuotaPool()
+    {
+        if (Current.Kind == ProviderKind.Codex) return null;
+        var selected = ChatUi.ChatQuotaPoolPicker.SelectedIndex == 1 ? "claude_gpt" : "gemini";
+        return Current.QuotaFor(selected).Any ? selected : Current.PrimaryQuotaPool;
+    }
 
     private void ChangeChatQuotaPool(object sender, SelectionChangedEventArgs e)
     {

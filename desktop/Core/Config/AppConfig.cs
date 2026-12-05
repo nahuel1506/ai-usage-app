@@ -136,6 +136,11 @@ internal sealed class AppConfig
 
     internal static string? FindBundledFile(string subFolder, string fileName)
     {
+        if (PortableRuntime.Root is { } root)
+        {
+            var bundled = Path.Combine(root, subFolder, fileName);
+            return File.Exists(bundled) ? bundled : null;
+        }
         for (DirectoryInfo? dir = new(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
         {
             var candidate = Path.Combine(dir.FullName, subFolder, fileName);
@@ -144,7 +149,13 @@ internal sealed class AppConfig
         return null;
     }
 
-    internal string ResolveNode() => ResolveExecutable(Tools.NodeEnvVar, Tools.NodeCandidates, Tools.NodeFallback, requireExists: false)!;
+    internal string ResolveNode()
+    {
+        string[] candidates = PortableRuntime.Root is { } root
+            ? [Path.Combine(root, "runtime", "node.exe"), .. Tools.NodeCandidates]
+            : Tools.NodeCandidates;
+        return ResolveExecutable(Tools.NodeEnvVar, candidates, Tools.NodeFallback, requireExists: false)!;
+    }
     internal string ResolvePython() => ResolveExecutable(Tools.PythonEnvVar, Tools.PythonCandidates, Tools.PythonFallback, requireExists: false)!;
     internal string? ResolveAgy(bool requireExists = true) =>
         ResolveExecutable(Tools.AgyEnvVar, Tools.AgyCandidates, Tools.AgyFallback, requireExists, "AGY_BIN");
@@ -206,7 +217,7 @@ internal sealed class AppConfig
         return requireExists ? null : fallback;
     }
 
-    private static string? FindOnPath(string fileName)
+    internal static string? FindOnPath(string fileName)
     {
         if (string.IsNullOrWhiteSpace(fileName)) return null;
         var pathEnv = Environment.GetEnvironmentVariable("PATH");

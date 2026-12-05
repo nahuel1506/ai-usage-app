@@ -58,15 +58,13 @@ internal static class Paginator
         barHost.Visibility = showBar ? Visibility.Visible : Visibility.Collapsed;
         if (!showPages && !showSizePicker) return;
 
-        var surface = Ui.Theme("BgSurface");
-        var surfaceAlt = Ui.Theme("BgSurfaceAlt");
-        var border = Ui.Theme("BorderSubtle");
-        var primary = Ui.Theme("TextPrimary");
-        var muted = Ui.Theme("TextMuted");
-        var accent = Ui.Theme("AccentPrimary");
-
         if (showSizePicker)
         {
+            var surfaceAlt = Ui.Theme("BgSurfaceAlt");
+            var border = Ui.Theme("BorderSubtle");
+            var muted = Ui.Theme("TextMuted");
+            var selectedBg = Ui.Theme("BgSelected");
+            var selectedFg = Ui.Theme("TextSelected");
             var sizeWrap = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
@@ -96,14 +94,14 @@ internal static class Paginator
                 var captured = opt;
                 var pill = new Border
                 {
-                    Background = active ? accent : Brushes.Transparent,
+                    Background = active ? selectedBg : Brushes.Transparent,
                     CornerRadius = new CornerRadius(5),
                     Padding = new Thickness(7, 2.5, 7, 2.5),
                     Cursor = active ? Cursors.Arrow : Cursors.Hand,
                     Child = new TextBlock
                     {
                         Text = opt.ToString(Locale),
-                        Foreground = active ? Brushes.White : muted,
+                        Foreground = active ? selectedFg : muted,
                         FontSize = 11,
                         FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
                     },
@@ -125,31 +123,19 @@ internal static class Paginator
         }
 
         if (showPages)
-            controlsHost.Children.Add(BuildNav(state.Page, totalPages, p => { state.Page = p; onChanged(); }, surfaceAlt, surface, border, primary, muted, accent));
+            controlsHost.Children.Add(BuildCompact(state.Page, totalPages, p => { state.Page = p; onChanged(); }));
     }
 
     internal static StackPanel BuildCompact(int page, int totalPages, Action<int> onGoToPage)
     {
         var surface = Ui.Theme("BgSurface");
-        var surfaceAlt = Ui.Theme("BgSurfaceAlt");
+        var bg = Ui.Theme("BgSurfaceAlt");
         var border = Ui.Theme("BorderSubtle");
         var primary = Ui.Theme("TextPrimary");
         var muted = Ui.Theme("TextMuted");
         var accent = Ui.Theme("AccentPrimary");
-        return BuildNav(page, totalPages, onGoToPage, surfaceAlt, surface, border, primary, muted, accent);
-    }
-
-    private static StackPanel BuildNav(
-        int page,
-        int totalPages,
-        Action<int> onGoToPage,
-        Brush bg,
-        Brush surface,
-        Brush border,
-        Brush primary,
-        Brush muted,
-        Brush accent)
-    {
+        var selectedBg = Ui.Theme("BgSelected");
+        var selectedFg = Ui.Theme("TextSelected");
         var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
 
         panel.Children.Add(MakeBtn("‹", page > 0, false, bg, border, primary, accent, () => onGoToPage(page - 1), "Página anterior"));
@@ -175,9 +161,9 @@ internal static class Paginator
                     (target + 1).ToString(Locale),
                     !isCurrent,
                     isCurrent,
-                    isCurrent ? accent : surface,
+                    isCurrent ? selectedBg : surface,
                     isCurrent ? accent : border,
-                    isCurrent ? Brushes.White : primary,
+                    isCurrent ? selectedFg : primary,
                     accent,
                     () => onGoToPage(target)));
             }

@@ -13,7 +13,7 @@ import {
   parseUserPreview,
 } from './providers/antigravity/proto.mjs';
 import { readConversationDb, recentAntigravityHistory } from './providers/antigravity/db.mjs';
-import { parseAgyModels, parseAgyUsageJson } from './providers/antigravity/cli.mjs';
+import { parseAgyModels, parseAgyUsageJson, readAgyUsage } from './providers/antigravity/cli.mjs';
 import { analyticsSummary, interactionSummary } from './analytics/report.mjs';
 import { antigravityQuotaPoints, quotaReadingFrame, readAntigravityRecordings } from './shared/quota-recordings.mjs';
 
@@ -298,6 +298,30 @@ test('parsea salida JSON oficial de agy /usage con 4 ventanas (Gemini y Claude/G
   assert.equal(gw.usedPercent, 5.5);
   assert.equal(c5.usedPercent, 0);
   assert.equal(cw.usedPercent, 59);
+});
+
+test('la lectura semanal de Gemini se conserva sin agregar una ventana de 5 h ni otro grupo', () => {
+  const payload = { status: 'SUCCESS', command: { data: { groups: [
+    { name: 'Gemini', buckets: [
+      { id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.72, reset_time: '2026-12-08T13:30:00Z' },
+    ] },
+  ] } } };
+  const sample = parseAgyUsageJson(payload, '2026-12-05T13:30:00.000Z');
+  assert.deepEqual(sample.windows, [
+    { pool: 'gemini', slot: 'secondary', minutes: 10080, usedPercent: 28, resetsAt: '2026-12-08T13:30:00.000Z' },
+  ]);
+});
+
+test('una cuenta que devuelve grupos sin ventanas medibles queda sin lectura', () => {
+  const payload = { status: 'SUCCESS', command: { data: { groups: [
+    { name: 'Gemini', buckets: [{ id: 'gemini-weekly', remaining_fraction: null }] },
+    { name: 'Otro grupo', buckets: null },
+  ] } } };
+  assert.equal(parseAgyUsageJson(payload), null);
+});
+
+test('una herramienta de cuota ausente se distingue de una lectura sin datos', async () => {
+  await assert.rejects(readAgyUsage('aiusage-fixture-no-agy-executable'), { reason: 'agy-missing' });
 });
 
 test('integra subagentes de Antigravity en el chat y turno padre sin duplicar chats ni marcar cuota compartida', async () => {

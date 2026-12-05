@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using Shape = System.Windows.Shapes.Shape;
 using AIUsage.Core.Json;
 using AIUsage.Core.Models;
 using AIUsage.Modules.Collection;
@@ -15,7 +16,7 @@ public partial class MainWindow
     {
         var tag = (string)((Button)sender).Tag;
         var next = tag == "antigravity" ? ProviderKind.Antigravity : ProviderKind.Codex;
-        if (next == overviewChartProvider) return;
+        if (next == overviewChartProvider || !providers[next].Detected) return;
         overviewChartProvider = next;
         providers[next].HistoryDirty = true;
         UpdateOverviewChartButtons();
@@ -30,13 +31,17 @@ public partial class MainWindow
         Ui.ApplySegmentedSelection(isCodex ? "codex" : "antigravity", OverviewUi.OvChartCodexBtn, OverviewUi.OvChartAgBtn);
 
         var chartState = providers[overviewChartProvider];
-        var weeklyOnly = IsWeeklyOnly(chartState);
-        OverviewUi.OverviewLegend1.Text = isCodex ? "●  5 h" : "●  Gemini 5 h";
-        OverviewUi.OverviewLegend2.Text = isCodex ? "●  Semanal" : "●  Gemini Semanal";
-        OverviewUi.OverviewLegend1.Visibility = weeklyOnly ? Visibility.Collapsed : Visibility.Visible;
-        OverviewUi.HistoryCol1.Header = isCodex ? "5 h disponible" : "Gemini 5 h disp.";
-        OverviewUi.HistoryCol2.Header = isCodex ? "Semanal disponible" : "Gemini Sem. disp.";
-        OverviewUi.HistoryCol1.Visibility = weeklyOnly ? Visibility.Collapsed : Visibility.Visible;
+        var pool = chartState.PrimaryQuotaPool;
+        var quota = chartState.QuotaFor(pool);
+        var group = pool is null ? "" : Ui.PoolLabel(pool) + " · ";
+        OverviewUi.OverviewLegend1.Text = $"●  {group}5 h";
+        OverviewUi.OverviewLegend2.Text = $"●  {group}Semanal";
+        OverviewUi.OverviewLegend1.Visibility = VisibleWhen(quota.HasFiveHours);
+        OverviewUi.OverviewLegend2.Visibility = VisibleWhen(quota.HasWeekly);
+        OverviewUi.HistoryCol1.Header = group + "5 h disponible";
+        OverviewUi.HistoryCol2.Header = group + "Semanal disponible";
+        OverviewUi.HistoryCol1.Visibility = VisibleWhen(quota.HasFiveHours);
+        OverviewUi.HistoryCol2.Visibility = VisibleWhen(quota.HasWeekly);
         if (OverviewUi.HistoryExpander is not null)
             OverviewUi.HistoryExpander.Header = $"Historial de lecturas · {(isCodex ? "Codex" : "Antigravity")}";
     }
@@ -52,11 +57,14 @@ public partial class MainWindow
 
         if (state.Kind == ProviderKind.Codex)
         {
-            OverviewUi.OvCodexDot.Fill = ThemeManager.StatusBrush(state.StatusLevel);
+            OverviewUi.OvCodexQuotaGrid.Visibility = VisibleWhen(state.LatestSample is not null);
+            OverviewUi.OvCodexDot.SetResourceReference(Shape.FillProperty, ThemeManager.StatusBrushKey(state.StatusLevel));
             OverviewUi.OvCodexPlanText.Text = FormatPlanLabel(sample.Quota.Text("plan"), weeklyOnly, ProviderKind.Codex);
             OverviewUi.OvCodexMeta.Text = $"{state.StatusMessage} · {ClockTime(sample.At)}";
-            OverviewUi.OvCodexShortCard.Visibility = weeklyOnly ? Visibility.Collapsed : Visibility.Visible;
-            OverviewUi.OvCodexQuotaGrid.Columns = weeklyOnly ? 1 : 2;
+            var quota = sample.AvailableWindows();
+            OverviewUi.OvCodexShortCard.Visibility = VisibleWhen(quota.HasFiveHours);
+            OverviewUi.OvCodexWeekCard.Visibility = VisibleWhen(quota.HasWeekly);
+            OverviewUi.OvCodexQuotaGrid.Columns = quota.Both ? 2 : 1;
 
             SetQuota(sample, 300, null, OverviewUi.OvCodexShortQuota, OverviewUi.OvCodexShortBar, OverviewUi.OvCodexShortReset, "AccentPrimary");
             SetQuota(sample, 10080, null, OverviewUi.OvCodexWeekQuota, OverviewUi.OvCodexWeekBar, OverviewUi.OvCodexWeekReset, "AccentSecondary");
@@ -65,12 +73,16 @@ public partial class MainWindow
         }
         else
         {
-            OverviewUi.OvAgDot.Fill = ThemeManager.StatusBrush(state.StatusLevel);
-            OverviewUi.OvAgPlanText.Text = weeklyOnly ? "Solo semanal" : "Gemini & Claude/GPT";
+            OverviewUi.OvAgDot.SetResourceReference(Shape.FillProperty, ThemeManager.StatusBrushKey(state.StatusLevel));
+            OverviewUi.OvAgPlanText.Text = AntigravityQuotaLabel(sample);
             OverviewUi.OvAgMeta.Text = $"{state.StatusMessage} · {ClockTime(sample.At)}";
-            OverviewUi.OvAgGemShortCard.Visibility = weeklyOnly ? Visibility.Collapsed : Visibility.Visible;
-            OverviewUi.OvAgAltShortCard.Visibility = weeklyOnly ? Visibility.Collapsed : Visibility.Visible;
-            OverviewUi.OvAgQuotaGrid.Columns = weeklyOnly ? 2 : 4;
+            OverviewUi.OvAgQuotaGrid.Visibility = VisibleWhen(state.LatestSample is not null);
+            OverviewUi.OvAgGemShortCard.Visibility = VisibleWhen(sample.Left(300, "gemini").HasValue);
+            OverviewUi.OvAgGemWeekCard.Visibility = VisibleWhen(sample.Left(10080, "gemini").HasValue);
+            OverviewUi.OvAgAltShortCard.Visibility = VisibleWhen(sample.Left(300, "claude_gpt").HasValue);
+            OverviewUi.OvAgAltWeekCard.Visibility = VisibleWhen(sample.Left(10080, "claude_gpt").HasValue);
+            OverviewUi.OvAgQuotaGrid.Columns = Math.Max(1, OverviewUi.OvAgQuotaGrid.Children.Cast<UIElement>()
+                .Count(child => child.Visibility == Visibility.Visible));
 
             SetQuota(sample, 300, "gemini", OverviewUi.OvAgGemShortQuota, OverviewUi.OvAgGemShortBar, OverviewUi.OvAgGemShortReset, "AccentPrimary");
             SetQuota(sample, 10080, "gemini", OverviewUi.OvAgGemWeekQuota, OverviewUi.OvAgGemWeekBar, OverviewUi.OvAgGemWeekReset, "AccentSecondary");
@@ -85,6 +97,15 @@ public partial class MainWindow
         if (state.Kind == overviewChartProvider)
             UpdateOverviewChartButtons();
     }
+
+    private static string AntigravityQuotaLabel(QuotaSample sample) =>
+        sample.AvailableWindows() switch
+        {
+            { Both: true } => "5 h y semanal",
+            { HasFiveHours: true } => "Solo 5 h",
+            { HasWeekly: true } => "Solo semanal",
+            _ => "Cuota",
+        };
 
     private static void SetAutonomyEstimate(JsonElement[] profiles, string pool, int minutes, QuotaSample sample, TextBlock text)
     {
@@ -185,9 +206,8 @@ public partial class MainWindow
         var state = providers[overviewChartProvider];
         UpdateOverviewChartButtons();
         var isCodex = state.Kind == ProviderKind.Codex;
-        var weeklyOnly = IsWeeklyOnly(state);
-        var minutes = weeklyOnly ? 10080 : 300;
-        var pool = isCodex ? "codex" : "gemini";
+        var pool = state.PrimaryQuotaPool;
+        var minutes = state.QuotaFor(pool).HasFiveHours ? 300 : 10080;
 
         var reversed = state.Samples.OrderByDescending(s => s.At).ToArray();
         var (pagedSamples, _) = state.HistoryPager.Slice(reversed);
@@ -199,12 +219,12 @@ public partial class MainWindow
             var sample = pagedSamples[i];
             var globalIdx = pageOffset + i;
             var previous = globalIdx + 1 < reversed.Length ? reversed[globalIdx + 1] : null;
-            var shortVal = isCodex ? sample.Left(300) : sample.Left(300, "gemini");
-            var weekVal = isCodex ? sample.Left(10080) : sample.Left(10080, "gemini");
+            var shortVal = sample.Left(300, pool);
+            var weekVal = sample.Left(10080, pool);
             var tracked = sample.Left(minutes, pool);
             var prevTracked = previous?.Left(minutes, pool);
             string deltaStr = "—";
-            if (tracked.HasValue && prevTracked.HasValue && previous?.IsComparableTo(sample, minutes, pool) == true)
+            if (tracked.HasValue && prevTracked.HasValue && previous?.IsComparableTo(sample, minutes, pool ?? "codex") == true)
             {
                 var diff = tracked.Value - prevTracked.Value;
                 deltaStr = Math.Abs(diff) < 0.005 ? "0 %" : diff.ToString("+0.##;-0.##;0", Locale) + " %";

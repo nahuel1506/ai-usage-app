@@ -27,6 +27,8 @@ public partial class MainWindow
         string ApiHint,
         string Real5h,
         string RunsPer5h,
+        string RealWeek,
+        string RunsPerWeek,
         string WindowHint,
         string PlanMultiple,
         string MultipleHint);
@@ -48,7 +50,7 @@ public partial class MainWindow
     {
         var tag = (string)((Button)sender).Tag;
         var next = tag == "antigravity" ? ProviderKind.Antigravity : ProviderKind.Codex;
-        if (next == valueProvider) return;
+        if (next == valueProvider || !providers[next].Detected) return;
         valueProvider = next;
         UpdateValueProviderButtons();
         RenderBenchmarkValueTab();
@@ -126,7 +128,7 @@ public partial class MainWindow
             var weeklyOnly = sample is not null && sample.IsWeeklyOnly;
             var label = sample is null
                 ? "Antigravity (detectando…)"
-                : weeklyOnly ? "Antigravity · Solo semanal" : "Antigravity · 5 h + semanal";
+                : $"Antigravity · {AntigravityQuotaLabel(sample)}";
             var key = weeklyOnly ? "Antigravity|weekly" : "Antigravity|paid";
             return (key, label);
         }
@@ -177,6 +179,17 @@ public partial class MainWindow
         var cal = PlanValueEngine.ComputeCalibration(
             valueProvider, providers[valueProvider].CurrentAnalytics, allRuns, benchmarkApiCosts,
             ValueUi.ValCalibSourcePicker?.SelectedIndex ?? 0);
+        var windows = providers[valueProvider].QuotaFor();
+        cal = cal with
+        {
+            Short5h = windows.HasFiveHours ? cal.Short5h : null,
+            Week = windows.HasWeekly ? cal.Week : null,
+        };
+        ValueUi.ValKpi5hCard.Visibility = ValueUi.ValTrans5hCard.Visibility = VisibleWhen(windows.HasFiveHours);
+        ValueUi.ValKpiWeekCard.Visibility = ValueUi.ValKpiCeilingCard.Visibility =
+            ValueUi.ValTransWeekCard.Visibility = ValueUi.ValTransEffCard.Visibility = VisibleWhen(windows.HasWeekly);
+        ValueUi.ValueShortCol.Visibility = ValueUi.ValueRunsShortCol.Visibility = VisibleWhen(windows.HasFiveHours);
+        ValueUi.ValueWeekCol.Visibility = ValueUi.ValueRunsWeekCol.Visibility = ValueUi.ValuePlanCol.Visibility = VisibleWhen(windows.HasWeekly);
         var monthly = ResolveMonthlyUsd(valueProvider);
         var (_, planLabel) = DetectProviderPlanKeyAndLabel(valueProvider);
 
@@ -504,20 +517,28 @@ public partial class MainWindow
             var prov = string.Equals(scope.ProviderName, "Antigravity", StringComparison.OrdinalIgnoreCase)
                 ? ProviderKind.Antigravity : ProviderKind.Codex;
             var monthly = ResolveMonthlyUsd(prov);
+            var windows = providers[prov].QuotaFor();
 
             var apiText = summary.PerRun is null ? "—" : MoneyRange(summary.PerRun.Low, summary.PerRun.High);
             var apiHint = summary.PerRun is null
                 ? "Faltan tokens detallados o tarifa para este modelo."
                 : $"Costo API equivalente por corrida ({summary.Samples} {(summary.Samples == 1 ? "muestra" : "muestras")}).";
 
-            var blockSrc = summary.Block.Low.HasValue ? summary.Block : summary.BlockEstimate;
+            var blockSrc = windows.HasFiveHours
+                ? summary.Block.Low.HasValue ? summary.Block : summary.BlockEstimate
+                : null;
             var blockPrelim = !summary.Block.Low.HasValue && blockSrc?.Low is not null;
             var runsPer5h = blockSrc?.Attempts is { } att
                 ? $"≈ {att:0}{(blockPrelim ? "*" : "")}"
                 : "—";
 
-            var weekSrc = summary.Week.Low.HasValue ? summary.Week : summary.WeekEstimate;
+            var weekSrc = windows.HasWeekly
+                ? summary.Week.Low.HasValue ? summary.Week : summary.WeekEstimate
+                : null;
             var weekPrelim = !summary.Week.Low.HasValue && weekSrc?.Low is not null;
+            var runsPerWeek = weekSrc?.Attempts is { } weekAttempts
+                ? $"≈ {weekAttempts:0}{(weekPrelim ? "*" : "")}"
+                : "—";
 
             var winTipLines = new List<string>();
             if (blockSrc?.Low is not null)
@@ -548,6 +569,8 @@ public partial class MainWindow
                 apiHint,
                 scope.Median5h.HasValue ? Percent(scope.Median5h) : "—",
                 runsPer5h,
+                Percent(BenchmarkLeaderboardEngine.MedianObserved(scope.Runs.Select(run => run.Attempt.Week))),
+                runsPerWeek,
                 string.Join("\n", winTipLines),
                 multiple,
                 multipleHint);

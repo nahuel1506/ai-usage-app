@@ -4,11 +4,24 @@
         xmlns:ov="clr-namespace:AIUsage.Presentation.Views.Overview"
         xmlns:act="clr-namespace:AIUsage.Presentation.Views.Activity"
         xmlns:bm="clr-namespace:AIUsage.Presentation.Views.Benchmarks"
-        Title="AI Usage Intelligence" Icon="/Assets/App.ico" Width="1340" Height="890" MinWidth="980" MinHeight="660"
+        Title="AI Usage Intelligence" Icon="../../Assets/App.ico" Width="1340" Height="890" MinWidth="980" MinHeight="660"
         WindowStartupLocation="CenterScreen"
         Background="{DynamicResource BgCanvas}" Foreground="{DynamicResource TextPrimary}"
         FontFamily="Segoe UI Variable Text, Segoe UI Variable, Segoe UI" FontSize="13"
         UseLayoutRounding="True" SnapsToDevicePixels="True">
+
+    <Window.Resources>
+        <DataTemplate x:Key="ShellActionContent">
+            <StackPanel Orientation="Horizontal">
+                <Path Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center" Stretch="Uniform"
+                      Data="{Binding Tag, RelativeSource={RelativeSource AncestorType=Button}}"
+                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                      StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                <TextBlock Text="{Binding}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                           VerticalAlignment="Center"/>
+            </StackPanel>
+        </DataTemplate>
+    </Window.Resources>
 
     <Grid>
         <Grid.ColumnDefinitions>
@@ -17,11 +30,12 @@
         </Grid.ColumnDefinitions>
 
         <!-- Sidebar -->
-        <Border Background="#0C111B" Padding="15,20,15,16" BorderBrush="#1A2438" BorderThickness="0,0,1,0">
-            <DockPanel>
-                <Button x:Name="ThemeButton" DockPanel.Dock="Bottom" Style="{StaticResource Nav}" Click="ToggleTheme"
-                        Foreground="#9FB0CC" BorderBrush="#1E2B42" Content="Tema claro"/>
-
+        <Border Background="{DynamicResource BgSurface}" Padding="15,20,15,16" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,1,0">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
                 <StackPanel>
                     <Grid Margin="4,0,0,22">
                         <Grid.ColumnDefinitions>
@@ -40,12 +54,10 @@
                                   Width="21" Height="19" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                            <TextBlock Text="AI Usage" Foreground="#FFFFFF" FontSize="15" FontWeight="SemiBold"/>
-                            <TextBlock Text="Intelligence" Foreground="#7386A6" FontSize="11"/>
+                            <TextBlock Text="AI Usage" FontSize="15" FontWeight="SemiBold"/>
+                            <TextBlock Text="Intelligence" Style="{StaticResource Meta}" FontSize="11"/>
                         </StackPanel>
                     </Grid>
-
-                    <TextBlock Text="NAVEGACIÓN" Foreground="#5C6E8C" FontSize="10" FontWeight="SemiBold" Margin="6,2,0,8"/>
 
                     <Button x:Name="OverviewNav" Style="{StaticResource Nav}" Click="Navigate" Tag="overview" AutomationProperties.Name="Resumen">
                         <StackPanel Orientation="Horizontal">
@@ -67,7 +79,7 @@
                     </Button>
                     <Button x:Name="BenchmarksNav" Style="{StaticResource Nav}" Click="Navigate" Tag="benchmarks" AutomationProperties.Name="Benchmarks">
                         <DockPanel LastChildFill="True">
-                            <Ellipse x:Name="BenchmarkNavBadge" DockPanel.Dock="Right" Width="7" Height="7" Fill="#F59E0B"
+                            <Ellipse x:Name="BenchmarkNavBadge" DockPanel.Dock="Right" Width="7" Height="7" Fill="{DynamicResource AccentAmber}"
                                      VerticalAlignment="Center" Margin="6,0,0,0" Visibility="Collapsed" ToolTip="Benchmark en ejecución"/>
                             <StackPanel Orientation="Horizontal">
                                 <Viewbox Width="15" Height="15" Margin="0,0,10,0" VerticalAlignment="Center">
@@ -79,33 +91,40 @@
                         </DockPanel>
                     </Button>
                 </StackPanel>
-            </DockPanel>
+
+                <Border Grid.Row="1" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+                    <StackPanel>
+                        <Button x:Name="AppUpdateButton" Style="{StaticResource Nav}" Click="UpdateApplication"
+                                Content="Buscar actualización" ContentTemplate="{StaticResource ShellActionContent}"
+                                Tag="{StaticResource IconDownloadGeo}" Visibility="Collapsed" ToolTipService.ShowOnDisabled="True"/>
+                        <Button x:Name="ThemeButton" Style="{StaticResource Nav}" Click="ToggleTheme" Content="Tema claro"/>
+                    </StackPanel>
+                </Border>
+            </Grid>
         </Border>
 
         <!-- Main Content -->
         <ScrollViewer x:Name="MainScroll" Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel Margin="28,20,28,28">
-                <!-- Unified Compact Top Bar -->
-                <Grid Margin="0,0,0,18">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <StackPanel VerticalAlignment="Center">
-                        <TextBlock x:Name="PageTitle" Text="Resumen" FontSize="25" FontWeight="SemiBold"/>
-                        <StackPanel Orientation="Horizontal" Margin="1,4,0,0">
-                            <Ellipse x:Name="StatusDot" Height="7" Width="7" Fill="#65738A" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="Status" Text="Preparando…" FontSize="12" Style="{StaticResource Meta}"/>
-                            <TextBlock x:Name="ProviderDetail" Style="{StaticResource Meta}" FontSize="12" Margin="6,0,0,0"/>
-                        </StackPanel>
+                <TextBlock x:Name="PageTitle" Text="Resumen" FontSize="25" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                <DockPanel Margin="0,0,0,18">
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="16,0,0,0">
+                        <Button x:Name="RefreshButton" Style="{StaticResource PrimaryButton}" Click="Refresh" Content="Consultar uso"
+                                ContentTemplate="{StaticResource ShellActionContent}" Tag="{StaticResource IconRefreshGeo}"
+                                Padding="12,7" ToolTip="Consultar la cuota ahora y detectar agentes instalados"/>
+                        <Button x:Name="RecordButton" Click="ToggleRecording" Content="Pausar"
+                                ContentTemplate="{StaticResource ShellActionContent}" Tag="{StaticResource IconPauseGeo}"
+                                Padding="12,7" MinWidth="112" Margin="8,0,0,0" ToolTip="Pausar el monitoreo automático"/>
                     </StackPanel>
 
-                    <StackPanel Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button x:Name="RefreshButton" Click="Refresh" Content="Actualizar" ToolTip="Consultar ahora"/>
-                        <Button x:Name="RecordButton" Click="ToggleRecording" Content="Pausar"
-                                Margin="8,0,0,0" ToolTip="Pausar o reanudar el monitoreo automático"/>
-                    </StackPanel>
-                </Grid>
+                    <DockPanel VerticalAlignment="Center" Margin="1,0,0,0">
+                        <Ellipse x:Name="StatusDot" DockPanel.Dock="Left" Height="7" Width="7" Fill="{DynamicResource TextMuted}"
+                                 Margin="0,5,7,0" VerticalAlignment="Top"/>
+                        <TextBlock FontSize="12" Style="{StaticResource Meta}" TextWrapping="Wrap">
+                            <Run x:Name="Status" Text="Preparando…"/><Run x:Name="ProviderDetail"/>
+                        </TextBlock>
+                    </DockPanel>
+                </DockPanel>
 
                 <!-- Modular Views -->
                 <ov:OverviewView x:Name="OverviewPanel"/>

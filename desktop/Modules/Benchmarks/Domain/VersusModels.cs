@@ -376,7 +376,8 @@ internal static class VersusEngine
             matchedBm.Count(run => run.Attempt.Week is { Status: "observed", Drop: not null }), matchedBm, bmMedApi);
     }
 
-    internal static VersusMatrixRow[] BuildBenchmarkMatrix(IReadOnlyList<VersusContenderSnapshot> snapshots, bool isConcreteRace)
+    internal static VersusMatrixRow[] BuildBenchmarkMatrix(IReadOnlyList<VersusContenderSnapshot> snapshots, bool isConcreteRace,
+        Func<VersusContenderSnapshot, QuotaAvailability> quotaFor)
     {
         if (snapshots.Count == 0) return [];
         var rows = new List<VersusMatrixRow>();
@@ -422,19 +423,23 @@ internal static class VersusEngine
             }
         }
 
-        AddComparisonRow(rows, snapshots,
-            medians ? "Cuota 5 h (mediana)" : "Cuota 5 h",
-            s => s.BmMed5hDrop,
-            s => FormatQuota(s.BmMed5hDrop, s.Observed5h, medians, s.LatestRun?.Attempt.Short),
-            lowerIsBetter: true, isPercentPoint: true,
-            compare: samePool && completeBatch && snapshots.All(s => s.Observed5h == s.BmEvaluated || !isConcreteRace));
+        if (snapshots.Any(s => quotaFor(s).HasFiveHours))
+            AddComparisonRow(rows, snapshots,
+                medians ? "Cuota 5 h (mediana)" : "Cuota 5 h",
+                s => quotaFor(s).HasFiveHours ? s.BmMed5hDrop : null,
+                s => quotaFor(s).HasFiveHours ? FormatQuota(s.BmMed5hDrop, s.Observed5h, medians, s.LatestRun?.Attempt.Short) : "—",
+                lowerIsBetter: true, isPercentPoint: true,
+                compare: samePool && completeBatch && snapshots.All(s => quotaFor(s).HasFiveHours &&
+                    (s.Observed5h == s.BmEvaluated || !isConcreteRace)));
 
-        AddComparisonRow(rows, snapshots,
-            medians ? "Cuota semanal (mediana)" : "Cuota semanal",
-            s => s.BmMedWeekDrop,
-            s => FormatQuota(s.BmMedWeekDrop, s.ObservedWeek, medians, s.LatestRun?.Attempt.Week),
-            lowerIsBetter: true, isPercentPoint: true,
-            compare: samePool && completeBatch && snapshots.All(s => s.ObservedWeek == s.BmEvaluated || !isConcreteRace));
+        if (snapshots.Any(s => quotaFor(s).HasWeekly))
+            AddComparisonRow(rows, snapshots,
+                medians ? "Cuota semanal (mediana)" : "Cuota semanal",
+                s => quotaFor(s).HasWeekly ? s.BmMedWeekDrop : null,
+                s => quotaFor(s).HasWeekly ? FormatQuota(s.BmMedWeekDrop, s.ObservedWeek, medians, s.LatestRun?.Attempt.Week) : "—",
+                lowerIsBetter: true, isPercentPoint: true,
+                compare: samePool && completeBatch && snapshots.All(s => quotaFor(s).HasWeekly &&
+                    (s.ObservedWeek == s.BmEvaluated || !isConcreteRace)));
 
         if (snapshots.Any(s => s.BmMedApiCost is not null))
         {
@@ -465,15 +470,20 @@ internal static class VersusEngine
         return rows.ToArray();
     }
 
-    internal static VersusMatrixRow[] BuildUsageMatrix(IReadOnlyList<VersusContenderSnapshot> snapshots)
+    internal static VersusMatrixRow[] BuildUsageMatrix(IReadOnlyList<VersusContenderSnapshot> snapshots,
+        Func<VersusContenderSnapshot, QuotaAvailability> quotaFor)
     {
         if (snapshots.Count == 0) return [];
         var rows = new List<VersusMatrixRow>();
 
-        AddComparisonRow(rows, snapshots, "Baja 5 h / prompt", s => s.UsageAvg5hDrop,
-            s => s.UsageAvg5hDrop.HasValue ? $"{Percent(s.UsageAvg5hDrop)} ({s.UsageMeasured5h})" : "—", lowerIsBetter: true, isPercentPoint: true);
-        AddComparisonRow(rows, snapshots, "Baja semanal / prompt", s => s.UsageAvgWeekDrop,
-            s => s.UsageAvgWeekDrop.HasValue ? $"{Percent(s.UsageAvgWeekDrop)} ({s.UsageMeasuredWeek})" : "—", lowerIsBetter: true, isPercentPoint: true);
+        if (snapshots.Any(s => quotaFor(s).HasFiveHours))
+            AddComparisonRow(rows, snapshots, "Baja 5 h / prompt", s => quotaFor(s).HasFiveHours ? s.UsageAvg5hDrop : null,
+                s => quotaFor(s).HasFiveHours && s.UsageAvg5hDrop.HasValue ? $"{Percent(s.UsageAvg5hDrop)} ({s.UsageMeasured5h})" : "—",
+                lowerIsBetter: true, isPercentPoint: true);
+        if (snapshots.Any(s => quotaFor(s).HasWeekly))
+            AddComparisonRow(rows, snapshots, "Baja semanal / prompt", s => quotaFor(s).HasWeekly ? s.UsageAvgWeekDrop : null,
+                s => quotaFor(s).HasWeekly && s.UsageAvgWeekDrop.HasValue ? $"{Percent(s.UsageAvgWeekDrop)} ({s.UsageMeasuredWeek})" : "—",
+                lowerIsBetter: true, isPercentPoint: true);
         AddComparisonRow(rows, snapshots, "Pasos / prompt", s => s.UsageAvgSteps,
             s => s.UsageAvgSteps.HasValue ? s.UsageAvgSteps.Value.ToString("0.#", Locale) : "—", lowerIsBetter: true);
         AddComparisonRow(rows, snapshots, "Tasa de caché", s => s.UsageCacheHitPct,

@@ -172,8 +172,7 @@ public partial class MainWindow
         if (benchmarkCandidate is { } candidate)
         {
             RunUi.BenchmarkCandidateText.Text = $"{candidate.Scope ?? "Prompt"} · {LocalTime(candidate.Sent)} · {candidate.Model} · {candidate.Effort}";
-            RunUi.BenchmarkCandidateQuota.Text = $"5 horas {Ui.FormatReading(candidate.Short)} · semanal {Ui.FormatReading(candidate.Week)}"
-                + (candidate.CacheHitPct is { } cp ? $" · caché {Percent(cp)}" : "");
+            RenderBenchmarkCandidateQuota(candidate);
         }
 
         // Refresh runner task picker & dynamic task filter cleanly under updatingBenchmarkFilters guard (prevents re-entrancy)
@@ -181,7 +180,8 @@ public partial class MainWindow
         try
         {
             var currentTaskId = (RunUi.BenchmarkTaskPicker.SelectedItem as TaskTemplate)?.Id;
-            var updatedTasks = BenchmarkCatalog.GetEnriched(allRows, task => task.CanRunIsolated);
+            var updatedTasks = BenchmarkCatalog.GetEnriched(allRows, task => task.CanRunIsolated &&
+                (providers[ProviderKind.Codex].Detected || task.SupportsAntigravity));
             if (RunUi.BenchmarkTaskPicker.ItemsSource is not TaskTemplate[] existingTasks || !existingTasks.SequenceEqual(updatedTasks))
             {
                 RunUi.BenchmarkTaskPicker.ItemsSource = updatedTasks;
@@ -211,6 +211,9 @@ public partial class MainWindow
 
     private void RenderBenchmarkRunsAndDeltas(List<BenchmarkRun> allRows, string providerName)
     {
+        var windows = BenchmarkWindows(allRows.ToArray());
+        ResultsUi.DeltaShortCol.Visibility = ResultsUi.RecentShortCol.Visibility = VisibleWhen(windows.HasFiveHours);
+        ResultsUi.DeltaWeekCol.Visibility = ResultsUi.RecentWeekCol.Visibility = VisibleWhen(windows.HasWeekly);
         var deltas = BenchmarkLeaderboardEngine.ComputeSkillDeltas(allRows);
         ResultsUi.BenchmarkSkillDeltaHistory.Visibility = deltas.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         var (deltaPage, _) = bmDeltaPager.Slice(deltas);
@@ -251,6 +254,7 @@ public partial class MainWindow
                     ?? (row.Evaluation?.ArtifactsDir is not null
                         ? $"Artefactos guardados en {row.Evaluation.ArtifactsDir}\nUsá 'Abrir resultado' y luego '✓ Pasó' o '✗ Falló'."
                         : row.RunStatus);
+            var quota = BenchmarkWindows(row.Attempt);
             return new BenchmarkRunRow(
                 LocalTime(row.Attempt.Sent),
                 row.RunId ?? "—",
@@ -261,7 +265,8 @@ public partial class MainWindow
                 skillsHint,
                 resultText,
                 resultHint,
-                Ui.FormatReading(row.Attempt.Short),
+                quota.HasFiveHours ? Ui.FormatReading(row.Attempt.Short) : "—",
+                quota.HasWeekly ? Ui.FormatReading(row.Attempt.Week) : "—",
                 row.RunId is not null && benchmarkApiCosts.TryGetValue(row.RunId, out var apiC) ? apiC.FormatCompact() : "—",
                 FormatDuration(row.Attempt.DurationMs),
                 row);
@@ -375,8 +380,9 @@ public partial class MainWindow
 
         var runApi = run.RunId is not null && benchmarkApiCosts.TryGetValue(run.RunId, out var rc) ? rc.FormatCompact() : "—";
         var tiles = new System.Windows.Controls.Primitives.UniformGrid { Columns = 6, Margin = new Thickness(-3, 0, -3, 10) };
-        AddMiniMetricTile(tiles, "Cuota 5 h", Ui.FormatReading(att.Short), surfaceAlt, border, muted, primary);
-        AddMiniMetricTile(tiles, "Cuota semanal", Ui.FormatReading(att.Week), surfaceAlt, border, muted, primary);
+        var windows = BenchmarkWindows(att);
+        if (windows.HasFiveHours) AddMiniMetricTile(tiles, "Cuota 5 h", Ui.FormatReading(att.Short), surfaceAlt, border, muted, primary);
+        if (windows.HasWeekly) AddMiniMetricTile(tiles, "Cuota semanal", Ui.FormatReading(att.Week), surfaceAlt, border, muted, primary);
         AddMiniMetricTile(tiles, "Costo API equiv.", runApi, surfaceAlt, border, muted, primary);
         AddMiniMetricTile(tiles, "Tiempo", FormatDuration(att.DurationMs), surfaceAlt, border, muted, primary);
         AddMiniMetricTile(tiles, "Pasos · tokens",
@@ -385,6 +391,7 @@ public partial class MainWindow
         AddMiniMetricTile(tiles, "Caché intra-corrida",
             att.CacheHitPct.HasValue ? Percent(att.CacheHitPct) : "—",
             surfaceAlt, border, muted, primary);
+        tiles.Columns = tiles.Children.Count;
         ResultsUi.BenchmarkRunDetailPanel.Children.Add(tiles);
 
         var skillLine = !att.HasSkills
@@ -433,7 +440,7 @@ public partial class MainWindow
             Margin = new Thickness(3, 0, 3, 0),
         };
         var s = new StackPanel();
-        s.Children.Add(new TextBlock { Text = label, Foreground = muted, FontSize = 10 });
+        s.Children.Add(new TextBlock { Text = label, Foreground = muted, FontSize = 11 });
         s.Children.Add(new TextBlock
         {
             Text = value,

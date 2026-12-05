@@ -33,8 +33,11 @@ public partial class MainWindow
         Paginator.RenderBar(ChatUi.SessionCompPagerBar, ChatUi.SessionCompPager, ChatUi.SessionCompPageInfo,
             compRows.Length, Current.SessionCompPager, Paginator.CompactTableSizes, RenderSessionComparison);
         if (ChatUi.SessionCompChart.IsVisible)
+        {
+            var quota = Current.QuotaFor(SelectedChatQuotaPool());
             ChartRenderer.DrawModelComparisonChart(ChatUi.SessionCompChart, ChatUi.SessionCompEmpty, compRows,
-                IsWeeklyOnly(Current) ? "dropWeek" : "drop5h");
+                quota.HasFiveHours ? "drop5h" : "dropWeek", quota);
+        }
     }
 
     private void SelectInteraction(object sender, SelectionChangedEventArgs e)
@@ -208,10 +211,12 @@ public partial class MainWindow
         ChatUi.ShortImpactTitle.Text = poolTitle is null ? "Ventana de 5 horas" : $"{poolTitle} · 5 horas";
         ChatUi.WeekImpactTitle.Text = poolTitle is null ? "Ventana semanal" : $"{poolTitle} · Semanal";
 
-        var hideShortImpact = ChatUi.PromptDrop5hColumn.Visibility == Visibility.Collapsed;
-        ChatUi.ShortImpactCard.Visibility = hideShortImpact ? Visibility.Collapsed : Visibility.Visible;
-        ChatUi.ShortImpactCol.Width = hideShortImpact ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
-        ChatUi.ImpactSpacerCol.Width = hideShortImpact ? new GridLength(0) : new GridLength(12);
+        var quota = Current.QuotaFor(activePool);
+        ChatUi.ShortImpactCard.Visibility = VisibleWhen(quota.HasFiveHours);
+        ChatUi.WeekImpactCard.Visibility = VisibleWhen(quota.HasWeekly);
+        ChatUi.ShortImpactCol.Width = new GridLength(quota.HasFiveHours ? 1 : 0, GridUnitType.Star);
+        ChatUi.WeekImpactCol.Width = new GridLength(quota.HasWeekly ? 1 : 0, GridUnitType.Star);
+        ChatUi.ImpactSpacerCol.Width = new GridLength(quota.Both ? 12 : 0);
 
         SetImpact(Impact(row.Raw, 300, activePool), row.Raw.Text("status") == "end-unobserved", ChatUi.ShortImpact, ChatUi.ShortReadings, ChatUi.ShortExplanation);
         SetImpact(Impact(row.Raw, 10080, activePool), row.Raw.Text("status") == "end-unobserved", ChatUi.WeekImpact, ChatUi.WeekReadings, ChatUi.WeekExplanation);

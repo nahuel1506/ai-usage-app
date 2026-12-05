@@ -101,6 +101,45 @@ test('desktop/Presentation/Charts no depende de Views', () => {
   assertNoForbiddenUsings('Presentation/Charts', ['AIUsage.Presentation.Views']);
 });
 
+test('los temas claro y oscuro comparten recursos y conservan el contraste de los controles', () => {
+  function loadPalette(theme) {
+    const file = readFileSync(join(DESKTOP_DIR, 'Presentation', 'Themes', theme + '.xaml'), 'utf8');
+    const brushes = [...file.matchAll(/<SolidColorBrush x:Key="([^"]+)" Color="#([\da-f]{6})"/gi)];
+    const palette = new Map(brushes.map(([, key, hex]) => [key, hex]));
+    assert.equal(palette.size, brushes.length, theme + ' tiene recursos duplicados');
+    return palette;
+  }
+
+  function luminance(hex) {
+    const linear = hex.match(/../g).map(channel => {
+      const value = parseInt(channel, 16) / 255;
+      return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+    });
+    return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
+  }
+
+  const palettes = ['Light', 'Dark'].map(loadPalette);
+  assert.deepEqual([...palettes[0].keys()].sort(), [...palettes[1].keys()].sort());
+
+  const textPairs = [
+    ['OnAccent', 'AccentPrimary'], ['OnAccent', 'AccentPrimaryHover'],
+    ['TextSelected', 'BgSelected'], ['GridHeaderFg', 'GridHeaderBg'], ['GridHeaderActiveFg', 'GridHeaderActiveBg'],
+    ['AccentSuccess', 'BgSuccessTint'], ['AccentDanger', 'BgDangerTint'], ['AccentAmber', 'BgWarningTint'],
+    ['MeasurementExactFg', 'BgSuccessTint'], ['MeasurementPartialFg', 'BgWarningTint'], ['MeasurementSharedFg', 'BgSurfaceTint'],
+    ['LogFg', 'LogBg'],
+    ...['TextPrimary', 'TextMuted', 'AccentPrimary', 'AccentSecondary', 'AccentPurple'].flatMap(fg =>
+      ['BgSurface', 'BgSurfaceAlt', 'BgSelected', 'BgHover'].map(bg => [fg, bg])),
+  ];
+  for (const palette of palettes) {
+    for (const [fg, bg, minimum = 4.5] of [...textPairs, ['ControlBorder', 'InputBg', 3]]) {
+      assert.ok(palette.has(fg) && palette.has(bg), fg + ' y ' + bg + ' deben existir en ambos temas');
+      const [low, high] = [luminance(palette.get(fg)), luminance(palette.get(bg))].sort((a, b) => a - b);
+      const ratio = (high + 0.05) / (low + 0.05);
+      assert.ok(ratio >= minimum, fg + ' sobre ' + bg + ' tiene contraste ' + ratio.toFixed(2) + ' < ' + minimum);
+    }
+  }
+});
+
 test('poc/analytics es cálculo puro sin dependencias de poc/providers', () => {
   const violations = [];
   for (const file of listFiles(join(POC_DIR, 'analytics'), '.mjs')) {

@@ -28,6 +28,7 @@ public partial class MainWindow
         string Result,
         string? ResultHint,
         string Short,
+        string Week,
         string ApiCost,
         string Duration,
         BenchmarkRun Raw);

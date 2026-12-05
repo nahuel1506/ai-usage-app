@@ -44,7 +44,6 @@ public partial class MainWindow
             var index = i;
             var slot = versusSlots[index];
             var letter = VersusEngine.SlotLetters[index];
-            var accent = ChartRenderer.Palette[index % ChartRenderer.Palette.Length];
             var currentOpt = options.FirstOrDefault(o => o.Key.Equals(slot.OptionKey, StringComparison.OrdinalIgnoreCase))
                 ?? options.FirstOrDefault();
 
@@ -78,14 +77,9 @@ public partial class MainWindow
             }
 
             var badgeRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            badgeRow.Children.Add(new Border
-            {
-                Background = accent,
-                CornerRadius = new CornerRadius(5),
-                Padding = new Thickness(7, 1, 7, 1),
-                Margin = new Thickness(0, 0, 8, 0),
-                Child = new TextBlock { Text = letter, Foreground = Brushes.White, FontWeight = FontWeights.Bold, FontSize = 11 },
-            });
+            var badge = Ui.BuildBadge(letter, "BgSurfaceAlt", ChartRenderer.SeriesColorKey(index));
+            badge.Margin = new Thickness(0, 0, 8, 0);
+            badgeRow.Children.Add(badge);
             badgeRow.Children.Add(new TextBlock
             {
                 Text = index == 0 ? "Modelo A (base)" : $"Competidor {letter}",

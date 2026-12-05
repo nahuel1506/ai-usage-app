@@ -56,8 +56,8 @@
                                     <DockPanel Margin="0,0,0,8">
                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                             <Button Content="Todos" Click="SelectAllLeaderboardModels" Style="{StaticResource SegmentButton}" Padding="6,2" FontSize="11"/>
-                                            <Button Content="Codex" Click="SelectCodexLeaderboardModels" Style="{StaticResource SegmentButton}" Padding="6,2" FontSize="11"/>
-                                            <Button Content="Antigravity" Click="SelectAntigravityLeaderboardModels" Style="{StaticResource SegmentButton}" Padding="6,2" FontSize="11"/>
+                                            <Button x:Name="CodexLeaderboardFilter" Content="Codex" Click="SelectCodexLeaderboardModels" Style="{StaticResource SegmentButton}" Padding="6,2" FontSize="11"/>
+                                            <Button x:Name="AntigravityLeaderboardFilter" Content="Antigravity" Click="SelectAntigravityLeaderboardModels" Style="{StaticResource SegmentButton}" Padding="6,2" FontSize="11"/>
                                             <Button Content="Ninguno" Click="ClearLeaderboardModels" Style="{StaticResource SegmentButton}" Padding="6,2" FontSize="11"/>
                                         </StackPanel>
                                         <TextBlock Text="MODELOS" Style="{StaticResource Meta}" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"/>
@@ -260,7 +260,7 @@
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTemplateColumn Header="Cuota 5 h" local:Ui.HeaderIcon="{StaticResource IconClockGeo}" Width="0.82*">
+                            <DataGridTemplateColumn x:Name="LeaderboardShortCol" Header="Cuota 5 h" local:Ui.HeaderIcon="{StaticResource IconClockGeo}" Width="0.82*">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding ShortText}" Foreground="{Binding ShortFg}" FontWeight="{Binding ShortWeight}"
@@ -268,7 +268,7 @@
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTemplateColumn Header="Semanal" local:Ui.HeaderIcon="{StaticResource IconCalendarGeo}" Width="0.78*">
+                            <DataGridTemplateColumn x:Name="LeaderboardWeekCol" Header="Semanal" local:Ui.HeaderIcon="{StaticResource IconCalendarGeo}" Width="0.78*">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <TextBlock Text="{Binding WeekText}" Foreground="{Binding WeekFg}" FontWeight="{Binding WeekWeight}"
@@ -331,8 +331,8 @@
                                 <DataGridTextColumn Header="Skills" local:Ui.HeaderIcon="{StaticResource IconBoltGeo}" Binding="{Binding Skills}" Width="1.2*"/>
                                 <DataGridTextColumn Header="Sin → Con" Binding="{Binding PassComparison}" Width="0.9*"/>
                                 <DataGridTextColumn Header="Δ Aprob." Binding="{Binding PassDelta}" Width="0.8*" ElementStyle="{StaticResource QuotaValueCell}"/>
-                                <DataGridTextColumn Header="Δ 5 h" local:Ui.HeaderIcon="{StaticResource IconClockGeo}" Binding="{Binding ShortDelta}" Width="0.8*"/>
-                                <DataGridTextColumn Header="Δ Sem." local:Ui.HeaderIcon="{StaticResource IconCalendarGeo}" Binding="{Binding WeekDelta}" Width="0.8*"/>
+                                <DataGridTextColumn x:Name="DeltaShortCol" Header="Δ 5 h" local:Ui.HeaderIcon="{StaticResource IconClockGeo}" Binding="{Binding ShortDelta}" Width="0.8*"/>
+                                <DataGridTextColumn x:Name="DeltaWeekCol" Header="Δ Sem." local:Ui.HeaderIcon="{StaticResource IconCalendarGeo}" Binding="{Binding WeekDelta}" Width="0.8*"/>
                                 <DataGridTextColumn Header="Δ Pasos" Binding="{Binding CallsDelta}" Width="0.7*"/>
                                 <DataGridTextColumn Header="Δ Tiempo" local:Ui.HeaderIcon="{StaticResource IconTimerGeo}" Binding="{Binding TimeDelta}" Width="0.8*"/>
                             </DataGrid.Columns>
@@ -384,7 +384,8 @@
                                         </Style>
                                     </DataGridTextColumn.ElementStyle>
                                 </DataGridTextColumn>
-                                <DataGridTextColumn Header="Cuota 5 h" local:Ui.HeaderIcon="{StaticResource IconClockGeo}" Binding="{Binding Short}" Width="0.82*"/>
+                                <DataGridTextColumn x:Name="RecentShortCol" Header="Cuota 5 h" local:Ui.HeaderIcon="{StaticResource IconClockGeo}" Binding="{Binding Short}" Width="0.82*"/>
+                                <DataGridTextColumn x:Name="RecentWeekCol" Header="Semanal" local:Ui.HeaderIcon="{StaticResource IconCalendarGeo}" Binding="{Binding Week}" Width="0.82*"/>
                                 <DataGridTextColumn Header="Costo API" local:Ui.HeaderIcon="{StaticResource IconDollarGeo}" Binding="{Binding ApiCost}" Width="0.85*"/>
                                 <DataGridTextColumn Header="Tiempo" local:Ui.HeaderIcon="{StaticResource IconTimerGeo}" Binding="{Binding Duration}" Width="0.68*"/>
                             </DataGrid.Columns>

@@ -86,8 +86,10 @@ La resolución de parámetros sigue una jerarquía determinista en los tres runt
 | `Modules/Analytics/` | `InteractionAnalyticsService.cs` (resúmenes de chat, bloques filtrados, promedios por ventana) y `QuotaHierarchyService.cs` (consultas y ordenamiento de la jerarquía semanal/5 h). |
 | `Modules/Pricing/` | `PlanValueEngine.cs` (calibración empírica del plan, puente Node de equivalencia API y traductor de costos). |
 | `Modules/Benchmarks/` | Submódulos `Domain/` (`BenchmarkModels.cs`, `BenchmarkCatalog.cs`, `BenchmarkLeaderboardEngine.cs`, `VersusModels.cs`), `Storage/` (`BenchmarkStore.cs`, `BenchmarkStore.Attempts.cs`) y `Execution/` (`BenchmarkExecutionService.cs`). |
-| `Presentation/` | `Shared/` (`ThemeManager.cs`, `UiPrimitives.cs`, `Paginator.cs`), `Themes/` (`Icons.xaml`, `Styles.xaml`), `Charts/` (`ChartPrimitives.cs`, `UsageCharts.cs`, `BenchmarkScatterChart.cs`) y `Views/` (`MainWindow.xaml` delgado + `MainWindow.Shell.cs` y 8 `UserControl`s modulares con sus parciales divididos por responsabilidad en `Overview/`, `Activity/`, `Benchmarks/` y `Collector/`). |
+| `Presentation/` | `Shared/` (`ThemeManager.cs`, `UiPrimitives.cs`, `Paginator.cs`), `Themes/` (`Light.xaml`, `Dark.xaml`, `Icons.xaml` y `Styles.xaml`), `Charts/` (`ChartPrimitives.cs`, `UsageCharts.cs`, `BenchmarkScatterChart.cs`) y `Views/` (`MainWindow.xaml` delgado + `MainWindow.Shell.cs` y 8 `UserControl`s modulares con sus parciales divididos por responsabilidad en `Overview/`, `Activity/`, `Benchmarks/` y `Collector/`). |
 | Raíz `desktop/` | `App.xaml` / `App.xaml.cs` (arranque y escudo global contra excepciones en `crash.log`) y `Assets/App.ico`. |
+
+Las paletas claro y oscuro definen las mismas claves semánticas en `Presentation/Themes/Light.xaml` y `Dark.xaml`. Los estilos compartidos, las vistas y las gráficas consumen esas claves. `ThemeManager` intercambia la paleta activa y la vista vuelve a dibujar las gráficas visibles. La prueba de arquitectura verifica las claves y el contraste de los pares de color principales.
 
 ## Almacenamiento local (fuera del repositorio)
 

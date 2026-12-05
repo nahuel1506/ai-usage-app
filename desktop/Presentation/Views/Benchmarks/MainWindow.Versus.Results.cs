@@ -32,12 +32,9 @@ public partial class MainWindow
         var primary = (Brush)Application.Current.Resources["TextPrimary"];
         var success = (Brush)Application.Current.Resources["AccentSuccess"];
         var danger = (Brush)Application.Current.Resources["AccentDanger"];
-        var amber = (Brush)Application.Current.Resources["AccentAmber"];
-        var accentBlue = (Brush)Application.Current.Resources["AccentPrimary"];
 
         foreach (var snap in snapshots)
         {
-            var accent = ChartRenderer.Palette[snap.ColorIndex % ChartRenderer.Palette.Length];
             var latest = snap.LatestRun;
             var isRunning = latest?.RunStatus == BenchmarkRun.Running;
 
@@ -54,41 +51,28 @@ public partial class MainWindow
 
             // 1. Header: [A] Model · Effort + Status Verdict Pill
             var top = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-            var (pillText, pillBg) = isRunning
-                ? ("En curso…", accentBlue)
+            var (pillText, pillBackground, pillForeground) = isRunning
+                ? ("En curso…", "BgSelected", "TextSelected")
                 : snap.BmRuns == 0
-                    ? ("Sin corrida", muted)
+                    ? ("Sin corrida", "BgSurfaceAlt", "TextMuted")
                     : snap.BmEvaluated > 0 && snap.BmPassed == snap.BmEvaluated
-                        ? ("Pasó", success)
+                        ? ("Pasó", "BgSuccessTint", "AccentSuccess")
                         : latest?.Evaluation?.ArtifactsDir is not null && latest.Passed is null
-                            ? ("Revisar visual", amber)
+                            ? ("Revisar visual", "BgWarningTint", "AccentAmber")
                             : snap.BmEvaluated > 0 && snap.BmPassed == 0
-                                ? ("Falló", danger)
+                                ? ("Falló", "BgDangerTint", "AccentDanger")
                                 : !string.IsNullOrWhiteSpace(latest?.RunStatus)
-                                    ? (latest.RunStatus!, danger)
-                                    : ($"{Percent(snap.BmPassRatePct)} aprob.", amber);
+                                    ? (latest.RunStatus!, "BgDangerTint", "AccentDanger")
+                                    : ($"{Percent(snap.BmPassRatePct)} aprob.", "BgWarningTint", "AccentAmber");
 
-            var verdictPill = new Border
-            {
-                Background = pillBg,
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(8, 2, 8, 2),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = pillText, Foreground = Brushes.White, FontSize = 11, FontWeight = FontWeights.SemiBold },
-            };
+            var verdictPill = Ui.BuildBadge(pillText, pillBackground, pillForeground);
             DockPanel.SetDock(verdictPill, Dock.Right);
             top.Children.Add(verdictPill);
 
             var titleStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            titleStack.Children.Add(new Border
-            {
-                Background = accent,
-                CornerRadius = new CornerRadius(5),
-                Padding = new Thickness(7, 1, 7, 1),
-                Margin = new Thickness(0, 0, 8, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                Child = new TextBlock { Text = snap.SlotLabel, Foreground = Brushes.White, FontWeight = FontWeights.Bold, FontSize = 11.5 },
-            });
+            var slotBadge = Ui.BuildBadge(snap.SlotLabel, "BgSurfaceAlt", ChartRenderer.SeriesColorKey(snap.ColorIndex));
+            slotBadge.Margin = new Thickness(0, 0, 8, 0);
+            titleStack.Children.Add(slotBadge);
             var nameBlock = new StackPanel();
             nameBlock.Children.Add(new TextBlock
             {
@@ -267,9 +251,9 @@ public partial class MainWindow
         RunUi.VersusMatrixScopeBadge.Text = isRaceMode
             ? selectedRace is not null ? $"{selectedRace.ShortTask} · {selectedRace.SkillsSummary}" : "Preparando prueba"
             : $"{VersusEngine.ShortTaskName(taskFilter ?? "")} · {skillsFilter}";
-        PopulateComparisonGrid(RunUi.VersusMatrixGrid, snapshots, VersusEngine.BuildBenchmarkMatrix(snapshots, isRaceMode));
+        PopulateComparisonGrid(RunUi.VersusMatrixGrid, snapshots, VersusEngine.BuildBenchmarkMatrix(snapshots, isRaceMode, VersusWindows));
         var byModel = snapshots.DistinctBy(s => s.Option.Key, StringComparer.OrdinalIgnoreCase).ToArray();
-        PopulateComparisonGrid(RunUi.VersusUsageGrid, byModel, VersusEngine.BuildUsageMatrix(byModel));
+        PopulateComparisonGrid(RunUi.VersusUsageGrid, byModel, VersusEngine.BuildUsageMatrix(byModel, VersusWindows));
     }
 
     private sealed record ComparisonCellVm(

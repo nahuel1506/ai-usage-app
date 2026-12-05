@@ -53,9 +53,6 @@ public partial class MainWindow
     private void UpdateAnalyticsBlockWindowButtons()
     {
         if (AggregateUi.BlockWin5hBtn is null) return;
-        var weeklyOnly = IsWeeklyOnly(Current);
-        AggregateUi.BlockWin5hBtn.Visibility = weeklyOnly ? Visibility.Collapsed : Visibility.Visible;
-        if (weeklyOnly && analyticsBlockMinutes != 10080) analyticsBlockMinutes = 10080;
         Ui.ApplySegmentedSelection(analyticsBlockMinutes.ToString(CultureInfo.InvariantCulture), AggregateUi.BlockWin5hBtn, AggregateUi.BlockWinWeekBtn);
     }
 
@@ -90,7 +87,8 @@ public partial class MainWindow
         var avgDay = qa.Number("avgUsdPerActiveDay");
         var activeDays = qa.Count("activeDays") ?? 0;
 
-        if (usdPer1Pct5h.HasValue && !IsWeeklyOnly(Current))
+        var windows = Current.QuotaFor();
+        if (usdPer1Pct5h.HasValue && windows.HasFiveHours)
         {
             AggregateUi.QuotaRateTitle.Text = "Valor de 1 % (5 h)";
             AggregateUi.QuotaRateValue.Text = Money(usdPer1Pct5h);
@@ -98,10 +96,10 @@ public partial class MainWindow
                 + (avgDay.HasValue ? $" · {Money(avgDay)}/día" : "");
             AggregateUi.QuotaRateCard.ToolTip = $"Calibración empírica de tu plan:\n"
                 + $"• 1 % de 5 h ≈ {Money(usdPer1Pct5h)} ({Number(calCount5h)} prompts aislados)"
-                + (usdPer1PctW.HasValue ? $"\n• 1 % semanal ≈ {Money(usdPer1PctW)}" : "")
+                + (usdPer1PctW.HasValue && windows.HasWeekly ? $"\n• 1 % semanal ≈ {Money(usdPer1PctW)}" : "")
                 + (avgDay.HasValue ? $"\n• Promedio diario ({activeDays} d): {Money(avgDay)}" : "");
         }
-        else if (usdPer1PctW.HasValue)
+        else if (usdPer1PctW.HasValue && windows.HasWeekly)
         {
             AggregateUi.QuotaRateTitle.Text = "Valor de 1 % (semanal)";
             AggregateUi.QuotaRateValue.Text = Money(usdPer1PctW);
@@ -226,9 +224,9 @@ public partial class MainWindow
             AggregateUi.ModelEffortPagerBar.Visibility = Visibility.Collapsed;
             AggregateUi.QuotaBlocksChart.Children.Clear();
             AggregateUi.QuotaBlocksEmpty.Visibility = Visibility.Visible;
-            AggregateUi.ModelComparisonChart.Children.Clear();
-            AggregateUi.ContextImpactChart.Children.Clear();
-            AggregateUi.EffortImpactChart.Children.Clear();
+            ChartRenderer.DrawModelComparisonChart(AggregateUi.ModelComparisonChart, AggregateUi.ModelComparisonEmpty, [], activeComparisonMetric);
+            ChartRenderer.DrawContextImpactChart(AggregateUi.ContextImpactChart, AggregateUi.ContextImpactEmpty, AggregateUi.ContextImpactInsight, []);
+            ChartRenderer.DrawEffortComparisonChart(AggregateUi.EffortImpactChart, AggregateUi.EffortImpactEmpty, AggregateUi.EffortImpactInsight, []);
             return;
         }
 
@@ -298,9 +296,11 @@ public partial class MainWindow
         if (AggregateUi.ContextImpactChart.IsVisible)
             ChartRenderer.DrawContextImpactChart(AggregateUi.ContextImpactChart, AggregateUi.ContextImpactEmpty, AggregateUi.ContextImpactInsight, period.Rows("contextBuckets"));
         if (AggregateUi.EffortImpactChart.IsVisible)
-            ChartRenderer.DrawEffortComparisonChart(AggregateUi.EffortImpactChart, AggregateUi.EffortImpactEmpty, AggregateUi.EffortImpactInsight, period.Rows("byEffort"));
+            ChartRenderer.DrawEffortComparisonChart(AggregateUi.EffortImpactChart, AggregateUi.EffortImpactEmpty,
+                AggregateUi.EffortImpactInsight, period.Rows("byEffort"), Current.QuotaFor());
         if (AggregateUi.ModelComparisonChart.IsVisible)
-            ChartRenderer.DrawModelComparisonChart(AggregateUi.ModelComparisonChart, AggregateUi.ModelComparisonEmpty, rows, activeComparisonMetric);
+            ChartRenderer.DrawModelComparisonChart(AggregateUi.ModelComparisonChart, AggregateUi.ModelComparisonEmpty, rows,
+                activeComparisonMetric, Current.QuotaFor());
     }
 
     private void RenderAccountQuotaKpi(int minutes)

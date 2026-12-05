@@ -64,7 +64,7 @@ internal static partial class ChartRenderer
         var height = canvas.ActualHeight;
         if (width < 220 || height < 140) return;
 
-        var gridBrush = Ui.Theme("GridLine");
+        var gridBrush = Ui.Theme("ChartGrid");
         var muted = Ui.Theme("TextMuted");
         var primary = Ui.Theme("TextPrimary");
         var success = Ui.ThemeSolid("AccentSuccess");
@@ -194,7 +194,7 @@ internal static partial class ChartRenderer
             CornerRadius = new CornerRadius(5),
             Padding = new Thickness(7, 1.5, 7, 1.5),
             IsHitTestVisible = false,
-            Child = new TextBlock { Text = effCueText, FontSize = 10.5, FontWeight = FontWeights.SemiBold, Foreground = success },
+            Child = new TextBlock { Text = effCueText, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = success },
         };
         effBadge.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
         Canvas.SetLeft(effBadge, Math.Max(left + 170, left + plotW - effBadge.DesiredSize.Width));
@@ -255,7 +255,7 @@ internal static partial class ChartRenderer
         {
             var orderedPts = group.OrderBy(n => n.Entry.EffortOrder).ThenBy(n => n.Usage).ToArray();
             if (orderedPts.Length < 2) continue;
-            var color = modelColors.TryGetValue(group.Key.Model, out var c) ? c : Palette[0];
+            var color = modelColors.TryGetValue(group.Key.Model, out var c) ? c : SeriesBrush(0);
             var dimmed = highlightedModel is not null && !string.Equals(highlightedModel, group.Key.Model, StringComparison.OrdinalIgnoreCase);
             var pts = new PointCollection();
             for (var i = 0; i < orderedPts.Length; i++)
@@ -315,7 +315,7 @@ internal static partial class ChartRenderer
             var isSel = entry.Key == selectedKey;
             var isPareto = showPareto && paretoKeys.Contains(entry.Key);
             var dimmed = highlightedModel is not null && !string.Equals(highlightedModel, entry.Model, StringComparison.OrdinalIgnoreCase);
-            var color = modelColors.TryGetValue(entry.Model, out var c) ? c : Palette[0];
+            var color = modelColors.TryGetValue(entry.Model, out var c) ? c : SeriesBrush(0);
             var radius = isSel ? 8.5 : 7.0;
 
             var apiPart = entry.MedianApiCost is { } ac ? $"  ·  API: {ac.FormatCompact()}" : "";
@@ -401,7 +401,7 @@ internal static partial class ChartRenderer
             chipContent.Children.Add(new TextBlock
             {
                 Text = $"{entry.Model} · {effortTag}",
-                FontSize = 10.8,
+                FontSize = 11,
                 FontWeight = isSel || isPareto ? FontWeights.SemiBold : FontWeights.Medium,
                 Foreground = primary,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -411,7 +411,7 @@ internal static partial class ChartRenderer
                 chipContent.Children.Add(new TextBlock
                 {
                     Text = $"  {Formatters.Percent(entry.ScorePct)} · {FormatX(node.Usage)}",
-                    FontSize = 10,
+                    FontSize = 11,
                     Foreground = muted,
                     VerticalAlignment = VerticalAlignment.Center,
                 });

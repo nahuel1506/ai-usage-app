@@ -3,7 +3,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
-using System.Windows.Media;
+using Shape = System.Windows.Shapes.Shape;
 using AIUsage.Core.Config;
 using AIUsage.Core.Json;
 using AIUsage.Core.Models;
@@ -21,9 +21,9 @@ public partial class MainWindow
         try
         {
             RecoverBenchmarkAttempts();
-            await Task.WhenAll(
-                InitializeProviderAsync(providers[ProviderKind.Codex]),
-                InitializeProviderAsync(providers[ProviderKind.Antigravity]));
+            StartAppUpdateChecks();
+            await DetectProvidersAsync();
+            await Task.WhenAll(DetectedProviders().Select(InitializeProviderAsync));
         }
         catch (Exception error)
         {
@@ -39,8 +39,8 @@ public partial class MainWindow
     {
         try
         {
-            var targets = activePage == "overview" ? providers.Values.ToArray() : [Current];
-            await Task.WhenAll(targets.Select(RefreshProviderAsync));
+            await DetectProvidersAsync();
+            await Task.WhenAll(CollectionTargets().Select(RefreshProviderAsync));
         }
         catch (Exception error)
         {
@@ -63,7 +63,7 @@ public partial class MainWindow
         if (state.ManualRefreshPending || state.Stopping) return;
         state.ManualRefreshPending = true;
         UpdateButtons();
-        SetProviderStatus(state, "Actualizando…", MutedDot);
+        SetProviderStatus(state, "Actualizando…", ProviderStatusLevel.Neutral);
         try
         {
             await SendMonitorCommandAsync(state, process, "sample");
@@ -72,7 +72,7 @@ public partial class MainWindow
         {
             state.ManualRefreshPending = false;
             UpdateButtons();
-            SetProviderStatus(state, "Error al refrescar", Amber);
+            SetProviderStatus(state, "Error al refrescar", ProviderStatusLevel.Warning);
         }
     }
 
@@ -80,7 +80,7 @@ public partial class MainWindow
     {
         try
         {
-            var targets = activePage == "overview" ? providers.Values.ToArray() : [Current];
+            var targets = CollectionTargets();
             var resume = !targets.Any(state => state.Recording && state.Active is not null);
             await Task.WhenAll(targets.Select(state =>
             {
@@ -107,7 +107,7 @@ public partial class MainWindow
         state.Recording = resume;
         if (!resume) state.ManualRefreshPending = false;
         UpdateButtons();
-        SetProviderStatus(state, resume ? "Conectando…" : "En pausa", MutedDot);
+        SetProviderStatus(state, resume ? "Conectando…" : "En pausa", ProviderStatusLevel.Neutral);
         if (state.LatestSample is { } last) RenderOverviewProvider(state, last);
         try { await SendMonitorCommandAsync(state, process, resume ? "resume" : "pause"); }
         catch (Exception error) when (error is IOException or InvalidOperationException)
@@ -115,7 +115,7 @@ public partial class MainWindow
             if (state.Active != process || state.Recording != resume) return;
             state.Recording = !resume;
             UpdateButtons();
-            SetProviderStatus(state, "Error al cambiar el monitoreo", Amber);
+            SetProviderStatus(state, "Error al cambiar el monitoreo", ProviderStatusLevel.Warning);
         }
     }
 
@@ -133,7 +133,7 @@ public partial class MainWindow
 
     private async Task CollectAsync(ProviderState state, bool watch)
     {
-        if (closing || state.Active is not null) return;
+        if (closing || lifetime.IsCancellationRequested || !state.Detected || state.Active is not null) return;
         state.Busy = true;
         state.Recording = watch;
         state.WatchProcess = watch;
@@ -146,7 +146,7 @@ public partial class MainWindow
         UpdateButtons();
         var shouldAutoReconnect = false;
         var providerName = state.Kind == ProviderKind.Codex ? "Codex" : "Antigravity";
-        SetProviderStatus(state, watch ? "Conectando…" : "Consultando…", MutedDot);
+        SetProviderStatus(state, watch ? "Conectando…" : "Consultando…", ProviderStatusLevel.Neutral);
         try
         {
             state.Collector ??= new Collector(state.Kind);
@@ -163,24 +163,24 @@ public partial class MainWindow
             }
             await process.WaitForExitAsync();
             var errors = await errorTask;
-            if (state.Stopping) SetProviderStatus(state, "En pausa", MutedDot);
+            if (state.Stopping) SetProviderStatus(state, "En pausa", ProviderStatusLevel.Neutral);
             else if (watch && !closing)
             {
                 if (state.ReconnectAttempts < AppConfig.Current.Collector.ReconnectBackoffSeconds.Length)
                 {
                     shouldAutoReconnect = true;
-                    SetProviderStatus(state, "Reconectando…", Amber);
+                    SetProviderStatus(state, "Reconectando…", ProviderStatusLevel.Warning);
                 }
                 else
                 {
-                    SetProviderStatus(state, !state.LatestSucceeded ? FriendlyError(state.Kind, errors) : "Detenido", Amber);
+                    SetProviderStatus(state, !state.LatestSucceeded ? FriendlyError(state.Kind, errors) : "Detenido", ProviderStatusLevel.Warning);
                 }
             }
-            else if (!state.LatestSucceeded) SetProviderStatus(state, FriendlyError(state.Kind, errors), Amber);
+            else if (!state.LatestSucceeded) SetProviderStatus(state, FriendlyError(state.Kind, errors), ProviderStatusLevel.Warning);
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or Win32Exception or UnauthorizedAccessException)
         {
-            SetProviderStatus(state, error is Win32Exception ? "Node.js 24 requerido" : $"Error en {providerName}", Amber);
+            SetProviderStatus(state, error is Win32Exception ? "Node.js 24 requerido" : $"Error en {providerName}", ProviderStatusLevel.Warning);
         }
         finally
         {
@@ -217,7 +217,20 @@ public partial class MainWindow
             if (message.Revision <= state.QuotaRevision) return;
             state.QuotaRevision = message.Revision;
             state.ManualRefreshPending = false;
+            var previousQuota = state.QuotaFor();
+            var previousGemini = state.QuotaFor("gemini");
+            var previousOther = state.QuotaFor("claude_gpt");
             var sample = QuotaSample.From(body, watch, state.Kind);
+            if (state.Kind == ProviderKind.Antigravity)
+            {
+                antigravityQuotaFailure = sample is null ? body.Text("reason") : null;
+                if (sample is not null)
+                {
+                    agyAvailable = true;
+                    antigravitySetupError = null;
+                }
+                UpdateAntigravitySetup();
+            }
             if (body.Get("accountScope").ValueKind != JsonValueKind.Undefined && body.Text("accountScope") != state.AccountScope)
                 await ChangeQuotaAccountAsync(state, body.Text("accountScope"), sample?.At ?? DateTimeOffset.UtcNow);
             if (sample is not null)
@@ -230,13 +243,37 @@ public partial class MainWindow
                 RenderOverviewProvider(state, sample);
                 if (!state.Stopping)
                     SetProviderStatus(state, state.Recording ? "En vivo" : watch ? "En pausa" : "Actualizado",
-                        watch && !state.Recording ? MutedDot : Online);
+                        watch && !state.Recording ? ProviderStatusLevel.Neutral : ProviderStatusLevel.Live);
             }
             else if (!state.Stopping)
             {
                 state.LatestSucceeded = false;
-                SetProviderStatus(state, state.LatestSample is null ? "Esperando lectura" : "Lectura anterior", Amber);
+                var unavailable = body.Text("reason") switch
+                {
+                    "agy-missing" => "Falta el lector de cuota",
+                    "agy-sign-in-required" => "Iniciá sesión en Antigravity",
+                    "agy-no-windows" => "Sin ventanas de cuota reportadas",
+                    "agy-timeout" => "La consulta de cuota tardó demasiado",
+                    "agy-unavailable" => "No se pudo consultar la cuota",
+                    _ => "Esperando lectura",
+                };
+                SetProviderStatus(state, state.LatestSample is null ? unavailable : "Lectura anterior", ProviderStatusLevel.Warning);
                 if (state.LatestSample is { } last) RenderOverviewProvider(state, last);
+            }
+            if (previousQuota != state.QuotaFor() || previousGemini != state.QuotaFor("gemini") ||
+                previousOther != state.QuotaFor("claude_gpt"))
+            {
+                SyncWindowMode(state);
+                if (activePage == "benchmarks")
+                {
+                    RenderBenchmarks();
+                    if (IsVersusVisible) RenderVersus();
+                }
+                else if (activePage == "activity" && state.Kind == activeProvider)
+                {
+                    if (IsSingleChatSelected()) RenderInteractions();
+                    else RenderAnalyticsPage();
+                }
             }
             if (state.Kind == activeProvider && AggregateUi.IsVisible && SelectedProjectFilter() is null)
                 RenderAccountQuotaKpi(IsWeeklyOnly(state) ? 10080 : analyticsBlockMinutes);
@@ -380,13 +417,15 @@ public partial class MainWindow
                 : $"{Number(reqs)} pasos (24 h)";
             if (ActivityUi.ActProvAgSub is not null) ActivityUi.ActProvAgSub.Text = state.SubLabel;
             if (ActivityUi.ActAgPlanText is not null)
-                ActivityUi.ActAgPlanText.Text = sample.IsWeeklyOnly ? "Solo semanal" : "Gemini & Claude/GPT";
+                ActivityUi.ActAgPlanText.Text = AntigravityQuotaLabel(sample);
         }
     }
 
     private static string FriendlyError(ProviderKind kind, string errors)
     {
-        if (kind == ProviderKind.Antigravity) return "Sin acceso a ~/.gemini/antigravity";
+        if (errors.Contains("node:sqlite", StringComparison.Ordinal) || errors.Contains("zstdDecompressSync", StringComparison.Ordinal))
+            return "Node.js 24 requerido";
+        if (kind == ProviderKind.Antigravity) return "No se pudo iniciar el colector de Antigravity";
         if (errors.Contains("cuenta ChatGPT", StringComparison.Ordinal)) return "Iniciá sesión en Codex";
         if (errors.Contains("iniciar Codex", StringComparison.Ordinal)) return "Codex no encontrado";
         return "Error de conexión";
@@ -450,40 +489,51 @@ public partial class MainWindow
         ActivityUi.ProjectPicker.IsEnabled = ActivityUi.SessionPicker.IsEnabled = state.WatchProcess && state.Active is not null && !state.Stopping && !closing;
         if (activePage == "overview")
         {
-            var all = providers.Values.ToArray();
+            var all = DetectedProviders();
             var anyStopping = all.Any(s => s.Stopping);
             var anyRecording = all.Any(s => s.Recording);
             var canRefresh = all.Any(s => !s.Stopping && !s.ManualRefreshPending && (!s.Busy || (s.WatchProcess && s.Active is not null)));
             var canToggle = all.Any(s => !s.Stopping && (!s.Busy || (s.WatchProcess && s.Active is not null)));
-            RefreshButton.IsEnabled = !closing && canRefresh;
+            RefreshButton.IsEnabled = !closing && !detectingProviders && (canRefresh || all.Length == 0);
+            RecordButton.Visibility = VisibleWhen(all.Length > 0);
             RecordButton.IsEnabled = !closing && canToggle;
-            RecordButton.Content = anyStopping ? "Cerrando…" : anyRecording ? "Pausar" : "Reanudar";
+            UpdateRecordingAction(anyStopping, anyRecording);
         }
         else
         {
-            RefreshButton.IsEnabled = !closing && !state.Stopping && !state.ManualRefreshPending && (!state.Busy || (state.WatchProcess && state.Active is not null));
-            RecordButton.IsEnabled = !closing && !state.Stopping && (!state.Busy || (state.WatchProcess && state.Active is not null));
-            RecordButton.Content = state.Stopping ? "Cerrando…" : state.Recording ? "Pausar" : "Reanudar";
+            RefreshButton.IsEnabled = !closing && !detectingProviders && !state.Stopping && !state.ManualRefreshPending && (!state.Busy || (state.WatchProcess && state.Active is not null));
+            RecordButton.Visibility = VisibleWhen(state.Detected);
+            RecordButton.IsEnabled = !closing && state.Detected && !state.Stopping && (!state.Busy || (state.WatchProcess && state.Active is not null));
+            UpdateRecordingAction(state.Stopping, state.Recording);
         }
     }
 
-    private void SetProviderStatus(ProviderState state, string message, Brush color)
+    private void UpdateRecordingAction(bool stopping, bool recording)
+    {
+        RecordButton.Content = stopping ? "Cerrando…" : recording ? "Pausar" : "Reanudar";
+        RecordButton.SetResourceReference(FrameworkElement.TagProperty, stopping || recording ? "IconPauseGeo" : "IconPlayGeo");
+        RecordButton.ToolTip = stopping ? "Cerrando el monitoreo"
+            : recording ? "Pausar el monitoreo automático" : "Reanudar el monitoreo automático";
+    }
+
+    private void SetProviderStatus(ProviderState state, string message, ProviderStatusLevel level)
     {
         state.StatusMessage = message;
-        state.StatusLevel = color == Online ? ProviderStatusLevel.Live
-            : color == Amber ? ProviderStatusLevel.Warning
-            : ProviderStatusLevel.Neutral;
+        state.StatusLevel = level;
+        var brushKey = ThemeManager.StatusBrushKey(level);
         if (state.Kind == ProviderKind.Codex)
         {
-            if (ActivityUi.ActProvCodexDot is not null) ActivityUi.ActProvCodexDot.Fill = color;
-            if (OverviewUi.OvCodexDot is not null) OverviewUi.OvCodexDot.Fill = color;
+            ActivityUi.ActProvCodexSub.Text = state.LatestSample is not null ? state.SubLabel : message;
+            if (ActivityUi.ActProvCodexDot is not null) ActivityUi.ActProvCodexDot.SetResourceReference(Shape.FillProperty, brushKey);
+            if (OverviewUi.OvCodexDot is not null) OverviewUi.OvCodexDot.SetResourceReference(Shape.FillProperty, brushKey);
             if (OverviewUi.OvCodexMeta is not null)
                 OverviewUi.OvCodexMeta.Text = state.LatestSample is { } cs ? $"{message} · {ClockTime(cs.At)}" : message;
         }
         else
         {
-            if (ActivityUi.ActProvAgDot is not null) ActivityUi.ActProvAgDot.Fill = color;
-            if (OverviewUi.OvAgDot is not null) OverviewUi.OvAgDot.Fill = color;
+            ActivityUi.ActProvAgSub.Text = state.LatestSample is not null ? state.SubLabel : message;
+            if (ActivityUi.ActProvAgDot is not null) ActivityUi.ActProvAgDot.SetResourceReference(Shape.FillProperty, brushKey);
+            if (OverviewUi.OvAgDot is not null) OverviewUi.OvAgDot.SetResourceReference(Shape.FillProperty, brushKey);
             if (OverviewUi.OvAgMeta is not null)
                 OverviewUi.OvAgMeta.Text = state.LatestSample is { } ags ? $"{message} · {ClockTime(ags.At)}" : message;
         }
@@ -496,27 +546,37 @@ public partial class MainWindow
         {
             var c = providers[ProviderKind.Codex];
             var a = providers[ProviderKind.Antigravity];
+            if (!c.Detected || !a.Detected)
+            {
+                var only = c.Detected ? c : a.Detected ? a : null;
+                SetStatusDisplay(only?.StatusMessage ?? (providersChecked ? "Sin agentes detectados" : "Buscando agentes…"),
+                    only?.StatusLevel ?? ProviderStatusLevel.Neutral);
+                ProviderDetail.Text = only?.LatestSample is { } sample ? $" · {ClockTime(sample.At)}" : "";
+                ProviderDetail.ToolTip = only?.LatestSample is { } latest ? $"Última lectura {LocalTime(latest.At)}" : null;
+                return;
+            }
             var bothLive = c.StatusLevel == ProviderStatusLevel.Live && a.StatusLevel == ProviderStatusLevel.Live;
             var anyLive = c.StatusLevel == ProviderStatusLevel.Live || a.StatusLevel == ProviderStatusLevel.Live;
-            var dot = bothLive || anyLive ? Online
-                : (c.StatusLevel == ProviderStatusLevel.Warning || a.StatusLevel == ProviderStatusLevel.Warning ? Amber : MutedDot);
+            var statusLevel = anyLive ? ProviderStatusLevel.Live
+                : c.StatusLevel == ProviderStatusLevel.Warning || a.StatusLevel == ProviderStatusLevel.Warning
+                    ? ProviderStatusLevel.Warning : ProviderStatusLevel.Neutral;
             var msg = bothLive ? "Codex y Antigravity en vivo"
                 : c.StatusLevel == ProviderStatusLevel.Live ? $"Codex en vivo · Antigravity: {a.StatusMessage}"
                 : a.StatusLevel == ProviderStatusLevel.Live ? $"Antigravity en vivo · Codex: {c.StatusMessage}"
                 : $"Codex: {c.StatusMessage} · Antigravity: {a.StatusMessage}";
-            SetStatusDisplay(msg, dot);
+            SetStatusDisplay(msg, statusLevel);
             var latestAt = new[] { c.LatestSample?.At, a.LatestSample?.At }.Where(t => t.HasValue).Max();
-            ProviderDetail.Text = latestAt.HasValue ? $"· {ClockTime(latestAt.Value)}" : "";
+            ProviderDetail.Text = latestAt.HasValue ? $" · {ClockTime(latestAt.Value)}" : "";
             ProviderDetail.ToolTip = latestAt.HasValue ? $"Última lectura {LocalTime(latestAt.Value)}" : null;
         }
         else
         {
             var state = Current;
-            SetStatusDisplay(state.StatusMessage, ThemeManager.StatusBrush(state.StatusLevel));
+            SetStatusDisplay(state.StatusMessage, state.StatusLevel);
             if (state.LatestSample is { } sample)
             {
                 var planLabel = FormatPlanLabel(sample.Quota.Text("plan"), sample.IsWeeklyOnly, state.Kind);
-                ProviderDetail.Text = $"· {planLabel} · {ClockTime(sample.At)}";
+                ProviderDetail.Text = $" · {planLabel} · {ClockTime(sample.At)}";
                 ProviderDetail.ToolTip = $"{planLabel} · Última lectura {LocalTime(sample.At)}";
             }
             else
@@ -527,12 +587,12 @@ public partial class MainWindow
         }
     }
 
-    private void SetStatusDisplay(string message, Brush color)
+    private void SetStatusDisplay(string message, ProviderStatusLevel level)
     {
         Status.Text = message;
         Status.ToolTip = message.Contains("en vivo", StringComparison.OrdinalIgnoreCase)
             ? $"Consulta automática cada {Collector.IntervalSeconds} s" : null;
-        StatusDot.Fill = color;
+        StatusDot.SetResourceReference(Shape.FillProperty, ThemeManager.StatusBrushKey(level));
     }
 
     private void AddSample(ProviderState state, QuotaSample sample)

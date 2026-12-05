@@ -15,7 +15,7 @@
                     <TextBlock Text="USD/mes" Style="{StaticResource Meta}" FontSize="11.5" VerticalAlignment="Center" Margin="5,0,0,0"/>
                 </StackPanel>
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Border Style="{StaticResource SegmentedGroupBorder}" Margin="0,0,10,0">
+                    <Border x:Name="ValueProviderPicker" Style="{StaticResource SegmentedGroupBorder}" Margin="0,0,10,0">
                         <StackPanel Orientation="Horizontal">
                             <Button x:Name="ValProvCodexBtn" Style="{StaticResource SegmentButton}" Content="Codex" Tag="codex" Click="SelectValueProvider" Padding="12,5"/>
                             <Button x:Name="ValProvAgBtn" Style="{StaticResource SegmentButton}" Content="Antigravity" Tag="antigravity" Click="SelectValueProvider" Padding="12,5"/>
@@ -35,7 +35,7 @@
         </Border>
 
         <!-- 4 Clear Human-First KPI Cards -->
-        <UniformGrid Columns="4" Margin="-6,0,-6,12">
+        <UniformGrid Rows="1" Margin="-6,0,-6,12">
             <Border x:Name="ValKpiRealizedCard" Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceMint}" BorderBrush="{DynamicResource BorderSuccess}" Padding="15" Margin="6,0">
                 <StackPanel>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
@@ -126,8 +126,8 @@
                     <Button Content="$25" Tag="25" Click="ClickTranslatePreset" Padding="9,4" FontSize="11.5"/>
                 </WrapPanel>
 
-                <UniformGrid Columns="3" Margin="-5,0,-5,8">
-                    <Border Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}"
+                <UniformGrid Rows="1" Margin="-5,0,-5,8">
+                    <Border x:Name="ValTrans5hCard" Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}"
                             BorderThickness="1" CornerRadius="10" Padding="14,11" Margin="5,0">
                         <StackPanel>
                             <TextBlock Text="Cuota de 5 h" Style="{StaticResource Meta}" FontSize="11"/>
@@ -136,7 +136,7 @@
                         </StackPanel>
                     </Border>
 
-                    <Border Style="{StaticResource SubCard}" Padding="14,11" Margin="5,0">
+                    <Border x:Name="ValTransWeekCard" Style="{StaticResource SubCard}" Padding="14,11" Margin="5,0">
                         <StackPanel>
                             <TextBlock Text="Cuota semanal" Style="{StaticResource Meta}" FontSize="11"/>
                             <TextBlock x:Name="ValTransWeekPct" Text="—" FontSize="23" FontWeight="Bold" Foreground="{DynamicResource AccentSecondary}" Margin="0,4,0,2"/>
@@ -144,7 +144,7 @@
                         </StackPanel>
                     </Border>
 
-                    <Border Background="{DynamicResource BgSurfaceMint}" BorderBrush="{DynamicResource BorderSuccess}"
+                    <Border x:Name="ValTransEffCard" Background="{DynamicResource BgSurfaceMint}" BorderBrush="{DynamicResource BorderSuccess}"
                             BorderThickness="1" CornerRadius="10" Padding="14,11" Margin="5,0">
                         <StackPanel>
                             <TextBlock Text="Tu costo real" Style="{StaticResource Meta}" FontSize="11"/>
@@ -197,8 +197,8 @@
                                     </Style>
                                 </DataGridTextColumn.ElementStyle>
                             </DataGridTextColumn>
-                            <DataGridTextColumn Header="Cuota 5 h" local:Ui.HeaderIcon="{StaticResource IconClockGeo}" Binding="{Binding Real5h}" Width="0.75*" MinWidth="82"/>
-                            <DataGridTextColumn Header="Corridas / 5 h" Binding="{Binding RunsPer5h}" Width="0.9*" MinWidth="96">
+                            <DataGridTextColumn x:Name="ValueShortCol" Header="Cuota 5 h" local:Ui.HeaderIcon="{StaticResource IconClockGeo}" Binding="{Binding Real5h}" Width="0.75*" MinWidth="82"/>
+                            <DataGridTextColumn x:Name="ValueRunsShortCol" Header="Corridas / 5 h" Binding="{Binding RunsPer5h}" Width="0.9*" MinWidth="96">
                                 <DataGridTextColumn.ElementStyle>
                                     <Style TargetType="TextBlock">
                                         <Setter Property="Foreground" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridRow}}"/>
@@ -206,7 +206,15 @@
                                     </Style>
                                 </DataGridTextColumn.ElementStyle>
                             </DataGridTextColumn>
-                            <DataGridTextColumn Header="Valor / abono" local:Ui.HeaderIcon="{StaticResource IconTrendGeo}" Binding="{Binding PlanMultiple}" Width="1.0*" MinWidth="112">
+                            <DataGridTextColumn x:Name="ValueWeekCol" Header="Cuota semanal" local:Ui.HeaderIcon="{StaticResource IconCalendarGeo}" Binding="{Binding RealWeek}" Width="0.85*" MinWidth="96"/>
+                            <DataGridTextColumn x:Name="ValueRunsWeekCol" Header="Corridas / semana" Binding="{Binding RunsPerWeek}" Width="1*" MinWidth="113">
+                                <DataGridTextColumn.ElementStyle>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource QuotaWeekValueCell}">
+                                        <Setter Property="ToolTip" Value="{Binding WindowHint}"/>
+                                    </Style>
+                                </DataGridTextColumn.ElementStyle>
+                            </DataGridTextColumn>
+                            <DataGridTextColumn x:Name="ValuePlanCol" Header="Valor / abono" local:Ui.HeaderIcon="{StaticResource IconTrendGeo}" Binding="{Binding PlanMultiple}" Width="1.0*" MinWidth="112">
                                 <DataGridTextColumn.ElementStyle>
                                     <Style TargetType="TextBlock" BasedOn="{StaticResource QuotaValueCell}">
                                         <Setter Property="ToolTip" Value="{Binding MultipleHint}"/>

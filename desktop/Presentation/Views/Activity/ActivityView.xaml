@@ -7,15 +7,14 @@
         <!-- Row 0: Prominent Provider Switcher with Official Brand Logos & Live Availability -->
         <Grid Margin="0,0,0,12">
             <Grid.ColumnDefinitions>
-                <ColumnDefinition/>
-                <ColumnDefinition Width="12"/>
-                <ColumnDefinition/>
+                <ColumnDefinition x:Name="CodexColumn"/>
+                <ColumnDefinition x:Name="ProviderGap" Width="12"/>
+                <ColumnDefinition x:Name="AntigravityColumn"/>
             </Grid.ColumnDefinitions>
             <Button x:Name="ActProvCodexBtn" Grid.Column="0" Style="{StaticResource ProviderCardTab}" Tag="codex" Click="SwitchProvider">
                 <DockPanel LastChildFill="True">
-                    <Border x:Name="ActProvCodexActivePill" DockPanel.Dock="Right" Background="{DynamicResource AccentPrimary}"
-                            CornerRadius="6" Padding="8,2.5" VerticalAlignment="Center" Margin="10,0,0,0">
-                        <TextBlock Text="Viendo" Foreground="#FFFFFF" FontSize="10.5" FontWeight="SemiBold"/>
+                    <Border x:Name="ActProvCodexActivePill" DockPanel.Dock="Right" Style="{StaticResource Badge}" Margin="10,0,0,0">
+                        <TextBlock Text="Viendo" Style="{StaticResource BadgeText}"/>
                     </Border>
                     <Border DockPanel.Dock="Left" Width="38" Height="38" CornerRadius="10"
                             Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
@@ -33,7 +32,7 @@
                             </Border>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,3,0,0" VerticalAlignment="Center">
-                            <Ellipse x:Name="ActProvCodexDot" Width="7" Height="7" Fill="#65738A" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                            <Ellipse x:Name="ActProvCodexDot" Width="7" Height="7" Fill="{DynamicResource TextMuted}" Margin="0,0,6,0" VerticalAlignment="Center"/>
                             <TextBlock x:Name="ActProvCodexSub" Text="Conectando…" Style="{StaticResource Meta}" FontSize="11.5" VerticalAlignment="Center"/>
                         </StackPanel>
                     </StackPanel>
@@ -42,9 +41,8 @@
 
             <Button x:Name="ActProvAgBtn" Grid.Column="2" Style="{StaticResource ProviderCardTab}" Tag="antigravity" Click="SwitchProvider">
                 <DockPanel LastChildFill="True">
-                    <Border x:Name="ActProvAgActivePill" DockPanel.Dock="Right" Background="{DynamicResource AccentPrimary}"
-                            CornerRadius="6" Padding="8,2.5" VerticalAlignment="Center" Margin="10,0,0,0" Visibility="Collapsed">
-                        <TextBlock Text="Viendo" Foreground="#FFFFFF" FontSize="10.5" FontWeight="SemiBold"/>
+                    <Border x:Name="ActProvAgActivePill" DockPanel.Dock="Right" Style="{StaticResource Badge}" Margin="10,0,0,0" Visibility="Collapsed">
+                        <TextBlock Text="Viendo" Style="{StaticResource BadgeText}"/>
                     </Border>
                     <Border DockPanel.Dock="Left" Width="38" Height="38" CornerRadius="10"
                             Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
@@ -58,11 +56,11 @@
                             <TextBlock Text="Antigravity" FontSize="15.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
                             <Border Background="{DynamicResource BgSurfaceMint}" BorderBrush="{DynamicResource BorderMint}"
                                     BorderThickness="1" CornerRadius="5" Padding="7,1.5" Margin="8,0,0,0" VerticalAlignment="Center">
-                                <TextBlock x:Name="ActAgPlanText" Text="Gemini &amp; Claude/GPT" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentSecondary}"/>
+                                <TextBlock x:Name="ActAgPlanText" Text="Cuota" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentSecondary}"/>
                             </Border>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,3,0,0" VerticalAlignment="Center">
-                            <Ellipse x:Name="ActProvAgDot" Width="7" Height="7" Fill="#65738A" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                            <Ellipse x:Name="ActProvAgDot" Width="7" Height="7" Fill="{DynamicResource TextMuted}" Margin="0,0,6,0" VerticalAlignment="Center"/>
                             <TextBlock x:Name="ActProvAgSub" Text="Conectando…" Style="{StaticResource Meta}" FontSize="11.5" VerticalAlignment="Center"/>
                         </StackPanel>
                     </StackPanel>

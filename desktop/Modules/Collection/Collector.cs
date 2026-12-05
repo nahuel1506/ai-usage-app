@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
 using AIUsage.Core.Config;
@@ -75,11 +76,12 @@ internal sealed class Collector
 
     internal static async Task<string?> GetCodexPathAsync()
     {
-        if (cachedCodexPath is not null) return cachedCodexPath;
+        if (File.Exists(cachedCodexPath)) return cachedCodexPath;
         await CodexPathLock.WaitAsync().ConfigureAwait(false);
         try
         {
-            cachedCodexPath ??= await FindCodexAsync().ConfigureAwait(false);
+            if (!File.Exists(cachedCodexPath))
+                cachedCodexPath = await FindCodexAsync().ConfigureAwait(false);
             return cachedCodexPath;
         }
         finally
@@ -125,13 +127,13 @@ internal sealed class Collector
             var safePkg = appxName.Replace("'", "''");
             query.ArgumentList.Add($"$package = Get-AppxPackage -Name '{safePkg}' -ErrorAction SilentlyContinue | Sort-Object Version -Descending | Select-Object -First 1; if ($package) {{ Join-Path $package.InstallLocation 'app/resources/codex.exe' }}");
             using var process = Process.Start(query);
-            if (process is null) return null;
+            if (process is null) return FindStandaloneCodex();
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
             try
             {
                 var path = (await process.StandardOutput.ReadToEndAsync(timeout.Token).ConfigureAwait(false)).Trim();
                 await process.WaitForExitAsync(timeout.Token).ConfigureAwait(false);
-                return Path.IsPathFullyQualified(path) ? path : null;
+                if (Path.IsPathFullyQualified(path) && File.Exists(path)) return path;
             }
             catch (OperationCanceledException)
             {
@@ -140,7 +142,30 @@ internal sealed class Collector
         }
         catch (Win32Exception) { }
         catch (InvalidOperationException) { }
-        return null;
+        return FindStandaloneCodex();
+    }
+
+    private static string? FindStandaloneCodex()
+    {
+        if (AppConfig.FindOnPath("codex.exe") is { } onPath) return onPath;
+
+        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        var standalone = Path.Combine(local, "Programs", "OpenAI", "Codex", "bin", "codex.exe");
+        if (File.Exists(standalone)) return standalone;
+
+        var shim = AppConfig.FindOnPath("codex.cmd");
+        var npm = shim is null ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "npm")
+            : Path.GetDirectoryName(shim)!;
+        var arch = RuntimeInformation.OSArchitecture == Architecture.Arm64 ? "arm64" : "x64";
+        var target = arch == "arm64" ? "aarch64-pc-windows-msvc" : "x86_64-pc-windows-msvc";
+        var modules = Path.Combine(npm, "node_modules");
+        foreach (var root in new[] { Path.Combine(modules, "@openai", "codex", "node_modules"), modules })
+        {
+            var bundled = Path.Combine(root, "@openai", "codex-win32-" + arch, "vendor", target, "bin", "codex.exe");
+            if (File.Exists(bundled)) return bundled;
+        }
+        var legacy = Path.Combine(modules, "@openai", "codex", "vendor", target, "codex", "codex.exe");
+        return File.Exists(legacy) ? legacy : null;
     }
 
     internal static async Task StopAsync(Process process)

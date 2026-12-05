@@ -4,7 +4,6 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using System.Windows.Threading;
 using AIUsage.Core.Config;
 using AIUsage.Core.Json;
@@ -20,13 +19,6 @@ namespace AIUsage;
 
 public partial class MainWindow : Window
 {
-    private static readonly SolidColorBrush Online = ThemeManager.FrozenBrush("#16A34A");
-    private static readonly SolidColorBrush MutedDot = ThemeManager.FrozenBrush("#65738A");
-    private static readonly SolidColorBrush Amber = ThemeManager.FrozenBrush("#D97706");
-    private static readonly SolidColorBrush NavActiveBg = ThemeManager.FrozenBrush("#1E2A45");
-    private static readonly SolidColorBrush NavActiveBorder = ThemeManager.FrozenBrush("#3B4D7A");
-    private static readonly SolidColorBrush NavMutedFg = ThemeManager.FrozenBrush("#9FB0CC");
-
     private OverviewView OverviewUi => OverviewPanel;
     private ActivityView ActivityUi => ActivityPanel;
     private ActivityAggregateView AggregateUi => ActivityPanel.AggregateView;
@@ -110,12 +102,15 @@ public partial class MainWindow : Window
         UpdateOverviewChartButtons();
         SelectProvider(ProviderKind.Codex, refreshView: false);
         SelectPage("overview");
+        ApplyProviderAvailability();
         Loaded += LoadDashboard;
         Closing += CloseDashboard;
+        Closed += (_, _) => lifetime.Cancel();
     }
 
     private void WireChildViews()
     {
+        OverviewUi.AntigravitySetupButton.Click += SetupAntigravity;
         OverviewUi.JumpToProviderActivityRequested += JumpToProviderActivity;
         OverviewUi.SelectOverviewChartProviderRequested += SelectOverviewChartProvider;
         OverviewUi.ChartSizeChangedRequested += ChartSizeChanged;
@@ -205,16 +200,6 @@ public partial class MainWindow : Window
     {
         ApplyTheme(!isDarkTheme);
         AppSettings.SaveTheme(isDarkTheme);
-        UpdatePeriodButtons();
-        UpdateMetricButtons();
-        UpdateAnalyticsBlockWindowButtons();
-        UpdateActivityChrome();
-        UpdateOverviewChartButtons();
-        UpdateVersusPeriodButtons();
-        UpdateVersusScopeButtons();
-        UpdateBenchmarkAxisButtons();
-        UpdateRecentScopeButtons();
-        UpdateValueProviderButtons();
 
         foreach (var state in providers.Values) state.HistoryDirty = true;
 
@@ -255,7 +240,7 @@ public partial class MainWindow : Window
     {
         var tag = (string)((Button)sender).Tag;
         var next = tag == "antigravity" ? ProviderKind.Antigravity : ProviderKind.Codex;
-        if (benchmarkSuiteRunning || next == activeProvider) return;
+        if (benchmarkSuiteRunning || next == activeProvider || !providers[next].Detected) return;
         SelectProvider(next, refreshView: true);
     }
 
@@ -264,6 +249,7 @@ public partial class MainWindow : Window
         if (benchmarkSuiteRunning) return;
         var tag = (string)((Button)sender).Tag;
         var next = tag == "antigravity" ? ProviderKind.Antigravity : ProviderKind.Codex;
+        if (!providers[next].Detected) return;
         if (next != activeProvider)
         {
             activeProvider = next;
@@ -324,7 +310,6 @@ public partial class MainWindow : Window
 
     private void UpdateProviderLabels()
     {
-        ChatUi.ChatQuotaPoolBox.Visibility = activeProvider == ProviderKind.Antigravity ? Visibility.Visible : Visibility.Collapsed;
         SyncWindowMode(Current);
     }
 
@@ -344,13 +329,7 @@ public partial class MainWindow : Window
         ActivityPanel.Visibility = mode == "activity" ? Visibility.Visible : Visibility.Collapsed;
         BenchmarksPanel.Visibility = mode == "benchmarks" ? Visibility.Visible : Visibility.Collapsed;
 
-        foreach (var button in new[] { OverviewNav, ActivityNav, BenchmarksNav })
-        {
-            var selected = Equals(button.Tag, mode);
-            button.Background = selected ? NavActiveBg : Brushes.Transparent;
-            button.BorderBrush = selected ? NavActiveBorder : Brushes.Transparent;
-            button.Foreground = selected ? Brushes.White : NavMutedFg;
-        }
+        Ui.ApplySegmentedSelection(mode, OverviewNav, ActivityNav, BenchmarksNav);
         UpdateActivityChrome();
         UpdateButtons();
         RefreshTopStatus();
@@ -421,10 +400,11 @@ public partial class MainWindow : Window
                 if (AggregateUi.ContextImpactChart.IsVisible)
                     ChartRenderer.DrawContextImpactChart(AggregateUi.ContextImpactChart, AggregateUi.ContextImpactEmpty, AggregateUi.ContextImpactInsight, period.Rows("contextBuckets"));
                 if (AggregateUi.EffortImpactChart.IsVisible)
-                    ChartRenderer.DrawEffortComparisonChart(AggregateUi.EffortImpactChart, AggregateUi.EffortImpactEmpty, AggregateUi.EffortImpactInsight, period.Rows("byEffort"));
+                    ChartRenderer.DrawEffortComparisonChart(AggregateUi.EffortImpactChart, AggregateUi.EffortImpactEmpty,
+                        AggregateUi.EffortImpactInsight, period.Rows("byEffort"), Current.QuotaFor());
                 if (AggregateUi.ModelComparisonChart.IsVisible)
                     ChartRenderer.DrawModelComparisonChart(AggregateUi.ModelComparisonChart, AggregateUi.ModelComparisonEmpty,
-                        SelectedModelEffortScope(period).Rows("byModelEffort"), activeComparisonMetric);
+                        SelectedModelEffortScope(period).Rows("byModelEffort"), activeComparisonMetric, Current.QuotaFor());
             }
         }
         if (ChatUi.ChatQuotaBlocksChart is not null && ChatUi.ChatQuotaBlocksChart.IsVisible)
@@ -432,8 +412,9 @@ public partial class MainWindow : Window
         if (ChatUi.SessionCompChart.IsVisible)
         {
             var comp = Current.CurrentInteractions.Rows("sessionModelComparison");
+            var quota = Current.QuotaFor(SelectedChatQuotaPool());
             ChartRenderer.DrawModelComparisonChart(ChatUi.SessionCompChart, ChatUi.SessionCompEmpty, comp,
-                IsWeeklyOnly(Current) ? "dropWeek" : "drop5h");
+                quota.HasFiveHours ? "drop5h" : "dropWeek", quota);
         }
         if (ResultsUi.BenchmarkScatterChart is not null && ResultsUi.BenchmarkScatterChart.IsVisible)
             RedrawBenchmarkScatter();
@@ -449,7 +430,7 @@ public partial class MainWindow : Window
     internal void NotifyRecoverableError(Exception error)
     {
         if (closing || Status is null) return;
-        SetStatusDisplay("Se recuperó de un error interno (detalle guardado en crash.log)", Amber);
+        SetStatusDisplay("Se recuperó de un error interno (detalle guardado en crash.log)", ProviderStatusLevel.Warning);
     }
 
     private void OpenRecordings(object sender, RoutedEventArgs e)
@@ -461,7 +442,7 @@ public partial class MainWindow : Window
         }
         catch (Exception error) when (error is IOException or Win32Exception or UnauthorizedAccessException)
         {
-            SetProviderStatus(Current, "Error al abrir carpeta", Amber);
+            SetProviderStatus(Current, "Error al abrir carpeta", ProviderStatusLevel.Warning);
         }
     }
 }

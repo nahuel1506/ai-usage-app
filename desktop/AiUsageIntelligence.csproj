@@ -12,4 +12,7 @@
   <ItemGroup>
     <Resource Include="Assets\App.ico"/>
   </ItemGroup>
+  <ItemGroup Condition="'$(PortablePayload)' != ''">
+    <EmbeddedResource Include="$(PortablePayload)" LogicalName="AIUsage.Portable.zip"/>
+  </ItemGroup>
 </Project>

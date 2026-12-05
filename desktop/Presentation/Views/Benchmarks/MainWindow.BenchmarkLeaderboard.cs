@@ -154,6 +154,11 @@ public partial class MainWindow
     private void RenderBenchmarkLeaderboard(List<BenchmarkRun> allRows)
     {
         var scopedRuns = GetFilteredBenchmarkRuns(allRows);
+        var quota = BenchmarkWindows(scopedRuns);
+        ResultsUi.BmAxis5hBtn.Visibility = ResultsUi.LeaderboardShortCol.Visibility = VisibleWhen(quota.HasFiveHours);
+        ResultsUi.BmAxisWeekBtn.Visibility = ResultsUi.LeaderboardWeekCol.Visibility = VisibleWhen(quota.HasWeekly);
+        if (benchmarkAxisMode == "5h" && !quota.HasFiveHours && quota.HasWeekly) benchmarkAxisMode = "week";
+        if (benchmarkAxisMode == "week" && !quota.HasWeekly && quota.HasFiveHours) benchmarkAxisMode = "5h";
         UpdateBenchmarkAxisButtons();
         RenderArtificialAnalysisFilters(scopedRuns);
 
@@ -168,7 +173,8 @@ public partial class MainWindow
         {
             "week" => "Score vs cuota semanal",
             "api" => "Score vs costo equivalente API (USD)",
-            _ => "Score vs cuota de 5 h",
+            _ when quota.HasFiveHours => "Score vs cuota de 5 h",
+            _ => "Puntaje de las pruebas",
         };
         if (ResultsUi.BmScatterScopeLabel is not null)
             ResultsUi.BmScatterScopeLabel.Text = isSingleTask ? VersusEngine.ShortTaskName(selectedTaskFilter!) : "Promedio de suite";
@@ -244,7 +250,7 @@ public partial class MainWindow
 
         lastLeaderboardColors = new Dictionary<string, SolidColorBrush>(StringComparer.OrdinalIgnoreCase);
         for (var i = 0; i < models.Length; i++)
-            lastLeaderboardColors[models[i].Model] = ChartRenderer.Palette[i % ChartRenderer.Palette.Length];
+            lastLeaderboardColors[models[i].Model] = ChartRenderer.SeriesBrush(i);
 
         var activeModels = models.Count(m => !excludedLeaderboardModels.Contains(m.Model));
         var activeEfforts = efforts.Count(e => !excludedLeaderboardEfforts.Contains(e.Effort));
@@ -273,7 +279,7 @@ public partial class MainWindow
                     Background = surfaceAlt, BorderBrush = borderSubtle, BorderThickness = new Thickness(1),
                     CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 1, 6, 1), Margin = new Thickness(10, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,
-                    Child = new TextBlock { Text = item.Provider, Foreground = textMuted, FontSize = 10 },
+                    Child = new TextBlock { Text = item.Provider, Foreground = textMuted, FontSize = 11 },
                 };
                 var label = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
                 label.Children.Add(new Ellipse { Width = 8, Height = 8, Fill = dotBrush, Margin = new Thickness(0, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center });
@@ -394,7 +400,7 @@ public partial class MainWindow
 
         foreach (var model in visibleModels)
         {
-            var color = lastLeaderboardColors.TryGetValue(model, out var c) ? c : ChartRenderer.Palette[0];
+            var color = lastLeaderboardColors.TryGetValue(model, out var c) ? c : ChartRenderer.SeriesBrush(0);
             var isFocused = string.Equals(highlightedLeaderboardModel, model, StringComparison.OrdinalIgnoreCase);
             var isDimmed = highlightedLeaderboardModel is not null && !isFocused;
 
@@ -462,7 +468,7 @@ public partial class MainWindow
             _ => (Brushes.Transparent, Brushes.Transparent, muted),
         };
 
-        var dotBrush = lastLeaderboardColors.TryGetValue(entry.Model, out var c) ? c : ChartRenderer.Palette[0];
+        var dotBrush = lastLeaderboardColors.TryGetValue(entry.Model, out var c) ? c : ChartRenderer.SeriesBrush(0);
 
         var skillsBadge = entry.HasSkills ? "Con skills" : "Sin skills";
         var skillsBg = entry.HasSkills ? tint : surfaceAlt;
@@ -664,7 +670,8 @@ public partial class MainWindow
 
             var runApiText = run.RunId is not null && benchmarkApiCosts.TryGetValue(run.RunId, out var rCost)
                 ? $" · API: {rCost.FormatCompact()}" : "";
-            var metricsLine = $"5 h: {Ui.FormatReading(att.Short)} · Sem.: {Ui.FormatReading(att.Week)}{runApiText} · Tiempo: {FormatDuration(att.DurationMs)}"
+            var quota = FormatBenchmarkQuota(att);
+            var metricsLine = (quota.Length > 0 ? quota + " · " : "") + $"Tiempo {FormatDuration(att.DurationMs)}{runApiText}"
                 + (att.Calls.HasValue ? $" · {Number(att.Calls)} p." : "")
                 + (att.TokensTotal.HasValue ? $" · {CompactTokens(att.TokensTotal.Value)}" : "")
                 + (att.CacheHitPct.HasValue ? $" · Caché {Percent(att.CacheHitPct)}" : "");

@@ -155,10 +155,11 @@ public partial class MainWindow
 
     private void UpdateBenchmarkControls()
     {
+        UpdateAppUpdateButton();
         if (RunUi.BenchmarkRunButton is null || RunUi.BenchmarkPlanText is null || RunUi.VersusParallelCheck is null) return;
         var task = RunUi.BenchmarkTaskPicker.SelectedItem as TaskTemplate;
         var options = ConfiguredVersusOptions();
-        var ready = options.Length == versusSlots.Count;
+        var ready = options.Length == versusSlots.Count && options.All(option => CanRunProvider(option.Provider));
         var unique = options.DistinctBy(option => option.Key, StringComparer.OrdinalIgnoreCase).Count() == options.Length;
         var includesAntigravity = options.Any(o => o.Provider == ProviderKind.Antigravity);
         var supportsModels = task?.SupportsAntigravity != false || !includesAntigravity;
@@ -176,16 +177,20 @@ public partial class MainWindow
         RunUi.VersusParallelCheck.Visibility = canParallel ? Visibility.Visible : Visibility.Collapsed;
         RunUi.VersusParallelCheck.IsEnabled = !benchmarkSuiteRunning;
 
-        RunUi.BenchmarkRunButton.IsEnabled = !benchmarkSuiteRunning && !loadingVersusCatalogs
+        RunUi.BenchmarkRunButton.IsEnabled = !benchmarkSuiteRunning && !loadingVersusCatalogs && !applyingUpdate && !closing
             && task?.CanRunIsolated == true && ready && unique && supportsModels && hasSkills;
         RunUi.BenchmarkRunButton.Content = count > 1 && ready && unique ? $"Ejecutar {count} corridas" : "Ejecutar prueba";
-        RunUi.BenchmarkPlanText.Text = loadingVersusCatalogs ? "Buscando modelos de Codex y Antigravity…"
+        RunUi.BenchmarkPlanText.Text = loadingVersusCatalogs ? "Buscando modelos disponibles…"
+            : !agyAvailable && providers[ProviderKind.Antigravity].Detected && !providers[ProviderKind.Codex].Detected
+                ? "Instalá el lector de Antigravity desde Resumen para ejecutar pruebas."
             : !ready ? "Elegí un modelo disponible por configuración. Si falta, actualizá los modelos."
             : !unique ? "Elegí un modelo o esfuerzo distinto para cada competidor."
             : !supportsModels ? "Esta tarea requiere Codex."
             : !hasSkills ? "Marcá al menos una skill para ejecutar."
             : task?.UsesDocker == true && includesAntigravity
-                ? "Docker · Antigravity entrega código en una respuesta; Codex trabaja en el contenedor."
+                ? options.Any(option => option.Provider == ProviderKind.Codex)
+                    ? "Docker · Antigravity entrega código en una respuesta. Codex trabaja en el contenedor."
+                    : "Docker · Antigravity entrega código en una respuesta."
             : task?.UsesDocker == true ? $"Docker · límite local de {AppConfig.Current.Benchmarks.HarborAttemptTimeout.TotalHours:0.#} h por corrida"
             : count > 1 ? canParallel && RunUi.VersusParallelCheck.IsChecked == true
                 ? "En serie dentro de cada grupo de cuota."
@@ -366,7 +371,8 @@ public partial class MainWindow
                         var outcome = result.Passed switch { true => "Aprobada", false => "Falló", _ => result.RunStatus ?? "Sin evaluar" };
                         var score = result.Evaluation is { Completed: { } completed, Total: > 0 }
                             ? $" · {completed}/{result.Evaluation.Total} tests" : "";
-                        AppendBenchmarkLog($"{stepTag} · {outcome}{score} · 5 h {Ui.FormatReading(result.Attempt.Short)} · semanal {Ui.FormatReading(result.Attempt.Week)}",
+                        var usage = FormatBenchmarkQuota(result.Attempt);
+                        AppendBenchmarkLog($"{stepTag} · {outcome}{score}" + (usage.Length > 0 ? $" · {usage}" : ""),
                             ctx.LogPrefix);
                         if (IsVersusVisible) RenderVersus();
                     }

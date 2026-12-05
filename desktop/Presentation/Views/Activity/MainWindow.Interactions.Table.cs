@@ -80,21 +80,26 @@ public partial class MainWindow
         var pool = SelectedChatQuotaPool();
         var scopedTurns = allTurns.Where(turn =>
             {
-                if (pool is null) return true;
+                if (pool is null || ChatUi.ChatQuotaPoolBox.Visibility != Visibility.Visible) return true;
                 var groups = ChatTurnPools(turn).ToArray();
                 return groups.Length == 0 || groups.Contains(pool);
             }).ToArray();
         var typedTurns = scopedTurns.Where(turn => (turn.Text("kind") == "question") == questions).ToArray();
         var quotaHistory = state.CurrentInteractions.Get("sessionQuotaHistory");
-        var showShort = !IsWeeklyOnly(state) || quotaHistory.Rows("blocks").Any(b => pool is null || b.Text("pool") == pool);
-        RenderChatSummaryStrip(state, scopedTurns, quotaHistory, pool, showShort);
-        ChatUi.PromptDrop5hColumn.Visibility = showShort ? Visibility.Visible : Visibility.Collapsed;
-        if (!showShort && interactionSortColumn == nameof(InteractionRow.ShortQuota))
+        var quota = state.QuotaFor(pool);
+        var useWeekly = !quota.HasFiveHours || (quota.HasWeekly && chatBlocksGranularity == 10080);
+        RenderChatSummaryStrip(state, scopedTurns, quotaHistory, pool, useWeekly);
+        ChatUi.PromptDrop5hColumn.Visibility = VisibleWhen(quota.HasFiveHours);
+        ChatUi.PromptDropWeekColumn.Visibility = VisibleWhen(quota.HasWeekly);
+        ChatUi.PromptMeasurementColumn.Visibility = VisibleWhen(quota.Any);
+        if ((!quota.HasFiveHours && interactionSortColumn == nameof(InteractionRow.ShortQuota)) ||
+            (!quota.HasWeekly && interactionSortColumn == nameof(InteractionRow.WeeklyQuota)) ||
+            (!quota.Any && interactionSortColumn == nameof(InteractionRow.Measurement)))
         {
             interactionSortColumn = nameof(InteractionRow.At);
             interactionSortDirection = ListSortDirection.Descending;
         }
-        var block = RenderSessionQuota(state, quotaHistory, typedTurns.Length, questions, pool, showShort);
+        var block = RenderSessionQuota(state, quotaHistory, typedTurns.Length, questions, pool, quota, useWeekly);
 
         var activeBlock = state.SelectedChatBlock;
         var query = ChatUi.SearchBox.Text?.Trim();
@@ -112,7 +117,7 @@ public partial class MainWindow
         var rawRows = filteredTurns.Select(turn =>
         {
             var id = turn.Text("reference") ?? "";
-            return SessionRow(turn, pool, questions, showShort, activeBlock is not null,
+            return SessionRow(turn, pool, questions, quota, activeBlock is not null,
                 shortTurns.GetValueOrDefault(id), weeklyTurns[id].ToArray());
         });
 
@@ -177,10 +182,9 @@ public partial class MainWindow
     }
 
     private void RenderChatSummaryStrip(ProviderState state, JsonElement[] allTurns, JsonElement quotaHistory,
-        string? pool, bool showShort)
+        string? pool, bool useWeekly)
     {
         if (ChatUi.ChatKpiLiveVal is null) return;
-        var useWeekly = !showShort || chatBlocksGranularity == 10080;
         var summary = InteractionAnalyticsService.ComputeChatSummary(state.Kind, allTurns, quotaHistory, pool, useWeekly);
 
         if (summary.FocusWindow is { } focusWin)
@@ -245,11 +249,17 @@ public partial class MainWindow
         window.Rows("turns").ToDictionary(t => t.Text("reference") ?? "");
 
     private JsonElement RenderSessionQuota(ProviderState state, JsonElement summary, int turnCount,
-        bool questions, string? pool, bool showShort)
+        bool questions, string? pool, QuotaAvailability quota, bool useWeekly)
     {
-        ChatUi.ChatBlocksModeBox.Visibility = showShort ? Visibility.Visible : Visibility.Collapsed;
+        ChatUi.ChatBlocksModeBox.Visibility = VisibleWhen(quota.Both);
+        ChatUi.SessionQuotaCard.Visibility = VisibleWhen(quota.Any);
+        if (!quota.Any)
+        {
+            state.SelectedChatBlock = null;
+            lastChatTimelineBars = [];
+            return default;
+        }
 
-        var useWeekly = !showShort || chatBlocksGranularity == 10080;
         Ui.ApplySegmentedSelection(useWeekly ? "10080" : "300", ChatUi.ChatBlocks5hBtn, ChatUi.ChatBlocksWeekBtn);
 
         ChatUi.SessionBlocksTitle.Text = (useWeekly ? "Consumo semanal de este chat" : "Consumo de este chat por ventanas de 5 h")
@@ -283,21 +293,14 @@ public partial class MainWindow
         else if (selectedEntry is not null)
             state.SelectedChatBlock = selectedEntry.Selection;
 
-        var accent = Ui.Theme("AccentPrimary");
-        var surface = Ui.Theme("BgSurfaceAlt");
-        var border = Ui.Theme("BorderSubtle");
-        var primary = Ui.Theme("TextPrimary");
-        var allSelected = state.SelectedChatBlock is null;
         ChatUi.AllBlocksPillBtn.Content = $"Todo el chat ({Number(turnCount)})";
-        ChatUi.AllBlocksPillBtn.Background = allSelected ? accent : surface;
-        ChatUi.AllBlocksPillBtn.Foreground = allSelected ? Brushes.White : primary;
-        ChatUi.AllBlocksPillBtn.BorderBrush = allSelected ? accent : border;
+        Ui.SetButtonSelection(ChatUi.AllBlocksPillBtn, state.SelectedChatBlock is null);
 
         lastChatTimelineWeekly = useWeekly;
         lastChatTimelineBars = entries.Select(entry =>
         {
             string? weeklySummary = null;
-            if (!useWeekly)
+            if (!useWeekly && quota.HasWeekly)
             {
                 var weeklyDrops = entry.Window.Rows("weekly")
                     .Select(p => p.Get(questions ? "questions" : "automatic").Number("deltaPp"))
@@ -432,7 +435,7 @@ public partial class MainWindow
                 scopedToSubset: true));
     }
 
-    private static InteractionRow SessionRow(JsonElement turn, string? pool, bool questions, bool showShort, bool filtered,
+    private static InteractionRow SessionRow(JsonElement turn, string? pool, bool questions, QuotaAvailability quota, bool filtered,
         JsonElement shortSlice, (JsonElement Turn, DateTimeOffset? Reset)[] weekSlices)
     {
         var time = turn.Date("sentAt") ?? turn.Date("startedAt") ?? turn.Date("lastRequestAt");
@@ -459,11 +462,17 @@ public partial class MainWindow
                 "Semanal · el turno abarcó más de una semana de cuota.\n" + string.Join("\n", measuredWeeks.Select(slice =>
                     $"{Percent(slice.Turn.Number("deltaPp"))} · reinicio {slice.Reset?.ToLocalTime():dd/MM HH:mm}")));
 
-        var statuses = showShort ? new[] { shortQuota.Status, weeklyQuota.Status } : [weeklyQuota.Status];
-        var measurement = statuses.Contains("Compartida") ? "Compartida"
-            : statuses.All(s => s == "Exacta") ? "Exacta"
-            : statuses.Any(s => s is "Exacta" or "Parcial") ? "Parcial" : "Sin lectura";
-        var hint = showShort ? shortQuota.Hint + "\n\n" + weeklyQuota.Hint : weeklyQuota.Hint;
+        var measuredWindows = (quota.HasFiveHours, quota.HasWeekly) switch
+        {
+            (true, true) => new[] { shortQuota, weeklyQuota },
+            (true, false) => [shortQuota],
+            (false, true) => [weeklyQuota],
+            _ => [],
+        };
+        var measurement = measuredWindows.Any(cell => cell.Status == "Compartida") ? "Compartida"
+            : measuredWindows.Length > 0 && measuredWindows.All(cell => cell.Status == "Exacta") ? "Exacta"
+            : measuredWindows.Any(cell => cell.Status is "Exacta" or "Parcial") ? "Parcial" : "Sin lectura";
+        var hint = string.Join("\n\n", measuredWindows.Select(cell => cell.Hint));
 
         return new InteractionRow(
             turn.Text("reference") ?? "", time, time is { } stamp ? LocalTime(stamp) : "—",

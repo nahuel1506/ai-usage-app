@@ -449,6 +449,8 @@ internal static class BenchmarkExecutionService
         {
             start.Environment["PYTHONPATH"] = adapterDirectory;
             start.Environment["PYTHONDONTWRITEBYTECODE"] = "1";
+            if (PortableRuntime.Root is { } root)
+                start.Environment["PATH"] = Path.Combine(root, "runtime") + Path.PathSeparator + start.Environment["PATH"];
         }
         if (logPath is not null) Directory.CreateDirectory(Path.GetDirectoryName(logPath)!);
         using var localLog = logPath is null ? null : TextWriter.Synchronized(new StreamWriter(logPath, append: true) { AutoFlush = true });

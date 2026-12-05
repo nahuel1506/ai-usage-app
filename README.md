@@ -8,7 +8,7 @@ Aplicación de escritorio **local-first** para Windows que monitorea en vivo el 
 
 - **Monitoreo multiproveedor en paralelo (`Codex` y `Antigravity`):**
   - **Codex:** consulta cuota oficial en vivo (`5 horas` y `Semanal`) vía `codex app-server` (`account/rateLimits/read`) y analiza rollouts locales (`.jsonl` / `.jsonl.zst`) con caché incremental.
-  - **Antigravity:** consulta las **4 ventanas oficiales en vivo** (`Gemini 5 h`, `Gemini Semanal`, `Claude / GPT 5 h`, `Claude / GPT Semanal`) vía `agy -p "/usage" --output-format json` (0 tokens consumidos) y lee en modo solo lectura las bases locales de `~/.gemini/antigravity/conversations/*.db` (`node:sqlite`).
+  - **Antigravity:** consulta la cuota con `agy usage --json` y lee las bases locales de `~/.gemini/antigravity/conversations/*.db` en modo solo lectura. La interfaz muestra los grupos y ventanas que devuelve cada cuenta.
 - **Equivalente teórico de API con tarifas oficiales:**
   - Calcula el costo equivalente por **llamada**, por **pregunta**, por **sesión** y en ventanas de **24 h · 7 días · 30 días**.
   - Respeta la semántica exacta de tokens por proveedor (entrada inclusiva vs. exclusiva de caché, razonamiento incluido en salida) y aplica **tramos de contexto largo** (`> 272k` en OpenAI GPT-6.x / 5.4 y `> 200k` en Gemini Pro) llamada por llamada.
@@ -22,18 +22,17 @@ Aplicación de escritorio **local-first** para Windows que monitorea en vivo el 
   - **Benchmarks.** En **Pruebas**, configurá una tarea, elegí uno o más modelos y decidí si corrés con skills, sin skills o ambas condiciones A/B. La comparación muestra veredicto, tests, bajas de 5 horas y semanal, tiempo y tokens. En **Resultados** podés revisar el histórico y exportarlo. El equivalente API del plan se calcula al desplegarlo en Pruebas.
   - **Tema claro y oscuro:** detecta automáticamente la preferencia de Windows y permite alternar con un clic.
 
-## Requisitos
+## Abrir en Windows
 
-- **Windows 10 / 11 (x64)**
-- **[.NET 10 SDK / Desktop Runtime](https://dotnet.microsoft.com/)**
-- **[Node.js 24+](https://nodejs.org/)** (requerido por `node:sqlite` y descompresión Zstandard nativa)
-- Al menos uno de los proveedores autenticados en tu equipo:
-  - **OpenAI Codex** (sesión iniciada con ChatGPT)
-  - **Google Antigravity** + CLI oficial **`agy`** (`irm https://antigravity.google/cli/install.ps1 | iex`)
+Descargá y abrí el [portable de Windows x64](https://github.com/nahuel1506/ai-usage-app/releases/latest/download/AI-Usage-Intelligence-win-x64.exe) en Windows 10 u 11. El ejecutable incluye .NET, Node.js y los colectores. Detecta los agentes instalados y muestra los que podés usar. Si instalás otro agente después, usá **Consultar uso** para detectarlo.
 
-## Compilar y ejecutar
+Si usás Antigravity y falta `agy`, en **Resumen** aparece **Instalar lector de cuota**. AI Usage descarga el ejecutable oficial de Google y verifica su firma. Usá **Iniciar sesión** si la herramienta requiere acceso a tu cuenta. Las pruebas de benchmarks pueden requerir Python o Docker, según la tarea.
 
-Desde PowerShell en la raíz del repositorio:
+La versión portable busca actualizaciones al abrir y cada hora. Cuando termina de descargar y verificar una versión, aparece **Actualizar app**. La aplicación se reinicia para aplicarla y conserva la configuración y las mediciones locales.
+
+## Compilar y publicar
+
+Para compilar desde el repositorio se usan el SDK de .NET 10 y Node.js 24. Desde PowerShell en la raíz:
 
 ```powershell
 .\build.ps1
@@ -41,10 +40,18 @@ Desde PowerShell en la raíz del repositorio:
 
 El script ejecuta las pruebas unitarias, compila la app WPF en Release (`win-x64`) y genera `Abrir AI Usage Intelligence.exe` en la raíz (ignorado por Git).
 
-Para correr solo las pruebas unitarias:
+Cuando termines de probar, subí el código y generá un portable desde ese commit con un número de versión nuevo.
 
 ```powershell
-node --test poc/poc.test.mjs poc/antigravity.test.mjs poc/pricing.test.mjs
+.\build.ps1 -Portable -Version 1.0.1
+```
+
+Cada compilación portable reemplaza `desktop/bin/Portable/AI-Usage-Intelligence-win-x64.exe`. Adjuntá ese archivo con su nombre original a un [Release público](https://github.com/nahuel1506/ai-usage-app/releases) con el tag de la misma versión, por ejemplo `v1.0.1`. El enlace de descarga siempre apunta al último Release estable y la app comprueba el SHA-256 del archivo informado por GitHub.
+
+Para correr las pruebas unitarias:
+
+```powershell
+node --test poc/poc.test.mjs poc/antigravity.test.mjs poc/pricing.test.mjs poc/architecture.test.mjs
 python -B -m unittest -v poc/test_benchmarks.py
 ```
 

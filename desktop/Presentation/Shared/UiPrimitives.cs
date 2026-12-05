@@ -63,15 +63,36 @@ internal static class Ui
 
     internal static void ApplySegmentedSelection(string activeTag, params Button[] buttons)
     {
-        var activeBg = Theme("AccentPrimary");
-        var mutedFg = Theme("TextMuted");
-        foreach (var btn in buttons)
+        foreach (var button in buttons)
         {
-            if (btn is null) continue;
-            var selected = Equals(btn.Tag?.ToString(), activeTag);
-            btn.Background = selected ? activeBg : Brushes.Transparent;
-            btn.Foreground = selected ? Brushes.White : mutedFg;
+            if (button is not null)
+                SetButtonSelection(button, Equals(button.Tag?.ToString(), activeTag));
         }
+    }
+
+    internal static void SetButtonSelection(Button button, bool selected)
+    {
+        if (selected)
+        {
+            button.SetResourceReference(Control.BackgroundProperty, "BgSelected");
+            button.SetResourceReference(Control.BorderBrushProperty, "AccentPrimary");
+            button.SetResourceReference(Control.ForegroundProperty, "TextSelected");
+        }
+        else
+        {
+            button.ClearValue(Control.BackgroundProperty);
+            button.ClearValue(Control.BorderBrushProperty);
+            button.ClearValue(Control.ForegroundProperty);
+        }
+    }
+
+    internal static Border BuildBadge(string text, string backgroundKey = "BgSelected", string foregroundKey = "TextSelected")
+    {
+        var label = new TextBlock { Text = text, Style = FindStyle("BadgeText") };
+        label.SetResourceReference(TextBlock.ForegroundProperty, foregroundKey);
+        var badge = new Border { Style = FindStyle("Badge"), Child = label };
+        badge.SetResourceReference(Border.BackgroundProperty, backgroundKey);
+        return badge;
     }
 
     internal static T? FindClickedRowItem<T>(DependencyObject? source) where T : class

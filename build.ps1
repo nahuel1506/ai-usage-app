@@ -3,13 +3,19 @@
 .SYNOPSIS
     Ejecuta pruebas unitarias (Node.js y Python), compila la app WPF (.NET 10) y actualiza "Abrir AI Usage Intelligence.exe".
 #>
+param(
+    [switch]$Portable,
+    [ValidatePattern('^\d+\.\d+\.\d+$')]
+    [string]$Version = '1.0.0'
+)
+
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 Push-Location $root
 
 try {
     Write-Host '1/4 Ejecutando pruebas unitarias (Node.js)...' -ForegroundColor Cyan
-    node --test poc/poc.test.mjs poc/antigravity.test.mjs poc/pricing.test.mjs
+    node --test poc/poc.test.mjs poc/antigravity.test.mjs poc/pricing.test.mjs poc/architecture.test.mjs
     if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas unitarias de Node.js.' }
 
     Write-Host '2/4 Ejecutando pruebas unitarias de benchmarks (Python)...' -ForegroundColor Cyan
@@ -21,8 +27,13 @@ try {
         Write-Host 'Python no encontrado en PATH; se omitieron las pruebas de adaptadores Python.' -ForegroundColor Yellow
     }
 
+    if ($Portable) {
+        & (Join-Path $root 'build-portable.ps1') -Version $Version
+        return
+    }
+
     Write-Host '3/4 Compilando y publicando app de escritorio (.NET 10)...' -ForegroundColor Cyan
-    dotnet publish desktop\AiUsageIntelligence.csproj -c Release -r win-x64 --no-self-contained -p:PublishSingleFile=true -p:DebugType=none
+    dotnet publish desktop\AiUsageIntelligence.csproj -c Release -r win-x64 --no-self-contained -p:PublishSingleFile=true -p:DebugType=none "-p:Version=$Version"
     if ($LASTEXITCODE -ne 0) { throw 'Falló la compilación de .NET.' }
 
     Write-Host '4/4 Actualizando Abrir AI Usage Intelligence.exe...' -ForegroundColor Cyan

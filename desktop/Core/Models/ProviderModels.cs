@@ -17,6 +17,13 @@ internal enum ProviderStatusLevel
     Warning,
 }
 
+internal readonly record struct QuotaAvailability(bool HasFiveHours, bool HasWeekly)
+{
+    internal bool Any => HasFiveHours || HasWeekly;
+    internal bool Both => HasFiveHours && HasWeekly;
+    internal bool WeeklyOnly => HasWeekly && !HasFiveHours;
+}
+
 internal sealed record QuotaSample(DateTimeOffset At, JsonElement Root, bool Saved, ProviderKind Provider)
 {
     internal JsonElement Quota => Root.Get("quota");
@@ -48,8 +55,10 @@ internal sealed record QuotaSample(DateTimeOffset At, JsonElement Root, bool Sav
         return default;
     }
 
-    internal bool IsWeeklyOnly =>
-        !Left(300).HasValue && Left(10080).HasValue;
+    internal QuotaAvailability AvailableWindows(string? pool = null) =>
+        new(Left(300, pool).HasValue, Left(10080, pool).HasValue);
+
+    internal bool IsWeeklyOnly => AvailableWindows().WeeklyOnly;
 
     internal double? Left(int minutes, string? pool = null) =>
         Window(minutes, pool).Number("usedPercent") is { } used ? Math.Clamp(100 - used, 0, 100) : null;

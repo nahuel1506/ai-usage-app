@@ -9,18 +9,12 @@ namespace AIUsage.Presentation.Charts;
 
 internal static partial class ChartRenderer
 {
-    internal static readonly SolidColorBrush[] Palette =
-    [
-        ThemeManager.FrozenBrush("#6366F1"),
-        ThemeManager.FrozenBrush("#14B8A6"),
-        ThemeManager.FrozenBrush("#F59E0B"),
-        ThemeManager.FrozenBrush("#A855F7"),
-        ThemeManager.FrozenBrush("#EC4899"),
-        ThemeManager.FrozenBrush("#3B82F6"),
-    ];
+    private static readonly string[] SeriesColorKeys =
+        ["AccentPrimary", "AccentSecondary", "AccentBlue", "AccentPurple", "AccentRose", "AccentAmber"];
 
-    private static readonly SolidColorBrush WarnBrush = ThemeManager.FrozenBrush("#F59E0B");
-    private static readonly SolidColorBrush DangerBrush = ThemeManager.FrozenBrush("#EF4444");
+    internal static string SeriesColorKey(int index) => SeriesColorKeys[index % SeriesColorKeys.Length];
+    internal static SolidColorBrush SeriesBrush(int index) => Ui.ThemeSolid(SeriesColorKey(index));
+
     private static readonly DoubleCollection DashedStroke = FreezeDash(3, 3);
     private static readonly DoubleCollection ParetoDash = FreezeDash(5, 4);
     private static readonly DoubleCollection SkillTrajectoryDash = FreezeDash(5, 3);
@@ -75,14 +69,16 @@ internal static partial class ChartRenderer
         double bottomPad)
     {
         var width = canvas.ActualWidth;
-        var height = canvas.ActualHeight;
-        if (rows.Count == 0 || width < 140 || height < 60) return;
+        var height = double.IsNaN(canvas.Height) ? canvas.ActualHeight : canvas.Height;
+        if (rows.Count == 0 || width < 140 || height <= topPad + bottomPad) return;
 
         var muted = Ui.Theme("TextMuted");
         var primary = Ui.Theme("TextPrimary");
         var trackBg = Ui.Theme("TrackBg");
 
-        var barAreaW = Math.Max(60, width - labelW - valueW - 14);
+        labelW = Math.Min(labelW, width * 0.34);
+        valueW = Math.Min(valueW, width * 0.42);
+        var barAreaW = width - labelW - valueW - 14;
         var rowH = Math.Min(maxRowH, (height - topPad - bottomPad) / rows.Count);
         var barH = Math.Clamp(rowH * 0.54, 10, 18);
 
@@ -116,7 +112,7 @@ internal static partial class ChartRenderer
             var valLbl = new TextBlock
             {
                 Text = r.ValueText, Width = valueW, FontSize = 11.2, FontWeight = FontWeights.SemiBold,
-                Foreground = muted, TextAlignment = TextAlignment.Right,
+                Foreground = muted, TextAlignment = TextAlignment.Right, TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = r.Tooltip,
             };
             Canvas.SetLeft(valLbl, labelW + barAreaW + 8);
             Canvas.SetTop(valLbl, y + (rowH - 16) / 2);
@@ -154,7 +150,7 @@ internal static partial class ChartRenderer
         var height = canvas.ActualHeight;
         if (bars.Count == 0 || width < 140 || height < 80) return;
 
-        var gridBrush = Ui.Theme("GridLine");
+        var gridBrush = Ui.Theme("ChartGrid");
         var muted = Ui.Theme("TextMuted");
         var mutedColor = Ui.ThemeSolid("TextMuted").Color;
         var ghostFill = FrozenAlphaBrush(mutedColor, 58);
@@ -307,12 +303,8 @@ internal static partial class ChartRenderer
             {
                 var poolLabel = Ui.PoolLabel(bar.Pool);
                 var badgeText = slot >= 142 && bar.Pool is not null and not "codex" ? $"ACTUAL · {poolLabel}" : "ACTUAL";
-                var pill = new Border
-                {
-                    Background = accent, CornerRadius = new CornerRadius(4),
-                    Padding = new Thickness(6, 1.5, 6, 1.5), IsHitTestVisible = false,
-                    Child = new TextBlock { Text = badgeText, Foreground = Brushes.White, FontSize = 9.5, FontWeight = FontWeights.SemiBold },
-                };
+                var pill = Ui.BuildBadge(badgeText);
+                pill.IsHitTestVisible = false;
                 pill.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
                 Canvas.SetLeft(pill, x + Math.Max(2, (slot - pill.DesiredSize.Width) / 2));
                 Canvas.SetTop(pill, 4);

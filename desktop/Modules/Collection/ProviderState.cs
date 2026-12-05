@@ -11,8 +11,12 @@ namespace AIUsage.Modules.Collection;
 internal sealed class ProviderState(ProviderKind kind)
 {
     public ProviderKind Kind { get; } = kind;
+    public bool Detected { get; set; }
     public List<QuotaSample> Samples { get; } = [];
     public QuotaSample? LatestSample { get; set; }
+    public QuotaAvailability QuotaFor(string? pool = null) => LatestSample?.AvailableWindows(pool) ?? default;
+    public string? PrimaryQuotaPool => Kind == ProviderKind.Codex ? null
+        : QuotaFor("gemini").Any ? "gemini" : QuotaFor("claude_gpt").Any ? "claude_gpt" : null;
     public string? AccountScope { get; set; }
     public Collector? Collector { get; set; }
     public Process? Active { get; set; }
