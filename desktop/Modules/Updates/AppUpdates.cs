@@ -12,6 +12,8 @@ namespace AIUsage.Modules.Updates;
 
 internal sealed record ReleaseAsset(Version Version, Uri Url, string Sha256, long Size);
 internal sealed record PreparedUpdate(ReleaseAsset Asset, string Path);
+internal enum UpdateCheckStatus { UpToDate, UpdateAvailable, Error }
+internal sealed record UpdateCheckResult(UpdateCheckStatus Status, ReleaseAsset? Asset = null, string? ErrorMessage = null);
 
 internal static class AppUpdates
 {
@@ -21,6 +23,9 @@ internal static class AppUpdates
     private const string Repository = "nahuel1506/ai-usage-app";
     private const string Package = "AI-Usage-Intelligence-win-x64.exe";
     private const long MaxPackageBytes = 512 * 1024 * 1024;
+    private static readonly object EtagGate = new();
+    private static string? cachedEtag;
+    private static ReleaseAsset? cachedRelease;
     private static readonly HttpClient Http = new()
     {
         Timeout = TimeSpan.FromSeconds(30),
@@ -33,16 +38,66 @@ internal static class AppUpdates
     private static Version ThreePartVersion(Version version) => new(version.Major, version.Minor, Math.Max(0, version.Build));
     private static string UpdatesFolder => Path.Combine(AppConfig.DefaultDataDir(), "updates");
 
-    internal static async Task<ReleaseAsset?> CheckAsync(CancellationToken cancellation)
+    internal static async Task<UpdateCheckResult> CheckAsync(CancellationToken cancellation)
     {
+        string? etag;
+        lock (EtagGate) etag = cachedEtag;
+
         using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Repository}/releases/latest");
         request.Headers.UserAgent.ParseAdd($"AIUsageIntelligence/{CurrentVersion}");
         request.Headers.Accept.ParseAdd("application/vnd.github+json");
-        using var response = await Http.SendAsync(request, cancellation);
-        if (response.StatusCode == HttpStatusCode.NotFound) return null;
-        response.EnsureSuccessStatusCode();
-        using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellation));
-        return SelectRelease(json.RootElement, CurrentVersion);
+        if (!string.IsNullOrEmpty(etag))
+            request.Headers.TryAddWithoutValidation("If-None-Match", etag);
+
+        try
+        {
+            using var response = await Http.SendAsync(request, cancellation);
+            if (response.StatusCode == HttpStatusCode.NotModified)
+            {
+                ReleaseAsset? cached;
+                lock (EtagGate) cached = cachedRelease;
+                return cached is not null && cached.Version > CurrentVersion
+                    ? new UpdateCheckResult(UpdateCheckStatus.UpdateAvailable, cached)
+                    : new UpdateCheckResult(UpdateCheckStatus.UpToDate);
+            }
+            if (response.StatusCode == HttpStatusCode.NotFound)
+            {
+                lock (EtagGate) { cachedEtag = null; cachedRelease = null; }
+                return new UpdateCheckResult(UpdateCheckStatus.UpToDate);
+            }
+            if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+                return new UpdateCheckResult(UpdateCheckStatus.Error, ErrorMessage: "Límite de consultas de GitHub alcanzado. Reintentá en unos minutos.");
+            if (!response.IsSuccessStatusCode)
+                return new UpdateCheckResult(UpdateCheckStatus.Error, ErrorMessage: $"GitHub respondió HTTP {(int)response.StatusCode}.");
+
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellation));
+            var selected = SelectRelease(json.RootElement, CurrentVersion);
+            var responseEtag = response.Headers.ETag?.ToString();
+            lock (EtagGate)
+            {
+                cachedEtag = string.IsNullOrWhiteSpace(responseEtag) ? null : responseEtag;
+                cachedRelease = selected;
+            }
+            return selected is not null
+                ? new UpdateCheckResult(UpdateCheckStatus.UpdateAvailable, selected)
+                : new UpdateCheckResult(UpdateCheckStatus.UpToDate);
+        }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            return new UpdateCheckResult(UpdateCheckStatus.Error, ErrorMessage: "Tiempo agotado al consultar GitHub.");
+        }
+        catch (HttpRequestException)
+        {
+            return new UpdateCheckResult(UpdateCheckStatus.Error, ErrorMessage: "Sin conexión para comprobar actualizaciones.");
+        }
+        catch (JsonException)
+        {
+            return new UpdateCheckResult(UpdateCheckStatus.Error, ErrorMessage: "Respuesta inválida al consultar actualizaciones.");
+        }
     }
 
     internal static ReleaseAsset? SelectRelease(JsonElement release, Version current)
@@ -68,7 +123,7 @@ internal static class AppUpdates
         return null;
     }
 
-    internal static async Task<PreparedUpdate> PrepareAsync(ReleaseAsset asset, CancellationToken cancellation)
+    internal static async Task<PreparedUpdate> PrepareAsync(ReleaseAsset asset, CancellationToken cancellation, IProgress<int>? progress = null)
     {
         var folder = UpdatesFolder;
         Directory.CreateDirectory(folder);
@@ -79,7 +134,10 @@ internal static class AppUpdates
         var token = limit.Token;
         if (File.Exists(path) && await IsPackageValidAsync(path, asset.Size, asset.Sha256, token) &&
             FileVersion(path) == asset.Version)
+        {
+            progress?.Report(100);
             return new PreparedUpdate(asset, path);
+        }
 
         try
         {
@@ -95,11 +153,22 @@ internal static class AppUpdates
             {
                 var buffer = new byte[81920];
                 long received = 0;
+                int lastPercent = -1;
+                progress?.Report(0);
                 while (await response.ReadAsync(buffer, token) is var count && count > 0)
                 {
                     received += count;
                     if (received > asset.Size) throw new InvalidDataException("La actualización excede el tamaño informado.");
                     await file.WriteAsync(buffer.AsMemory(0, count), token);
+                    if (asset.Size > 0)
+                    {
+                        var percent = (int)Math.Clamp(received * 100L / asset.Size, 0, 100);
+                        if (percent != lastPercent)
+                        {
+                            lastPercent = percent;
+                            progress?.Report(percent);
+                        }
+                    }
                 }
             }
             if (!await IsPackageValidAsync(pending, asset.Size, asset.Sha256, token) ||

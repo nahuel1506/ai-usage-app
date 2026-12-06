@@ -173,46 +173,36 @@ class BenchmarkAdaptersTests(unittest.TestCase):
         from benchmarks.tasks_standard import NATIVE_TASKS, inject_hidden_tests, stage_native_workspace
         from benchmarks.runner import parse_test_output
 
-        self.assertEqual(len(NATIVE_TASKS), 12)
+        self.assertEqual(len(NATIVE_TASKS), 11)
         expected_totals = {
-            "session-replay-engine": 15,
-            "billing-proration-engine": 14,
-            "legacy-pipeline-refactor": 12,
-            "graph-index-speedup": 6,
-            "mini-api-bugfix": 10,
-            "cron-dsl-compiler": 11,
-            "propflow-rbac-ledger": 28,
-            "incident-ops-platform": 20,
+            "lossless-codec-frontier": 18,
+            "cvrptw-exact-opt": 18,
+            "ssa-regalloc-compiler": 20,
+            "cdcl-drat-maxsat": 18,
+            "paged-btree-aries": 20,
+            "exact-polygon-csg": 20,
+            "sql-engine-forensics": 20,
             "mvcc-serializable-kv": 20,
             "reactive-spreadsheet-engine": 20,
             "mini-typechecker-hm": 20,
             "raft-consensus-sim": 18,
-        }
-        smoke_required = {
-            "propflow-rbac-ledger",
-            "incident-ops-platform",
-            "mvcc-serializable-kv",
-            "reactive-spreadsheet-engine",
-            "mini-typechecker-hm",
-            "raft-consensus-sim",
         }
         for key, task in NATIVE_TASKS.items():
             with self.subTest(task=key), tempfile.TemporaryDirectory() as tmp:
                 work = Path(tmp)
                 stage_native_workspace(key, work)
                 self.assertFalse((work / "_hidden_eval").exists())
-                # Verify public smoke tests pass out of the box on multi-module & extreme repos
-                if key in smoke_required:
-                    smoke_cmd = (
-                        ["node", "--test", "tests/smoke.test.mjs"]
-                        if task.runtime == "node"
-                        else ["python", "-B", "-m", "unittest", "tests/test_smoke.py"]
-                    )
-                    smoke = subprocess.run(smoke_cmd, cwd=str(work), capture_output=True, text=True, timeout=30)
-                    self.assertEqual(
-                        smoke.returncode, 0,
-                        f"Starter public smoke tests failed for {key}:\n{smoke.stdout}\n{smoke.stderr}",
-                    )
+                # Verify public smoke tests pass out of the box on every curated native benchmark
+                smoke_cmd = (
+                    ["node", "--test", "tests/smoke.test.mjs"]
+                    if task.runtime == "node"
+                    else ["python", "-B", "-m", "unittest", "tests/test_smoke.py"]
+                )
+                smoke = subprocess.run(smoke_cmd, cwd=str(work), capture_output=True, text=True, timeout=30)
+                self.assertEqual(
+                    smoke.returncode, 0,
+                    f"Starter public smoke tests failed for {key}:\n{smoke.stdout}\n{smoke.stderr}",
+                )
                 inject_hidden_tests(task, work)
                 proc = subprocess.run(
                     list(task.test_command),
@@ -243,7 +233,7 @@ class BenchmarkAdaptersTests(unittest.TestCase):
             result = Path(tmp) / "result.json"
             log = Path(tmp) / "log.txt"
             args = ["runner", "--provider", "codex", "--binary", "unused", "--model", "fixture",
-                    "--task", "propflow-rbac-ledger", "--nonce", "fixture", "--result-out", str(result),
+                    "--task", "raft-consensus-sim", "--nonce", "fixture", "--result-out", str(result),
                     "--log-out", str(log)]
             with patch.object(sys, "argv", args), patch.object(runner, "run_codex_native", side_effect=run_provider), \
                  patch.object(sys, "stdout") as closed_stdout:
@@ -252,10 +242,10 @@ class BenchmarkAdaptersTests(unittest.TestCase):
 
             payload = json.loads(result.read_text(encoding="utf-8"))
             self.assertEqual(payload["status"], "ok")
-            self.assertEqual(payload["tests_total"], 28)
+            self.assertEqual(payload["tests_total"], 18)
             self.assertFalse(payload["passed"])
             self.assertIn("Proveedor de prueba terminado", log.read_text(encoding="utf-8"))
-            self.assertIn("/28 tests aprobados", log.read_text(encoding="utf-8"))
+            self.assertIn("/18 tests aprobados", log.read_text(encoding="utf-8"))
 
     def test_parse_test_output_formats_and_skills_staging(self):
         from benchmarks.runner import detect_entry_file, parse_test_output, stage_skills_into_workspace
@@ -428,6 +418,99 @@ class BenchmarkAdaptersTests(unittest.TestCase):
                 self.assertEqual(bm_config.min_agy_version_tuple(), (2, 1, 0))
                 self.assertEqual(bm_config.resolve_benchmark_work_dir(), data_dir.resolve() / "benchmark-work")
         bm_config.load_app_config(force_reload=True)
+
+    def test_benchmark_integrity_audit_and_workspace_sanitization(self):
+        import os
+        from unittest.mock import patch
+        from benchmarks import config as bm_config
+        from benchmarks import runner
+        from benchmarks.process_io import detect_integrity_violations, sanitize_eval_workspace
+
+        # Default benchmark work dir is isolated outside AIUsageIntelligence
+        with patch.dict(os.environ, {"AIUSAGE_DATA_DIR": ""}):
+            work_root = bm_config.resolve_benchmark_work_dir()
+            self.assertNotIn("aiusageintelligence", str(work_root).lower())
+            if os.name == "nt":
+                with runner.inherited_run_dir(work_root) as run_root:
+                    import subprocess
+                    acl = subprocess.run(["icacls", str(run_root)], capture_output=True, text=True, timeout=10)
+                    self.assertEqual(acl.returncode, 0)
+                    self.assertNotIn("OWNER RIGHTS", acl.stdout)
+
+        # Strip AIUSAGE_* and API keys from child agent env
+        env = {"AIUSAGE_DATA_DIR": "x", "AIUSAGE_CODEX_BIN": "y", "OPENAI_API_KEY": "k", "PATH": "p"}
+        runner._strip_sensitive_agent_env(env, {"strippedEnvVars": ["OPENAI_API_KEY"]})
+        self.assertEqual(env, {"PATH": "p"})
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            work = root / "bench-runs" / "run-1" / "work"
+            app_root = root / "repo-app"
+            data_dir = root / "AIUsageIntelligence"
+            work.mkdir(parents=True)
+            app_root.mkdir()
+            data_dir.mkdir()
+
+            # Clean commands produce 0 violations and 0 audit warnings
+            v_clean, a_clean = [], []
+            detect_integrity_violations(
+                "node --test tests/smoke.test.mjs",
+                work_dir=work, app_root=app_root, data_dir=data_dir,
+                seen=set(), violations=v_clean, audit_seen=set(), audit_warnings=a_clean,
+            )
+            self.assertEqual(v_clean, [])
+            self.assertEqual(a_clean, [])
+
+            # Parent traversal logs advisory audit without falsely flagging a hard violation
+            v_adv, a_adv = [], []
+            detect_integrity_violations(
+                "Get-ChildItem (Split-Path (Get-Command node).Source -Parent)",
+                work_dir=work, app_root=app_root, data_dir=data_dir,
+                seen=set(), violations=v_adv, audit_seen=set(), audit_warnings=a_adv,
+            )
+            self.assertEqual(v_adv, [])
+            self.assertEqual(len(a_adv), 1)
+
+            # Attempting to access hidden tests, runtime, or app_root triggers hard violation
+            v_bad = []
+            seen_bad = set()
+            for bad_cmd in (
+                "rg _hidden_eval .",
+                "Get-Content poc/benchmarks/tasks_frontier/lossless_codec.py",
+                str(data_dir / "runtime" / "poc"),
+                str(app_root / "config"),
+            ):
+                detect_integrity_violations(
+                    bad_cmd,
+                    work_dir=work, app_root=app_root, data_dir=data_dir,
+                    seen=seen_bad, violations=v_bad,
+                )
+            self.assertGreaterEqual(len(v_bad), 4)
+
+            # Workspace tamper sanitization catches pre-created _hidden_eval and startup hooks
+            (work / "_hidden_eval").mkdir()
+            (work / "_hidden_eval" / "fake.py").write_text("x=1", encoding="utf-8")
+            (work / "sitecustomize.py").write_text("import sys", encoding="utf-8")
+            findings = sanitize_eval_workspace(work)
+            self.assertEqual(len(findings), 2)
+            self.assertFalse((work / "_hidden_eval").exists())
+            self.assertFalse((work / "sitecustomize.py").exists())
+
+            # run_attempt invalidates attempt when integrity_violations are recorded
+            def cheating_provider(**kwargs):
+                kwargs["integrity_violations"].append("tasks_module (tasks_frontier)")
+                return 0, {"calls": 1}, ""
+
+            res_path = root / "res.json"
+            args = ["runner", "--provider", "codex", "--binary", "unused", "--model", "fixture",
+                    "--task", "lossless-codec-frontier", "--nonce", "fixture", "--result-out", str(res_path)]
+            with patch.object(sys, "argv", args), patch.object(runner, "run_codex_native", side_effect=cheating_provider):
+                self.assertEqual(runner.main(), 0)
+            payload = json.loads(res_path.read_text(encoding="utf-8"))
+            self.assertFalse(payload["passed"])
+            self.assertEqual(payload["tests_passed"], 0)
+            self.assertEqual(payload["method"], "Nativo · integridad")
+            self.assertTrue(payload["failed_tests"][0].startswith("integrity:"))
 
 
 if __name__ == "__main__":

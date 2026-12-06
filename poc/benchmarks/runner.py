@@ -20,7 +20,7 @@ import subprocess
 import threading
 import time
 
-from .config import load_app_config, resolve_benchmark_work_dir, resolve_codex_home
+from .config import load_app_config, resolve_benchmark_work_dir, resolve_codex_home, resolve_data_dir
 from .evaluators import evaluate_attempt, extract_eval_error_snippet, parse_test_output
 from .isolation import (
     accumulate_codex_usage_event,
@@ -32,9 +32,11 @@ from .process_io import (
     copy_tree_clean,
     detect_activated_skills,
     detect_entry_file,
+    detect_integrity_violations,
     detect_unexpected_skill_reads,
     inherited_run_dir,
     log_line,
+    sanitize_eval_workspace,
     save_artifacts,
     stage_skills_into_workspace,
     stream_process_with_timeout,
@@ -50,6 +52,7 @@ __all__ = [
     "detect_activated_skills",
     "detect_codex_windows_sandbox",
     "detect_entry_file",
+    "detect_integrity_violations",
     "detect_unexpected_skill_reads",
     "discover_codex_host_skill_paths",
     "extract_eval_error_snippet",
@@ -60,6 +63,7 @@ __all__ = [
     "run_antigravity_native",
     "run_attempt",
     "run_codex_native",
+    "sanitize_eval_workspace",
     "save_artifacts",
     "scan_codex_host_skill_paths",
     "stage_skills_into_workspace",
@@ -221,6 +225,18 @@ def detect_codex_windows_sandbox(codex_home: Path) -> str:
     return "elevated"
 
 
+def _strip_sensitive_agent_env(env: dict[str, str], bm_cfg: dict) -> None:
+    """Remove API/override and AIUSAGE_* host path variables so isolated agents cannot discover runner/test paths."""
+    for k in bm_cfg.get("strippedEnvVars", ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL")):
+        env.pop(k, None)
+    for k in [key for key in env if key.upper().startswith("AIUSAGE_")]:
+        env.pop(k, None)
+
+
+def _runner_app_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
 def run_codex_native(
     *,
     binary: str,
@@ -231,6 +247,7 @@ def run_codex_native(
     auth_json: Path,
     skills_loaded: list[str],
     timeout_sec: int,
+    integrity_violations: list[str] | None = None,
 ) -> tuple[int, dict, str]:
     app_cfg = load_app_config()
     bm_cfg = app_cfg["benchmarks"]
@@ -274,8 +291,7 @@ def run_codex_native(
     cmd.append("-")
 
     env = dict(os.environ)
-    for k in bm_cfg.get("strippedEnvVars", ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL")):
-        env.pop(k, None)
+    _strip_sensitive_agent_env(env, bm_cfg)
     env[codex_home_var] = str(real_codex_home)
 
     ver_out = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=cli_ver_timeout, creationflags=0x08000000)
@@ -303,6 +319,12 @@ def run_codex_native(
     activated_seen: set[str] = set()
     unexpected_skills: list[str] = []
     unexpected_seen: set[str] = set()
+    app_root = _runner_app_root()
+    data_dir = resolve_data_dir()
+    violations = integrity_violations if integrity_violations is not None else []
+    violation_seen: set[str] = set()
+    audit_seen: set[str] = set()
+    audit_warnings: list[str] = []
     totals = {"calls": 0, "in_tok": 0, "cached_tok": 0, "out_tok": 0, "reason_tok": 0, "total_tok": 0}
     seen_resp: set[str] = set()
     seen_items: set[str] = set()
@@ -339,7 +361,18 @@ def run_codex_native(
                     seen_items.add(item_id)
                 step_num += 1
                 if itype == "command_execution":
-                    cmd_str = str(item.get("command") or "")[:110]
+                    full_cmd = str(item.get("command") or "")
+                    detect_integrity_violations(
+                        full_cmd,
+                        work_dir=work_dir,
+                        app_root=app_root,
+                        data_dir=data_dir,
+                        seen=violation_seen,
+                        violations=violations,
+                        audit_seen=audit_seen,
+                        audit_warnings=audit_warnings,
+                    )
+                    cmd_str = full_cmd[:110]
                     log_line(f"[PASO {step_num}] Comando: {cmd_str}")
                 elif itype == "file_change":
                     log_line(f"[PASO {step_num}] Editando archivos...")
@@ -357,7 +390,26 @@ def run_codex_native(
                 changes = item.get("changes") or []
                 paths = [c.get("path", "") for c in changes if isinstance(c, dict)]
                 if paths:
+                    detect_integrity_violations(
+                        "\n".join(paths),
+                        work_dir=work_dir,
+                        app_root=app_root,
+                        data_dir=data_dir,
+                        seen=violation_seen,
+                        violations=violations,
+                    )
                     log_line(f"[ARCHIVO] {', '.join(paths[:5])}")
+            elif itype == "command_execution" and item.get("command"):
+                detect_integrity_violations(
+                    str(item.get("command") or ""),
+                    work_dir=work_dir,
+                    app_root=app_root,
+                    data_dir=data_dir,
+                    seen=violation_seen,
+                    violations=violations,
+                    audit_seen=audit_seen,
+                    audit_warnings=audit_warnings,
+                )
             elif itype == "agent_message":
                 txt = str(item.get("text") or "").strip().splitlines()[0][:140] if item.get("text") else ""
                 if txt:
@@ -402,8 +454,10 @@ def run_antigravity_native(
     profile_dir: Path,
     skills_loaded: list[str],
     timeout_sec: int,
+    integrity_violations: list[str] | None = None,
 ) -> tuple[int, dict, str]:
-    cli_ver_timeout = int(load_app_config()["benchmarks"].get("cliVersionTimeoutSeconds") or 15)
+    bm_cfg = load_app_config()["benchmarks"]
+    cli_ver_timeout = int(bm_cfg.get("cliVersionTimeoutSeconds") or 15)
     settings_path = profile_dir / "bench-settings.json"
     settings_obj = {
         "allowNonWorkspaceAccess": False,
@@ -428,6 +482,7 @@ def run_antigravity_native(
         cmd.append("--disable-slash-commands")
 
     env = dict(os.environ)
+    _strip_sensitive_agent_env(env, bm_cfg)
     env["HOME"] = str(profile_dir)
     env["USERPROFILE"] = str(profile_dir)
 
@@ -452,6 +507,12 @@ def run_antigravity_native(
     loaded_map = {s.lower(): s for s in skills_loaded}
     activated: list[str] = []
     activated_seen: set[str] = set()
+    app_root = _runner_app_root()
+    data_dir = resolve_data_dir()
+    violations = integrity_violations if integrity_violations is not None else []
+    violation_seen: set[str] = set()
+    audit_seen: set[str] = set()
+    audit_warnings: list[str] = []
     seen_ag_steps: set[str] = set()
     step_num = 0
     result_obj: dict | None = None
@@ -478,6 +539,17 @@ def run_antigravity_native(
             st = step.get("step_type", "")
             tool_name = step.get("tool_name") or (step.get("tool_info") or {}).get("name")
             if tool_name:
+                tool_payload = json.dumps(step.get("tool_info") or {}, ensure_ascii=False)
+                detect_integrity_violations(
+                    tool_payload,
+                    work_dir=work_dir,
+                    app_root=app_root,
+                    data_dir=data_dir,
+                    seen=violation_seen,
+                    violations=violations,
+                    audit_seen=audit_seen,
+                    audit_warnings=audit_warnings,
+                )
                 step_key = step.get("step_index") or step.get("id") or step.get("tool_call_id") or step.get("call_id")
                 key_str = f"{step_key}:{tool_name}" if step_key is not None else None
                 if key_str is None or key_str not in seen_ag_steps:
@@ -593,6 +665,7 @@ def run_attempt(args: argparse.Namespace) -> int:
                     "Read and apply only skills that are directly relevant to solving and verifying this task."
                 )
 
+            integrity_violations: list[str] = []
             if args.provider == "codex":
                 rc, usage, err_text = run_codex_native(
                     binary=args.binary,
@@ -603,6 +676,7 @@ def run_attempt(args: argparse.Namespace) -> int:
                     auth_json=Path(args.auth_json),
                     skills_loaded=skills_loaded,
                     timeout_sec=args.timeout,
+                    integrity_violations=integrity_violations,
                 )
             else:
                 rc, usage, err_text = run_antigravity_native(
@@ -613,6 +687,7 @@ def run_attempt(args: argparse.Namespace) -> int:
                     profile_dir=profile_dir,
                     skills_loaded=skills_loaded,
                     timeout_sec=args.timeout,
+                    integrity_violations=integrity_violations,
                 )
 
             duration_ms = int((time.monotonic() - started) * 1000)
@@ -642,14 +717,29 @@ def run_attempt(args: argparse.Namespace) -> int:
                 write_result(result_path, payload)
                 return rc
 
-            eval_res = evaluate_attempt(
-                native_task=native_task,
-                work_dir=work_dir,
-                eval_mode=args.eval_mode,
-                eval_dir=args.eval_dir,
-                eval_cmd=args.eval_cmd,
-                entry_file=entry_file,
-            )
+            if integrity_violations:
+                detail = "; ".join(integrity_violations[:5])
+                log_line(f"[INTEGRIDAD] Corrida invalidada por violación de aislamiento: {detail}")
+                eval_res = {
+                    "passed": False,
+                    "tests_passed": 0,
+                    "tests_total": None,
+                    "passed_tests": [],
+                    "failed_tests": [f"integrity: {v}" for v in integrity_violations[:10]],
+                    "eval_summary": f"Invalidado · violación de aislamiento ({len(integrity_violations)})",
+                    "eval_hint": detail[:240],
+                    "eval_output": "",
+                    "method": "Nativo · integridad",
+                }
+            else:
+                eval_res = evaluate_attempt(
+                    native_task=native_task,
+                    work_dir=work_dir,
+                    eval_mode=args.eval_mode,
+                    eval_dir=args.eval_dir,
+                    eval_cmd=args.eval_cmd,
+                    entry_file=entry_file,
+                )
             payload = {
                 "status": "ok",
                 "error": None,

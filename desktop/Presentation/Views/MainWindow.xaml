@@ -97,6 +97,8 @@
                         <Button x:Name="AppUpdateButton" Style="{StaticResource Nav}" Click="UpdateApplication"
                                 Content="Buscar actualización" ContentTemplate="{StaticResource ShellActionContent}"
                                 Tag="{StaticResource IconDownloadGeo}" Visibility="Collapsed" ToolTipService.ShowOnDisabled="True"/>
+                        <TextBlock x:Name="AppUpdateStatusText" FontSize="11" Foreground="{DynamicResource TextMuted}"
+                                   Margin="12,1,8,6" TextWrapping="Wrap" Visibility="Collapsed"/>
                         <Button x:Name="ThemeButton" Style="{StaticResource Nav}" Click="ToggleTheme" Content="Tema claro"/>
                     </StackPanel>
                 </Border>
@@ -125,6 +127,24 @@
                         </TextBlock>
                     </DockPanel>
                 </DockPanel>
+
+                <!-- App Update Banner -->
+                <Border x:Name="AppUpdateBanner" Visibility="Collapsed" Margin="0,0,0,14" Padding="14,10" CornerRadius="10"
+                        Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}" BorderThickness="1">
+                    <DockPanel LastChildFill="True">
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                            <Button x:Name="AppUpdateBannerAction" Style="{StaticResource PrimaryButton}" Click="UpdateApplication" Content="Actualizar y reiniciar" Padding="12,6"/>
+                            <Button x:Name="AppUpdateBannerDismiss" Click="DismissUpdateBanner" Content="Después" Padding="10,6" Margin="8,0,0,0"/>
+                        </StackPanel>
+                        <DockPanel VerticalAlignment="Center">
+                            <Ellipse x:Name="AppUpdateBannerDot" DockPanel.Dock="Left" Width="8" Height="8" Fill="{DynamicResource AccentPrimary}" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock x:Name="AppUpdateBannerTitle" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}"/>
+                                <TextBlock x:Name="AppUpdateBannerDetail" FontSize="11.5" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </DockPanel>
+                    </DockPanel>
+                </Border>
 
                 <!-- Modular Views -->
                 <ov:OverviewView x:Name="OverviewPanel"/>

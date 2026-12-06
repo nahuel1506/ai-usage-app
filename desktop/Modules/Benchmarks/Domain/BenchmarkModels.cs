@@ -35,7 +35,7 @@ internal sealed record TaskTemplate(
     bool NeedsLocalNetwork = false,
     string? NativeTask = null,
     bool IsCustom = false,
-    int DifficultyRank = 2, // 1=Media, 2=Alta, 3=Muy alta, 4=Extrema (Nativo), 5=Extrema (Docker), 6=Personalizado, 7=Manual
+    int DifficultyRank = 2, // 1=Frontera (Nativo), 2=Extrema (Nativo), 3=Extrema (Docker), 4=Personalizado, 5=Manual
     string DifficultyLabel = "Media",
     string Methodology = "",
     string? EmpiricalSummary = null,

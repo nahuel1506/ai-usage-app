@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from ..tasks_large import LargeNativeTaskSpec
+from ..task_spec import NativeTask
 
 _WORKSPACE: dict[str, str] = {
     "package.json": json.dumps(
@@ -1101,7 +1101,7 @@ test('18 adversarial chaos fuzz (Seed B: concurrent writes + linearizable readIn
 """,
 }
 
-RAFT_SIM_TASK = LargeNativeTaskSpec(
+RAFT_SIM_TASK = NativeTask(
     id="native/raft-consensus-sim",
     label="Consenso Raft determinista · Fig. 8, Pre-Vote, ReadIndex y Snapshots (Node.js)",
     category="Sistemas Distribuidos & Consenso",

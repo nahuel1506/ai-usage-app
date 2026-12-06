@@ -78,8 +78,10 @@ def resolve_data_dir() -> Path:
 
 
 def resolve_benchmark_work_dir() -> Path:
-    """Return the per-user workspace root inheriting explicit user-SID ACLs on Windows."""
-    return resolve_data_dir() / "benchmark-work"
+    """Return a per-user workspace root isolated from app/runtime files while keeping explicit user-SID ACLs."""
+    if (os.environ.get("AIUSAGE_DATA_DIR") or "").strip():
+        return resolve_data_dir() / "benchmark-work"
+    return (Path(tempfile.gettempdir()) / "bench-runs").resolve()
 
 
 def _read_json_safe(path: Path) -> dict | None:

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..tasks_large import LargeNativeTaskSpec
+from ..task_spec import NativeTask
 
 _WORKSPACE: dict[str, str] = {
     "README.md": """# MVCC Serializable KV Engine
@@ -963,7 +963,7 @@ class HiddenMvccSsiEval(unittest.TestCase):
 """,
 }
 
-MVCC_SSI_TASK = LargeNativeTaskSpec(
+MVCC_SSI_TASK = NativeTask(
     id="native/mvcc-serializable-kv",
     label="Motor KV transaccional · SSI, WAL con CRC32 y compactación (Python)",
     category="Sistemas & Bases de Datos",

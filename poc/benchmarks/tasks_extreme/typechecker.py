@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from ..tasks_large import LargeNativeTaskSpec
+from ..task_spec import NativeTask
 
 _WORKSPACE: dict[str, str] = {
     "README.md": """# Mini-ML Static Type Checker
@@ -482,7 +482,7 @@ let final_log = commit (identity_check final_msg)
 """,
 }
 
-TYPECHECKER_TASK = LargeNativeTaskSpec(
+TYPECHECKER_TASK = NativeTask(
     id="native/mini-typechecker-hm",
     label="Inferencia Hindley-Milner · filas polimórficas, value restriction y Maranget (Python)",
     category="Compiladores & Sistemas de Tipos",

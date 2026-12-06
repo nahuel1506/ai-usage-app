@@ -145,7 +145,7 @@ internal static class BenchmarkCatalog
         "",
         "Corré tu propio escenario o una copia temporal de tu repositorio con tests ocultos o revisión visual.",
         IsCustom: true,
-        DifficultyRank: 6,
+        DifficultyRank: 4,
         DifficultyLabel: "Personalizada",
         Methodology: "Copia el proyecto a un entorno temporal aislado y toma lecturas de cuota antes y después.");
 }

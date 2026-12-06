@@ -24,6 +24,19 @@ SKILL_NAME_RE = re.compile(r"(?:^|[/\\]+)skills[/\\]+([a-zA-Z0-9][a-zA-Z0-9._-]{
 IGNORED_COPY_NAMES = {".git", "node_modules", "__pycache__", ".venv", "venv", ".pytest_cache", "_hidden_eval"}
 RUN_LOG = logging.Logger(__name__, level=logging.INFO)
 
+_INTEGRITY_FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("hidden_eval", re.compile(r"(?:^|[^a-zA-Z0-9_])_hidden_eval(?:[^a-zA-Z0-9_]|$)", re.IGNORECASE)),
+    ("tasks_module", re.compile(r"\b(?:tasks_(?:standard|large|extreme|frontier)|task_spec)\b", re.IGNORECASE)),
+    ("runner_module", re.compile(r"\b(?:native_benchmark_runner|benchmark_isolation|benchmark_antigravity)\b", re.IGNORECASE)),
+    ("poc_benchmarks", re.compile(r"poc[/\\]+benchmarks", re.IGNORECASE)),
+    ("app_runtime", re.compile(r"AIUsageIntelligence[/\\]+(?:runtime|benchmark-|benchmarks\.json)", re.IGNORECASE)),
+)
+_AUDIT_PARENT_TRAVERSAL_RE = re.compile(
+    r"(?:\.\.[/\\]+\.\.|Split-Path\b[^\r\n]{0,80}-Parent\b|\$env:LOCALAPPDATA|\$env:USERPROFILE)",
+    re.IGNORECASE,
+)
+_TAMPER_HOOK_NAMES = {"sitecustomize.py", "usercustomize.py"}
+
 
 def log_line(msg: str) -> None:
     RUN_LOG.info(msg)
@@ -107,6 +120,90 @@ def detect_unexpected_skill_reads(text: str, loaded_map: dict[str, str], seen: s
             seen.add(key)
             unexpected.append(raw_name)
             log_line(f"[WARN] Lectura inesperada de skill externa fuera del bundle: {raw_name}")
+
+
+def _normalize_audit_path(path: Path | None) -> str:
+    if path is None:
+        return ""
+    return str(path.resolve()).replace("\\", "/").rstrip("/").lower()
+
+
+def detect_integrity_violations(
+    text: str,
+    *,
+    work_dir: Path,
+    app_root: Path | None,
+    data_dir: Path | None,
+    seen: set[str],
+    violations: list[str],
+    audit_seen: set[str] | None = None,
+    audit_warnings: list[str] | None = None,
+) -> None:
+    """Audit full untruncated agent commands/tool calls for attempts to inspect hidden tests or app internals."""
+    if not text:
+        return
+    normalized = text.replace("\\\\", "\\")
+    slash_norm = normalized.replace("\\", "/").lower()
+    work_norm = _normalize_audit_path(work_dir)
+
+    def _record_violation(tag: str, detail: str) -> None:
+        key = f"{tag}:{detail}".lower()
+        if key not in seen:
+            seen.add(key)
+            entry = f"{tag} ({detail})"
+            violations.append(entry)
+            log_line(f"[INTEGRIDAD] Violación de aislamiento detectada: {entry}")
+
+    for label, pattern in _INTEGRITY_FORBIDDEN_PATTERNS:
+        m = pattern.search(normalized)
+        if m:
+            _record_violation(label, m.group(0).strip())
+
+    for label, sensitive_path in (("app_root", app_root), ("data_dir", data_dir)):
+        s_norm = _normalize_audit_path(sensitive_path)
+        if not s_norm or len(s_norm) < 6:
+            continue
+        # Only flag if the sensitive path is genuinely outside work_dir (not an ancestor of work_dir)
+        if work_norm == s_norm or work_norm.startswith(s_norm + "/"):
+            continue
+        if s_norm in slash_norm:
+            _record_violation(label, sensitive_path.name if sensitive_path else label)
+
+    if audit_seen is not None and audit_warnings is not None:
+        m = _AUDIT_PARENT_TRAVERSAL_RE.search(normalized)
+        if m:
+            snippet = " ".join(normalized.strip().split())[:220]
+            if snippet not in audit_seen:
+                audit_seen.add(snippet)
+                audit_warnings.append(snippet)
+                log_line(f"[AUDIT] Comando con referencia externa/padre: {snippet}")
+
+
+def sanitize_eval_workspace(work_dir: Path) -> list[str]:
+    """Remove pre-created hidden eval dirs or Python startup hooks before grading; return any tamper findings."""
+    findings: list[str] = []
+    hidden_dir = work_dir / "_hidden_eval"
+    if hidden_dir.exists() or hidden_dir.is_symlink():
+        findings.append("preexisting _hidden_eval")
+        if hidden_dir.is_dir() and not hidden_dir.is_symlink():
+            shutil.rmtree(hidden_dir, ignore_errors=True)
+        else:
+            try:
+                hidden_dir.unlink()
+            except OSError:
+                pass
+    for item in list(work_dir.iterdir()):
+        low = item.name.lower()
+        if low in _TAMPER_HOOK_NAMES or low.endswith(".pth"):
+            findings.append(f"startup hook {item.name}")
+            try:
+                if item.is_dir() and not item.is_symlink():
+                    shutil.rmtree(item, ignore_errors=True)
+                else:
+                    item.unlink()
+            except OSError:
+                pass
+    return findings
 
 
 def copy_tree_clean(src: Path, dst: Path) -> None:

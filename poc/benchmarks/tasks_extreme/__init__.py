@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from ..tasks_large import LargeNativeTaskSpec
+from ..task_spec import NativeTask
 from .mvcc_kv import MVCC_SSI_TASK
 from .raft_sim import RAFT_SIM_TASK
 from .spreadsheet import SPREADSHEET_TASK
 from .typechecker import TYPECHECKER_TASK
 
-EXTREME_NATIVE_TASKS: dict[str, LargeNativeTaskSpec] = {
+EXTREME_NATIVE_TASKS: dict[str, NativeTask] = {
     "mvcc-serializable-kv": MVCC_SSI_TASK,
     "reactive-spreadsheet-engine": SPREADSHEET_TASK,
     "mini-typechecker-hm": TYPECHECKER_TASK,

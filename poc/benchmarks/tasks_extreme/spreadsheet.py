@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 
-from ..tasks_large import LargeNativeTaskSpec
+from ..task_spec import NativeTask
 
 _WORKSPACE: dict[str, str] = {
     "package.json": json.dumps(
@@ -751,7 +751,7 @@ test('20 randomized 150-step differential oracle matches clean-room full recompu
 """,
 }
 
-SPREADSHEET_TASK = LargeNativeTaskSpec(
+SPREADSHEET_TASK = NativeTask(
     id="native/reactive-spreadsheet-engine",
     label="Motor de planilla reactiva · AST, spill arrays e incrementalidad (Node.js)",
     category="Compiladores & Reactividad",

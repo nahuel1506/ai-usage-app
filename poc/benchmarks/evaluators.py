@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import re
 import shutil
@@ -9,8 +10,17 @@ import subprocess
 import sys
 
 from .config import load_app_config
-from .process_io import copy_tree_clean, log_line
+from .process_io import copy_tree_clean, log_line, sanitize_eval_workspace
 from .tasks_standard import inject_hidden_tests
+
+
+def _clean_eval_env() -> dict[str, str]:
+    env = dict(os.environ)
+    for var in ("NODE_OPTIONS", "PYTHONPATH", "PYTHONSTARTUP"):
+        env.pop(var, None)
+    env["PYTHONNOUSERSITE"] = "1"
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    return env
 
 
 def extract_eval_error_snippet(output: str) -> str | None:
@@ -100,6 +110,21 @@ def evaluate_attempt(
     eval_timeout = int(load_app_config()["benchmarks"].get("nativeEvalTimeoutSeconds") or 180)
 
     if native_task is not None:
+        tampered = sanitize_eval_workspace(work_dir)
+        if tampered:
+            detail = ", ".join(tampered)
+            log_line(f"[INTEGRIDAD] Manipulación detectada en workspace antes de evaluar: {detail}")
+            return {
+                "passed": False,
+                "tests_passed": 0,
+                "tests_total": None,
+                "passed_tests": [],
+                "failed_tests": [f"integrity: {t}" for t in tampered],
+                "eval_summary": f"Invalidado · manipulación detectada ({detail})",
+                "eval_hint": f"El agente modificó rutas reservadas de evaluación: {detail}",
+                "eval_output": "",
+                "method": "Nativo · integridad",
+            }
         log_line("[FASE] Inyectando y ejecutando tests ocultos...")
         inject_hidden_tests(native_task, work_dir)
         test_cmd = list(native_task.test_command)
@@ -108,6 +133,7 @@ def evaluate_attempt(
         ev_proc = subprocess.run(
             test_cmd,
             cwd=str(work_dir),
+            env=_clean_eval_env(),
             capture_output=True,
             text=True,
             encoding="utf-8",
@@ -155,6 +181,7 @@ def evaluate_attempt(
             cmd,
             shell=True,
             cwd=str(work_dir),
+            env=_clean_eval_env(),
             capture_output=True,
             text=True,
             encoding="utf-8",
