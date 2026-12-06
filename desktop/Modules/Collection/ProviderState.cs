@@ -1,8 +1,8 @@
 using System.Diagnostics;
 using System.Text.Json;
-using AIUsage.Core.Models;
+using QuotaLab.Core.Models;
 
-namespace AIUsage.Modules.Collection;
+namespace QuotaLab.Modules.Collection;
 
 /// <summary>
 /// Live telemetry and session state for one AI provider (Codex or Antigravity).
@@ -15,8 +15,12 @@ internal sealed class ProviderState(ProviderKind kind)
     public List<QuotaSample> Samples { get; } = [];
     public QuotaSample? LatestSample { get; set; }
     public QuotaAvailability QuotaFor(string? pool = null) => LatestSample?.AvailableWindows(pool) ?? default;
-    public string? PrimaryQuotaPool => Kind == ProviderKind.Codex ? null
-        : QuotaFor("gemini").Any ? "gemini" : QuotaFor("claude_gpt").Any ? "claude_gpt" : null;
+    public string? PrimaryQuotaPool => Kind switch
+    {
+        ProviderKind.Codex => null,
+        ProviderKind.ClaudeCode => "claude",
+        _ => QuotaFor("gemini").Any ? "gemini" : QuotaFor("claude_gpt").Any ? "claude_gpt" : null,
+    };
     public string? AccountScope { get; set; }
     public Collector? Collector { get; set; }
     public Process? Active { get; set; }

@@ -1,7 +1,7 @@
 using System.Text.Json;
-using AIUsage.Core.Json;
+using QuotaLab.Core.Json;
 
-namespace AIUsage.Modules.Analytics;
+namespace QuotaLab.Modules.Analytics;
 
 /// <summary>
 /// Pure non-UI quota hierarchy queries, sorting, keys, and range labels.

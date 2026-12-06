@@ -7,16 +7,16 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
-using AIUsage.Core.Models;
-using AIUsage.Modules.Benchmarks.Domain;
-using AIUsage.Modules.Benchmarks.Execution;
-using AIUsage.Modules.Benchmarks.Storage;
-using AIUsage.Presentation.Charts;
-using AIUsage.Presentation.Shared;
-using static AIUsage.Core.Formatting.Formatters;
-using SkillMode = AIUsage.Modules.Benchmarks.Domain.BenchmarkSkillMode;
+using QuotaLab.Core.Models;
+using QuotaLab.Modules.Benchmarks.Domain;
+using QuotaLab.Modules.Benchmarks.Execution;
+using QuotaLab.Modules.Benchmarks.Storage;
+using QuotaLab.Presentation.Charts;
+using QuotaLab.Presentation.Shared;
+using static QuotaLab.Core.Formatting.Formatters;
+using SkillMode = QuotaLab.Modules.Benchmarks.Domain.BenchmarkSkillMode;
 
-namespace AIUsage;
+namespace QuotaLab;
 
 public partial class MainWindow
 {
@@ -59,11 +59,13 @@ public partial class MainWindow
                         ? ("Pasó", "BgSuccessTint", "AccentSuccess")
                         : latest?.Evaluation?.ArtifactsDir is not null && latest.Passed is null
                             ? ("Revisar visual", "BgWarningTint", "AccentAmber")
-                            : snap.BmEvaluated > 0 && snap.BmPassed == 0
-                                ? ("Falló", "BgDangerTint", "AccentDanger")
-                                : !string.IsNullOrWhiteSpace(latest?.RunStatus)
-                                    ? (latest.RunStatus!, "BgDangerTint", "AccentDanger")
-                                    : ($"{Percent(snap.BmPassRatePct)} aprob.", "BgWarningTint", "AccentAmber");
+                            : latest is not null && Ui.IsTimeoutRun(latest)
+                                ? ("Tiempo agotado", "BgWarningTint", "AccentAmber")
+                                : snap.BmEvaluated > 0 && snap.BmPassed == 0
+                                    ? ("Falló", "BgDangerTint", "AccentDanger")
+                                    : !string.IsNullOrWhiteSpace(latest?.RunStatus)
+                                        ? (latest.RunStatus!, "BgDangerTint", "AccentDanger")
+                                        : ($"{Percent(snap.BmPassRatePct)} aprob.", "BgWarningTint", "AccentAmber");
 
             var verdictPill = Ui.BuildBadge(pillText, pillBackground, pillForeground);
             DockPanel.SetDock(verdictPill, Dock.Right);

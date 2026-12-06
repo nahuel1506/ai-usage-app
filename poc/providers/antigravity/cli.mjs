@@ -10,11 +10,12 @@ const execFileAsync = promisify(execFile);
 
 export async function findAgyExecutable(explicitPath) {
   const toolCfg = loadAppConfig().tools;
-  const envVarName = toolCfg.agyEnvVar || 'AIUSAGE_AGY_BIN';
+  const envVarName = toolCfg.agyEnvVar || 'QUOTALAB_AGY_BIN';
   const configured = (toolCfg.agyCandidates ?? []).map(expandEnvPath).filter(Boolean);
   const candidates = [
     explicitPath,
     process.env[envVarName],
+    process.env.AIUSAGE_AGY_BIN,
     process.env.AGY_BIN,
     ...configured,
   ].filter(Boolean);
@@ -84,8 +85,9 @@ export function parseAgyUsageJson(payload, observedAtIso = new Date().toISOStrin
       if (!minutes) continue;
       const pool = mapPool(group.name, bucket.id);
       const usedPercent = Number(((1 - rem) * 100).toFixed(4));
-      const resetsAt = typeof bucket.reset_time === 'string' && Number.isFinite(Date.parse(bucket.reset_time))
-        ? new Date(Date.parse(bucket.reset_time)).toISOString()
+      const parsedReset = typeof bucket.reset_time === 'string' ? Date.parse(bucket.reset_time) : NaN;
+      const resetsAt = Number.isFinite(parsedReset) && parsedReset >= Date.UTC(2000, 0, 1)
+        ? new Date(parsedReset).toISOString()
         : null;
       windows.push({
         pool,

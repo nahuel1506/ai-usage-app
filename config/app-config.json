@@ -19,6 +19,7 @@
     "codexDefaultUsd": 20,
     "antigravityPaidUsd": 20,
     "antigravityWeeklyOnlyUsd": 0,
+    "claudeDefaultUsd": 20,
     "codexMonthlyUsd": {
       "free": 0,
       "go": 8,
@@ -29,6 +30,16 @@
       "team": 30,
       "business": 30,
       "pro": 200
+    },
+    "claudeMonthlyUsd": {
+      "free": 0,
+      "pro": 20,
+      "max": 100,
+      "max5x": 100,
+      "max20x": 200,
+      "team": 30,
+      "enterprise": 30,
+      "api": 0
     }
   },
   "benchmarks": {
@@ -38,9 +49,9 @@
     "harborAllowedRefs": ["4.1.0", "v4.1.0"],
     "dockerContext": "desktop-linux",
     "minAgyVersion": "1.5.19",
-    "nativeAgentTimeoutSeconds": 1500,
+    "nativeAgentTimeoutSeconds": 3600,
     "nativeEvalTimeoutSeconds": 180,
-    "nativeAttemptTimeoutSeconds": 1800,
+    "nativeAttemptTimeoutSeconds": 3900,
     "harborAttemptTimeoutSeconds": 7200,
     "harborPrepareTimeoutSeconds": 180,
     "harborAntigravityTimeoutSeconds": 1230,
@@ -55,6 +66,10 @@
       "OPENAI_BASE_URL",
       "CODEX_AUTH_JSON_PATH",
       "CODEX_FORCE_AUTH_JSON",
+      "ANTHROPIC_API_KEY",
+      "ANTHROPIC_BASE_URL",
+      "CLAUDE_CODE_USE_BEDROCK",
+      "CLAUDE_CODE_USE_VERTEX",
       "DOCKER_HOST",
       "DOCKER_CONTEXT"
     ],
@@ -82,13 +97,13 @@
     }
   },
   "tools": {
-    "nodeEnvVar": "AIUSAGE_NODE_BIN",
+    "nodeEnvVar": "QUOTALAB_NODE_BIN",
     "nodeCandidates": ["%ProgramFiles%\\nodejs\\node.exe"],
     "nodeFallback": "node.exe",
-    "pythonEnvVar": "AIUSAGE_PYTHON_BIN",
+    "pythonEnvVar": "QUOTALAB_PYTHON_BIN",
     "pythonCandidates": [],
     "pythonFallback": "python",
-    "codexEnvVar": "AIUSAGE_CODEX_BIN",
+    "codexEnvVar": "QUOTALAB_CODEX_BIN",
     "codexHomeEnvVar": "CODEX_HOME",
     "codexDefaultHomeDir": ".codex",
     "codexAppxPackageName": "OpenAI.Codex",
@@ -96,7 +111,7 @@
     "codexCloseTimeoutMs": 1500,
     "antigravityHomeEnvVar": "ANTIGRAVITY_HOME",
     "antigravityDefaultHomeDir": ".gemini/antigravity",
-    "agyEnvVar": "AIUSAGE_AGY_BIN",
+    "agyEnvVar": "QUOTALAB_AGY_BIN",
     "agyCandidates": [
       "%LOCALAPPDATA%\\agy\\bin\\agy.exe",
       "%USERPROFILE%\\.local\\bin\\agy.exe",
@@ -108,10 +123,21 @@
     "agyUsageTimeoutMs": 15000,
     "agyModelsTimeoutMs": 15000,
     "agyPrintTimeout": "12s",
-    "dockerEnvVar": "AIUSAGE_DOCKER_BIN",
+    "claudeEnvVar": "QUOTALAB_CLAUDE_BIN",
+    "claudeHomeEnvVar": "CLAUDE_CONFIG_DIR",
+    "claudeDefaultHomeDir": ".claude",
+    "claudeCandidates": [
+      "%USERPROFILE%\\.local\\bin\\claude.exe",
+      "%LOCALAPPDATA%\\Programs\\claude-code\\claude.exe",
+      "%APPDATA%\\npm\\claude.cmd",
+      "%USERPROFILE%\\.local\\bin\\claude"
+    ],
+    "claudeFallback": "claude.exe",
+    "claudeTimeoutMs": 15000,
+    "dockerEnvVar": "QUOTALAB_DOCKER_BIN",
     "dockerCandidates": ["%ProgramFiles%\\Docker\\Docker\\resources\\bin\\docker.exe"],
     "dockerFallback": "docker.exe",
-    "uvxEnvVar": "AIUSAGE_UVX_BIN",
+    "uvxEnvVar": "QUOTALAB_UVX_BIN",
     "uvxCandidates": ["%USERPROFILE%\\.local\\bin\\uvx.exe"],
     "uvxFallback": "uvx.exe"
   }

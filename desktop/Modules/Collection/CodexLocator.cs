@@ -5,9 +5,9 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
-using AIUsage.Core.Config;
+using QuotaLab.Core.Config;
 
-namespace AIUsage.Modules.Collection;
+namespace QuotaLab.Modules.Collection;
 
 /// <summary>
 /// Locates the native Codex CLI executable (<c>codex.exe</c> speaking <c>app-server</c>) across
@@ -20,7 +20,6 @@ internal static class CodexLocator
     private const uint FileAttributeDirectory = 0x10;
     private const int ErrorAccessDenied = 5;
     private const int ErrorInsufficientBuffer = 122;
-    private const uint ProcessQueryLimitedInformation = 0x1000;
     private const uint FileFlagBackupSemantics = 0x02000000;
     private const uint FileFlagOpenReparsePoint = 0x00200000;
     private const uint FsctlGetReparsePoint = 0x000900A8;
@@ -112,7 +111,7 @@ internal static class CodexLocator
             // Never return an Electron GUI executable (ChatGPT.exe, or Codex.exe next to app.asar/icudtl.dat).
             if (!name.Equals("codex.exe", StringComparison.OrdinalIgnoreCase))
                 return null;
-            if (IsElectronAppDir(dir))
+            if (WindowsDiscovery.IsElectronAppDir(dir))
                 return null;
 
             return IsUsableCodexPath(path) ? path : null;
@@ -158,6 +157,58 @@ internal static class CodexLocator
         return null;
     }
 
+    internal static string? FindCodexHome()
+    {
+        var envVar = Environment.GetEnvironmentVariable(AppConfig.Current.Tools.CodexHomeEnvVar);
+        if (!string.IsNullOrWhiteSpace(envVar))
+        {
+            var expanded = Path.GetFullPath(Environment.ExpandEnvironmentVariables(envVar.Trim()));
+            if (HasCodexData(expanded)) return expanded;
+        }
+
+        var saved = AppSettings.Load().CodexHomePath;
+        if (!string.IsNullOrWhiteSpace(saved) && Directory.Exists(saved))
+            return Path.GetFullPath(saved);
+
+        var defaultHome = AppConfig.Current.ResolveCodexHome();
+        if (HasCodexData(defaultHome)) return defaultHome;
+
+        var roaming = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), ".codex");
+        if (HasCodexData(roaming)) return roaming;
+
+        // Check MSIX/Store LocalCache packages in case a Store build writes under virtualized LocalCache
+        var packagesRoot = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages");
+        if (Directory.Exists(packagesRoot))
+        {
+            foreach (var family in KnownStoreFamilyNames)
+            {
+                var pkg = Path.Combine(packagesRoot, family);
+                foreach (var rel in new[] { @"LocalCache\Roaming\.codex", @"LocalCache\Local\.codex", @"LocalState\.codex" })
+                {
+                    var candidate = Path.Combine(pkg, rel);
+                    if (HasCodexData(candidate)) return candidate;
+                }
+            }
+        }
+
+        return null;
+    }
+
+    internal static bool HasCodexData(string? dir)
+    {
+        if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return false;
+        try
+        {
+            if (File.Exists(Path.Combine(dir, "auth.json"))) return true;
+            var sessions = Path.Combine(dir, "sessions");
+            if (Directory.Exists(sessions) && Directory.EnumerateFiles(sessions, "rollout-*", SearchOption.AllDirectories).Any())
+                return true;
+            var archived = Path.Combine(dir, "archived_sessions");
+            return Directory.Exists(archived) && Directory.EnumerateFiles(archived, "rollout-*", SearchOption.AllDirectories).Any();
+        }
+        catch { return false; }
+    }
+
     internal static async Task<string?> FindCodexAsync()
     {
         if (ResolveCodexCliFromCandidate(AppConfig.Current.ResolveCodexOverride()) is { } envOverride)
@@ -199,7 +250,7 @@ internal static class CodexLocator
             {
                 using (process)
                 {
-                    var rawPath = TryGetProcessImagePath(process);
+                    var rawPath = WindowsDiscovery.TryGetProcessImagePath(process, fallbackToMainModule: true);
                     var resolved = ResolveCodexCliFromCandidate(rawPath);
                     if (resolved is null) continue;
                     if (resolved.Contains($@"\WindowsApps\{appxName}_", StringComparison.OrdinalIgnoreCase))
@@ -491,7 +542,7 @@ internal static class CodexLocator
                     MaxRecursionDepth = 5,
                     IgnoreInaccessible = true,
                 })
-                .Where(file => !IsElectronAppDir(Path.GetDirectoryName(file)))
+                .Where(file => !WindowsDiscovery.IsElectronAppDir(Path.GetDirectoryName(file)))
                 .OrderByDescending(file => file.Contains(@"\resources\", StringComparison.OrdinalIgnoreCase))
                 .FirstOrDefault();
                 if (found is not null) return found;
@@ -670,14 +721,6 @@ internal static class CodexLocator
                name.Contains("ChatGPT", StringComparison.OrdinalIgnoreCase);
     }
 
-    private static bool IsElectronAppDir(string? dir)
-    {
-        if (string.IsNullOrEmpty(dir)) return false;
-        return File.Exists(Path.Combine(dir, "resources", "app.asar")) ||
-               File.Exists(Path.Combine(dir, "icudtl.dat")) ||
-               File.Exists(Path.Combine(dir, "chrome_100_percent.pak"));
-    }
-
     private static string? ExtractWindowsAppsPackageRoot(string path)
     {
         const string marker = @"\WindowsApps\";
@@ -694,31 +737,6 @@ internal static class CodexLocator
         return match.Success && Version.TryParse(match.Groups[1].Value, out var version)
             ? version
             : new Version(0, 0, 0, 0);
-    }
-
-    private static string? TryGetProcessImagePath(Process process)
-    {
-        try
-        {
-            var handle = OpenProcess(ProcessQueryLimitedInformation, false, process.Id);
-            if (handle != IntPtr.Zero)
-            {
-                try
-                {
-                    var sb = new StringBuilder(1024);
-                    var size = (uint)sb.Capacity;
-                    if (QueryFullProcessImageNameW(handle, 0, sb, ref size))
-                        return sb.ToString();
-                }
-                finally { CloseHandle(handle); }
-            }
-        }
-        catch (Win32Exception) { }
-        catch (InvalidOperationException) { }
-
-        try { return process.MainModule?.FileName; }
-        catch (Win32Exception) { return null; }
-        catch (InvalidOperationException) { return null; }
     }
 
     private static List<string> GetPackageFullNamesByFamily(string packageFamilyName)
@@ -791,12 +809,6 @@ internal static class CodexLocator
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern uint GetFileAttributesW(string lpFileName);
-
-    [DllImport("kernel32.dll", SetLastError = true)]
-    private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
-
-    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
-    private static extern bool QueryFullProcessImageNameW(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
 
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
     private static extern int GetPackagesByPackageFamily(

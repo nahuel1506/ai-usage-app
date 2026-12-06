@@ -23,11 +23,16 @@ const EFFORT_SORT_ORDER = {
   none: 0, minimal: 1, low: 2, medium: 3, high: 4, xhigh: 5, max: 6, ultra: 7, unspecified: 99,
 };
 
+function isExclusiveInputProvider(provider) {
+  const norm = (provider ?? '').toLowerCase();
+  return norm === 'antigravity' || norm === 'claude' || norm === 'claudecode';
+}
+
 export function requestTokens(usage, provider) {
   if (Number.isFinite(usage.total_tokens)) return usage.total_tokens;
   if (!Number.isFinite(usage.input_tokens) || !Number.isFinite(usage.output_tokens)) return null;
   return usage.input_tokens + usage.output_tokens +
-    (provider === 'antigravity' ? (usage.cached_input_tokens ?? 0) : 0);
+    (isExclusiveInputProvider(provider) ? (usage.cached_input_tokens ?? 0) + (usage.cache_write_input_tokens ?? 0) : 0);
 }
 
 export function summarizeRequests(requests, provider = 'codex') {
@@ -234,7 +239,7 @@ function contextBucketIndex(maxCtx) {
 export function buildPeriodAnalytics(
   sameRequests, history, since, until, provider, bucketMode, projectNames,
   sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot,
-  measuredWindows, windowPrompts, labels, pricedCache,
+  measuredWindows, windowPrompts, labels, pricedCache, { desktopLean = false } = {},
 ) {
   const filtered = sameRequests.filter(req => req.time > since && req.time <= until);
   const turnIds = new Set();
@@ -283,7 +288,7 @@ export function buildPeriodAnalytics(
     const usd = priced.available ? priced.usd : 0;
     const ctxTokens = priced.available
       ? priced.contextTokens
-      : (req.usage.input_tokens ?? 0) + (provider === 'antigravity' ? (req.usage.cached_input_tokens ?? 0) : 0);
+      : (req.usage.input_tokens ?? 0) + (isExclusiveInputProvider(provider) ? (req.usage.cached_input_tokens ?? 0) + (req.usage.cache_write_input_tokens ?? 0) : 0);
     const totalTok = requestTokens(req.usage, provider) ?? 0;
 
     const knownProject = sessionProjects.get(sessionRef);
@@ -305,12 +310,17 @@ export function buildPeriodAnalytics(
         preview: firstMsg?.preview || null, project: projName,
         model: rootModel, effort: rootEffort,
         steps: 0, tokens: 0, usd: 0, pricedSteps: 0,
+        freshIn: 0, cacheRead: 0,
         maxContextTokens: 0, drop5hPp: null, dropWeekPp: null,
       };
       turnAggs.set(rootTurnKey, tAgg);
     }
     tAgg.steps++;
     tAgg.tokens += totalTok;
+    const reqCacheRead = req.usage.cached_input_tokens ?? 0;
+    const reqRawIn = req.usage.input_tokens ?? 0;
+    tAgg.cacheRead += reqCacheRead;
+    tAgg.freshIn += isExclusiveInputProvider(provider) ? reqRawIn : Math.max(0, reqRawIn - reqCacheRead);
     if (priced.available) {
       tAgg.usd += usd;
       tAgg.pricedSteps++;
@@ -393,7 +403,7 @@ export function buildPeriodAnalytics(
     }];
   }));
 
-  const topPrompts = [...turnAggs.values()]
+  const topPrompts = desktopLean ? undefined : [...turnAggs.values()]
     .sort((a, b) => b.usd - a.usd || b.steps - a.steps)
     .slice(0, 5)
     .map(t => ({
@@ -405,10 +415,10 @@ export function buildPeriodAnalytics(
     }));
 
   const { quotaBlocks, quotaHierarchy } = quotaExplorer(measuredWindows, windowPrompts, since, until);
-  const quotaRankings = rankQuotaWindows(measuredWindows, windowPrompts, since, until);
+  const quotaRankings = desktopLean ? undefined : rankQuotaWindows(measuredWindows, windowPrompts, since, until);
 
   const rawBuckets = CONTEXT_BUCKET_DEFS.map(def => ({
-    ...def, prompts: 0, pricedPrompts: 0, usdSum: 0, stepsSum: 0, drop5hSum: 0, measured5h: 0,
+    ...def, prompts: 0, pricedPrompts: 0, usdSum: 0, stepsSum: 0, drop5hSum: 0, measured5h: 0, dropWeekSum: 0, measuredWeek: 0,
   }));
   for (const t of turnAggs.values()) {
     const b = rawBuckets[contextBucketIndex(t.maxContextTokens)];
@@ -416,6 +426,7 @@ export function buildPeriodAnalytics(
     b.stepsSum += t.steps;
     if (t.pricedSteps > 0) { b.pricedPrompts++; b.usdSum += t.usd; }
     if (t.drop5hPp !== null) { b.measured5h++; b.drop5hSum += t.drop5hPp; }
+    if (t.dropWeekPp !== null) { b.measuredWeek++; b.dropWeekSum += t.dropWeekPp; }
   }
   const baseBucket = rawBuckets.find(b => b.pricedPrompts > 0 && b.usdSum > 0);
   const baseAvgUsd = baseBucket ? baseBucket.usdSum / baseBucket.pricedPrompts : null;
@@ -427,6 +438,8 @@ export function buildPeriodAnalytics(
       avgSteps: b.prompts > 0 ? Number((b.stepsSum / b.prompts).toFixed(1)) : null,
       avg5hDropPp: b.measured5h > 0 ? Number((b.drop5hSum / b.measured5h).toFixed(3)) : null,
       measured5h: b.measured5h,
+      avgWeekDropPp: b.measuredWeek > 0 ? Number((b.dropWeekSum / b.measuredWeek).toFixed(3)) : null,
+      measuredWeek: b.measuredWeek,
       multiplier: avgUsd !== null && baseAvgUsd && baseAvgUsd > 0 ? Number((avgUsd / baseAvgUsd).toFixed(1)) : null,
     };
   });
@@ -436,13 +449,14 @@ export function buildPeriodAnalytics(
     const e = t.effort || 'unspecified';
     let row = effortMap.get(e);
     if (!row) {
-      row = { effort: e, prompts: 0, pricedPrompts: 0, steps: 0, usdSum: 0, drop5hSum: 0, measured5h: 0 };
+      row = { effort: e, prompts: 0, pricedPrompts: 0, steps: 0, usdSum: 0, drop5hSum: 0, measured5h: 0, dropWeekSum: 0, measuredWeek: 0 };
       effortMap.set(e, row);
     }
     row.prompts++;
     row.steps += t.steps;
     if (t.pricedSteps > 0) { row.pricedPrompts++; row.usdSum += t.usd; }
     if (t.drop5hPp !== null) { row.measured5h++; row.drop5hSum += t.drop5hPp; }
+    if (t.dropWeekPp !== null) { row.measuredWeek++; row.dropWeekSum += t.dropWeekPp; }
   }
   const effortRows = [...effortMap.values()].sort((a, b) =>
     (EFFORT_SORT_ORDER[a.effort] ?? 50) - (EFFORT_SORT_ORDER[b.effort] ?? 50));
@@ -458,11 +472,13 @@ export function buildPeriodAnalytics(
       avgCostPerPromptUsd: avgUsd !== null ? Number(avgUsd.toFixed(4)) : null,
       avg5hDropPp: r.measured5h > 0 ? Number((r.drop5hSum / r.measured5h).toFixed(3)) : null,
       measured5h: r.measured5h,
+      avgWeekDropPp: r.measuredWeek > 0 ? Number((r.dropWeekSum / r.measuredWeek).toFixed(3)) : null,
+      measuredWeek: r.measuredWeek,
       multiplier: avgUsd !== null && effortBaseAvg && effortBaseAvg > 0 ? Number((avgUsd / effortBaseAvg).toFixed(1)) : null,
     };
   });
 
-  const topChats = [...chatAggs.values()]
+  const topChats = desktopLean ? undefined : [...chatAggs.values()]
     .sort((a, b) => b.usd - a.usd || b.steps - a.steps)
     .slice(0, 6)
     .map(c => ({
@@ -473,7 +489,7 @@ export function buildPeriodAnalytics(
       drop5hPp: c.drop5hSum > 0 ? Number(c.drop5hSum.toFixed(2)) : null,
     }));
 
-  const projects = [...byProject.values()]
+  const projects = desktopLean ? undefined : [...byProject.values()]
     .sort((a, b) => b.usd - a.usd || b.requests - a.requests)
     .slice(0, 6)
     .map(p => ({
@@ -533,6 +549,58 @@ export function buildPeriodAnalytics(
     calibratedWeekTurns: calWCount,
   };
 
+  // Chat waste anomaly detection: cache-bust, long-context tier (>200k / >272k), and deep tool-loops (>15 steps)
+  const longCtxThreshold = provider === 'codex' ? 272_000 : 200_000;
+  function summarizeWaste(matches) {
+    let usdSum = 0;
+    let drop5hSum = 0;
+    let measured5h = 0;
+    for (const t of matches) {
+      usdSum += t.usd;
+      if (t.drop5hPp !== null) { drop5hSum += t.drop5hPp; measured5h++; }
+    }
+    const topExamples = [...matches]
+      .sort((a, b) => b.usd - a.usd || b.steps - a.steps || b.maxContextTokens - a.maxContextTokens)
+      .slice(0, 4)
+      .map(t => {
+        const pool = t.freshIn + t.cacheRead;
+        return {
+          session: t.session,
+          title: (t.session && sessionTitles.get(t.session)) || t.preview || 'Chat local',
+          project: t.project,
+          model: t.model,
+          steps: t.steps,
+          maxContextTokens: t.maxContextTokens,
+          cacheHitPct: pool > 0 ? Number(((t.cacheRead / pool) * 100).toFixed(1)) : null,
+          usd: t.pricedSteps > 0 ? Number(t.usd.toFixed(4)) : null,
+          drop5hPp: t.drop5hPp,
+          dropWeekPp: t.dropWeekPp,
+        };
+      });
+    return {
+      count: matches.length,
+      totalUsd: matches.length > 0 ? Number(usdSum.toFixed(4)) : 0,
+      avg5hDropPp: measured5h > 0 ? Number((drop5hSum / measured5h).toFixed(3)) : null,
+      measured5h,
+      topExamples,
+    };
+  }
+  const cacheBustTurns = [];
+  const longContextTurns = [];
+  const toolLoopTurns = [];
+  for (const t of turnAggs.values()) {
+    const inputPool = t.freshIn + t.cacheRead;
+    if (t.steps >= 3 && inputPool >= 40_000 && (t.cacheRead / inputPool) < 0.5) cacheBustTurns.push(t);
+    if (t.maxContextTokens > longCtxThreshold) longContextTurns.push(t);
+    if (t.steps > 15) toolLoopTurns.push(t);
+  }
+  const wasteSummary = {
+    longContextThreshold: longCtxThreshold,
+    cacheBust: summarizeWaste(cacheBustTurns),
+    longContext: summarizeWaste(longContextTurns),
+    toolLoop: summarizeWaste(toolLoopTurns),
+  };
+
   return {
     since: new Date(since).toISOString(),
     until: new Date(until).toISOString(),
@@ -544,8 +612,8 @@ export function buildPeriodAnalytics(
     tokensObserved: summary.tokensObserved,
     tokenSamples: summary.tokenSamples,
     apiCost, avgCostPerTurnUsd, reasoningPct, quotaAverages,
-    byModel: models, byModelEffort, byProjectModelEffort, byEffort,
-    byProject: projects, topPrompts, quotaRankings, quotaBlocks, quotaHierarchy,
-    contextBuckets, topChats, series,
+    ...(desktopLean ? {} : { byModel: models, byProject: projects, topPrompts, quotaRankings, topChats }),
+    byModelEffort, byProjectModelEffort, byEffort,
+    quotaBlocks, quotaHierarchy, contextBuckets, series, wasteSummary,
   };
 }

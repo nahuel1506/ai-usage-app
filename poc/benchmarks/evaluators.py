@@ -130,17 +130,31 @@ def evaluate_attempt(
         test_cmd = list(native_task.test_command)
         if test_cmd and test_cmd[0] == "python":
             test_cmd[0] = sys.executable
-        ev_proc = subprocess.run(
-            test_cmd,
-            cwd=str(work_dir),
-            env=_clean_eval_env(),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=eval_timeout,
-            creationflags=0x08000000,
-        )
+        try:
+            ev_proc = subprocess.run(
+                test_cmd,
+                cwd=str(work_dir),
+                env=_clean_eval_env(),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=eval_timeout,
+                creationflags=0x08000000,
+            )
+        except subprocess.TimeoutExpired:
+            log_line(f"[EVAL] Los tests ocultos superaron el límite de {eval_timeout} s.")
+            return {
+                "passed": False,
+                "tests_passed": 0,
+                "tests_total": None,
+                "passed_tests": [],
+                "failed_tests": ["eval_timeout"],
+                "eval_summary": f"Tests ocultos excedieron {eval_timeout} s",
+                "eval_hint": "Posible bucle infinito o rendimiento insuficiente en la evaluación.",
+                "eval_output": "",
+                "method": "Nativo · tests ocultos",
+            }
         combined_out = (ev_proc.stdout or "") + "\n" + (ev_proc.stderr or "")
         passed, t_pass, t_total, passed_names, failed_names = parse_test_output(combined_out, ev_proc.returncode)
         summary = (
@@ -177,18 +191,32 @@ def evaluate_attempt(
         if not cmd:
             has_mjs = any((work_dir / "_hidden_eval").rglob("*.mjs")) or any((work_dir / "_hidden_eval").rglob("*.js"))
             cmd = "node --test --test-reporter=tap _hidden_eval" if has_mjs else "python -B -m unittest discover -s _hidden_eval -v"
-        ev_proc = subprocess.run(
-            cmd,
-            shell=True,
-            cwd=str(work_dir),
-            env=_clean_eval_env(),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=eval_timeout,
-            creationflags=0x08000000,
-        )
+        try:
+            ev_proc = subprocess.run(
+                cmd,
+                shell=True,
+                cwd=str(work_dir),
+                env=_clean_eval_env(),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=eval_timeout,
+                creationflags=0x08000000,
+            )
+        except subprocess.TimeoutExpired:
+            log_line(f"[EVAL] La evaluación personalizada superó el límite de {eval_timeout} s.")
+            return {
+                "passed": False,
+                "tests_passed": 0,
+                "tests_total": None,
+                "passed_tests": [],
+                "failed_tests": ["eval_timeout"],
+                "eval_summary": f"Evaluación excedió {eval_timeout} s",
+                "eval_hint": "El comando de evaluación superó el límite de tiempo.",
+                "eval_output": "",
+                "method": "Personalizado · tests",
+            }
         combined_out = (ev_proc.stdout or "") + "\n" + (ev_proc.stderr or "")
         passed, t_pass, t_total, passed_names, failed_names = parse_test_output(combined_out, ev_proc.returncode)
         summary = (

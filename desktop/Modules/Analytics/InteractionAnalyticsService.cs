@@ -1,8 +1,8 @@
 using System.Text.Json;
-using AIUsage.Core.Json;
-using AIUsage.Core.Models;
+using QuotaLab.Core.Json;
+using QuotaLab.Core.Models;
 
-namespace AIUsage.Modules.Analytics;
+namespace QuotaLab.Modules.Analytics;
 
 internal sealed record ChatWindowSummary(
     bool Active,

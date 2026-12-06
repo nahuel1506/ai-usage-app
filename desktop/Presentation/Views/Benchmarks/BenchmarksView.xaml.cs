@@ -1,6 +1,6 @@
 using System.Windows.Controls;
 
-namespace AIUsage.Presentation.Views.Benchmarks;
+namespace QuotaLab.Presentation.Views.Benchmarks;
 
 public partial class BenchmarksView : UserControl
 {

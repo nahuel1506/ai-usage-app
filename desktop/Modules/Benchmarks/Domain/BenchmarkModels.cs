@@ -1,10 +1,10 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
-using AIUsage.Core.Formatting;
-using AIUsage.Core.Json;
+using QuotaLab.Core.Formatting;
+using QuotaLab.Core.Json;
 
-namespace AIUsage.Modules.Benchmarks.Domain;
+namespace QuotaLab.Modules.Benchmarks.Domain;
 
 internal sealed record BenchmarkProcess(int Id, long StartedAtUtcTicks)
 {
@@ -231,12 +231,51 @@ internal sealed record SkillDeltaRow(
     string Task,
     string Setup,
     string Skills,
-    string PassComparison,
-    string PassDelta,
+    string SkillsHint,
+    string ScoreComparison,
+    string ScoreDelta,
     string ShortDelta,
     string WeekDelta,
+    string ApiDelta,
     string CallsDelta,
     string TimeDelta);
+
+internal sealed record HeatmapColumn(
+    string Key,
+    string Header,
+    string SubHeader,
+    string Tooltip);
+
+internal sealed record HeatmapCell(
+    int Passed,
+    int Total,
+    double? PassRatePct,
+    string Display,
+    string Tooltip);
+
+internal sealed record HeatmapRow(
+    string TestId,
+    string DisplayLabel,
+    string TaskShort,
+    bool HasDisagreement,
+    HeatmapCell[] Cells);
+
+internal sealed record TestHeatmapData(
+    HeatmapColumn[] Columns,
+    HeatmapRow[] Rows,
+    int DisagreementCount);
+
+internal sealed record VersionDriftRow(
+    string Task,
+    string Setup,
+    string Span,
+    string RunsLabel,
+    string ScoreTrend,
+    string ScoreDelta,
+    string ShortDelta,
+    string WeekDelta,
+    string ApiDelta,
+    string Tooltip);
 
 internal sealed record BenchmarkApiCost(double Low, double High)
 {
@@ -263,8 +302,9 @@ internal sealed record LeaderboardEntry(
     int EvaluatedCount,
     int TotalRuns,
     int PassedRuns,
-    int TestsPassedSum,
-    int TestsTotalSum,
+    int DistinctTaskCount,
+    double? AvgTestsPassed,
+    int? SingleTaskTestTotal,
     double? Median5h,
     int Obs5hCount,
     double? MedianWeek,
@@ -284,9 +324,15 @@ internal sealed record LeaderboardEntry(
         : $"Sin evaluar ({TotalRuns})";
     public string ScoreHint => EvaluatedCount == 0
         ? "Corridas sin veredicto todavía."
-        : $"{Formatters.Percent(ScorePct)} promedio en {EvaluatedCount} {(EvaluatedCount == 1 ? "corrida evaluada" : "corridas evaluadas")} ({PassedRuns}/{EvaluatedCount} aprobadas al 100 %)"
-            + (TestsTotalSum > 0 ? $"\nTests acumulados: {TestsPassedSum}/{TestsTotalSum}" : "")
-            + (ScoreStdDev.HasValue ? $"\nDesviación estándar entre corridas: ±{Formatters.Percent(ScoreStdDev)}" : "");
+        : (DistinctTaskCount > 1
+            ? $"{Formatters.Percent(ScorePct)} promedio ponderado por igual en {DistinctTaskCount} tareas ({EvaluatedCount} corridas · {PassedRuns}/{EvaluatedCount} al 100 %)"
+            : $"{Formatters.Percent(ScorePct)} promedio en {EvaluatedCount} {(EvaluatedCount == 1 ? "corrida evaluada" : "corridas evaluadas")} ({PassedRuns}/{EvaluatedCount} al 100 %)")
+            + (DistinctTaskCount == 1 && SingleTaskTestTotal is > 0 && AvgTestsPassed.HasValue
+                ? (EvaluatedCount == 1
+                    ? $"\nTests aprobados: {AvgTestsPassed.Value.ToString("0", Formatters.Locale)}/{SingleTaskTestTotal.Value}"
+                    : $"\nPromedio por corrida: {AvgTestsPassed.Value.ToString("0.#", Formatters.Locale)}/{SingleTaskTestTotal.Value} tests")
+                : "")
+            + (ScoreStdDev is >= 0.05 ? $"\nVariación entre corridas: ±{Formatters.Percent(ScoreStdDev)}" : "");
     public string DurationDisplay => Formatters.FormatDuration((long)Math.Max(0, MedianDurationMs));
     public string CacheDisplay => AvgCachePct.HasValue ? Formatters.Percent(AvgCachePct) : "—";
 }

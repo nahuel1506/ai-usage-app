@@ -4,14 +4,14 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
-using AIUsage.Core.Json;
-using AIUsage.Core.Models;
-using AIUsage.Modules.Collection;
-using AIUsage.Presentation.Charts;
-using AIUsage.Presentation.Shared;
-using static AIUsage.Core.Formatting.Formatters;
+using QuotaLab.Core.Json;
+using QuotaLab.Core.Models;
+using QuotaLab.Modules.Collection;
+using QuotaLab.Presentation.Charts;
+using QuotaLab.Presentation.Shared;
+using static QuotaLab.Core.Formatting.Formatters;
 
-namespace AIUsage;
+namespace QuotaLab;
 
 public partial class MainWindow
 {
@@ -119,7 +119,9 @@ public partial class MainWindow
         var turnTotalTokens = turn.Count("tokensObserved") ?? 0;
         var messages = turn.Rows("messages").ToArray();
 
+        var wasHidden = ChatUi.InteractionDetail.Visibility != Visibility.Visible;
         ChatUi.InteractionDetail.Visibility = Visibility.Visible;
+        if (wasHidden) Motion.RevealDrawer(ChatUi.InteractionDetail, bringIntoView: true);
         ChatUi.InteractionTitle.Text = question ? row.Label : $"Ejecución automática · {row.Time}";
 
         ChatUi.InteractionChips.Children.Clear();

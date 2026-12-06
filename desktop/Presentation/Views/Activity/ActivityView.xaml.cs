@@ -1,7 +1,7 @@
 using System.Windows;
 using System.Windows.Controls;
 
-namespace AIUsage.Presentation.Views.Activity;
+namespace QuotaLab.Presentation.Views.Activity;
 
 public partial class ActivityView : UserControl
 {

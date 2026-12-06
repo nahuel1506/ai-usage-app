@@ -4,13 +4,13 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
-using AIUsage.Core.Json;
-using AIUsage.Core.Models;
-using AIUsage.Modules.Analytics;
-using AIUsage.Presentation.Shared;
-using static AIUsage.Core.Formatting.Formatters;
+using QuotaLab.Core.Json;
+using QuotaLab.Core.Models;
+using QuotaLab.Modules.Analytics;
+using QuotaLab.Presentation.Shared;
+using static QuotaLab.Core.Formatting.Formatters;
 
-namespace AIUsage.Presentation.Views.Activity;
+namespace QuotaLab.Presentation.Views.Activity;
 
 /// <summary>
 /// Tracks user selection and coherent pagination inside the Timeline Windows Explorer across live refreshes.
@@ -161,7 +161,7 @@ internal static class HierarchyRenderer
             ? window.Count("prompts") ?? projects.Sum(p => p.Count("prompts") ?? 0)
             : projects.Sum(p => p.Count("prompts") ?? 0);
 
-        var topBar = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
+        var topBar = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
         var rightCol = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         if (used.HasValue)
         {
@@ -169,15 +169,21 @@ internal static class HierarchyRenderer
             {
                 Text = Percent(used),
                 Foreground = UsageColor(used, window.Text("pool"), weekly),
-                FontSize = 19, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center,
+                FontSize = 17, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center,
                 ToolTip = IsCurrent(window) ? "Lectura más reciente de la cuenta en esta ventana."
                     : "Mayor uso observado en la cuenta antes del reinicio de la ventana.",
             });
+            var exact = window.Number("exactPp") ?? 0;
+            var partial = window.Number("partialPp") ?? 0;
+            var summaryBits = new List<string>();
+            if (exact > 0) summaryBits.Add($"exactos {Percent(exact)}");
+            if (partial > 0) summaryBits.Add($"parciales {Percent(partial)}");
+            var subLabel = summaryBits.Count > 0 ? $" · {string.Join(" · ", summaryBits)}" : " usado";
             rightCol.Children.Add(new TextBlock
             {
-                Text = " usado en la cuenta",
+                Text = subLabel,
                 Foreground = Ui.Theme("TextMuted"), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(2, 2, 0, 0),
+                Margin = new Thickness(2, 1, 4, 0),
             });
         }
         if (navItems is { Length: > 1 } && onNavigate is not null)
@@ -188,58 +194,37 @@ internal static class HierarchyRenderer
         var poolTag = showPool && window.Text("pool") is { } wp ? $"{Ui.PoolLabel(wp)} · " : "";
         var leftTitle = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         leftTitle.Children.Add(Ui.Icon(weekly ? "IconCalendarGeo" : "IconClockGeo",
-            Ui.Theme(weekly ? "AccentSecondary" : "AccentPrimary"), size: 14, margin: new Thickness(0, 0, 7, 0)));
+            Ui.Theme(weekly ? "AccentSecondary" : "AccentPrimary"), size: 13.5, margin: new Thickness(0, 0, 7, 0)));
         leftTitle.Children.Add(new TextBlock
         {
-            Text = (weekly ? "Semana · " : "Ventana de 5 h · ") + poolTag + dates,
-            Foreground = Ui.Theme("TextPrimary"), FontSize = 14, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center,
+            Text = poolTag + dates,
+            Foreground = Ui.Theme("TextPrimary"), FontSize = 13.5, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center,
         });
         if (IsCurrent(window)) leftTitle.Children.Add(CurrentBadge());
         leftTitle.Children.Add(new TextBlock
         {
-            Text = promptTotal == 0 ? "· sin prompts registrados" : $"· {Number(promptTotal)} {(promptTotal == 1 ? "prompt" : "prompts")}",
-            Foreground = Ui.Theme("TextMuted"), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0),
+            Text = promptTotal == 0 ? "· sin prompts" : $"· {Number(promptTotal)} {(promptTotal == 1 ? "prompt" : "prompts")}",
+            Foreground = Ui.Theme("TextMuted"), FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(7, 0, 0, 0),
         });
         topBar.Children.Add(leftTitle);
         body.Children.Add(topBar);
 
-        if (used.HasValue)
-        {
-            body.Children.Add(QuotaBreakdown(window,
-                "El resto del uso queda fuera de los prompts con baja medida. Puede incluir actividad simultánea, otros dispositivos o tramos sin lecturas."));
-            if (used > 0 && (window.Number("attributedDropPp") ?? 0) == 0)
-                body.Children.Add(new TextBlock
-                {
-                    Text = "El uso de esta ventana quedó sin repartir entre los prompts registrados.",
-                    Foreground = Ui.Theme("TextMuted"), FontSize = 11.5, TextWrapping = TextWrapping.Wrap,
-                    Margin = new Thickness(0, 5, 0, 0),
-                });
-        }
-        else
-        {
-            body.Children.Add(new TextBlock
-            {
-                Text = "Sin lectura de cuota para estas fechas",
-                Foreground = Ui.Theme("TextMuted"), FontSize = 12, Margin = new Thickness(0, 2, 0, 0),
-            });
-        }
         if (projectFilter is not null)
         {
             var key = weekly ? "dropWeek" : "drop5h";
             var parts = projects.Select(p => p.Number(key)).OfType<double>().ToArray();
-            body.Children.Add(new TextBlock
-            {
-                Text = parts.Length > 0 ? $"Baja medida de «{projectFilter}» · {Percent(parts.Sum())}"
-                    : $"«{projectFilter}» · sin baja medida",
-                Foreground = Ui.Theme("TextMuted"), FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 5, 0, 0),
-            });
+            if (parts.Length > 0)
+                body.Children.Add(new TextBlock
+                {
+                    Text = $"Baja medida de «{projectFilter}»: {Percent(parts.Sum())}",
+                    Foreground = Ui.Theme("TextMuted"), FontSize = 11.5, Margin = new Thickness(0, 0, 0, 6),
+                });
         }
-        body.Children.Add(new Border { Height = 1, Background = Ui.Theme("BorderSubtle"), Margin = new Thickness(0, 10, 0, 9) });
         RenderProjectsAndPrompts(body, projects, weekly, selection, redraw, onOpenChat);
         return new Border
         {
-            Background = Ui.Theme("BgSurfaceAlt"), BorderBrush = Ui.Theme("BorderTint"), BorderThickness = new Thickness(1.2),
-            CornerRadius = new CornerRadius(11), Padding = new Thickness(14, 11, 14, 12), Child = body,
+            Background = Ui.Theme("BgSurfaceAlt"), BorderBrush = Ui.Theme("BorderSubtle"), BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(10), Padding = new Thickness(13, 10, 13, 10), Child = body,
         };
     }
 
@@ -314,11 +299,12 @@ internal static class HierarchyRenderer
         if (!slices.Any(s => s.Key == selection.ChatFilterKey))
             selection.ChatFilterKey = null;
 
-        var chats = new WrapPanel { Margin = new Thickness(0, 0, 0, 6) };
+        var chats = new WrapPanel { Margin = new Thickness(0, 0, 0, 8) };
         if (slices.Length > 1)
         {
-            var all = FilterChipButton($"Todos ({slices.Length} chats)", selection.ChatFilterKey is null);
+            var all = FilterChipButton($"Todos ({slices.Length})", selection.ChatFilterKey is null);
             all.FontSize = 11.5;
+            all.Padding = new Thickness(10, 5, 10, 5);
             all.Margin = new Thickness(0, 0, 6, 5);
             all.Click += (_, _) =>
             {
@@ -332,43 +318,46 @@ internal static class HierarchyRenderer
         {
             var session = slice.Chat.Text("session");
             var amount = slice.Chat.Number(metric);
-            var content = new StackPanel { MaxWidth = 335 };
-            content.Children.Add(new TextBlock
+            var count = slice.Chat.Count("prompts");
+            var isSelected = slice.Key == selection.ChatFilterKey;
+
+            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 340 };
+            row.Children.Add(new TextBlock
             {
-                Text = slice.Chat.Text("title") ?? "Chat local", Foreground = Ui.Theme("TextPrimary"),
-                FontSize = 12, FontWeight = FontWeights.SemiBold, TextTrimming = TextTrimming.CharacterEllipsis,
+                Text = slice.Chat.Text("title") ?? "Chat local",
+                Foreground = Ui.Theme("TextPrimary"), FontSize = 11.5, FontWeight = FontWeights.SemiBold,
+                TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 185, VerticalAlignment = VerticalAlignment.Center,
             });
-            content.Children.Add(new TextBlock
+            if (amount is > 0)
             {
-                Text = amount is > 0 ? $"Bajó {Percent(amount)}" : amount == 0 ? "0 % observado" : "Sin baja medida",
-                Foreground = amount is > 0 ? Ui.Theme("AccentPrimary") : Ui.Theme("TextMuted"),
-                FontSize = 11.5, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 2, 0, 0),
-            });
-            var meta = new DockPanel { Margin = new Thickness(0, 3, 0, 0) };
+                row.Children.Add(new TextBlock
+                {
+                    Text = $"· -{Percent(amount)}",
+                    Foreground = Ui.Theme("AccentPrimary"), FontSize = 11, FontWeight = FontWeights.SemiBold,
+                    Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
+                });
+            }
             if (session is not null)
             {
                 var open = new TextBlock
                 {
-                    Text = "Abrir chat →", Foreground = Ui.Theme("AccentPrimary"), FontSize = 11.5,
-                    FontWeight = FontWeights.SemiBold, Margin = new Thickness(8, 0, 0, 0), Cursor = Cursors.Hand,
+                    Text = "↗", Foreground = Ui.Theme("AccentPrimary"), FontSize = 11.5,
+                    FontWeight = FontWeights.Bold, Margin = new Thickness(7, 0, 0, 0), Cursor = Cursors.Hand,
+                    VerticalAlignment = VerticalAlignment.Center, ToolTip = "Abrir este chat en detalle",
                 };
                 open.MouseLeftButtonUp += (_, e) => { e.Handled = true; onOpenChat(session); };
-                DockPanel.SetDock(open, Dock.Right);
-                meta.Children.Add(open);
+                row.Children.Add(open);
             }
-            var count = slice.Chat.Count("prompts");
-            meta.Children.Add(new TextBlock
-            {
-                Text = $"{slice.Project} · {Number(count)} {(count == 1 ? "prompt" : "prompts")}",
-                Foreground = Ui.Theme("TextMuted"), FontSize = 11.5, TextTrimming = TextTrimming.CharacterEllipsis,
-            });
-            content.Children.Add(meta);
+
             var chip = new Border
             {
-                Background = Ui.Theme("BgSurface"), BorderBrush = Ui.Theme(slice.Key == selection.ChatFilterKey ? "AccentPrimary" : "BorderSubtle"),
-                BorderThickness = new Thickness(1), Child = content, Padding = new Thickness(10, 6, 10, 6),
-                CornerRadius = new CornerRadius(8), Margin = new Thickness(0, 0, 6, 5),
+                Background = Ui.Theme(isSelected ? "BgSurfaceTint" : "BgSurface"),
+                BorderBrush = Ui.Theme(isSelected ? "AccentPrimary" : "BorderSubtle"),
+                BorderThickness = new Thickness(1), Child = row, Padding = new Thickness(9, 5, 9, 5),
+                CornerRadius = new CornerRadius(7), Margin = new Thickness(0, 0, 6, 5),
                 Cursor = slices.Length > 1 ? Cursors.Hand : Cursors.Arrow,
+                ToolTip = $"{slice.Chat.Text("title") ?? "Chat local"}\n{slice.Project} · {Number(count)} {(count == 1 ? "prompt" : "prompts")}"
+                    + (amount is > 0 ? $"\nBajó {Percent(amount)}" : ""),
             };
             if (slices.Length > 1)
                 chip.MouseLeftButtonUp += (_, _) =>

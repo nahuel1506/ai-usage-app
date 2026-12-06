@@ -4,15 +4,15 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using Shape = System.Windows.Shapes.Shape;
-using AIUsage.Core.Config;
-using AIUsage.Core.Json;
-using AIUsage.Core.Models;
-using AIUsage.Modules.Collection;
-using AIUsage.Presentation.Charts;
-using AIUsage.Presentation.Shared;
-using static AIUsage.Core.Formatting.Formatters;
+using QuotaLab.Core.Config;
+using QuotaLab.Core.Json;
+using QuotaLab.Core.Models;
+using QuotaLab.Modules.Collection;
+using QuotaLab.Presentation.Charts;
+using QuotaLab.Presentation.Shared;
+using static QuotaLab.Core.Formatting.Formatters;
 
-namespace AIUsage;
+namespace QuotaLab;
 
 public partial class MainWindow
 {
@@ -145,7 +145,7 @@ public partial class MainWindow
         state.TurnDetailRequest = null;
         UpdateButtons();
         var shouldAutoReconnect = false;
-        var providerName = state.Kind == ProviderKind.Codex ? "Codex" : "Antigravity";
+        var providerName = state.Kind.DisplayName();
         SetProviderStatus(state, watch ? "Conectando…" : "Consultando…", ProviderStatusLevel.Neutral);
         try
         {
@@ -235,12 +235,29 @@ public partial class MainWindow
             else if (state.Kind == ProviderKind.Antigravity)
             {
                 antigravityQuotaFailure = sample is null ? body.Text("reason") : null;
+                if (antigravityQuotaFailure == "agy-missing")
+                {
+                    detectedAgyPath = null;
+                    agyAvailable = false;
+                    Collector.InvalidateAgyPath();
+                }
                 if (sample is not null)
                 {
                     agyAvailable = true;
                     antigravitySetupError = null;
                 }
                 UpdateAntigravitySetup();
+            }
+            else if (state.Kind == ProviderKind.ClaudeCode)
+            {
+                claudeQuotaFailure = sample is null ? body.Text("reason") : null;
+                if (claudeQuotaFailure == "claude-missing")
+                {
+                    detectedClaudePath = null;
+                    Collector.InvalidateClaudePath();
+                }
+                if (sample is not null) claudeSetupError = null;
+                UpdateClaudeSetup();
             }
             if (body.Get("accountScope").ValueKind != JsonValueKind.Undefined && body.Text("accountScope") != state.AccountScope)
                 await ChangeQuotaAccountAsync(state, body.Text("accountScope"), sample?.At ?? DateTimeOffset.UtcNow);
@@ -252,6 +269,7 @@ public partial class MainWindow
                 AddSample(state, sample);
                 UpdateProviderLiveBadges(state, sample);
                 RenderOverviewProvider(state, sample);
+                ProcessQuotaAlertsAndTray(sample);
                 if (!state.Stopping)
                     SetProviderStatus(state, state.Recording ? "En vivo" : watch ? "En pausa" : "Actualizado",
                         watch && !state.Recording ? ProviderStatusLevel.Neutral : ProviderStatusLevel.Live);
@@ -270,6 +288,11 @@ public partial class MainWindow
                     "codex-sign-in-required" => "Iniciá sesión en Codex con ChatGPT",
                     "codex-timeout" => "La consulta de Codex tardó demasiado",
                     "codex-unavailable" => "No se pudo iniciar Codex",
+                    "claude-missing" => "No se encontró claude.exe",
+                    "claude-sign-in-required" => "Iniciá sesión en Claude Code",
+                    "claude-statusline-required" => "Solo chats locales (activá statusLine para cuota)",
+                    "claude-timeout" => "La consulta de Claude Code tardó demasiado",
+                    "claude-unavailable" => "No se pudo consultar Claude Code",
                     _ => "Esperando lectura",
                 };
                 SetProviderStatus(state, state.LatestSample is null ? unavailable : "Lectura anterior", ProviderStatusLevel.Warning);
@@ -290,8 +313,8 @@ public partial class MainWindow
                     else RenderAnalyticsPage();
                 }
             }
-            if (state.Kind == activeProvider && AggregateUi.IsVisible && SelectedProjectFilter() is null)
-                RenderAccountQuotaKpi(IsWeeklyOnly(state) ? 10080 : analyticsBlockMinutes);
+            if (state.Kind == activeProvider && AggregateUi.IsVisible && SelectedProjectFilter() is null && activeAnalyticsMode != "api")
+                RenderAccountQuotaKpi(ActiveAnalyticsMinutes);
             if (IsValueTabVisible && state.Kind == valueProvider) RenderBenchmarkValueTab();
             UpdateButtons();
             return;
@@ -399,11 +422,8 @@ public partial class MainWindow
         UpdateProviderLiveBadges(state, visible);
         RenderOverviewProvider(state, visible);
         state.HistoryDirty = true;
-        if (state.Kind == overviewChartProvider)
-        {
-            RefreshHistoryIfVisible();
-            if (OverviewPanel.IsVisible) ChartRenderer.DrawQuotaChart(OverviewUi.OverviewChart, OverviewUi.OverviewEmpty, state);
-        }
+        if (overviewChartProvider is null || state.Kind == overviewChartProvider)
+            DrawVisibleCharts();
     }
 
     private void UpdateProviderLiveBadges(ProviderState state, QuotaSample sample)
@@ -420,7 +440,7 @@ public partial class MainWindow
             if (ActivityUi.ActCodexPlanText is not null)
                 ActivityUi.ActCodexPlanText.Text = FormatPlanLabel(sample.Quota.Text("plan"), sample.IsWeeklyOnly, ProviderKind.Codex);
         }
-        else
+        else if (state.Kind == ProviderKind.Antigravity)
         {
             var gem5h = sample.Left(300, "gemini");
             var gemW = sample.Left(10080, "gemini");
@@ -434,6 +454,18 @@ public partial class MainWindow
             if (ActivityUi.ActAgPlanText is not null)
                 ActivityUi.ActAgPlanText.Text = AntigravityQuotaLabel(sample);
         }
+        else if (state.Kind == ProviderKind.ClaudeCode)
+        {
+            var left5h = sample.Left(300, "claude");
+            var leftWeek = sample.Left(10080, "claude");
+            state.SubLabel = left5h.HasValue
+                ? $"{Percent(left5h)} disp. (5 h)" + (leftWeek.HasValue ? $" · {Percent(leftWeek)} sem." : "")
+                : leftWeek.HasValue ? $"{Percent(leftWeek)} disp. (semanal)"
+                : "Chats locales";
+            if (ActivityUi.ActProvClaudeSub is not null) ActivityUi.ActProvClaudeSub.Text = state.SubLabel;
+            if (ActivityUi.ActClaudePlanText is not null)
+                ActivityUi.ActClaudePlanText.Text = FormatPlanLabel(sample.Quota.Text("plan"), sample.IsWeeklyOnly, ProviderKind.ClaudeCode);
+        }
     }
 
     private static string FriendlyError(ProviderKind kind, string errors)
@@ -441,6 +473,7 @@ public partial class MainWindow
         if (errors.Contains("node:sqlite", StringComparison.Ordinal) || errors.Contains("zstdDecompressSync", StringComparison.Ordinal))
             return "Node.js 24 requerido";
         if (kind == ProviderKind.Antigravity) return "No se pudo iniciar el colector de Antigravity";
+        if (kind == ProviderKind.ClaudeCode) return "No se pudo iniciar el colector de Claude Code";
         if (errors.Contains("cuenta ChatGPT", StringComparison.Ordinal)) return "Iniciá sesión en Codex";
         if (errors.Contains("iniciar Codex", StringComparison.Ordinal)) return "Codex no encontrado";
         return "Error de conexión";
@@ -448,6 +481,11 @@ public partial class MainWindow
 
     private async void CloseDashboard(object? sender, CancelEventArgs e)
     {
+        if (HandleMinimizeToTrayOnClose())
+        {
+            e.Cancel = true;
+            return;
+        }
         if (benchmarkSuiteRunning)
         {
             e.Cancel = true;
@@ -509,26 +547,26 @@ public partial class MainWindow
             var anyRecording = all.Any(s => s.Recording);
             var canRefresh = all.Any(s => !s.Stopping && !s.ManualRefreshPending && (!s.Busy || (s.WatchProcess && s.Active is not null)));
             var canToggle = all.Any(s => !s.Stopping && (!s.Busy || (s.WatchProcess && s.Active is not null)));
-            RefreshButton.IsEnabled = !closing && !detectingProviders && (canRefresh || all.Length == 0);
-            RecordButton.Visibility = VisibleWhen(all.Length > 0);
-            RecordButton.IsEnabled = !closing && canToggle;
+            TitleBarUi.RefreshButton.IsEnabled = !closing && !detectingProviders && (canRefresh || all.Length == 0);
+            TitleBarUi.RecordButton.Visibility = VisibleWhen(all.Length > 0);
+            TitleBarUi.RecordButton.IsEnabled = !closing && canToggle;
             UpdateRecordingAction(anyStopping, anyRecording);
         }
         else
         {
-            RefreshButton.IsEnabled = !closing && !detectingProviders && !state.Stopping && !state.ManualRefreshPending && (!state.Busy || (state.WatchProcess && state.Active is not null));
-            RecordButton.Visibility = VisibleWhen(state.Detected);
-            RecordButton.IsEnabled = !closing && state.Detected && !state.Stopping && (!state.Busy || (state.WatchProcess && state.Active is not null));
+            TitleBarUi.RefreshButton.IsEnabled = !closing && !detectingProviders && !state.Stopping && !state.ManualRefreshPending && (!state.Busy || (state.WatchProcess && state.Active is not null));
+            TitleBarUi.RecordButton.Visibility = VisibleWhen(state.Detected);
+            TitleBarUi.RecordButton.IsEnabled = !closing && state.Detected && !state.Stopping && (!state.Busy || (state.WatchProcess && state.Active is not null));
             UpdateRecordingAction(state.Stopping, state.Recording);
         }
     }
 
     private void UpdateRecordingAction(bool stopping, bool recording)
     {
-        RecordButton.Content = stopping ? "Cerrando…" : recording ? "Pausar" : "Reanudar";
-        RecordButton.SetResourceReference(FrameworkElement.TagProperty, stopping || recording ? "IconPauseGeo" : "IconPlayGeo");
-        RecordButton.ToolTip = stopping ? "Cerrando el monitoreo"
+        TitleBarUi.RecordButton.SetResourceReference(FrameworkElement.TagProperty, stopping || recording ? "IconPauseGeo" : "IconPlayGeo");
+        TitleBarUi.RecordButton.ToolTip = stopping ? "Cerrando el monitoreo"
             : recording ? "Pausar el monitoreo automático" : "Reanudar el monitoreo automático";
+        trayIcon.SetRecordingState(recording);
     }
 
     private void SetProviderStatus(ProviderState state, string message, ProviderStatusLevel level)
@@ -536,53 +574,77 @@ public partial class MainWindow
         state.StatusMessage = message;
         state.StatusLevel = level;
         var brushKey = ThemeManager.StatusBrushKey(level);
+        var cardMeta = level == ProviderStatusLevel.Live ? "" : message;
         if (state.Kind == ProviderKind.Codex)
         {
             ActivityUi.ActProvCodexSub.Text = state.LatestSample is not null ? state.SubLabel : message;
             if (ActivityUi.ActProvCodexDot is not null) ActivityUi.ActProvCodexDot.SetResourceReference(Shape.FillProperty, brushKey);
             if (OverviewUi.OvCodexDot is not null) OverviewUi.OvCodexDot.SetResourceReference(Shape.FillProperty, brushKey);
             if (OverviewUi.OvCodexMeta is not null)
-                OverviewUi.OvCodexMeta.Text = state.LatestSample is { } cs ? $"{message} · {ClockTime(cs.At)}" : message;
+            {
+                OverviewUi.OvCodexMeta.Text = cardMeta;
+                OverviewUi.OvCodexMeta.Visibility = VisibleWhen(!string.IsNullOrEmpty(cardMeta));
+            }
         }
-        else
+        else if (state.Kind == ProviderKind.Antigravity)
         {
             ActivityUi.ActProvAgSub.Text = state.LatestSample is not null ? state.SubLabel : message;
             if (ActivityUi.ActProvAgDot is not null) ActivityUi.ActProvAgDot.SetResourceReference(Shape.FillProperty, brushKey);
             if (OverviewUi.OvAgDot is not null) OverviewUi.OvAgDot.SetResourceReference(Shape.FillProperty, brushKey);
             if (OverviewUi.OvAgMeta is not null)
-                OverviewUi.OvAgMeta.Text = state.LatestSample is { } ags ? $"{message} · {ClockTime(ags.At)}" : message;
+            {
+                OverviewUi.OvAgMeta.Text = cardMeta;
+                OverviewUi.OvAgMeta.Visibility = VisibleWhen(!string.IsNullOrEmpty(cardMeta));
+            }
+        }
+        else if (state.Kind == ProviderKind.ClaudeCode)
+        {
+            ActivityUi.ActProvClaudeSub.Text = state.LatestSample is not null ? state.SubLabel : message;
+            if (ActivityUi.ActProvClaudeDot is not null) ActivityUi.ActProvClaudeDot.SetResourceReference(Shape.FillProperty, brushKey);
+            if (OverviewUi.OvClaudeDot is not null) OverviewUi.OvClaudeDot.SetResourceReference(Shape.FillProperty, brushKey);
+            if (OverviewUi.OvClaudeMeta is not null)
+            {
+                OverviewUi.OvClaudeMeta.Text = cardMeta;
+                OverviewUi.OvClaudeMeta.Visibility = VisibleWhen(!string.IsNullOrEmpty(cardMeta));
+            }
         }
         RefreshTopStatus();
     }
 
     private void RefreshTopStatus()
     {
-        if (activePage is "overview" or "benchmarks")
+        if (activePage is "overview" or "benchmarks" or "settings")
         {
-            var c = providers[ProviderKind.Codex];
-            var a = providers[ProviderKind.Antigravity];
-            if (!c.Detected || !a.Detected)
+            var detected = DetectedProviders();
+            if (detected.Length == 0)
             {
-                var only = c.Detected ? c : a.Detected ? a : null;
-                SetStatusDisplay(only?.StatusMessage ?? (providersChecked ? "Sin agentes detectados" : "Buscando agentes…"),
-                    only?.StatusLevel ?? ProviderStatusLevel.Neutral);
-                ProviderDetail.Text = only?.LatestSample is { } sample ? $" · {ClockTime(sample.At)}" : "";
-                ProviderDetail.ToolTip = only?.LatestSample is { } latest ? $"Última lectura {LocalTime(latest.At)}" : null;
+                SetStatusDisplay(providersChecked ? "Sin agentes" : "Buscando agentes…", ProviderStatusLevel.Neutral);
+                TitleBarUi.ProviderDetail.Text = "";
+                TitleBarUi.ProviderDetail.ToolTip = null;
                 return;
             }
-            var bothLive = c.StatusLevel == ProviderStatusLevel.Live && a.StatusLevel == ProviderStatusLevel.Live;
-            var anyLive = c.StatusLevel == ProviderStatusLevel.Live || a.StatusLevel == ProviderStatusLevel.Live;
-            var statusLevel = anyLive ? ProviderStatusLevel.Live
-                : c.StatusLevel == ProviderStatusLevel.Warning || a.StatusLevel == ProviderStatusLevel.Warning
+            if (detected.Length == 1)
+            {
+                var only = detected[0];
+                SetStatusDisplay(only.StatusMessage, only.StatusLevel);
+                TitleBarUi.ProviderDetail.Text = only.LatestSample is { } sample ? $" · {ClockTime(sample.At)}" : "";
+                TitleBarUi.ProviderDetail.ToolTip = only.LatestSample is { } latest ? $"Última lectura {LocalTime(latest.At)}" : null;
+                return;
+            }
+            var liveOnes = detected.Where(p => p.StatusLevel == ProviderStatusLevel.Live).ToArray();
+            var statusLevel = liveOnes.Length > 0 ? ProviderStatusLevel.Live
+                : detected.Any(p => p.StatusLevel == ProviderStatusLevel.Warning)
                     ? ProviderStatusLevel.Warning : ProviderStatusLevel.Neutral;
-            var msg = bothLive ? "Codex y Antigravity en vivo"
-                : c.StatusLevel == ProviderStatusLevel.Live ? $"Codex en vivo · Antigravity: {a.StatusMessage}"
-                : a.StatusLevel == ProviderStatusLevel.Live ? $"Antigravity en vivo · Codex: {c.StatusMessage}"
-                : $"Codex: {c.StatusMessage} · Antigravity: {a.StatusMessage}";
+            var msg = liveOnes.Length == detected.Length
+                ? "En vivo"
+                : string.Join(" · ", detected.Select(p =>
+                    p.StatusLevel == ProviderStatusLevel.Live
+                        ? $"{p.Kind.DisplayName()} OK"
+                        : $"{p.Kind.DisplayName()}: {p.StatusMessage}"));
             SetStatusDisplay(msg, statusLevel);
-            var latestAt = new[] { c.LatestSample?.At, a.LatestSample?.At }.Where(t => t.HasValue).Max();
-            ProviderDetail.Text = latestAt.HasValue ? $" · {ClockTime(latestAt.Value)}" : "";
-            ProviderDetail.ToolTip = latestAt.HasValue ? $"Última lectura {LocalTime(latestAt.Value)}" : null;
+            var latestAt = detected.Select(p => p.LatestSample?.At).Where(t => t.HasValue).Max();
+            TitleBarUi.ProviderDetail.Text = latestAt.HasValue ? $" · {ClockTime(latestAt.Value)}" : "";
+            TitleBarUi.ProviderDetail.ToolTip = latestAt.HasValue ? $"Última lectura {LocalTime(latestAt.Value)}" : null;
         }
         else
         {
@@ -591,23 +653,23 @@ public partial class MainWindow
             if (state.LatestSample is { } sample)
             {
                 var planLabel = FormatPlanLabel(sample.Quota.Text("plan"), sample.IsWeeklyOnly, state.Kind);
-                ProviderDetail.Text = $" · {planLabel} · {ClockTime(sample.At)}";
-                ProviderDetail.ToolTip = $"{planLabel} · Última lectura {LocalTime(sample.At)}";
+                TitleBarUi.ProviderDetail.Text = $" · {planLabel} · {ClockTime(sample.At)}";
+                TitleBarUi.ProviderDetail.ToolTip = $"{planLabel} · Última lectura {LocalTime(sample.At)}";
             }
             else
             {
-                ProviderDetail.Text = "";
-                ProviderDetail.ToolTip = null;
+                TitleBarUi.ProviderDetail.Text = "";
+                TitleBarUi.ProviderDetail.ToolTip = null;
             }
         }
     }
 
     private void SetStatusDisplay(string message, ProviderStatusLevel level)
     {
-        Status.Text = message;
-        Status.ToolTip = message.Contains("en vivo", StringComparison.OrdinalIgnoreCase)
+        TitleBarUi.Status.Text = message;
+        TitleBarUi.Status.ToolTip = message.Contains("vivo", StringComparison.OrdinalIgnoreCase)
             ? $"Consulta automática cada {Collector.IntervalSeconds} s" : null;
-        StatusDot.SetResourceReference(Shape.FillProperty, ThemeManager.StatusBrushKey(level));
+        TitleBarUi.StatusDot.SetResourceReference(Shape.FillProperty, ThemeManager.StatusBrushKey(level));
     }
 
     private void AddSample(ProviderState state, QuotaSample sample)
@@ -619,11 +681,7 @@ public partial class MainWindow
         });
         if (state.Samples.Count > 500) state.Samples.RemoveRange(0, state.Samples.Count - 500);
         state.HistoryDirty = true;
-        if (state.Kind == overviewChartProvider)
-        {
-            RefreshHistoryIfVisible();
-            if (OverviewPanel.Visibility == Visibility.Visible)
-                ChartRenderer.DrawQuotaChart(OverviewUi.OverviewChart, OverviewUi.OverviewEmpty, state);
-        }
+        if (overviewChartProvider is null || state.Kind == overviewChartProvider)
+            DrawVisibleCharts();
     }
 }

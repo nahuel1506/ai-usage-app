@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 
-namespace AIUsage.Core.Json;
+namespace QuotaLab.Core.Json;
 
 internal static class JsonFields
 {

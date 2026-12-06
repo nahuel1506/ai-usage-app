@@ -2,11 +2,11 @@ using System.Globalization;
 using System.IO;
 using System.Text.Json;
 
-namespace AIUsage.Core.Config;
+namespace QuotaLab.Core.Config;
 
 /// <summary>
 /// Externalized runtime configuration and tool/environment resolver.
-/// Resolution order: Environment variables (AIUSAGE_*) -> User override (%LOCALAPPDATA%\AIUsageIntelligence\config\app-config.json)
+/// Resolution order: Environment variables (QUOTALAB_* / AIUSAGE_*) -> User override (%LOCALAPPDATA%\QuotaLab\config\app-config.json)
 /// -> Bundled config/app-config.json -> Built-in safe defaults.
 /// </summary>
 internal sealed class AppConfig
@@ -37,6 +37,7 @@ internal sealed class AppConfig
         public double CodexDefaultUsd { get; set; } = 20;
         public double AntigravityPaidUsd { get; set; } = 20;
         public double AntigravityWeeklyOnlyUsd { get; set; }
+        public double ClaudeDefaultUsd { get; set; } = 20;
         public Dictionary<string, double> CodexMonthlyUsd { get; } = new(StringComparer.OrdinalIgnoreCase)
         {
             ["free"] = 0,
@@ -48,6 +49,17 @@ internal sealed class AppConfig
             ["business"] = 30,
             ["pro"] = 200,
         };
+        public Dictionary<string, double> ClaudeMonthlyUsd { get; } = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ["free"] = 0,
+            ["pro"] = 20,
+            ["max"] = 100,
+            ["max5x"] = 100,
+            ["max20x"] = 200,
+            ["team"] = 30,
+            ["enterprise"] = 30,
+            ["api"] = 0,
+        };
     }
 
     internal sealed class BenchmarkSettings
@@ -58,8 +70,8 @@ internal sealed class AppConfig
         public string[] HarborAllowedRefs { get; set; } = ["4.1.0", "v4.1.0"];
         public string DockerContext { get; set; } = "desktop-linux";
         public string MinAgyVersion { get; set; } = "1.5.19";
-        public int NativeAgentTimeoutSeconds { get; set; } = 1500;
-        public int NativeAttemptTimeoutSeconds { get; set; } = 1800;
+        public int NativeAgentTimeoutSeconds { get; set; } = 3600;
+        public int NativeAttemptTimeoutSeconds { get; set; } = 3900;
         public int HarborAttemptTimeoutSeconds { get; set; } = 7200;
         public int HarborPrepareTimeoutSeconds { get; set; } = 180;
         public int CliVersionTimeoutSeconds { get; set; } = 15;
@@ -69,7 +81,9 @@ internal sealed class AppConfig
         public string[] StrippedEnvVars { get; set; } =
         [
             "OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL",
-            "CODEX_AUTH_JSON_PATH", "CODEX_FORCE_AUTH_JSON", "DOCKER_HOST", "DOCKER_CONTEXT",
+            "CODEX_AUTH_JSON_PATH", "CODEX_FORCE_AUTH_JSON",
+            "ANTHROPIC_API_KEY", "ANTHROPIC_BASE_URL", "CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX",
+            "DOCKER_HOST", "DOCKER_CONTEXT",
         ];
 
         internal TimeSpan NativeAttemptTimeout => TimeSpan.FromSeconds(Math.Max(60, NativeAttemptTimeoutSeconds));
@@ -79,20 +93,23 @@ internal sealed class AppConfig
 
     internal sealed class ToolSettings
     {
-        public string NodeEnvVar { get; set; } = "AIUSAGE_NODE_BIN";
+        public string NodeEnvVar { get; set; } = "QUOTALAB_NODE_BIN";
         public string[] NodeCandidates { get; set; } = [@"%ProgramFiles%\nodejs\node.exe"];
         public string NodeFallback { get; set; } = "node.exe";
 
-        public string PythonEnvVar { get; set; } = "AIUSAGE_PYTHON_BIN";
+        public string PythonEnvVar { get; set; } = "QUOTALAB_PYTHON_BIN";
         public string[] PythonCandidates { get; set; } = [];
         public string PythonFallback { get; set; } = "python";
 
-        public string CodexEnvVar { get; set; } = "AIUSAGE_CODEX_BIN";
+        public string CodexEnvVar { get; set; } = "QUOTALAB_CODEX_BIN";
         public string CodexHomeEnvVar { get; set; } = "CODEX_HOME";
         public string CodexDefaultHomeDir { get; set; } = ".codex";
         public string CodexAppxPackageName { get; set; } = "OpenAI.Codex";
 
-        public string AgyEnvVar { get; set; } = "AIUSAGE_AGY_BIN";
+        public string AntigravityHomeEnvVar { get; set; } = "ANTIGRAVITY_HOME";
+        public string AntigravityDefaultHomeDir { get; set; } = ".gemini/antigravity";
+
+        public string AgyEnvVar { get; set; } = "QUOTALAB_AGY_BIN";
         public string[] AgyCandidates { get; set; } =
         [
             @"%LOCALAPPDATA%\agy\bin\agy.exe",
@@ -102,28 +119,111 @@ internal sealed class AppConfig
         public string AgyManifestRoot { get; set; } = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/";
         public long AgyMaxDownloadBytes { get; set; } = 1024L * 1024L * 1024L;
 
-        public string DockerEnvVar { get; set; } = "AIUSAGE_DOCKER_BIN";
+        public string ClaudeEnvVar { get; set; } = "QUOTALAB_CLAUDE_BIN";
+        public string ClaudeHomeEnvVar { get; set; } = "CLAUDE_CONFIG_DIR";
+        public string ClaudeDefaultHomeDir { get; set; } = ".claude";
+        public string[] ClaudeCandidates { get; set; } =
+        [
+            @"%USERPROFILE%\.local\bin\claude.exe",
+            @"%LOCALAPPDATA%\Programs\claude-code\claude.exe",
+            @"%APPDATA%\npm\claude.cmd",
+        ];
+        public string ClaudeFallback { get; set; } = "claude.exe";
+
+        public string DockerEnvVar { get; set; } = "QUOTALAB_DOCKER_BIN";
         public string[] DockerCandidates { get; set; } = [@"%ProgramFiles%\Docker\Docker\resources\bin\docker.exe"];
         public string DockerFallback { get; set; } = "docker.exe";
 
-        public string UvxEnvVar { get; set; } = "AIUSAGE_UVX_BIN";
+        public string UvxEnvVar { get; set; } = "QUOTALAB_UVX_BIN";
         public string[] UvxCandidates { get; set; } = [@"%USERPROFILE%\.local\bin\uvx.exe"];
         public string UvxFallback { get; set; } = "uvx.exe";
     }
 
+    internal static string CanonicalDefaultDataDir() =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "QuotaLab");
+
+    internal static string DataLocationPointerPath() =>
+        Path.Combine(CanonicalDefaultDataDir(), "data-location.txt");
+
+    internal static bool HasCustomDataDirOverride()
+    {
+        if (!string.IsNullOrWhiteSpace(GetEnv("QUOTALAB_DATA_DIR", "AIUSAGE_DATA_DIR"))) return true;
+        var pointer = DataLocationPointerPath();
+        return File.Exists(pointer) && !string.IsNullOrWhiteSpace(ReadPointerSafe(pointer));
+    }
+
+    internal static void SaveCustomDataDir(string? folderPath)
+    {
+        var pointer = DataLocationPointerPath();
+        if (string.IsNullOrWhiteSpace(folderPath))
+        {
+            if (File.Exists(pointer)) File.Delete(pointer);
+            return;
+        }
+        var full = Path.GetFullPath(folderPath.Trim());
+        if (string.Equals(full.TrimEnd('\\', '/'), CanonicalDefaultDataDir().TrimEnd('\\', '/'), StringComparison.OrdinalIgnoreCase))
+        {
+            if (File.Exists(pointer)) File.Delete(pointer);
+            return;
+        }
+        Directory.CreateDirectory(CanonicalDefaultDataDir());
+        File.WriteAllText(pointer, full + Environment.NewLine);
+    }
+
+    private static string? GetEnv(string primary, string legacy) =>
+        Environment.GetEnvironmentVariable(primary) is { Length: > 0 } p ? p
+        : Environment.GetEnvironmentVariable(legacy) is { Length: > 0 } l ? l : null;
+
+    private static string? ReadPointerSafe(string pointerPath)
+    {
+        try
+        {
+            if (!File.Exists(pointerPath)) return null;
+            var raw = File.ReadAllText(pointerPath).Trim();
+            if (string.IsNullOrWhiteSpace(raw)) return null;
+            return Path.GetFullPath(Environment.ExpandEnvironmentVariables(raw));
+        }
+        catch { return null; }
+    }
+
+    private static void MigrateLegacyDataDirIfNeeded(string targetDir)
+    {
+        try
+        {
+            var legacyDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "AIUsageIntelligence");
+            if (!Directory.Exists(legacyDir)) return;
+            var sentinel = Path.Combine(targetDir, ".legacy-migrated");
+            if (File.Exists(sentinel)) return;
+
+            Directory.CreateDirectory(targetDir);
+            // Non-destructive merge copy: preserves any existing QuotaLab settings.json while
+            // restoring the original quota-scope.key, benchmarks.json, benchmark-attempts/artifacts,
+            // project-folders.json, and all historical poc/*.jsonl recordings so HMAC hashes stay intact.
+            DataStorageService.CopyDataContents(legacyDir, targetDir, overwriteExisting: false, preferSourceScopeKey: true);
+            File.WriteAllText(sentinel, DateTimeOffset.UtcNow.ToString("O"));
+        }
+        catch { /* best-effort one-time migration */ }
+    }
+
     internal static string DefaultDataDir()
     {
-        var env = Environment.GetEnvironmentVariable("AIUSAGE_DATA_DIR");
+        var env = GetEnv("QUOTALAB_DATA_DIR", "AIUSAGE_DATA_DIR");
         if (!string.IsNullOrWhiteSpace(env))
             return Path.GetFullPath(Environment.ExpandEnvironmentVariables(env.Trim()));
-        return Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-            "AIUsageIntelligence");
+
+        var canonical = CanonicalDefaultDataDir();
+        MigrateLegacyDataDirIfNeeded(canonical);
+
+        if (ReadPointerSafe(DataLocationPointerPath()) is { } custom)
+            return custom;
+        return canonical;
     }
 
     internal static string? FindConfigFile(string fileName)
     {
-        var envDir = Environment.GetEnvironmentVariable("AIUSAGE_CONFIG_DIR");
+        var envDir = GetEnv("QUOTALAB_CONFIG_DIR", "AIUSAGE_CONFIG_DIR");
         if (!string.IsNullOrWhiteSpace(envDir))
         {
             var direct = Path.Combine(Environment.ExpandEnvironmentVariables(envDir.Trim()), fileName);
@@ -160,11 +260,13 @@ internal sealed class AppConfig
     internal string ResolvePython() => ResolveExecutable(Tools.PythonEnvVar, Tools.PythonCandidates, Tools.PythonFallback, requireExists: false)!;
     internal string? ResolveAgy(bool requireExists = true) =>
         ResolveExecutable(Tools.AgyEnvVar, Tools.AgyCandidates, Tools.AgyFallback, requireExists, "AGY_BIN");
+    internal string? ResolveClaude(bool requireExists = true) =>
+        ResolveExecutable(Tools.ClaudeEnvVar, Tools.ClaudeCandidates, Tools.ClaudeFallback, requireExists, "CLAUDE_BIN");
     internal string? ResolveDocker(bool requireExists = true) =>
         ResolveExecutable(Tools.DockerEnvVar, Tools.DockerCandidates, Tools.DockerFallback, requireExists);
     internal string ResolveUvx() => ResolveExecutable(Tools.UvxEnvVar, Tools.UvxCandidates, Tools.UvxFallback, requireExists: false)!;
 
-    internal string ResolveCodexAuthPath()
+    internal string ResolveCodexHome()
     {
         var home = Environment.GetEnvironmentVariable(Tools.CodexHomeEnvVar);
         if (string.IsNullOrWhiteSpace(home))
@@ -172,15 +274,53 @@ internal sealed class AppConfig
             var relParts = Tools.CodexDefaultHomeDir.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
             home = Path.Combine([Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), .. relParts]);
         }
-        return Path.GetFullPath(Path.Combine(Environment.ExpandEnvironmentVariables(home.Trim()), "auth.json"));
+        return Path.GetFullPath(Environment.ExpandEnvironmentVariables(home.Trim()));
     }
 
-    internal string? ResolveCodexOverride()
+    internal string ResolveCodexAuthPath() => Path.Combine(ResolveCodexHome(), "auth.json");
+
+    internal string ResolveAntigravityHome()
     {
-        var env = Environment.GetEnvironmentVariable(Tools.CodexEnvVar);
-        if (string.IsNullOrWhiteSpace(env)) return null;
-        var expanded = Environment.ExpandEnvironmentVariables(env.Trim());
-        return File.Exists(expanded) ? expanded : null;
+        var home = Environment.GetEnvironmentVariable(Tools.AntigravityHomeEnvVar);
+        if (string.IsNullOrWhiteSpace(home))
+        {
+            var relParts = Tools.AntigravityDefaultHomeDir.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+            home = Path.Combine([Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), .. relParts]);
+        }
+        return Path.GetFullPath(Environment.ExpandEnvironmentVariables(home.Trim()));
+    }
+
+    internal string ResolveClaudeHome()
+    {
+        var home = Environment.GetEnvironmentVariable(Tools.ClaudeHomeEnvVar);
+        if (string.IsNullOrWhiteSpace(home))
+        {
+            var relParts = Tools.ClaudeDefaultHomeDir.Split(['/', '\\'], StringSplitOptions.RemoveEmptyEntries);
+            home = Path.Combine([Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), .. relParts]);
+        }
+        return Path.GetFullPath(Environment.ExpandEnvironmentVariables(home.Trim()));
+    }
+
+    internal string? ResolveCodexOverride() =>
+        ResolveFirstEnvFile(Tools.CodexEnvVar, "AIUSAGE_CODEX_BIN");
+
+    internal string? ResolveAgyOverride() =>
+        ResolveFirstEnvFile(Tools.AgyEnvVar, "AIUSAGE_AGY_BIN", "AGY_BIN");
+
+    internal string? ResolveClaudeOverride() =>
+        ResolveFirstEnvFile(Tools.ClaudeEnvVar, "AIUSAGE_CLAUDE_BIN", "CLAUDE_BIN");
+
+    private static string? ResolveFirstEnvFile(params string?[] envVars)
+    {
+        foreach (var name in envVars)
+        {
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            var env = Environment.GetEnvironmentVariable(name);
+            if (string.IsNullOrWhiteSpace(env)) continue;
+            var expanded = Environment.ExpandEnvironmentVariables(env.Trim());
+            if (File.Exists(expanded)) return expanded;
+        }
+        return null;
     }
 
     internal int ReconnectDelaySeconds(int attemptIndex)
@@ -197,7 +337,10 @@ internal sealed class AppConfig
         bool requireExists,
         string? secondaryEnvVar = null)
     {
-        foreach (var varName in new[] { envVar, secondaryEnvVar })
+        var legacyEnvVar = envVar.StartsWith("QUOTALAB_", StringComparison.Ordinal)
+            ? "AIUSAGE_" + envVar["QUOTALAB_".Length..]
+            : null;
+        foreach (var varName in new[] { envVar, legacyEnvVar, secondaryEnvVar })
         {
             if (string.IsNullOrWhiteSpace(varName)) continue;
             var raw = Environment.GetEnvironmentVariable(varName);
@@ -247,12 +390,12 @@ internal sealed class AppConfig
         // Layer 1: bundled repo config/app-config.json
         if (FindBundledFile("config", "app-config.json") is { } bundled)
             ApplyJsonFile(cfg, bundled);
-        // Layer 2: optional user override in %LOCALAPPDATA%\AIUsageIntelligence\config\app-config.json
+        // Layer 2: optional user override in %LOCALAPPDATA%\QuotaLab\config\app-config.json
         var userOverride = Path.Combine(cfg.DataDir, "config", "app-config.json");
         if (File.Exists(userOverride))
             ApplyJsonFile(cfg, userOverride);
-        // Layer 3: optional explicit AIUSAGE_CONFIG_DIR override
-        var envDir = Environment.GetEnvironmentVariable("AIUSAGE_CONFIG_DIR");
+        // Layer 3: optional explicit QUOTALAB_CONFIG_DIR / AIUSAGE_CONFIG_DIR override
+        var envDir = GetEnv("QUOTALAB_CONFIG_DIR", "AIUSAGE_CONFIG_DIR");
         if (!string.IsNullOrWhiteSpace(envDir))
         {
             var envFile = Path.Combine(Environment.ExpandEnvironmentVariables(envDir.Trim()), "app-config.json");
@@ -293,11 +436,18 @@ internal sealed class AppConfig
                 if (TryDouble(plans, "codexDefaultUsd", 0, 10000, out var cd)) cfg.Plans.CodexDefaultUsd = cd;
                 if (TryDouble(plans, "antigravityPaidUsd", 0, 10000, out var ap)) cfg.Plans.AntigravityPaidUsd = ap;
                 if (TryDouble(plans, "antigravityWeeklyOnlyUsd", 0, 10000, out var aw)) cfg.Plans.AntigravityWeeklyOnlyUsd = aw;
+                if (TryDouble(plans, "claudeDefaultUsd", 0, 10000, out var cld)) cfg.Plans.ClaudeDefaultUsd = cld;
                 if (plans.TryGetProperty("codexMonthlyUsd", out var map) && map.ValueKind == JsonValueKind.Object)
                 {
                     foreach (var p in map.EnumerateObject())
                         if (p.Value.TryGetDouble(out var v) && double.IsFinite(v) && v is >= 0 and <= 10000)
                             cfg.Plans.CodexMonthlyUsd[p.Name] = v;
+                }
+                if (plans.TryGetProperty("claudeMonthlyUsd", out var cmap) && cmap.ValueKind == JsonValueKind.Object)
+                {
+                    foreach (var p in cmap.EnumerateObject())
+                        if (p.Value.TryGetDouble(out var v) && double.IsFinite(v) && v is >= 0 and <= 10000)
+                            cfg.Plans.ClaudeMonthlyUsd[p.Name] = v;
                 }
             }
 
@@ -332,11 +482,18 @@ internal sealed class AppConfig
                 if (TryStr(tools, "codexHomeEnvVar", out var chev)) cfg.Tools.CodexHomeEnvVar = chev;
                 if (TryStr(tools, "codexDefaultHomeDir", out var cdhd)) cfg.Tools.CodexDefaultHomeDir = cdhd;
                 if (TryStr(tools, "codexAppxPackageName", out var capx)) cfg.Tools.CodexAppxPackageName = capx;
+                if (TryStr(tools, "antigravityHomeEnvVar", out var ahev)) cfg.Tools.AntigravityHomeEnvVar = ahev;
+                if (TryStr(tools, "antigravityDefaultHomeDir", out var adhd)) cfg.Tools.AntigravityDefaultHomeDir = adhd;
                 if (TryStr(tools, "agyEnvVar", out var aev)) cfg.Tools.AgyEnvVar = aev;
                 if (TryStrArray(tools, "agyCandidates", out var ac)) cfg.Tools.AgyCandidates = ac;
                 if (TryStr(tools, "agyFallback", out var af)) cfg.Tools.AgyFallback = af;
                 if (TryStr(tools, "agyManifestRoot", out var amr)) cfg.Tools.AgyManifestRoot = amr;
                 if (TryLong(tools, "agyMaxDownloadBytes", 64L * 1024 * 1024, 4L * 1024 * 1024 * 1024, out var amdb)) cfg.Tools.AgyMaxDownloadBytes = amdb;
+                if (TryStr(tools, "claudeEnvVar", out var clev)) cfg.Tools.ClaudeEnvVar = clev;
+                if (TryStr(tools, "claudeHomeEnvVar", out var clhev)) cfg.Tools.ClaudeHomeEnvVar = clhev;
+                if (TryStr(tools, "claudeDefaultHomeDir", out var cldhd)) cfg.Tools.ClaudeDefaultHomeDir = cldhd;
+                if (TryStrArray(tools, "claudeCandidates", out var clc)) cfg.Tools.ClaudeCandidates = clc;
+                if (TryStr(tools, "claudeFallback", out var clf)) cfg.Tools.ClaudeFallback = clf;
                 if (TryStr(tools, "dockerEnvVar", out var dev)) cfg.Tools.DockerEnvVar = dev;
                 if (TryStrArray(tools, "dockerCandidates", out var dcs)) cfg.Tools.DockerCandidates = dcs;
                 if (TryStr(tools, "dockerFallback", out var df)) cfg.Tools.DockerFallback = df;
@@ -350,11 +507,11 @@ internal sealed class AppConfig
 
     private static void ApplyEnvOverrides(AppConfig cfg)
     {
-        if (int.TryParse(Environment.GetEnvironmentVariable("AIUSAGE_INTERVAL_SECONDS"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var iv) && iv is >= 5 and <= 3600)
+        if (int.TryParse(GetEnv("QUOTALAB_INTERVAL_SECONDS", "AIUSAGE_INTERVAL_SECONDS"), NumberStyles.Integer, CultureInfo.InvariantCulture, out var iv) && iv is >= 5 and <= 3600)
             cfg.Collector.IntervalSeconds = iv;
-        if (Environment.GetEnvironmentVariable("AIUSAGE_DOCKER_CONTEXT") is { Length: > 0 } ctx)
+        if (GetEnv("QUOTALAB_DOCKER_CONTEXT", "AIUSAGE_DOCKER_CONTEXT") is { Length: > 0 } ctx)
             cfg.Benchmarks.DockerContext = ctx.Trim();
-        if (Environment.GetEnvironmentVariable("AIUSAGE_HARBOR_PACKAGE") is { Length: > 0 } pkg)
+        if (GetEnv("QUOTALAB_HARBOR_PACKAGE", "AIUSAGE_HARBOR_PACKAGE") is { Length: > 0 } pkg)
             cfg.Benchmarks.HarborPackage = pkg.Trim();
     }
 

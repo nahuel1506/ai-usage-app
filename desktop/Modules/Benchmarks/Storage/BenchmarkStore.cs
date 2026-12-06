@@ -4,12 +4,12 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
-using AIUsage.Core.Config;
-using AIUsage.Core.Json;
-using AIUsage.Modules.Benchmarks.Domain;
-using static AIUsage.Core.Formatting.Formatters;
+using QuotaLab.Core.Config;
+using QuotaLab.Core.Json;
+using QuotaLab.Modules.Benchmarks.Domain;
+using static QuotaLab.Core.Formatting.Formatters;
 
-namespace AIUsage.Modules.Benchmarks.Storage;
+namespace QuotaLab.Modules.Benchmarks.Storage;
 
 internal static partial class BenchmarkStore
 {
@@ -272,6 +272,136 @@ internal static partial class BenchmarkStore
         return value;
     }
 
+    internal const string ExportSchemaVersion = "quotalab-benchmarks-v1";
+    private const long MaxImportJsonBytes = 32 * 1024 * 1024;
+
+    private sealed record AnonymizedBenchmarkExport(
+        string Schema,
+        DateTimeOffset ExportedAt,
+        BenchmarkRun[] Runs);
+
+    internal sealed record BenchmarkImportSummary(int Imported, int Duplicates, int Invalid);
+
+    /// <summary>
+    /// Strips machine-local paths, process identities, and cache nonces from a run so it can be
+    /// safely shared across teammates and merged into another Leaderboard.
+    /// </summary>
+    internal static BenchmarkRun AnonymizeForSharing(BenchmarkRun run)
+    {
+        var stableId = string.IsNullOrWhiteSpace(run.RunId)
+            ? BuildFallbackRunId(run)
+            : run.RunId;
+        var cleanEval = run.Evaluation is { } ev
+            ? ev with { ArtifactsDir = null, EntryFile = null }
+            : null;
+        var cleanAttempt = run.Attempt with
+        {
+            CacheNonce = null,
+        };
+        return run with
+        {
+            RunId = stableId,
+            Attempt = cleanAttempt,
+            Evaluation = cleanEval,
+            Owner = null,
+            Runner = null,
+        };
+    }
+
+    internal static void ExportAnonymizedJson(IEnumerable<BenchmarkRun> runs, string outputPath)
+    {
+        var sanitized = runs
+            .Where(r => r.RunStatus != BenchmarkRun.Running)
+            .OrderByDescending(r => r.Attempt.Sent)
+            .Select(AnonymizeForSharing)
+            .ToArray();
+        var envelope = new AnonymizedBenchmarkExport(ExportSchemaVersion, DateTimeOffset.UtcNow, sanitized);
+        var json = JsonSerializer.Serialize(envelope, new JsonSerializerOptions { WriteIndented = true });
+        File.WriteAllText(outputPath, json, Encoding.UTF8);
+    }
+
+    internal static BenchmarkImportSummary ImportAnonymizedJson(string inputPath)
+    {
+        var info = new FileInfo(inputPath);
+        if (!info.Exists || info.Length == 0 || info.Length > MaxImportJsonBytes)
+            throw new InvalidDataException("El archivo JSON está vacío o supera el límite de 32 MB.");
+
+        List<BenchmarkRun> incoming;
+        using (var doc = JsonDocument.Parse(File.ReadAllText(inputPath, Encoding.UTF8)))
+        {
+            var root = doc.RootElement;
+            if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("Runs", out var runsProp) && runsProp.ValueKind == JsonValueKind.Array)
+            {
+                incoming = JsonSerializer.Deserialize<List<BenchmarkRun>>(runsProp.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
+            }
+            else if (root.ValueKind == JsonValueKind.Object && root.TryGetProperty("runs", out var runsLower) && runsLower.ValueKind == JsonValueKind.Array)
+            {
+                incoming = JsonSerializer.Deserialize<List<BenchmarkRun>>(runsLower.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
+            }
+            else if (root.ValueKind == JsonValueKind.Array)
+            {
+                incoming = JsonSerializer.Deserialize<List<BenchmarkRun>>(root.GetRawText(), new JsonSerializerOptions { PropertyNameCaseInsensitive = true }) ?? [];
+            }
+            else
+            {
+                throw new InvalidDataException("Formato JSON no reconocido. Usá un archivo generado con 'Exportar JSON'.");
+            }
+        }
+
+        var imported = 0;
+        var duplicates = 0;
+        var invalid = 0;
+
+        lock (StoreSync)
+        {
+            using var updateLock = AcquireFileLock();
+            var existing = ReadUnlocked();
+            var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var seenFingerprints = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+            foreach (var row in existing)
+            {
+                if (!string.IsNullOrWhiteSpace(row.RunId)) seenIds.Add(row.RunId);
+                seenFingerprints.Add(BuildFallbackRunId(row));
+            }
+
+            foreach (var raw in incoming)
+            {
+                if (raw is null || string.IsNullOrWhiteSpace(raw.Task) || raw.Attempt is null ||
+                    string.IsNullOrWhiteSpace(raw.Attempt.Provider) || string.IsNullOrWhiteSpace(raw.Attempt.Model) ||
+                    raw.Attempt.Sent == default || raw.RunStatus == BenchmarkRun.Running)
+                {
+                    invalid++;
+                    continue;
+                }
+
+                var clean = AnonymizeForSharing(raw);
+                var fp = BuildFallbackRunId(clean);
+                if ((clean.RunId is not null && seenIds.Contains(clean.RunId)) || seenFingerprints.Contains(fp))
+                {
+                    duplicates++;
+                    continue;
+                }
+
+                existing.Add(clean);
+                if (clean.RunId is not null) seenIds.Add(clean.RunId);
+                seenFingerprints.Add(fp);
+                imported++;
+            }
+
+            if (imported > 0) WriteLocked(existing);
+        }
+
+        return new BenchmarkImportSummary(imported, duplicates, invalid);
+    }
+
+    private static string BuildFallbackRunId(BenchmarkRun run)
+    {
+        var raw = $"{run.Task}|{run.Attempt.Provider}|{run.Attempt.Model}|{run.Attempt.Effort}|{run.Attempt.NormalizedSkills}|{run.Attempt.Sent.ToUnixTimeSeconds()}";
+        var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(raw))).ToLowerInvariant();
+        return "shared-" + hash[..24];
+    }
+
     internal static SkillOption[] DiscoverSkills(string? customFolder = null)
     {
         var roots = new List<(string Path, string Label)>();
@@ -295,6 +425,7 @@ internal static partial class BenchmarkStore
                 (Path.Combine(profile, ".agents", "skills"), "Agentes"),
                 (Path.Combine(profile, ".codex", "skills"), "Codex"),
                 (Path.Combine(profile, ".gemini", "antigravity", "skills"), "Antigravity"),
+                (Path.Combine(profile, ".claude", "skills"), "Claude Code"),
             })
             {
                 if (Directory.Exists(sub)) roots.Add((sub, label));

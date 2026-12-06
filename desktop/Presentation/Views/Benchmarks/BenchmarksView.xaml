@@ -1,7 +1,7 @@
-<UserControl x:Class="AIUsage.Presentation.Views.Benchmarks.BenchmarksView"
+<UserControl x:Class="QuotaLab.Presentation.Views.Benchmarks.BenchmarksView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:bm="clr-namespace:AIUsage.Presentation.Views.Benchmarks">
+             xmlns:bm="clr-namespace:QuotaLab.Presentation.Views.Benchmarks">
     <StackPanel>
         <TabControl x:Name="BenchmarksTabControl" Style="{StaticResource ChatTabs}" SelectionChanged="SelectBenchmarkTab">
             <TabItem x:Name="BmRunTab" Header="Pruebas">

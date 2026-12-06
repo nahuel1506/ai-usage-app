@@ -1,19 +1,18 @@
-using AIUsage.Core.Models;
-using AIUsage.Modules.Benchmarks.Domain;
-using AIUsage.Presentation.Shared;
-using static AIUsage.Core.Formatting.Formatters;
+using QuotaLab.Core.Models;
+using QuotaLab.Modules.Benchmarks.Domain;
+using QuotaLab.Presentation.Shared;
+using static QuotaLab.Core.Formatting.Formatters;
 
-namespace AIUsage;
+namespace QuotaLab;
 
 public partial class MainWindow
 {
     private QuotaAvailability BenchmarkWindows(BenchmarkCandidate attempt)
     {
-        var kind = attempt.Provider.Equals("Antigravity", StringComparison.OrdinalIgnoreCase)
-            ? ProviderKind.Antigravity : ProviderKind.Codex;
+        var kind = ProviderKindExtensions.TryParseName(attempt.Provider, out var parsed) ? parsed : ProviderKind.Codex;
         var provider = providers[kind];
         if (provider.Detected && provider.LatestSample is not null)
-            return provider.QuotaFor(kind == ProviderKind.Antigravity ? attempt.Pool : null);
+            return provider.QuotaFor(kind == ProviderKind.Antigravity ? attempt.Pool : kind.DefaultPool());
         return new QuotaAvailability(HasReading(attempt.Short), HasReading(attempt.Week));
     }
 
@@ -37,8 +36,16 @@ public partial class MainWindow
     {
         var windows = BenchmarkWindows(attempt);
         var parts = new List<string>(2);
-        if (windows.HasFiveHours) parts.Add($"5 h {Ui.FormatReading(attempt.Short)}");
-        if (windows.HasWeekly) parts.Add($"Semanal {Ui.FormatReading(attempt.Week)}");
+        if (windows.HasFiveHours)
+        {
+            var r5 = Ui.FormatReading(attempt.Short);
+            if (r5 != "—") parts.Add($"5 h {r5}");
+        }
+        if (windows.HasWeekly)
+        {
+            var rw = Ui.FormatReading(attempt.Week);
+            if (rw != "—") parts.Add($"Semanal {rw}");
+        }
         return string.Join(" · ", parts);
     }
 

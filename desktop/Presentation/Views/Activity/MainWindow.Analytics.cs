@@ -1,17 +1,17 @@
-using System.Globalization;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
-using AIUsage.Core.Json;
-using AIUsage.Core.Models;
-using AIUsage.Modules.Analytics;
-using AIUsage.Modules.Collection;
-using AIUsage.Presentation.Charts;
-using AIUsage.Presentation.Shared;
-using AIUsage.Presentation.Views.Activity;
-using static AIUsage.Core.Formatting.Formatters;
+using System.Windows.Threading;
+using QuotaLab.Core.Json;
+using QuotaLab.Core.Models;
+using QuotaLab.Modules.Analytics;
+using QuotaLab.Modules.Collection;
+using QuotaLab.Presentation.Charts;
+using QuotaLab.Presentation.Shared;
+using QuotaLab.Presentation.Views.Activity;
+using static QuotaLab.Core.Formatting.Formatters;
 
-namespace AIUsage;
+namespace QuotaLab;
 
 public partial class MainWindow
 {
@@ -30,34 +30,94 @@ public partial class MainWindow
     private void UpdatePeriodButtons() =>
         Ui.ApplySegmentedSelection(activePeriod, ActivityUi.AnPeriod24hBtn, ActivityUi.AnPeriod7dBtn, ActivityUi.AnPeriod30dBtn);
 
-    private void SelectComparisonMetric(object sender, RoutedEventArgs e)
+    private void SelectAnalyticsUnit(object sender, RoutedEventArgs e)
     {
-        var metric = (string)((Button)sender).Tag;
-        userPickedMetric = true;
-        if (metric == activeComparisonMetric) return;
-        activeComparisonMetric = metric;
-        UpdateMetricButtons();
+        var unit = (string)((Button)sender).Tag;
+        var quota = Current.QuotaFor();
+        var nextMode = unit == "api" || !quota.Any
+            ? "api"
+            : lastAnalyticsQuotaWindow == "week" && quota.HasWeekly
+                ? "week"
+                : quota.HasFiveHours ? "5h" : "week";
+        ApplyAnalyticsModeChange(nextMode);
+    }
+
+    private void SelectAnalyticsWindow(object sender, RoutedEventArgs e)
+    {
+        var window = (string)((Button)sender).Tag;
+        if (window is not ("5h" or "week")) return;
+        lastAnalyticsQuotaWindow = window;
+        ApplyAnalyticsModeChange(window);
+    }
+
+    private void ApplyAnalyticsModeChange(string mode)
+    {
+        userPickedAnalyticsMode = true;
+        if (mode == activeAnalyticsMode) return;
+        var prevWasQuota = activeAnalyticsMode != "api";
+        var nextIsQuota = mode != "api";
+        activeAnalyticsMode = mode;
+        if (nextIsQuota)
+        {
+            lastAnalyticsQuotaWindow = mode;
+            hierarchySelections[activeProvider].ResetAll();
+        }
+        UpdateAnalyticsModeButtons();
+        ApplyAnalyticsModeLayout(animate: prevWasQuota != nextIsQuota);
+        RenderCostAnalytics();
         RenderAnalyticsPage();
+        _ = Dispatcher.InvokeAsync(RedrawActiveCharts, DispatcherPriority.Loaded);
     }
 
-    private void SelectAnalyticsBlockWindow(object sender, RoutedEventArgs e)
+    private void UpdateAnalyticsModeButtons()
     {
-        var minutes = int.Parse((string)((Button)sender).Tag, CultureInfo.InvariantCulture);
-        if (minutes == analyticsBlockMinutes) return;
-        analyticsBlockMinutes = minutes;
-        hierarchySelections[activeProvider].ResetAll();
-        UpdateAnalyticsBlockWindowButtons();
-        RenderAnalyticsPage();
+        if (AggregateUi.AnalyticsUnitQuotaBtn is null) return;
+        var quota = Current.QuotaFor();
+        var isApi = activeAnalyticsMode == "api" || !quota.Any;
+        AggregateUi.AnalyticsUnitQuotaBtn.Visibility = VisibleWhen(quota.Any);
+        Ui.ApplySegmentedSelection(isApi ? "api" : "quota",
+            AggregateUi.AnalyticsUnitQuotaBtn, AggregateUi.AnalyticsUnitApiBtn);
+
+        AggregateUi.AnalyticsWindowToggleBox.Visibility = VisibleWhen(!isApi && quota.HasFiveHours && quota.HasWeekly);
+        Ui.ApplySegmentedSelection(activeAnalyticsMode == "week" ? "week" : "5h",
+            AggregateUi.AnalyticsWindow5hBtn, AggregateUi.AnalyticsWindowWeekBtn);
     }
 
-    private void UpdateAnalyticsBlockWindowButtons()
+    private void ApplyAnalyticsModeLayout(bool animate)
     {
-        if (AggregateUi.BlockWin5hBtn is null) return;
-        Ui.ApplySegmentedSelection(analyticsBlockMinutes.ToString(CultureInfo.InvariantCulture), AggregateUi.BlockWin5hBtn, AggregateUi.BlockWinWeekBtn);
-    }
+        if (AggregateUi.QuotaKpiRow is null) return;
+        var quota = Current.QuotaFor();
+        var isApi = activeAnalyticsMode == "api" || !quota.Any;
+        var isWeek = !isApi && (activeAnalyticsMode == "week" || !quota.HasFiveHours);
 
-    private void UpdateMetricButtons() =>
-        Ui.ApplySegmentedSelection(activeComparisonMetric, AggregateUi.MetricDrop5hBtn, AggregateUi.MetricDropWeekBtn);
+        AggregateUi.QuotaKpiRow.Visibility = VisibleWhen(!isApi);
+        AggregateUi.UsageRankingCard.Visibility = VisibleWhen(!isApi);
+        AggregateUi.ApiKpiRow.Visibility = VisibleWhen(isApi);
+        AggregateUi.ApiOverviewSection.Visibility = VisibleWhen(isApi);
+
+        AggregateUi.ModelEffortCol5h.Visibility = VisibleWhen(!isApi && !isWeek && quota.HasFiveHours);
+        AggregateUi.ModelEffortColWeek.Visibility = VisibleWhen(!isApi && isWeek && quota.HasWeekly);
+        AggregateUi.ModelEffortColApi.Visibility = VisibleWhen(isApi);
+        AggregateUi.ModelEffortColApiTotal.Visibility = VisibleWhen(isApi);
+
+        AggregateUi.AnalyticsModeSubtitle.Text = isApi
+            ? "Mostrando equivalente API en dólares (tarifas públicas)"
+            : isWeek
+                ? "Mostrando consumo en cuota semanal (%)"
+                : "Mostrando consumo en cuota de 5 horas (%)";
+
+        var unit = isApi ? "API ($) / prompt" : isWeek ? "Semanal / prompt" : "Cuota 5 h / prompt";
+        AggregateUi.ContextImpactUnit.Text = unit;
+        AggregateUi.EffortImpactUnit.Text = unit;
+        AggregateUi.ModelComparisonUnit.Text = isApi
+            ? "Equivalente API / prompt"
+            : isWeek ? "Promedio / prompt (semanal)" : "Promedio / prompt (5 h)";
+
+        if (animate)
+        {
+            Motion.RevealView(isApi ? (FrameworkElement)AggregateUi.ApiOverviewSection : AggregateUi.UsageRankingCard, 8, 170);
+        }
+    }
 
     private void RenderCostAnalytics()
     {
@@ -67,6 +127,8 @@ public partial class MainWindow
             AggregateUi.ApiCostValue.Text = AggregateUi.QuotaRateValue.Text = AggregateUi.CacheSavingsValue.Text = AggregateUi.PaceValue.Text = "—";
             AggregateUi.CostBarChart.Children.Clear();
             AggregateUi.CostBarEmpty.Visibility = Visibility.Visible;
+            AggregateUi.TokenCompositionChart?.Children.Clear();
+            if (AggregateUi.TokenCompositionEmpty is not null) AggregateUi.TokenCompositionEmpty.Visibility = Visibility.Visible;
             return;
         }
 
@@ -77,59 +139,41 @@ public partial class MainWindow
             ? $"{Number(apiCost.Count("pricedRequests"))} de {Number(apiCost.Count("totalRequests"))} llamadas tarifadas"
             : "Sin prompts tarifados";
 
-        // Empirical calibration for user's actual plan (falls back to avg/active day until isolated drops are measured)
+        // Keep API KPI purely in USD; preserve empirical plan-quota calibration inside the tooltip
         var qa = period.Get("quotaAverages");
         var p30Qa = Current.CurrentAnalytics.Get("periods").Get("30d").Get("quotaAverages");
         var usdPer1Pct5h = qa.Number("usdPer1Pct5h") ?? p30Qa.Number("usdPer1Pct5h");
         var calCount5h = qa.Number("usdPer1Pct5h").HasValue ? (qa.Count("calibrated5hTurns") ?? 0) : (p30Qa.Count("calibrated5hTurns") ?? 0);
         var usdPer1PctW = qa.Number("usdPer1PctWeek") ?? p30Qa.Number("usdPer1PctWeek");
-        var calCountW = qa.Number("usdPer1PctWeek").HasValue ? (qa.Count("calibratedWeekTurns") ?? 0) : (p30Qa.Count("calibratedWeekTurns") ?? 0);
         var avgDay = qa.Number("avgUsdPerActiveDay");
         var activeDays = qa.Count("activeDays") ?? 0;
 
         var windows = Current.QuotaFor();
+        AggregateUi.QuotaRateTitle.Text = "Promedio por día activo";
+        AggregateUi.QuotaRateValue.Text = Money(avgDay);
+        AggregateUi.QuotaRateSub.Text = activeDays > 0
+            ? $"{Number(activeDays)} {(activeDays == 1 ? "día" : "días")} con uso"
+            : "Sin días con uso";
+        var rateTip = avgDay.HasValue
+            ? $"Promedio diario equivalente a tarifa API: {Money(avgDay)}/día ({Number(activeDays)} {(activeDays == 1 ? "día activo" : "días activos")})."
+            : "Promedio diario equivalente a tarifa API en días con actividad.";
         if (usdPer1Pct5h.HasValue && windows.HasFiveHours)
-        {
-            AggregateUi.QuotaRateTitle.Text = "Valor de 1 % (5 h)";
-            AggregateUi.QuotaRateValue.Text = Money(usdPer1Pct5h);
-            AggregateUi.QuotaRateSub.Text = $"{Number(calCount5h)} prompts"
-                + (avgDay.HasValue ? $" · {Money(avgDay)}/día" : "");
-            AggregateUi.QuotaRateCard.ToolTip = $"Calibración empírica de tu plan:\n"
-                + $"• 1 % de 5 h ≈ {Money(usdPer1Pct5h)} ({Number(calCount5h)} prompts aislados)"
-                + (usdPer1PctW.HasValue && windows.HasWeekly ? $"\n• 1 % semanal ≈ {Money(usdPer1PctW)}" : "")
-                + (avgDay.HasValue ? $"\n• Promedio diario ({activeDays} d): {Money(avgDay)}" : "");
-        }
-        else if (usdPer1PctW.HasValue && windows.HasWeekly)
-        {
-            AggregateUi.QuotaRateTitle.Text = "Valor de 1 % (semanal)";
-            AggregateUi.QuotaRateValue.Text = Money(usdPer1PctW);
-            AggregateUi.QuotaRateSub.Text = $"{Number(calCountW)} prompts"
-                + (avgDay.HasValue ? $" · {Money(avgDay)}/día" : "");
-            AggregateUi.QuotaRateCard.ToolTip = $"Calibración empírica de tu plan:\n"
-                + $"• 1 % semanal ≈ {Money(usdPer1PctW)} ({Number(calCountW)} prompts aislados)"
-                + (avgDay.HasValue ? $"\n• Promedio diario ({activeDays} d): {Money(avgDay)}" : "");
-        }
-        else
-        {
-            AggregateUi.QuotaRateTitle.Text = "Promedio por día activo";
-            AggregateUi.QuotaRateValue.Text = Money(avgDay);
-            AggregateUi.QuotaRateSub.Text = activeDays > 0
-                ? $"{Number(activeDays)} {(activeDays == 1 ? "día" : "días")} con uso"
-                : "Sin días con uso";
-            AggregateUi.QuotaRateCard.ToolTip = "Al registrar prompts con baja de cuota aislada, mostrará el equivalente API de cada 1 % de tu plan.";
-        }
+            rateTip += $"\n• Referencia calibrada: 1 % de 5 h ≈ {Money(usdPer1Pct5h)} ({Number(calCount5h)} prompts)";
+        if (usdPer1PctW.HasValue && windows.HasWeekly)
+            rateTip += $"\n• Referencia calibrada: 1 % semanal ≈ {Money(usdPer1PctW)}";
+        AggregateUi.QuotaRateCard.ToolTip = rateTip;
 
         var saved = apiCost.Number("cacheSavingsUsd");
         var hitRate = apiCost.Number("cacheHitRatePct");
         AggregateUi.CacheSavingsValue.Text = Money(saved);
         AggregateUi.CacheHitRateLabel.Text = hitRate.HasValue ? $"{hitRate.Value.ToString("0.#", Locale)} % hit" : "—";
-        AggregateUi.CacheHitBar.Value = hitRate ?? 0;
+        Motion.AnimateProgress(AggregateUi.CacheHitBar, hitRate ?? 0);
 
         var prompts = period.Count("observedTurns") ?? 0;
         var steps = period.Count("observedRequests") ?? 0;
         var avgPrompt = period.Number("avgCostPerTurnUsd");
         var avgSteps = qa.Number("avgStepsPerTurn");
-        AggregateUi.PaceValue.Text = avgPrompt.HasValue ? $"{Money(avgPrompt)} / prompt" : $"{Number(prompts)} prompts";
+        AggregateUi.PaceValue.Text = avgPrompt.HasValue ? $"{Money(avgPrompt)}" : $"{Number(prompts)} prompts";
         AggregateUi.PaceSub.Text = $"{Number(prompts)} prompts · {avgSteps?.ToString("0.#", Locale) ?? "—"} pasos/prompt ({Number(steps)} pasos)";
 
         // Daily spend chart: show clean daily bars for 7d/30d; in 24h show 7d daily trend so it's always useful and never noisy
@@ -140,14 +184,15 @@ public partial class MainWindow
 
         if (AggregateUi.CostBarChart.IsVisible && trendPeriod.ValueKind == JsonValueKind.Object)
             ChartRenderer.DrawCostBarChart(AggregateUi.CostBarChart, AggregateUi.CostBarEmpty, trendPeriod);
+        if (AggregateUi.TokenCompositionChart is not null && AggregateUi.TokenCompositionChart.IsVisible)
+            ChartRenderer.DrawTokenCompositionDonut(AggregateUi.TokenCompositionChart, AggregateUi.TokenCompositionLegend, AggregateUi.TokenCompositionEmpty, period);
     }
 
     private void RenderUsageRanking(JsonElement[]? precomputedBlocks = null)
     {
         if (AggregateUi.UsageHierarchyPanel is null) return;
-        UpdateAnalyticsBlockWindowButtons();
-        var weeklyOnly = IsWeeklyOnly(Current);
-        var minutes = weeklyOnly ? 10080 : analyticsBlockMinutes;
+        UpdateAnalyticsModeButtons();
+        var minutes = ActiveAnalyticsMinutes;
         var weekly = minutes == 10080;
         var period = Current.CurrentAnalytics.Get("periods").Get(activePeriod);
         var projectFilter = SelectedProjectFilter();
@@ -201,91 +246,103 @@ public partial class MainWindow
 
     private void RenderAnalyticsPage()
     {
+        ApplyAnalyticsModeLayout(animate: false);
         var period = Current.CurrentAnalytics.Get("periods").Get(activePeriod);
-        var activeMinutes = IsWeeklyOnly(Current) ? 10080 : analyticsBlockMinutes;
+        var activeMinutes = ActiveAnalyticsMinutes;
         var weekly = activeMinutes == 10080;
+        var isApi = activeAnalyticsMode == "api" || !Current.QuotaFor().Any;
+        var chartMode = isApi ? "api" : activeAnalyticsMode;
         var projectFilter = SelectedProjectFilter();
         AggregateUi.KpiPromptTitle.Text = weekly ? "Promedio / prompt (sem.)" : "Promedio / prompt (5 h)";
+
         if (period.ValueKind != JsonValueKind.Object)
         {
-            RenderUsageRanking([]);
-            RenderWindowAverage(AggregateUi.KpiWindowAvgTitle, AggregateUi.KpiWindowAvgValue, AggregateUi.KpiWindowAvgSub, weekly, []);
-            AggregateUi.KpiPromptValue.Text = AggregateUi.KpiActivityValue.Text = "—";
-            AggregateUi.KpiPromptSub.Text = AggregateUi.KpiActivitySub.Text = "";
-            if (projectFilter is null)
-                RenderAccountQuotaKpi(activeMinutes);
-            else
+            if (!isApi)
             {
-                AggregateUi.KpiLiveTitle.Text = "Cuota del proyecto";
-                AggregateUi.KpiLiveValue.Text = "—";
-                AggregateUi.KpiLiveSub.Text = "Esperando análisis";
+                RenderUsageRanking([]);
+                RenderWindowAverage(AggregateUi.KpiWindowAvgTitle, AggregateUi.KpiWindowAvgValue, AggregateUi.KpiWindowAvgSub, weekly, []);
+                AggregateUi.KpiPromptValue.Text = AggregateUi.KpiActivityValue.Text = "—";
+                AggregateUi.KpiPromptSub.Text = AggregateUi.KpiActivitySub.Text = "";
+                if (projectFilter is null)
+                    RenderAccountQuotaKpi(activeMinutes);
+                else
+                {
+                    AggregateUi.KpiLiveTitle.Text = "Cuota del proyecto";
+                    AggregateUi.KpiLiveValue.Text = "—";
+                    AggregateUi.KpiLiveSub.Text = "Esperando análisis";
+                }
             }
             AggregateUi.ModelEffortGrid.ItemsSource = null;
             AggregateUi.ModelEffortPagerBar.Visibility = Visibility.Collapsed;
             AggregateUi.QuotaBlocksChart.Children.Clear();
             AggregateUi.QuotaBlocksEmpty.Visibility = Visibility.Visible;
-            ChartRenderer.DrawModelComparisonChart(AggregateUi.ModelComparisonChart, AggregateUi.ModelComparisonEmpty, [], activeComparisonMetric);
-            ChartRenderer.DrawContextImpactChart(AggregateUi.ContextImpactChart, AggregateUi.ContextImpactEmpty, AggregateUi.ContextImpactInsight, []);
-            ChartRenderer.DrawEffortComparisonChart(AggregateUi.EffortImpactChart, AggregateUi.EffortImpactEmpty, AggregateUi.EffortImpactInsight, []);
+            ChartRenderer.DrawModelComparisonChart(AggregateUi.ModelComparisonChart, AggregateUi.ModelComparisonEmpty, [], ActiveComparisonMetric);
+            ChartRenderer.DrawContextImpactChart(AggregateUi.ContextImpactChart, AggregateUi.ContextImpactEmpty, AggregateUi.ContextImpactInsight, [], chartMode);
+            ChartRenderer.DrawEffortComparisonChart(AggregateUi.EffortImpactChart, AggregateUi.EffortImpactEmpty, AggregateUi.EffortImpactInsight, [], Current.QuotaFor(), chartMode);
             return;
         }
 
-        var blockRows = GetScopedQuotaBlocks(period, activeMinutes, projectFilter);
-        RenderUsageRanking(blockRows);
-
-        var liveBlock = blockRows.FirstOrDefault(b => b.Get("active").ValueKind == JsonValueKind.True);
-        if (projectFilter is not null)
+        if (!isApi)
         {
-            AggregateUi.KpiLiveTitle.Text = weekly ? "Semana en curso (proyecto)" : "Ventana en curso (proyecto)";
-            if (liveBlock.ValueKind == JsonValueKind.Object)
-            {
-                var used = liveBlock.Number("usedPct");
-                var prm = liveBlock.Count("prompts") ?? 0;
-                AggregateUi.KpiLiveValue.Text = used.HasValue ? Percent(used) : "Sin baja medida";
-                AggregateUi.KpiLiveSub.Text = prm > 0
-                    ? $"{Number(prm)} {(prm == 1 ? "prompt" : "prompts")} en la ventana actual"
-                    : "Sin consumo atribuido ahora";
-            }
-            else
-            {
-                AggregateUi.KpiLiveValue.Text = "—";
-                AggregateUi.KpiLiveSub.Text = "Sin actividad en la ventana actual";
-            }
-        }
-        else RenderAccountQuotaKpi(activeMinutes);
+            var blockRows = GetScopedQuotaBlocks(period, activeMinutes, projectFilter);
+            RenderUsageRanking(blockRows);
 
-        RenderWindowAverage(AggregateUi.KpiWindowAvgTitle, AggregateUi.KpiWindowAvgValue, AggregateUi.KpiWindowAvgSub, weekly,
-            blockRows.Select(block => block.Number("usedPct")));
+            var liveBlock = blockRows.FirstOrDefault(b => b.Get("active").ValueKind == JsonValueKind.True);
+            if (projectFilter is not null)
+            {
+                AggregateUi.KpiLiveTitle.Text = weekly ? "Semana en curso (proyecto)" : "Ventana en curso (proyecto)";
+                if (liveBlock.ValueKind == JsonValueKind.Object)
+                {
+                    var used = liveBlock.Number("usedPct");
+                    var prm = liveBlock.Count("prompts") ?? 0;
+                    AggregateUi.KpiLiveValue.Text = used.HasValue ? Percent(used) : "Sin baja medida";
+                    AggregateUi.KpiLiveSub.Text = prm > 0
+                        ? $"{Number(prm)} {(prm == 1 ? "prompt" : "prompts")} en la ventana actual"
+                        : "Sin consumo atribuido ahora";
+                }
+                else
+                {
+                    AggregateUi.KpiLiveValue.Text = "—";
+                    AggregateUi.KpiLiveSub.Text = "Sin actividad en la ventana actual";
+                }
+            }
+            else RenderAccountQuotaKpi(activeMinutes);
+
+            RenderWindowAverage(AggregateUi.KpiWindowAvgTitle, AggregateUi.KpiWindowAvgValue, AggregateUi.KpiWindowAvgSub, weekly,
+                blockRows.Select(block => block.Number("usedPct")));
+        }
 
         var scope = SelectedModelEffortScope(period);
         var rows = scope.Rows("byModelEffort").ToArray();
-        var quota = scope.Get("quotaAverages");
-        var weeklyAvg = quota.Number("avgWeekPerTurnPp");
-        var promptAvg = weekly ? weeklyAvg : quota.Number("avg5hPerTurnPp");
-        var measured = quota.Count(weekly ? "measuredWeekTurns" : "measured5hTurns") ?? 0;
-        AggregateUi.KpiPromptValue.Text = Percent(promptAvg);
-        AggregateUi.KpiPromptSub.Text = measured > 0
-            ? $"{Number(measured)} {(measured == 1 ? "prompt medido" : "prompts medidos")}"
-                + (!weekly && weeklyAvg.HasValue ? $" · {Percent(weeklyAvg)} sem." : "")
-            : "Sin bajas aisladas en este período";
+        if (!isApi)
+        {
+            var quota = scope.Get("quotaAverages");
+            var weeklyAvg = quota.Number("avgWeekPerTurnPp");
+            var promptAvg = weekly ? weeklyAvg : quota.Number("avg5hPerTurnPp");
+            var measured = quota.Count(weekly ? "measuredWeekTurns" : "measured5hTurns") ?? 0;
+            AggregateUi.KpiPromptValue.Text = Percent(promptAvg);
+            AggregateUi.KpiPromptSub.Text = measured > 0
+                ? $"{Number(measured)} {(measured == 1 ? "prompt medido" : "prompts medidos")}"
+                : "Sin bajas aisladas en este período";
 
-        var chatCount = scope.Count("observedSessions") ?? 0;
-        var promptCount = scope.Count("observedQuestions") ?? 0;
-        var chats = $"{Number(chatCount)} {(chatCount == 1 ? "chat" : "chats")}";
-        if (projectFilter is not null)
-        {
-            AggregateUi.KpiActivityTitle.Text = $"Actividad · {projectFilter}";
-            AggregateUi.KpiActivityValue.Text = chats;
-            AggregateUi.KpiActivitySub.Text = $"{Number(promptCount)} {(promptCount == 1 ? "prompt" : "prompts")} en el período";
-        }
-        else
-        {
-            var measuredTokens = period.Count("tokenSamples") ?? 0;
-            var tokensText = measuredTokens == 0 ? "Sin tokens" : $"{ShortNumber(period.Count("tokensObserved"))} tok";
-            var hitRate = period.Get("apiCost").Number("cacheHitRatePct");
-            AggregateUi.KpiActivityTitle.Text = "Actividad del período";
-            AggregateUi.KpiActivityValue.Text = $"{chats} · {Number(promptCount)} pr.";
-            AggregateUi.KpiActivitySub.Text = tokensText + (hitRate.HasValue ? $" · caché {hitRate.Value.ToString("0.#", Locale)} %" : "");
+            var chatCount = scope.Count("observedSessions") ?? 0;
+            var promptCount = scope.Count("observedQuestions") ?? 0;
+            var chats = $"{Number(chatCount)} {(chatCount == 1 ? "chat" : "chats")}";
+            if (projectFilter is not null)
+            {
+                AggregateUi.KpiActivityTitle.Text = $"Actividad · {projectFilter}";
+                AggregateUi.KpiActivityValue.Text = chats;
+                AggregateUi.KpiActivitySub.Text = $"{Number(promptCount)} {(promptCount == 1 ? "prompt" : "prompts")} en el período";
+            }
+            else
+            {
+                var measuredTokens = period.Count("tokenSamples") ?? 0;
+                var tokensText = measuredTokens == 0 ? "Sin tokens" : $"{ShortNumber(period.Count("tokensObserved"))} tok";
+                var hitRate = period.Get("apiCost").Number("cacheHitRatePct");
+                AggregateUi.KpiActivityTitle.Text = "Actividad del período";
+                AggregateUi.KpiActivityValue.Text = $"{chats} · {Number(promptCount)} pr.";
+                AggregateUi.KpiActivitySub.Text = tokensText + (hitRate.HasValue ? $" · caché {hitRate.Value.ToString("0.#", Locale)} %" : "");
+            }
         }
 
         var (pagedRawModels, _) = Current.ModelEffortPager.Slice(rows);
@@ -294,13 +351,164 @@ public partial class MainWindow
             rows.Length, Current.ModelEffortPager, Paginator.CompactTableSizes, RenderAnalyticsPage);
 
         if (AggregateUi.ContextImpactChart.IsVisible)
-            ChartRenderer.DrawContextImpactChart(AggregateUi.ContextImpactChart, AggregateUi.ContextImpactEmpty, AggregateUi.ContextImpactInsight, period.Rows("contextBuckets"));
+            ChartRenderer.DrawContextImpactChart(AggregateUi.ContextImpactChart, AggregateUi.ContextImpactEmpty,
+                AggregateUi.ContextImpactInsight, period.Rows("contextBuckets"), chartMode);
         if (AggregateUi.EffortImpactChart.IsVisible)
             ChartRenderer.DrawEffortComparisonChart(AggregateUi.EffortImpactChart, AggregateUi.EffortImpactEmpty,
-                AggregateUi.EffortImpactInsight, period.Rows("byEffort"), Current.QuotaFor());
+                AggregateUi.EffortImpactInsight, period.Rows("byEffort"), Current.QuotaFor(), chartMode);
         if (AggregateUi.ModelComparisonChart.IsVisible)
             ChartRenderer.DrawModelComparisonChart(AggregateUi.ModelComparisonChart, AggregateUi.ModelComparisonEmpty, rows,
-                activeComparisonMetric, Current.QuotaFor());
+                ActiveComparisonMetric, Current.QuotaFor());
+
+        RenderWasteAlerts(period, isApi, weekly);
+    }
+
+    private void RenderWasteAlerts(JsonElement period, bool isApi, bool isWeek)
+    {
+        if (AggregateUi.WasteAlertsCard is null || AggregateUi.WasteAlertTiles is null || AggregateUi.WasteAlertExamplesPanel is null)
+            return;
+
+        var waste = period.Get("wasteSummary");
+        if (waste.ValueKind != JsonValueKind.Object)
+        {
+            AggregateUi.WasteAlertsCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var cacheBust = waste.Get("cacheBust");
+        var longCtx = waste.Get("longContext");
+        var toolLoop = waste.Get("toolLoop");
+        var cCount = cacheBust.Count("count") ?? 0;
+        var lCount = longCtx.Count("count") ?? 0;
+        var tCount = toolLoop.Count("count") ?? 0;
+        var total = cCount + lCount + tCount;
+
+        if (total == 0)
+        {
+            AggregateUi.WasteAlertsCard.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        AggregateUi.WasteAlertsCard.Visibility = Visibility.Visible;
+        var thresholdK = (waste.Count("longContextThreshold") ?? 200_000) / 1000;
+        var summaryParts = new List<string>(3);
+        if (cCount > 0) summaryParts.Add($"{cCount} caché roto");
+        if (lCount > 0) summaryParts.Add($"{lCount} contexto >{thresholdK}k");
+        if (tCount > 0) summaryParts.Add($"{tCount} bucles >15 pasos");
+        if (AggregateUi.WasteAlertsExpander is not null)
+            AggregateUi.WasteAlertsExpander.Header = $"Alertas de desperdicio · {string.Join(" · ", summaryParts)}";
+
+        AggregateUi.WasteAlertTiles.Children.Clear();
+        AggregateUi.WasteAlertExamplesPanel.Children.Clear();
+
+        var surfaceAlt = Ui.Theme("BgSurfaceAlt");
+        var borderSubtle = Ui.Theme("BorderSubtle");
+        var warnBg = Ui.Theme("BgWarningTint");
+        var warnFg = Ui.Theme("AccentAmber");
+        var dangerBg = Ui.Theme("BgDangerTint");
+        var dangerBorder = Ui.Theme("BorderDanger");
+        var dangerFg = Ui.Theme("AccentDanger");
+        var muted = Ui.Theme("TextMuted");
+        var primary = Ui.Theme("TextPrimary");
+
+        void AddWasteTile(string title, long count, JsonElement bucket, string hint, bool isDanger)
+        {
+            var hasHits = count > 0;
+            var metric = !hasHits
+                ? "Sin casos"
+                : isApi
+                    ? $"{Money(bucket.Number("totalUsd"))} equiv. API"
+                    : bucket.Number("avg5hDropPp") is { } d5 && !isWeek
+                        ? $"Prom. {Percent(d5)} / prompt (5 h)"
+                        : $"{Number(count)} {(count == 1 ? "prompt afectado" : "prompts afectados")}";
+            var tile = new Border
+            {
+                Background = hasHits ? (isDanger ? dangerBg : warnBg) : surfaceAlt,
+                BorderBrush = hasHits ? (isDanger ? dangerBorder : warnFg) : borderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(11, 8, 11, 8),
+                Margin = new Thickness(5, 0, 5, 0),
+                ToolTip = hint,
+            };
+            var sp = new StackPanel();
+            sp.Children.Add(new TextBlock { Text = title, FontSize = 11, Foreground = hasHits ? (isDanger ? dangerFg : warnFg) : muted, FontWeight = FontWeights.SemiBold });
+            sp.Children.Add(new TextBlock { Text = hasHits ? $"{Number(count)} {(count == 1 ? "prompt" : "prompts")}" : "0", FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = hasHits ? primary : muted, Margin = new Thickness(0, 2, 0, 1) });
+            sp.Children.Add(new TextBlock { Text = metric, FontSize = 11, Foreground = muted });
+            tile.Child = sp;
+            AggregateUi.WasteAlertTiles.Children.Add(tile);
+        }
+
+        AddWasteTile("Caché roto (<50 % hit)", cCount, cacheBust,
+            "Prompts con ≥3 pasos y ≥40k tokens de entrada donde se perdió más de la mitad del caché.", isDanger: true);
+        AddWasteTile($"Contexto largo (>{thresholdK}k)", lCount, longCtx,
+            $"Prompts que superaron {thresholdK}k tokens de contexto (tramo más costoso en cuota y API).", isDanger: false);
+        AddWasteTile("Bucles largos (>15 pasos)", tCount, toolLoop,
+            "Prompts que encadenaron más de 15 llamadas/herramientas en un solo turno.", isDanger: false);
+
+        var examples = new List<(string Tag, JsonElement Ex)>();
+        foreach (var ex in cacheBust.Rows("topExamples").Take(2)) examples.Add(("Caché roto", ex));
+        foreach (var ex in longCtx.Rows("topExamples").Take(2)) examples.Add(($"Contexto >{thresholdK}k", ex));
+        foreach (var ex in toolLoop.Rows("topExamples").Take(2)) examples.Add(("Bucle largo", ex));
+
+        foreach (var (tag, ex) in examples.Take(5))
+        {
+            var sessionRef = ex.Text("session");
+            var row = new DockPanel();
+            if (!string.IsNullOrEmpty(sessionRef))
+            {
+                var openBtn = new Button
+                {
+                    Content = "Abrir chat →",
+                    Style = Ui.FindStyle("SubtleAccentButton"),
+                    Padding = new Thickness(8, 2.5, 8, 2.5),
+                    FontSize = 11,
+                    Margin = new Thickness(10, 0, 0, 0),
+                };
+                openBtn.Click += (_, _) => OpenChatFromExplorer(sessionRef);
+                DockPanel.SetDock(openBtn, Dock.Right);
+                row.Children.Add(openBtn);
+            }
+
+            var detailParts = new List<string>();
+            if (ex.Text("project") is { Length: > 0 } proj) detailParts.Add(proj);
+            if (ex.Count("steps") is { } st) detailParts.Add($"{Number(st)} pasos");
+            if (ex.Count("maxContextTokens") is > 0 and var ctx) detailParts.Add($"{ShortNumber(ctx)} ctx");
+            if (ex.Number("cacheHitPct") is { } ch) detailParts.Add($"caché {Percent(ch)}");
+            if (isApi && ex.Number("usd") is { } usd) detailParts.Add(Money(usd));
+            else if (!isApi && !isWeek && ex.Number("drop5hPp") is { } d5) detailParts.Add($"5 h: {Percent(d5)}");
+            else if (!isApi && isWeek && ex.Number("dropWeekPp") is { } dw) detailParts.Add($"sem.: {Percent(dw)}");
+
+            var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var head = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var pill = Ui.BuildBadge(tag, "BgWarningTint", "AccentAmber");
+            pill.Margin = new Thickness(0, 0, 8, 0);
+            head.Children.Add(pill);
+            head.Children.Add(new TextBlock
+            {
+                Text = ex.Text("title") ?? "Chat local",
+                FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = primary,
+                TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
+            });
+            info.Children.Add(head);
+            info.Children.Add(new TextBlock
+            {
+                Text = string.Join(" · ", detailParts),
+                FontSize = 11, Foreground = muted, Margin = new Thickness(0, 2, 0, 0),
+            });
+            row.Children.Add(info);
+
+            AggregateUi.WasteAlertExamplesPanel.Children.Add(new Border
+            {
+                Background = surfaceAlt,
+                BorderBrush = borderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8),
+                Padding = new Thickness(10, 7, 10, 7),
+                Margin = new Thickness(0, 0, 0, 6),
+                Child = row,
+            });
+        }
     }
 
     private void RenderAccountQuotaKpi(int minutes)
@@ -363,6 +571,8 @@ public partial class MainWindow
                 Cache = Percent(r.Number("cacheHitRatePct")),
                 Drop5h = d5.HasValue ? $"{Percent(d5)} ({m5})" : "—",
                 DropWeek = dw.HasValue ? $"{Percent(dw)} ({mw})" : "—",
+                AvgUsd = Money(r.Number("avgCostPerTurnUsd")),
+                TotalUsd = Money(r.Number("usd")),
             };
         }).ToArray();
 }

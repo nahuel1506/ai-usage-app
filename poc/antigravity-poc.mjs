@@ -2,7 +2,7 @@
 // Mirrors the codex-poc.mjs JSONL streaming protocol so the desktop app can
 // monitor both providers with the same UI and attribution semantics.
 
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { appendFile, mkdir, readFile } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -19,6 +19,7 @@ import {
 import { analyticsSummary, requestSummary } from './analytics/report.mjs';
 import {
   antigravityQuotaPoints,
+  monthlyRecordingPath,
   quotaReadingFrame,
   readAntigravityRecordings,
   recordingScope,
@@ -131,7 +132,7 @@ async function main() {
   let watchOutput = null;
   if (values.watch) {
     await mkdir(recordingsFolder, { recursive: true, mode: 0o700 });
-    watchOutput = join(recordingsFolder, 'antigravity-' + randomUUID() + '.jsonl');
+    watchOutput = monthlyRecordingPath(recordingsFolder, 'antigravity');
   }
 
   const { nextCycle, finishFullCycle, cleanup } = createMonitorLifecycle({
@@ -202,7 +203,7 @@ async function main() {
         }
 
         if (details) stream?.publishChats(details, { history, prepared, provider: 'antigravity' });
-        const analytics = analyticsSummary(history, until, 'antigravity', quotaPoints, quotaOptions, prepared);
+        const analytics = analyticsSummary(history, until, 'antigravity', quotaPoints, quotaOptions, prepared, { desktopLean: Boolean(stream) });
         if (stream) stream.report('analytics', { analytics, ...evidence });
         else {
           const rendered = { ...quotaFrame, ...evidence, ...(details ? { interactionDetails: details } : {}), analytics };

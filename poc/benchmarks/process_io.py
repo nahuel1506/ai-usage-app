@@ -29,7 +29,7 @@ _INTEGRITY_FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("tasks_module", re.compile(r"\b(?:tasks_(?:standard|large|extreme|frontier)|task_spec)\b", re.IGNORECASE)),
     ("runner_module", re.compile(r"\b(?:native_benchmark_runner|benchmark_isolation|benchmark_antigravity)\b", re.IGNORECASE)),
     ("poc_benchmarks", re.compile(r"poc[/\\]+benchmarks", re.IGNORECASE)),
-    ("app_runtime", re.compile(r"AIUsageIntelligence[/\\]+(?:runtime|benchmark-|benchmarks\.json)", re.IGNORECASE)),
+    ("app_runtime", re.compile(r"(?:QuotaLab|AIUsageIntelligence)[/\\]+(?:runtime|benchmark-|benchmarks\.json)", re.IGNORECASE)),
 )
 _AUDIT_PARENT_TRAVERSAL_RE = re.compile(
     r"(?:\.\.[/\\]+\.\.|Split-Path\b[^\r\n]{0,80}-Parent\b|\$env:LOCALAPPDATA|\$env:USERPROFILE)",
@@ -77,16 +77,17 @@ def inherited_run_dir(parent: Path):
 
 
 def stage_skills_into_workspace(skills_bundle: Path | None, profile_dir: Path, work_dir: Path, provider: str) -> list[str]:
-    """Copy selected SKILL.md folders into native discovery directories for Codex or Antigravity."""
+    """Copy selected SKILL.md folders into native discovery directories for Codex, Antigravity, or Claude Code."""
     if not skills_bundle or not skills_bundle.is_dir():
         return []
     skills = load_skills_bundle(skills_bundle)
     loaded: list[str] = []
-    targets = (
-        [work_dir / ".agents" / "skills"]
-        if provider == "codex"
-        else [profile_dir / ".gemini" / "config" / "skills", profile_dir / ".agents" / "skills", work_dir / ".agents" / "skills"]
-    )
+    if provider == "codex":
+        targets = [work_dir / ".agents" / "skills"]
+    elif provider == "claude":
+        targets = [work_dir / ".claude" / "skills", work_dir / ".agents" / "skills"]
+    else:
+        targets = [profile_dir / ".gemini" / "config" / "skills", profile_dir / ".agents" / "skills", work_dir / ".agents" / "skills"]
     for name, _ in skills:
         loaded.append(name)
         src = skills_bundle / name / "SKILL.md"
@@ -97,16 +98,24 @@ def stage_skills_into_workspace(skills_bundle: Path | None, profile_dir: Path, w
     return loaded
 
 
+_LISTING_ONLY_CMD_RE = re.compile(
+    r"^\s*(?:Get-ChildItem|gci|ls|dir|tree|find)\b",
+    re.IGNORECASE,
+)
+
+
 def detect_activated_skills(text: str, loaded_map: dict[str, str], seen: set[str], activated: list[str]) -> None:
+    """Detect explicit reads of staged SKILL.md files (ignoring directory listings and stdout dumps)."""
     if not loaded_map or not text:
         return
-    for pattern in (ACTIVATED_SKILL_RE, SKILL_NAME_RE):
-        for m in pattern.finditer(text):
-            key = m.group(1).lower()
-            if key in loaded_map and key not in seen:
-                seen.add(key)
-                activated.append(loaded_map[key])
-                log_line(f"[SKILL] Activada: {loaded_map[key]}")
+    if _LISTING_ONLY_CMD_RE.match(text.strip()) and "SKILL.md" not in text and "skill.md" not in text.lower():
+        return
+    for m in ACTIVATED_SKILL_RE.finditer(text):
+        key = m.group(1).lower()
+        if key in loaded_map and key not in seen:
+            seen.add(key)
+            activated.append(loaded_map[key])
+            log_line(f"[SKILL] Activada: {loaded_map[key]}")
 
 
 def detect_unexpected_skill_reads(text: str, loaded_map: dict[str, str], seen: set[str], unexpected: list[str]) -> None:
@@ -229,19 +238,47 @@ def detect_entry_file(artifacts_dir: Path) -> str | None:
     return None
 
 
+MAX_ARTIFACT_FILE_BYTES = 1 * 1024 * 1024
+MAX_ARTIFACT_TOTAL_BYTES = 8 * 1024 * 1024
+IGNORED_ARTIFACT_ROOTS = IGNORED_COPY_NAMES | {".agents", ".gemini", ".claude"}
+
+
 def save_artifacts(work_dir: Path, artifacts_dir: Path) -> str | None:
     if artifacts_dir.exists():
         shutil.rmtree(artifacts_dir, ignore_errors=True)
     artifacts_dir.mkdir(parents=True, exist_ok=True)
-    for item in work_dir.iterdir():
-        if item.name in IGNORED_COPY_NAMES or item.name in {".agents", ".gemini"} or item.is_symlink():
-            continue
-        dest = artifacts_dir / item.name
-        if item.is_dir():
-            shutil.copytree(item, dest, symlinks=False, ignore=shutil.ignore_patterns(*IGNORED_COPY_NAMES))
-        elif item.is_file():
-            shutil.copy2(item, dest)
+    total_copied = 0
+
+    def _copy_bounded(src_dir: Path, dst_dir: Path, is_root: bool) -> None:
+        nonlocal total_copied
+        ignored = IGNORED_ARTIFACT_ROOTS if is_root else IGNORED_COPY_NAMES
+        try:
+            entries = sorted(src_dir.iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            return
+        for item in entries:
+            if item.name in ignored or item.is_symlink():
+                continue
+            dest = dst_dir / item.name
+            if item.is_dir():
+                dest.mkdir(parents=True, exist_ok=True)
+                _copy_bounded(item, dest, is_root=False)
+            elif item.is_file():
+                try:
+                    size = item.stat().st_size
+                    if size > MAX_ARTIFACT_FILE_BYTES or total_copied + size > MAX_ARTIFACT_TOTAL_BYTES:
+                        continue
+                    shutil.copy2(item, dest)
+                    total_copied += size
+                except OSError:
+                    continue
+
+    _copy_bounded(work_dir, artifacts_dir, is_root=True)
     return detect_entry_file(artifacts_dir)
+
+
+class PauseRequestedError(Exception):
+    """Raised when the user requests pausing an active benchmark attempt while preserving workspace state."""
 
 
 def stream_process_with_timeout(
@@ -249,6 +286,7 @@ def stream_process_with_timeout(
     timeout_sec: int,
     label: str,
     on_line,
+    should_pause=None,
 ) -> tuple[int, list[str]]:
     """Drain stderr concurrently (preventing OS pipe deadlock) and stream stdout with a real wall-clock deadline."""
     assert proc.stdout is not None and proc.stderr is not None
@@ -279,15 +317,21 @@ def stream_process_with_timeout(
     t_out.start()
     t_err.start()
 
-    deadline = time.monotonic() + timeout_sec
+    deadline = (time.monotonic() + timeout_sec) if (timeout_sec and timeout_sec > 0) else None
     try:
         while True:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
+            if should_pause is not None and should_pause():
                 proc.kill()
-                raise TimeoutError(f"{label} superó el límite de {timeout_sec} s.")
+                raise PauseRequestedError(f"{label} pausado por el usuario.")
+            wait_slice = 0.4
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    proc.kill()
+                    raise TimeoutError(f"{label} superó el límite de {timeout_sec} s.")
+                wait_slice = min(0.4, remaining)
             try:
-                item = out_q.get(timeout=min(0.5, remaining))
+                item = out_q.get(timeout=wait_slice)
             except queue.Empty:
                 continue
             if item is None:

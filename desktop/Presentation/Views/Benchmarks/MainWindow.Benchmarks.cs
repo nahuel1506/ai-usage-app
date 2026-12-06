@@ -4,16 +4,16 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using AIUsage.Core.Config;
-using AIUsage.Core.Json;
-using AIUsage.Core.Models;
-using AIUsage.Modules.Benchmarks.Domain;
-using AIUsage.Modules.Benchmarks.Execution;
-using AIUsage.Modules.Benchmarks.Storage;
-using AIUsage.Presentation.Shared;
-using static AIUsage.Core.Formatting.Formatters;
+using QuotaLab.Core.Config;
+using QuotaLab.Core.Json;
+using QuotaLab.Core.Models;
+using QuotaLab.Modules.Benchmarks.Domain;
+using QuotaLab.Modules.Benchmarks.Execution;
+using QuotaLab.Modules.Benchmarks.Storage;
+using QuotaLab.Presentation.Shared;
+using static QuotaLab.Core.Formatting.Formatters;
 
-namespace AIUsage;
+namespace QuotaLab;
 
 public partial class MainWindow
 {
@@ -48,6 +48,7 @@ public partial class MainWindow
     {
         if (updatingBenchmarkFilters) return;
         UpdateBenchmarkTaskDetails();
+        SaveBenchmarkPreferences();
         if (IsLoaded && recentRunsScope == "task")
             RenderBenchmarks();
     }

@@ -1,0 +1,59 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                    xmlns:po="http://schemas.microsoft.com/winfx/2006/xaml/presentation/options">
+
+    <!-- Sand & Terracotta (Light · Warm Editorial) -->
+    <SolidColorBrush x:Key="BgCanvas" Color="#F7F1E8" po:Freeze="True"/>
+    <SolidColorBrush x:Key="TitlebarBg" Color="#FFFDF9" po:Freeze="True"/>
+    <SolidColorBrush x:Key="BgSurface" Color="#FFFDF9" po:Freeze="True"/>
+    <SolidColorBrush x:Key="BgSurfaceAlt" Color="#F2EAE0" po:Freeze="True"/>
+    <SolidColorBrush x:Key="BgSurfaceTint" Color="#FCECE3" po:Freeze="True"/>
+    <SolidColorBrush x:Key="BgSurfaceMint" Color="#E8F4E9" po:Freeze="True"/>
+    <SolidColorBrush x:Key="BgSuccessTint" Color="#E7F7EC" po:Freeze="True"/>
+    <SolidColorBrush x:Key="BgWarningTint" Color="#FDF3DA" po:Freeze="True"/>
+    <SolidColorBrush x:Key="BgDangerTint" Color="#FDEFEF" po:Freeze="True"/>
+    <SolidColorBrush x:Key="BgHover" Color="#EFE5D8" po:Freeze="True"/>
+    <SolidColorBrush x:Key="BgSelected" Color="#F8E2D6" po:Freeze="True"/>
+
+    <SolidColorBrush x:Key="BorderSubtle" Color="#E3D7C8" po:Freeze="True"/>
+    <SolidColorBrush x:Key="ControlBorder" Color="#8C7E70" po:Freeze="True"/>
+    <SolidColorBrush x:Key="BorderTint" Color="#E8C0AE" po:Freeze="True"/>
+    <SolidColorBrush x:Key="BorderMint" Color="#BEDEC2" po:Freeze="True"/>
+    <SolidColorBrush x:Key="BorderSuccess" Color="#B2E2C1" po:Freeze="True"/>
+    <SolidColorBrush x:Key="BorderDanger" Color="#F7C2C7" po:Freeze="True"/>
+
+    <SolidColorBrush x:Key="TextPrimary" Color="#211A14" po:Freeze="True"/>
+    <SolidColorBrush x:Key="TextMuted" Color="#5C4E42" po:Freeze="True"/>
+    <SolidColorBrush x:Key="TextSelected" Color="#7D290D" po:Freeze="True"/>
+    <SolidColorBrush x:Key="MeasurementExactFg" Color="#1F6A38" po:Freeze="True"/>
+    <SolidColorBrush x:Key="MeasurementPartialFg" Color="#844E0B" po:Freeze="True"/>
+    <SolidColorBrush x:Key="MeasurementSharedFg" Color="#9E3310" po:Freeze="True"/>
+
+    <SolidColorBrush x:Key="BrandStart" Color="#C2410C" po:Freeze="True"/>
+    <SolidColorBrush x:Key="BrandEnd" Color="#2E7D4A" po:Freeze="True"/>
+    <SolidColorBrush x:Key="AccentPrimary" Color="#A63611" po:Freeze="True"/>
+    <SolidColorBrush x:Key="AccentPrimaryHover" Color="#8A2B0C" po:Freeze="True"/>
+    <SolidColorBrush x:Key="OnAccent" Color="#FFFFFF" po:Freeze="True"/>
+    <SolidColorBrush x:Key="AccentSecondary" Color="#20693A" po:Freeze="True"/>
+    <SolidColorBrush x:Key="AccentSuccess" Color="#1D6B3B" po:Freeze="True"/>
+    <SolidColorBrush x:Key="AccentDanger" Color="#B42335" po:Freeze="True"/>
+    <SolidColorBrush x:Key="AccentAmber" Color="#874C09" po:Freeze="True"/>
+    <SolidColorBrush x:Key="AccentPurple" Color="#6B34A8" po:Freeze="True"/>
+    <SolidColorBrush x:Key="AccentRose" Color="#A22E67" po:Freeze="True"/>
+    <SolidColorBrush x:Key="AccentBlue" Color="#1B5EA9" po:Freeze="True"/>
+    <SolidColorBrush x:Key="PaceMarker" Color="#2E231B" po:Freeze="True"/>
+
+    <SolidColorBrush x:Key="TrackBg" Color="#E6DBCD" po:Freeze="True"/>
+    <SolidColorBrush x:Key="GridHeaderBg" Color="#F3EBE0" po:Freeze="True"/>
+    <SolidColorBrush x:Key="GridHeaderFg" Color="#5C4F43" po:Freeze="True"/>
+    <SolidColorBrush x:Key="GridHeaderActiveBg" Color="#F7DFD2" po:Freeze="True"/>
+    <SolidColorBrush x:Key="GridHeaderActiveFg" Color="#7D290D" po:Freeze="True"/>
+    <SolidColorBrush x:Key="GridLine" Color="#E5D9CA" po:Freeze="True"/>
+    <SolidColorBrush x:Key="ChartGrid" Color="#D4C5B3" po:Freeze="True"/>
+
+    <SolidColorBrush x:Key="InputBg" Color="#FFFFFF" po:Freeze="True"/>
+    <SolidColorBrush x:Key="LogBg" Color="#18130F" po:Freeze="True"/>
+    <SolidColorBrush x:Key="LogFg" Color="#EFE5DA" po:Freeze="True"/>
+    <SolidColorBrush x:Key="ScrollThumb" Color="#D4C5B3" po:Freeze="True"/>
+    <SolidColorBrush x:Key="ScrollThumbHover" Color="#AC9984" po:Freeze="True"/>
+</ResourceDictionary>

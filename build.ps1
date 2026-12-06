@@ -1,11 +1,11 @@
 ﻿#Requires -Version 5.1
 <#
 .SYNOPSIS
-    Script único de compilación para AI Usage Intelligence.
+    Script único de compilación para QuotaLab.
 
 .DESCRIPTION
     Dos modos simples:
-      .\build.ps1                    Build de prueba local (actualiza "Abrir AI Usage Intelligence.exe" en la raíz).
+      .\build.ps1                    Build de prueba local (actualiza "Abrir QuotaLab.exe" en la raíz).
       .\build.ps1 release [versión]  Compila el portable de Windows y lo publica como Release en GitHub
                                      (si omitís la versión, incrementa automáticamente la última publicada, ej. 1.0.1 -> 1.0.2).
       .\build.ps1 release -Local     Genera el portable en la raíz sin publicarlo en GitHub (para probar el .exe portable).
@@ -28,7 +28,7 @@ $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 function Invoke-Tests {
     Write-Host '1/4 Ejecutando pruebas unitarias (Node.js)...' -ForegroundColor Cyan
-    node --test poc/poc.test.mjs poc/antigravity.test.mjs poc/pricing.test.mjs poc/architecture.test.mjs
+    node --test poc/poc.test.mjs poc/antigravity.test.mjs poc/claude.test.mjs poc/pricing.test.mjs poc/architecture.test.mjs
     if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas unitarias de Node.js.' }
 
     Write-Host '2/4 Ejecutando pruebas unitarias de benchmarks (Python)...' -ForegroundColor Cyan
@@ -68,13 +68,17 @@ function Build-Dev {
     Invoke-Tests
 
     Write-Host '3/4 Compilando build de prueba (.NET 10)...' -ForegroundColor Cyan
-    dotnet publish desktop\AiUsageIntelligence.csproj -c Release -r win-x64 --no-self-contained -p:PublishSingleFile=true -p:DebugType=none "-p:Version=$devVersion"
+    dotnet publish desktop\QuotaLab.csproj -c Release -r win-x64 --no-self-contained -p:PublishSingleFile=true -p:DebugType=none "-p:Version=$devVersion"
     if ($LASTEXITCODE -ne 0) { throw 'Falló la compilación de .NET.' }
 
-    Write-Host '4/4 Actualizando Abrir AI Usage Intelligence.exe...' -ForegroundColor Cyan
-    $published = Join-Path $root 'desktop\bin\Release\net10.0-windows\win-x64\publish\AI Usage Intelligence.exe'
-    $target = Join-Path $root 'Abrir AI Usage Intelligence.exe'
+    Write-Host '4/4 Actualizando Abrir QuotaLab.exe...' -ForegroundColor Cyan
+    $published = Join-Path $root 'desktop\bin\Release\net10.0-windows\win-x64\publish\QuotaLab.exe'
+    $target = Join-Path $root 'Abrir QuotaLab.exe'
     Copy-Item -LiteralPath $published -Destination $target -Force
+    $legacyDevExe = Join-Path $root 'Abrir AI Usage Intelligence.exe'
+    if (Test-Path -LiteralPath $legacyDevExe) {
+        Remove-Item -LiteralPath $legacyDevExe -Force -ErrorAction SilentlyContinue
+    }
     Write-Host "Listo (prueba): $target" -ForegroundColor Green
 }
 
@@ -107,7 +111,7 @@ function Build-Release {
 
     $archiveName = 'node-v24.23.0-win-x64.zip'
     $nodeSha256 = '7f8cb5585b380e593928948c25f94dedea987f5f5a8d51fbbf3b2a1511cc8772'
-    $distributionName = 'AI-Usage-Intelligence-win-x64.exe'
+    $distributionName = 'QuotaLab-win-x64.exe'
     $maxPackageBytes = 512MB # Synced with AppUpdates.MaxPackageBytes (well under GitHub Releases' 2 GiB asset limit)
 
     try {
@@ -159,11 +163,11 @@ function Build-Release {
 
         Write-Host "4/4 Compilando portable $tag..." -ForegroundColor Cyan
         $published = Join-Path $stage 'publish'
-        $project = Join-Path $root 'desktop\AiUsageIntelligence.csproj'
+        $project = Join-Path $root 'desktop\QuotaLab.csproj'
         dotnet publish $project -c Release -r win-x64 --self-contained -o $published "-p:Version=$releaseVersion" "-p:PortablePayload=$bundle" -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=none
         if ($LASTEXITCODE -ne 0) { throw 'Falló la publicación del ejecutable portable.' }
 
-        $builtExe = Join-Path $published 'AI Usage Intelligence.exe'
+        $builtExe = Join-Path $published 'QuotaLab.exe'
         $stagedAsset = Join-Path $stage $distributionName
         [IO.File]::Move($builtExe, $stagedAsset)
 
@@ -192,7 +196,7 @@ function Build-Release {
         }
 
         Write-Host "Publicando Release $tag en GitHub ($sizeMb MiB · límite Releases 2048 MiB)..." -ForegroundColor Cyan
-        gh release create $tag $stagedAsset --title "AI Usage Intelligence $tag" --generate-notes --latest
+        gh release create $tag $stagedAsset --title "QuotaLab $tag" --generate-notes --latest
         if ($LASTEXITCODE -ne 0) { throw "Falló la publicación del Release $tag en GitHub." }
 
         # Remove any old local portable left in repo root so the repo stays clean.
@@ -201,13 +205,17 @@ function Build-Release {
         }
 
         # Sync the installed external portable if present and not currently running.
-        $installedCopy = Join-Path $env:LOCALAPPDATA "Programs\AI Usage Intelligence\$distributionName"
-        if (Test-Path -LiteralPath $installedCopy) {
-            try {
-                Copy-Item -LiteralPath $stagedAsset -Destination $installedCopy -Force
-                Write-Host "Copia local actualizada: $installedCopy" -ForegroundColor DarkGray
-            } catch {
-                Write-Host "Nota: la app instalada está abierta; podés actualizarla desde el botón 'Actualizar app'." -ForegroundColor Yellow
+        foreach ($installedCopy in @(
+            (Join-Path $env:LOCALAPPDATA "Programs\QuotaLab\$distributionName"),
+            (Join-Path $env:LOCALAPPDATA "Programs\AI Usage Intelligence\AI-Usage-Intelligence-win-x64.exe")
+        )) {
+            if (Test-Path -LiteralPath $installedCopy) {
+                try {
+                    Copy-Item -LiteralPath $stagedAsset -Destination $installedCopy -Force
+                    Write-Host "Copia local actualizada: $installedCopy" -ForegroundColor DarkGray
+                } catch {
+                    Write-Host "Nota: la app instalada está abierta; podés actualizarla desde el botón 'Actualizar app'." -ForegroundColor Yellow
+                }
             }
         }
 

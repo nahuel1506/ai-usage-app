@@ -48,66 +48,66 @@ function assertNoForbiddenUsings(folderRel, forbiddenPrefixes) {
 }
 
 test('desktop/Core es un núcleo puro sin dependencias de WPF ni módulos', () => {
-  assertNoForbiddenUsings('Core', ['System.Windows', 'AIUsage.Modules', 'AIUsage.Presentation']);
+  assertNoForbiddenUsings('Core', ['System.Windows', 'QuotaLab.Modules', 'QuotaLab.Presentation']);
 });
 
 test('desktop/Modules no tiene dependencias de WPF ni de Presentation', () => {
-  assertNoForbiddenUsings('Modules', ['System.Windows', 'AIUsage.Presentation']);
+  assertNoForbiddenUsings('Modules', ['System.Windows', 'QuotaLab.Presentation']);
 });
 
 test('desktop/Modules/Collection está aislado de Analytics, Pricing y Benchmarks', () => {
   assertNoForbiddenUsings('Modules/Collection', [
-    'AIUsage.Modules.Analytics',
-    'AIUsage.Modules.Pricing',
-    'AIUsage.Modules.Benchmarks',
+    'QuotaLab.Modules.Analytics',
+    'QuotaLab.Modules.Pricing',
+    'QuotaLab.Modules.Benchmarks',
   ]);
 });
 
 test('desktop/Modules/Analytics es cálculo puro aislado de Collection, Pricing y Benchmarks', () => {
   assertNoForbiddenUsings('Modules/Analytics', [
-    'AIUsage.Modules.Collection',
-    'AIUsage.Modules.Pricing',
-    'AIUsage.Modules.Benchmarks',
+    'QuotaLab.Modules.Collection',
+    'QuotaLab.Modules.Pricing',
+    'QuotaLab.Modules.Benchmarks',
   ]);
 });
 
 test('desktop/Modules/Pricing está aislado de Collection y Analytics', () => {
   assertNoForbiddenUsings('Modules/Pricing', [
-    'AIUsage.Modules.Collection',
-    'AIUsage.Modules.Analytics',
-    'AIUsage.Modules.Benchmarks.Storage',
-    'AIUsage.Modules.Benchmarks.Execution',
+    'QuotaLab.Modules.Collection',
+    'QuotaLab.Modules.Analytics',
+    'QuotaLab.Modules.Benchmarks.Storage',
+    'QuotaLab.Modules.Benchmarks.Execution',
   ]);
 });
 
 test('desktop/Modules/Benchmarks/Domain es dominio puro sin dependencias de Storage, Execution ni Collection', () => {
   assertNoForbiddenUsings('Modules/Benchmarks/Domain', [
-    'AIUsage.Modules.Collection',
-    'AIUsage.Modules.Analytics',
-    'AIUsage.Modules.Pricing',
-    'AIUsage.Modules.Benchmarks.Storage',
-    'AIUsage.Modules.Benchmarks.Execution',
+    'QuotaLab.Modules.Collection',
+    'QuotaLab.Modules.Analytics',
+    'QuotaLab.Modules.Pricing',
+    'QuotaLab.Modules.Benchmarks.Storage',
+    'QuotaLab.Modules.Benchmarks.Execution',
   ]);
 });
 
 test('desktop/Modules/Benchmarks/Storage está aislado de Collection y Execution', () => {
   assertNoForbiddenUsings('Modules/Benchmarks/Storage', [
-    'AIUsage.Modules.Collection',
-    'AIUsage.Modules.Benchmarks.Execution',
+    'QuotaLab.Modules.Collection',
+    'QuotaLab.Modules.Benchmarks.Execution',
   ]);
 });
 
 test('desktop/Presentation/Charts no depende de Views', () => {
-  assertNoForbiddenUsings('Presentation/Charts', ['AIUsage.Presentation.Views']);
+  assertNoForbiddenUsings('Presentation/Charts', ['QuotaLab.Presentation.Views']);
 });
 
-test('los temas claro y oscuro comparten recursos y conservan el contraste de los controles', () => {
-  function loadPalette(theme) {
-    const file = readFileSync(join(DESKTOP_DIR, 'Presentation', 'Themes', theme + '.xaml'), 'utf8');
+test('todos los temas claro y oscuro comparten recursos y conservan el contraste de los controles', () => {
+  function loadPalette(filePath) {
+    const file = readFileSync(filePath, 'utf8');
     const brushes = [...file.matchAll(/<SolidColorBrush x:Key="([^"]+)" Color="#([\da-f]{6})"/gi)];
     const palette = new Map(brushes.map(([, key, hex]) => [key, hex]));
-    assert.equal(palette.size, brushes.length, theme + ' tiene recursos duplicados');
-    return palette;
+    assert.equal(palette.size, brushes.length, relative(DESKTOP_DIR, filePath) + ' tiene recursos duplicados');
+    return { name: relative(DESKTOP_DIR, filePath), palette };
   }
 
   function luminance(hex) {
@@ -118,8 +118,19 @@ test('los temas claro y oscuro comparten recursos y conservan el contraste de lo
     return linear[0] * 0.2126 + linear[1] * 0.7152 + linear[2] * 0.0722;
   }
 
-  const palettes = ['Light', 'Dark'].map(loadPalette);
-  assert.deepEqual([...palettes[0].keys()].sort(), [...palettes[1].keys()].sort());
+  const themesDir = join(DESKTOP_DIR, 'Presentation', 'Themes');
+  const paletteFiles = [
+    join(themesDir, 'Light.xaml'),
+    join(themesDir, 'Dark.xaml'),
+    ...listFiles(join(themesDir, 'Palettes'), '.xaml').sort(),
+  ];
+  assert.ok(paletteFiles.length >= 12, `Se esperaban al menos 12 diccionarios de temas (6 paletas × claro/oscuro), encontrados: ${paletteFiles.length}`);
+
+  const loaded = paletteFiles.map(loadPalette);
+  const referenceKeys = [...loaded[0].palette.keys()].sort();
+  for (const { name, palette } of loaded.slice(1)) {
+    assert.deepEqual([...palette.keys()].sort(), referenceKeys, `${name} tiene claves distintas a Light.xaml`);
+  }
 
   const textPairs = [
     ['OnAccent', 'AccentPrimary'], ['OnAccent', 'AccentPrimaryHover'],
@@ -127,15 +138,16 @@ test('los temas claro y oscuro comparten recursos y conservan el contraste de lo
     ['AccentSuccess', 'BgSuccessTint'], ['AccentDanger', 'BgDangerTint'], ['AccentAmber', 'BgWarningTint'],
     ['MeasurementExactFg', 'BgSuccessTint'], ['MeasurementPartialFg', 'BgWarningTint'], ['MeasurementSharedFg', 'BgSurfaceTint'],
     ['LogFg', 'LogBg'],
+    ['TextPrimary', 'TitlebarBg'], ['TextMuted', 'TitlebarBg'],
     ...['TextPrimary', 'TextMuted', 'AccentPrimary', 'AccentSecondary', 'AccentPurple'].flatMap(fg =>
       ['BgSurface', 'BgSurfaceAlt', 'BgSelected', 'BgHover'].map(bg => [fg, bg])),
   ];
-  for (const palette of palettes) {
+  for (const { name, palette } of loaded) {
     for (const [fg, bg, minimum = 4.5] of [...textPairs, ['ControlBorder', 'InputBg', 3]]) {
-      assert.ok(palette.has(fg) && palette.has(bg), fg + ' y ' + bg + ' deben existir en ambos temas');
+      assert.ok(palette.has(fg) && palette.has(bg), `${name}: ${fg} y ${bg} deben existir en todos los temas`);
       const [low, high] = [luminance(palette.get(fg)), luminance(palette.get(bg))].sort((a, b) => a - b);
       const ratio = (high + 0.05) / (low + 0.05);
-      assert.ok(ratio >= minimum, fg + ' sobre ' + bg + ' tiene contraste ' + ratio.toFixed(2) + ' < ' + minimum);
+      assert.ok(ratio >= minimum, `${name}: ${fg} sobre ${bg} tiene contraste ${ratio.toFixed(2)} < ${minimum}`);
     }
   }
 });
@@ -152,12 +164,14 @@ test('poc/analytics es cálculo puro sin dependencias de poc/providers', () => {
   assert.deepEqual(violations, []);
 });
 
-test('poc/providers/codex y poc/providers/antigravity están estrictamente aislados entre sí y de analytics', () => {
+test('poc/providers/{codex,antigravity,claude} están estrictamente aislados entre sí y de analytics', () => {
   const violations = [];
-  for (const [vendor, other] of [['codex', 'antigravity'], ['antigravity', 'codex']]) {
+  const vendors = ['codex', 'antigravity', 'claude'];
+  for (const vendor of vendors) {
+    const others = vendors.filter(v => v !== vendor);
     for (const file of listFiles(join(POC_DIR, 'providers', vendor), '.mjs')) {
       for (const imp of mjsImports(file)) {
-        if (imp.includes(`/${other}/`) || imp.includes('/analytics/')) {
+        if (others.some(other => imp.includes(`/${other}/`)) || imp.includes('/analytics/')) {
           violations.push(`${relative(POC_DIR, file)} -> ${imp}`);
         }
       }
@@ -182,7 +196,7 @@ test('los UserControls modulares (*View.xaml.cs) son vistas puras sin dependenci
       violations.push(`${relative(DESKTOP_DIR, file)} referencia MainWindow directamente`);
     }
     for (const u of csUsings(file)) {
-      if (u.startsWith('AIUsage.Modules') || u.startsWith('AIUsage.Core')) {
+      if (u.startsWith('QuotaLab.Modules') || u.startsWith('QuotaLab.Core')) {
         violations.push(`${relative(DESKTOP_DIR, file)} -> using ${u}`);
       }
     }

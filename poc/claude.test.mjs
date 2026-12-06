@@ -1,0 +1,212 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+
+import {
+  parseClaudeAuthStatus,
+  parseClaudeRateLimits,
+  readClaudeModels,
+  readClaudeStatusLineQuota,
+  STATUSLINE_QUOTA_FILENAME,
+} from './providers/claude/cli.mjs';
+import { recentClaudeHistory } from './providers/claude/sessions.mjs';
+import { priceRequest } from './analytics/pricing.mjs';
+import { priceBenchmarkTokens } from './analytics/benchmark-value.mjs';
+import { analyticsSummary } from './analytics/report.mjs';
+import { claudeQuotaPoints } from './shared/quota-recordings.mjs';
+
+const execFileAsync = promisify(execFile);
+
+test('parseClaudeAuthStatus extrae estado de sesión, plan y configDirectory sin leer credenciales', () => {
+  const parsed = parseClaudeAuthStatus(JSON.stringify({
+    loggedIn: true,
+    subscriptionType: 'max_5x',
+    configDirectory: 'C:\\Users\\demo\\.claude',
+    accountId: 'acct_123',
+  }));
+  assert.equal(parsed.loggedIn, true);
+  assert.equal(parsed.plan, 'max5x');
+  assert.equal(parsed.configDirectory, 'C:\\Users\\demo\\.claude');
+  assert.equal(parsed.accountId, 'claude:acct_123');
+
+  const loggedOut = parseClaudeAuthStatus('{"loggedIn":false}');
+  assert.equal(loggedOut.loggedIn, false);
+});
+
+test('parseClaudeRateLimits y readClaudeStatusLineQuota leen ventanas 5 h y semanal del statusLine oficial', async () => {
+  const future5h = Math.floor((Date.now() + 3 * 3600 * 1000) / 1000);
+  const future7d = Math.floor((Date.now() + 4 * 86400 * 1000) / 1000);
+  const sample = parseClaudeRateLimits({
+    rate_limits: {
+      five_hour: { used_percentage: 27.5, resets_at: future5h },
+      seven_day: { used_percentage: 42.0, resets_at: future7d },
+    },
+  }, 'pro');
+  assert.equal(sample.source, 'claude-statusline');
+  assert.equal(sample.plan, 'pro');
+  assert.equal(sample.windows.length, 2);
+  assert.equal(sample.windows[0].pool, 'claude');
+  assert.equal(sample.windows[0].minutes, 300);
+  assert.equal(sample.windows[0].usedPercent, 27.5);
+  assert.equal(sample.windows[1].minutes, 10080);
+  assert.equal(sample.windows[1].usedPercent, 42.0);
+
+  const dir = await mkdtemp(join(tmpdir(), 'claude-sl-'));
+  try {
+    await writeFile(join(dir, STATUSLINE_QUOTA_FILENAME), JSON.stringify({
+      source: 'claude-statusline',
+      observedAt: new Date().toISOString(),
+      rate_limits: {
+        five_hour: { used_percentage: 15, resets_at: future5h },
+      },
+    }));
+    const read = await readClaudeStatusLineQuota(dir, 'max');
+    assert.ok(read);
+    assert.equal(read.windows.length, 1);
+    assert.equal(read.windows[0].usedPercent, 15);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('recentClaudeHistory lee proyectos JSONL de Claude Code, deduplica chunks de streaming y calcula costos exclusivos de caché', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'claude-home-'));
+  try {
+    const projDir = join(root, 'projects', 'C--dev-mi-app');
+    await mkdir(projDir, { recursive: true });
+    const t0 = new Date(Date.now() - 120_000).toISOString();
+    const t1 = new Date(Date.now() - 110_000).toISOString();
+    const t2 = new Date(Date.now() - 100_000).toISOString();
+    const jsonl = [
+      JSON.stringify({
+        type: 'user',
+        uuid: 'u-1',
+        sessionId: 'sess-abc',
+        cwd: 'C:\\dev\\mi-app',
+        timestamp: t0,
+        message: { role: 'user', content: 'Optimizá el algoritmo de búsqueda' },
+      }),
+      // Streaming partial chunk (same message.id, lower output_tokens)
+      JSON.stringify({
+        type: 'assistant',
+        uuid: 'a-1a',
+        sessionId: 'sess-abc',
+        cwd: 'C:\\dev\\mi-app',
+        timestamp: t1,
+        message: {
+          id: 'msg_01',
+          role: 'assistant',
+          model: 'claude-sonnet-4-6',
+          content: [{ type: 'tool_use', id: 'tu_1', name: 'Read', input: { file_path: 'src/app.js' } }],
+          usage: { input_tokens: 1000, cache_read_input_tokens: 50000, cache_creation_input_tokens: 2000, output_tokens: 50 },
+        },
+      }),
+      // Final chunk for msg_01 (higher output_tokens — should replace partial chunk)
+      JSON.stringify({
+        type: 'assistant',
+        uuid: 'a-1b',
+        sessionId: 'sess-abc',
+        cwd: 'C:\\dev\\mi-app',
+        timestamp: t2,
+        message: {
+          id: 'msg_01',
+          role: 'assistant',
+          model: 'claude-sonnet-4-6',
+          content: [
+            { type: 'thinking', thinking: 'Checking complexity...' },
+            { type: 'text', text: 'Listo.' },
+          ],
+          usage: { input_tokens: 1000, cache_read_input_tokens: 50000, cache_creation_input_tokens: 2000, output_tokens: 400 },
+        },
+      }),
+    ].join('\n');
+
+    await writeFile(join(projDir, 'sess-abc.jsonl'), jsonl, 'utf8');
+
+    const salt = randomBytes(32);
+    const history = await recentClaudeHistory(root, salt, true, { selected: null, fileCache: new Map() });
+    assert.equal(history.coverage.scannedFiles, 1);
+    assert.equal(history.projects.length, 1);
+    assert.equal(history.projects[0].name, 'mi-app');
+    assert.equal(history.sessionCatalog.length, 1);
+    assert.equal(history.requests.size, 1); // deduplicated msg_01!
+
+    const req = [...history.requests.values()][0];
+    assert.equal(req.usage.input_tokens, 1000);
+    assert.equal(req.usage.cached_input_tokens, 50000);
+    assert.equal(req.usage.cache_write_input_tokens, 2000);
+    assert.equal(req.usage.output_tokens, 400);
+    assert.equal(req.usage.total_tokens, 53400);
+
+    // Verify exclusive-input pricing for Claude Code
+    const priced = priceRequest(req.usage, 'claude-sonnet-4-6', { provider: 'claude' });
+    assert.equal(priced.available, true);
+    assert.equal(priced.freshInputTokens, 1000);
+    assert.equal(priced.contextTokens, 53000);
+    // Expected: (1000*3 + 50000*0.3 + 2000*3.75 + 400*15) / 1e6 = (3000 + 15000 + 7500 + 6000) / 1e6 = 0.0315
+    assert.ok(Math.abs(priced.usd - 0.0315) < 1e-6, `Expected 0.0315 got ${priced.usd}`);
+
+    // Verify benchmark-value pricing supports ClaudeCode
+    const bmPrice = priceBenchmarkTokens(
+      { Input: 1000, CacheRead: 50000, CacheWrite: 2000, Output: 400 },
+      'Claude Opus 4.6',
+      'ClaudeCode',
+      3,
+      Date.now(),
+    );
+    assert.ok(bmPrice && bmPrice.low > 0 && bmPrice.high >= bmPrice.low);
+
+    // Verify analyticsSummary produces full 24h/7d/30d report for provider 'claude'
+    const summary = analyticsSummary(history, Date.now(), 'claude', claudeQuotaPoints([]));
+    assert.equal(summary.periods['24h'].observedRequests, 1);
+    assert.ok(summary.periods['24h'].apiCost.usd > 0);
+    assert.ok('quotaRankings' in summary.periods['24h']);
+
+    // Verify desktopLean omits dead subtrees while keeping all active desktop analytics
+    const lean = analyticsSummary(history, Date.now(), 'claude', claudeQuotaPoints([]), undefined, undefined, { desktopLean: true });
+    assert.equal(lean.periods['24h'].observedRequests, 1);
+    assert.equal('quotaRankings' in lean.periods['24h'], false);
+    assert.equal('topPrompts' in lean.periods['24h'], false);
+    assert.equal('topChats' in lean.periods['24h'], false);
+    assert.ok(Array.isArray(lean.periods['24h'].byModelEffort));
+
+    // Verify incremental byte-offset append parsing picks up newly appended lines without losing earlier turns
+    const workspace = { selected: null, fileCache: new Map() };
+    const pass1 = await recentClaudeHistory(root, salt, true, workspace);
+    assert.equal(pass1.requests.size, 1);
+    const appendedLine = JSON.stringify({
+      type: 'assistant',
+      sessionId: 'sess-abc',
+      timestamp: new Date(Date.now() - 5_000).toISOString(),
+      message: {
+        id: 'msg_02',
+        role: 'assistant',
+        model: 'claude-sonnet-4-6',
+        content: [{ type: 'text', text: 'Segundo turno incremental' }],
+        usage: { input_tokens: 400, cache_read_input_tokens: 1200, output_tokens: 150 },
+      },
+    }) + '\n';
+    await writeFile(join(projDir, 'sess-abc.jsonl'), jsonl + '\n' + appendedLine, 'utf8');
+    const pass2 = await recentClaudeHistory(root, salt, true, workspace);
+    assert.equal(pass2.requests.size, 2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('claude-poc.mjs --benchmark-models expone el catálogo de modelos de Claude Code', async () => {
+  const models = readClaudeModels();
+  assert.ok(models.some(m => m.id === 'claude-opus-4-6'));
+  assert.ok(models.some(m => m.id === 'claude-sonnet-4-6'));
+  const { stdout } = await execFileAsync(process.execPath, ['poc/claude-poc.mjs', '--benchmark-models'], {
+    windowsHide: true,
+    timeout: 10000,
+  });
+  const parsed = JSON.parse(stdout);
+  assert.ok(Array.isArray(parsed.models) && parsed.models.length >= 3);
+});

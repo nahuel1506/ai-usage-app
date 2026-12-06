@@ -3,7 +3,7 @@ import { priceRequest, resolveTariff } from './pricing.mjs';
 
 export function priceBenchmarkTokens(tokens, model, provider, calls, at) {
   if (!tokens || /^orchestrator\b/i.test(model) || !Number.isFinite(at) || !Number.isSafeInteger(calls) || calls < 1) return null;
-  if (provider !== 'Codex' && provider !== 'Antigravity') return null;
+  if (provider !== 'Codex' && provider !== 'Antigravity' && provider !== 'ClaudeCode' && provider !== 'Claude') return null;
 
   const { Input, CacheRead, CacheWrite = 0, Output } = tokens;
   if (![Input, CacheRead, CacheWrite, Output].every(n => Number.isSafeInteger(n) && n >= 0)) return null;
@@ -15,7 +15,7 @@ export function priceBenchmarkTokens(tokens, model, provider, calls, at) {
   };
   const options = { provider: provider.toLowerCase(), at };
   const priced = priceRequest(usage, model, options);
-  const aggregated = calls > 1 || provider === 'Antigravity';
+  const aggregated = calls > 1 || provider === 'Antigravity' || provider === 'ClaudeCode' || provider === 'Claude';
   const low = aggregated && priced.tier === 'long-context'
     ? priceRequest(usage, model, { ...options, forceStandardRates: true }).usd
     : priced.usd;

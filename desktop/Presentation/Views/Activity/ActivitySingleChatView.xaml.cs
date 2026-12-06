@@ -2,7 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 
-namespace AIUsage.Presentation.Views.Activity;
+namespace QuotaLab.Presentation.Views.Activity;
 
 public partial class ActivitySingleChatView : UserControl
 {

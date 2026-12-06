@@ -1,36 +1,81 @@
-using System.ComponentModel;
-using System.IO;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
-using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Shapes;
-using AIUsage.Core.Models;
-using AIUsage.Modules.Benchmarks.Domain;
-using AIUsage.Modules.Benchmarks.Execution;
-using AIUsage.Modules.Benchmarks.Storage;
-using AIUsage.Presentation.Charts;
-using AIUsage.Presentation.Shared;
-using static AIUsage.Core.Formatting.Formatters;
-using SkillMode = AIUsage.Modules.Benchmarks.Domain.BenchmarkSkillMode;
+using QuotaLab.Modules.Benchmarks.Domain;
+using QuotaLab.Presentation.Charts;
+using QuotaLab.Presentation.Shared;
+using SkillMode = QuotaLab.Modules.Benchmarks.Domain.BenchmarkSkillMode;
 
-namespace AIUsage;
+namespace QuotaLab;
 
 public partial class MainWindow
 {
     private void RenderVersusContenderPickers(VersusOption[] options)
     {
-        var keys = versusSlots.Select(slot => slot.OptionKey).ToArray();
-        if (renderedPickerKeys.SequenceEqual(keys) && renderedPickerOptions.SequenceEqual(options)
+        // Always sync fixed header action buttons regardless of picker cache
+        var usedKeys = new HashSet<string>(versusSlots.Select(s => s.OptionKey ?? ""), StringComparer.OrdinalIgnoreCase);
+        var canAdd = !benchmarkSuiteRunning && !loadingVersusCatalogs
+            && versusSlots.Count < VersusEngine.SlotLetters.Length
+            && versusOptions.Any(o => o.VariantId is not null && CanRunProvider(o.Provider) && !usedKeys.Contains(o.Key));
+        var mainOpt = ConfiguredVersusOptions().FirstOrDefault();
+        var baseModelEfforts = mainOpt is null
+            ? []
+            : versusOptions.Where(o =>
+                o.VariantId is not null && CanRunProvider(o.Provider)
+                && o.FamilyKey.Equals(mainOpt.FamilyKey, StringComparison.OrdinalIgnoreCase)
+                && o.Model.Equals(mainOpt.Model, StringComparison.OrdinalIgnoreCase)).Take(VersusEngine.SlotLetters.Length).ToArray();
+        var allBaseEffortsLoaded = baseModelEfforts.Length > 1
+            && baseModelEfforts.All(e => usedKeys.Contains(e.Key))
+            && versusSlots.Count == baseModelEfforts.Length;
+
+        if (RunUi.AddVersusContenderBtn is not null)
+            RunUi.AddVersusContenderBtn.IsEnabled = canAdd;
+        if (RunUi.SweepAllEffortsBtn is not null)
+        {
+            var showSweep = baseModelEfforts.Length > 1 && !allBaseEffortsLoaded;
+            RunUi.SweepAllEffortsBtn.Visibility = VisibleWhen(showSweep);
+            RunUi.SweepAllEffortsBtn.IsEnabled = !benchmarkSuiteRunning && !loadingVersusCatalogs && showSweep;
+            RunUi.SweepAllEffortsBtn.Content = mainOpt is not null
+                ? $"Comparar esfuerzos ({baseModelEfforts.Length})"
+                : "Comparar esfuerzos";
+            RunUi.SweepAllEffortsBtn.ToolTip = mainOpt is not null
+                ? $"Carga los {baseModelEfforts.Length} niveles de esfuerzo de {mainOpt.Model} ({string.Join(", ", baseModelEfforts.Select(e => e.EffortLabel))})."
+                : null;
+        }
+        if (RunUi.ResetVersusSlotsBtn is not null)
+        {
+            RunUi.ResetVersusSlotsBtn.Visibility = VisibleWhen(versusSlots.Count > 1);
+            RunUi.ResetVersusSlotsBtn.IsEnabled = !benchmarkSuiteRunning;
+        }
+
+        // Sync unified Skills segmented bar: Sin skills | Con skills | A/B | Por modelo
+        var showPerModelSkills = globalSkillsMode == "per_model";
+        RunUi.ApplySkillsPerModelBtn.Visibility = VisibleWhen(versusSlots.Count > 1 || showPerModelSkills);
+        Ui.ApplySegmentedSelection(globalSkillsMode,
+            RunUi.ApplySkillsOffBtn, RunUi.ApplySkillsOnBtn, RunUi.ApplySkillsAbBtn, RunUi.ApplySkillsPerModelBtn);
+        RunUi.ApplySkillsOffBtn.IsEnabled = RunUi.ApplySkillsOnBtn.IsEnabled =
+            RunUi.ApplySkillsAbBtn.IsEnabled = RunUi.ApplySkillsPerModelBtn.IsEnabled = !benchmarkSuiteRunning;
+
+        var needsSkills = AnySlotUsesSkills;
+        if (needsSkills && benchmarkSkillItems.Length == 0)
+            LoadBenchmarkSkills();
+        RunUi.ToggleSkillsDrawerBtn.Visibility = VisibleWhen(needsSkills);
+        RunUi.ToggleSkillsDrawerBtn.IsEnabled = !benchmarkSuiteRunning;
+        if (!needsSkills)
+        {
+            benchmarkSkillsDrawerOpen = false;
+            RunUi.BenchmarkSkillsDrawer.Visibility = Visibility.Collapsed;
+        }
+        UpdateBenchmarkSkillSummary();
+
+        var sigs = versusSlots.Select(slot => $"{slot.OptionKey}|{(int)slot.SkillMode}|{showPerModelSkills}").ToArray();
+        if (renderedPickerSignatures.SequenceEqual(sigs) && renderedPickerOptions.SequenceEqual(options)
             && pickersWereLocked == benchmarkSuiteRunning && pickersWereLoading == loadingVersusCatalogs) return;
-        renderedPickerKeys = keys;
+        renderedPickerSignatures = sigs;
         renderedPickerOptions = options;
         pickersWereLocked = benchmarkSuiteRunning;
         pickersWereLoading = loadingVersusCatalogs;
 
-        RunUi.VersusPickersGrid.Columns = 2;
+        RunUi.VersusPickersGrid.Columns = versusSlots.Count == 1 ? 1 : 2;
         RunUi.VersusPickersGrid.Children.Clear();
         var subCardStyle = (Style)FindResource("SubCard");
 
@@ -56,24 +101,62 @@ public partial class MainWindow
 
             var stack = new StackPanel();
             var header = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
+
+            var rightHeader = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (showPerModelSkills)
+            {
+                var slotSkillPicker = new ComboBox
+                {
+                    MinHeight = 25,
+                    Width = 114,
+                    Padding = new Thickness(7, 2, 7, 2),
+                    FontSize = 11,
+                    IsEnabled = !benchmarkSuiteRunning,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    ToolTip = "Configuración de skills solo para este modelo.",
+                };
+                slotSkillPicker.Items.Add(new ComboBoxItem { Content = "Sin skills" });
+                slotSkillPicker.Items.Add(new ComboBoxItem { Content = "Con skills" });
+                slotSkillPicker.Items.Add(new ComboBoxItem { Content = "A/B skills" });
+                slotSkillPicker.SelectedIndex = (int)slot.SkillMode;
+                slotSkillPicker.SelectionChanged += (_, _) =>
+                {
+                    var nextMode = (SkillMode)Math.Clamp(slotSkillPicker.SelectedIndex, 0, 2);
+                    if (slot.SkillMode == nextMode) return;
+                    slot.SkillMode = nextMode;
+                    if (nextMode != SkillMode.Without && benchmarkSkillItems.Length == 0)
+                        LoadBenchmarkSkills();
+                    SaveBenchmarkPreferences();
+                    RenderVersus();
+                };
+                rightHeader.Children.Add(slotSkillPicker);
+            }
+
             if (versusSlots.Count > 1 && index > 0)
             {
                 var removeBtn = new Button
                 {
                     Content = "×",
+                    Style = Ui.FindStyle("DangerButton"),
                     Padding = new Thickness(7, 1, 7, 1),
                     FontSize = 12,
+                    Margin = new Thickness(showPerModelSkills ? 10 : 0, 0, 0, 0),
                     IsEnabled = !benchmarkSuiteRunning,
-                    ToolTip = "Quitar este competidor",
+                    ToolTip = "Quitar este modelo",
                 };
                 removeBtn.Click += (_, _) =>
                 {
                     if (benchmarkSuiteRunning || versusSlots.Count <= 1) return;
                     versusSlots.RemoveAt(index);
+                    SaveBenchmarkPreferences();
                     RenderVersus();
                 };
-                DockPanel.SetDock(removeBtn, Dock.Right);
-                header.Children.Add(removeBtn);
+                rightHeader.Children.Add(removeBtn);
+            }
+            if (rightHeader.Children.Count > 0)
+            {
+                DockPanel.SetDock(rightHeader, Dock.Right);
+                header.Children.Add(rightHeader);
             }
 
             var badgeRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
@@ -82,7 +165,7 @@ public partial class MainWindow
             badgeRow.Children.Add(badge);
             badgeRow.Children.Add(new TextBlock
             {
-                Text = index == 0 ? "Modelo A (base)" : $"Competidor {letter}",
+                Text = $"Modelo {letter}",
                 FontWeight = FontWeights.SemiBold,
                 FontSize = 12.5,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -90,7 +173,7 @@ public partial class MainWindow
             header.Children.Add(badgeRow);
             stack.Children.Add(header);
 
-            // 3-column cascading selector: Familia | Modelo | Esfuerzo
+            // 3-column cascading selector: Proveedor | Modelo | Esfuerzo
             var grid = new Grid();
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.05, GridUnitType.Star) });
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
@@ -177,6 +260,7 @@ public partial class MainWindow
                 if (firstInFam is not null && !firstInFam.Key.Equals(slot.OptionKey, StringComparison.OrdinalIgnoreCase))
                 {
                     slot.OptionKey = firstInFam.Key;
+                    SaveBenchmarkPreferences();
                     RenderVersus();
                 }
             };
@@ -195,6 +279,7 @@ public partial class MainWindow
                 if (pick is not null && !pick.Key.Equals(slot.OptionKey, StringComparison.OrdinalIgnoreCase))
                 {
                     slot.OptionKey = pick.Key;
+                    SaveBenchmarkPreferences();
                     RenderVersus();
                 }
             };
@@ -204,6 +289,7 @@ public partial class MainWindow
                 if (effortPicker.SelectedItem is VersusOption chosenOpt && !chosenOpt.Key.Equals(slot.OptionKey, StringComparison.OrdinalIgnoreCase))
                 {
                     slot.OptionKey = chosenOpt.Key;
+                    SaveBenchmarkPreferences();
                     RenderVersus();
                 }
             };
@@ -212,104 +298,5 @@ public partial class MainWindow
             card.Child = stack;
             RunUi.VersusPickersGrid.Children.Add(card);
         }
-
-        // Visual ghost card right inside the 2-column grid to invite side-by-side comparison
-        var usedKeys = new HashSet<string>(versusSlots.Select(s => s.OptionKey ?? ""), StringComparer.OrdinalIgnoreCase);
-        var canAdd = !benchmarkSuiteRunning && !loadingVersusCatalogs
-            && versusSlots.Count < VersusEngine.SlotLetters.Length
-            && versusOptions.Any(o => o.VariantId is not null && !usedKeys.Contains(o.Key));
-        if (canAdd)
-            RunUi.VersusPickersGrid.Children.Add(BuildAddContenderCard(versusSlots.Count == 1));
-    }
-
-    private UIElement BuildAddContenderCard(bool isFirstComparison)
-    {
-        var host = new Grid
-        {
-            Margin = new Thickness(6, 0, 6, 10),
-            MinHeight = 96,
-            Cursor = Cursors.Hand,
-            ToolTip = "Agregá otro modelo o esfuerzo para compararlo en la misma prueba.",
-        };
-
-        var fillBg = new Border
-        {
-            CornerRadius = new CornerRadius(10),
-            Background = Brushes.Transparent,
-        };
-        host.Children.Add(fillBg);
-
-        var dash = new Rectangle
-        {
-            RadiusX = 10,
-            RadiusY = 10,
-            StrokeThickness = 1.4,
-            StrokeDashArray = new DoubleCollection { 5, 3 },
-            IsHitTestVisible = false,
-        };
-        dash.SetResourceReference(Shape.StrokeProperty, "BorderTint");
-        host.Children.Add(dash);
-
-        var content = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(14, 12, 14, 12),
-        };
-
-        var plusCircle = new Border
-        {
-            Width = 34,
-            Height = 34,
-            CornerRadius = new CornerRadius(17),
-            Margin = new Thickness(0, 0, 12, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        plusCircle.SetResourceReference(Border.BackgroundProperty, "BgSurfaceTint");
-        plusCircle.SetResourceReference(Border.BorderBrushProperty, "BorderTint");
-        plusCircle.BorderThickness = new Thickness(1);
-        var plusTxt = new TextBlock
-        {
-            Text = "+",
-            FontSize = 18,
-            FontWeight = FontWeights.SemiBold,
-            HorizontalAlignment = HorizontalAlignment.Center,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, -2, 0, 0),
-        };
-        plusTxt.SetResourceReference(TextBlock.ForegroundProperty, "AccentPrimary");
-        plusCircle.Child = plusTxt;
-        content.Children.Add(plusCircle);
-
-        var labels = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-        var title = new TextBlock
-        {
-            Text = isFirstComparison ? "Comparar contra otro modelo" : "Agregar otro competidor",
-            FontSize = 13,
-            FontWeight = FontWeights.SemiBold,
-        };
-        title.SetResourceReference(TextBlock.ForegroundProperty, "AccentPrimary");
-        labels.Children.Add(title);
-
-        var sub = new TextBlock
-        {
-            Text = $"Otro esfuerzo o proveedor (hasta {VersusEngine.SlotLetters.Length})",
-            FontSize = 11.5,
-            Margin = new Thickness(0, 2, 0, 0),
-        };
-        sub.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
-        labels.Children.Add(sub);
-        content.Children.Add(labels);
-        host.Children.Add(content);
-
-        host.MouseEnter += (_, _) => fillBg.SetResourceReference(Border.BackgroundProperty, "BgSurfaceTint");
-        host.MouseLeave += (_, _) => fillBg.Background = Brushes.Transparent;
-        host.MouseLeftButtonUp += (_, e) =>
-        {
-            e.Handled = true;
-            AddVersusContender(host, new RoutedEventArgs());
-        };
-        return host;
     }
 }

@@ -27,7 +27,10 @@ settings.json
 local-data/
 recordings/
 
-# OS & editor metadata
+# OS, Python cache & editor metadata
+__pycache__/
+*.py[cod]
+*.pyo
 .DS_Store
 Thumbs.db
 desktop.ini

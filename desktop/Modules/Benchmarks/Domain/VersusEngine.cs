@@ -1,9 +1,9 @@
 using System.Text.Json;
-using AIUsage.Core.Json;
-using AIUsage.Core.Models;
-using static AIUsage.Core.Formatting.Formatters;
+using QuotaLab.Core.Json;
+using QuotaLab.Core.Models;
+using static QuotaLab.Core.Formatting.Formatters;
 
-namespace AIUsage.Modules.Benchmarks.Domain;
+namespace QuotaLab.Modules.Benchmarks.Domain;
 
 /// <summary>
 /// Scalable N-contender Versus engine supporting cascading (Family -> Model -> Effort) selection,
@@ -20,7 +20,12 @@ internal sealed record VersusOption(
     string? VariantId = null,
     string? Pool = null)
 {
-    internal string QuotaPool => Provider == ProviderKind.Codex ? "codex" : Pool ?? "gemini";
+    internal string QuotaPool => Provider switch
+    {
+        ProviderKind.Codex => "codex",
+        ProviderKind.ClaudeCode => "claude",
+        _ => Pool ?? "gemini",
+    };
 }
 
 internal enum BenchmarkSkillMode { Without, With, Compare }
@@ -103,20 +108,23 @@ internal static class VersusEngine
 {
     internal static readonly string[] SlotLetters = ["A", "B", "C", "D", "E", "F"];
 
-    internal static PlannedTrial[] BuildSchedule(IReadOnlyList<VersusOption> options, BenchmarkSkillMode skills, int rounds)
+    internal static PlannedTrial[] BuildSchedule(IReadOnlyList<VersusOption> options, BenchmarkSkillMode skills, int rounds) =>
+        BuildSchedule(options.Select(o => (o, skills)).ToArray(), rounds);
+
+    internal static PlannedTrial[] BuildSchedule(IReadOnlyList<(VersusOption Option, BenchmarkSkillMode SkillMode)> slots, int rounds)
     {
         var schedule = new List<PlannedTrial>();
         for (var round = 1; round <= rounds; round++)
         {
-            // Alternate who starts each round and whether skills are used first in each pair.
-            for (var step = 0; step < options.Count; step++)
+            for (var step = 0; step < slots.Count; step++)
             {
-                var slot = (step + round - 1) % options.Count;
-                var withSkills = skills == BenchmarkSkillMode.With
-                    || skills == BenchmarkSkillMode.Compare && (round + slot) % 2 == 0;
-                schedule.Add(new PlannedTrial(options[slot], slot, round, withSkills));
-                if (skills == BenchmarkSkillMode.Compare)
-                    schedule.Add(new PlannedTrial(options[slot], slot, round, !withSkills));
+                var slot = (step + round - 1) % slots.Count;
+                var (option, mode) = slots[slot];
+                var withSkills = mode == BenchmarkSkillMode.With
+                    || mode == BenchmarkSkillMode.Compare && (round + slot) % 2 == 0;
+                schedule.Add(new PlannedTrial(option, slot, round, withSkills));
+                if (mode == BenchmarkSkillMode.Compare)
+                    schedule.Add(new PlannedTrial(option, slot, round, !withSkills));
             }
         }
         return schedule.ToArray();
@@ -124,17 +132,32 @@ internal static class VersusEngine
 
     internal static VersusResultCase[] BuildRaceCases(VersusRaceSummary race, IReadOnlyList<VersusOption> options)
     {
-        var comparesSkills = race.Runs.Any(run => run.Trial?.ComparesSkills == true)
-            || race.Runs.Any(run => run.Attempt.HasSkills) && race.Runs.Any(run => !run.Attempt.HasSkills);
+        var anyMixedSkills = race.Runs.Any(run => run.Trial?.ComparesSkills == true)
+            || (race.Runs.Any(run => run.Attempt.HasSkills) && race.Runs.Any(run => !run.Attempt.HasSkills));
         var cases = new List<VersusResultCase>();
         foreach (var group in race.Runs.GroupBy(run => OptionKey(run.Attempt), StringComparer.OrdinalIgnoreCase))
         {
             var option = options.FirstOrDefault(o => string.Equals(o.Key, group.Key, StringComparison.OrdinalIgnoreCase));
             if (option is null) continue;
-            var trial = group.FirstOrDefault(run => run.Trial is not null)?.Trial;
+            var groupRuns = group.ToArray();
+            var trial = groupRuns.FirstOrDefault(run => run.Trial is not null)?.Trial;
             var slot = trial?.Slot ?? cases.Select(row => row.Slot).Distinct().Count();
-            cases.Add(new VersusResultCase(slot, option, comparesSkills ? false : null, trial?.Rounds));
-            if (comparesSkills) cases.Add(new VersusResultCase(slot, option, true, trial?.Rounds));
+            var slotCompares = groupRuns.Any(r => r.Trial?.ComparesSkills == true)
+                || (groupRuns.Any(r => r.Attempt.HasSkills) && groupRuns.Any(r => !r.Attempt.HasSkills));
+            if (slotCompares)
+            {
+                cases.Add(new VersusResultCase(slot, option, false, trial?.Rounds));
+                cases.Add(new VersusResultCase(slot, option, true, trial?.Rounds));
+            }
+            else if (anyMixedSkills)
+            {
+                var withSkills = groupRuns.Any(r => r.Attempt.HasSkills);
+                cases.Add(new VersusResultCase(slot, option, withSkills, trial?.Rounds));
+            }
+            else
+            {
+                cases.Add(new VersusResultCase(slot, option, null, trial?.Rounds));
+            }
         }
         return cases.OrderBy(row => row.Slot).ThenBy(row => row.WithSkills).ToArray();
     }
@@ -182,7 +205,7 @@ internal static class VersusEngine
             var effortDisp = normEffort == "unspecified" ? "Predeterminado" : EffortLabel(normEffort);
             var family = ModelFamily(model);
             var familyKey = $"{provider}|{family}";
-            var familyLabel = $"{provider} · {family}";
+            var familyLabel = $"{provider.DisplayName()} · {family}";
             var key = $"{provider}|{model}|{normEffort}";
             if (!map.TryGetValue(key, out var existing))
             {
@@ -210,8 +233,8 @@ internal static class VersusEngine
         // 2. Recorded benchmarks
         foreach (var run in benchmarkRuns)
         {
-            var kind = string.Equals(run.Attempt.Provider, "Antigravity", StringComparison.OrdinalIgnoreCase)
-                ? ProviderKind.Antigravity : ProviderKind.Codex;
+            var kind = ProviderKindExtensions.TryParseName(run.Attempt.Provider, out var parsedKind)
+                ? parsedKind : ProviderKind.Codex;
             Add(kind, run.Attempt.Model, run.Attempt.Effort, pool: run.Attempt.Pool);
         }
 
@@ -586,7 +609,7 @@ internal static class VersusEngine
     {
         if (string.IsNullOrWhiteSpace(raw) || raw is "—" or "Sin especificar" or "Predeterminado" or "Por defecto" or "default")
             return "unspecified";
-        var key = AIUsage.Core.Formatting.Formatters.NormalizeEffortKey(raw);
+        var key = QuotaLab.Core.Formatting.Formatters.NormalizeEffortKey(raw);
         return key == "default" ? "unspecified" : key;
     }
 }

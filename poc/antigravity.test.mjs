@@ -321,7 +321,7 @@ test('una cuenta que devuelve grupos sin ventanas medibles queda sin lectura', (
 });
 
 test('una herramienta de cuota ausente se distingue de una lectura sin datos', async () => {
-  await assert.rejects(readAgyUsage('aiusage-fixture-no-agy-executable'), { reason: 'agy-missing' });
+  await assert.rejects(readAgyUsage('quotalab-fixture-no-agy-executable'), { reason: 'agy-missing' });
 });
 
 test('integra subagentes de Antigravity en el chat y turno padre sin duplicar chats ni marcar cuota compartida', async () => {

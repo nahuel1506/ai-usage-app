@@ -1,13 +1,13 @@
 using System.IO;
 using System.Text.Json;
-using AIUsage.Core.Config;
-using AIUsage.Core.Json;
+using QuotaLab.Core.Config;
+using QuotaLab.Core.Json;
 
-namespace AIUsage.Modules.Benchmarks.Domain;
+namespace QuotaLab.Modules.Benchmarks.Domain;
 
 /// <summary>
 /// Dynamically loads the benchmark task catalog from externalized config/benchmarks.json
-/// (with optional user override in %LOCALAPPDATA%\AIUsageIntelligence\config\benchmarks.json)
+/// (with optional user override in %LOCALAPPDATA%\QuotaLab\config\benchmarks.json)
 /// and enriches tasks with local observed pass history.
 /// </summary>
 internal static class BenchmarkCatalog

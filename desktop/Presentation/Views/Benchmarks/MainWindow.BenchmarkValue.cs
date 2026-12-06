@@ -4,17 +4,17 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
-using AIUsage.Core.Config;
-using AIUsage.Core.Json;
-using AIUsage.Core.Models;
-using AIUsage.Modules.Benchmarks.Domain;
-using AIUsage.Modules.Benchmarks.Execution;
-using AIUsage.Modules.Benchmarks.Storage;
-using AIUsage.Modules.Pricing;
-using AIUsage.Presentation.Shared;
-using static AIUsage.Core.Formatting.Formatters;
+using QuotaLab.Core.Config;
+using QuotaLab.Core.Json;
+using QuotaLab.Core.Models;
+using QuotaLab.Modules.Benchmarks.Domain;
+using QuotaLab.Modules.Benchmarks.Execution;
+using QuotaLab.Modules.Benchmarks.Storage;
+using QuotaLab.Modules.Pricing;
+using QuotaLab.Presentation.Shared;
+using static QuotaLab.Core.Formatting.Formatters;
 
-namespace AIUsage;
+namespace QuotaLab;
 
 public partial class MainWindow
 {
@@ -48,8 +48,7 @@ public partial class MainWindow
 
     private void SelectValueProvider(object sender, RoutedEventArgs e)
     {
-        var tag = (string)((Button)sender).Tag;
-        var next = tag == "antigravity" ? ProviderKind.Antigravity : ProviderKind.Codex;
+        var next = ProviderKindExtensions.FromTag((string)((Button)sender).Tag);
         if (next == valueProvider || !providers[next].Detected) return;
         valueProvider = next;
         UpdateValueProviderButtons();
@@ -59,7 +58,7 @@ public partial class MainWindow
     private void UpdateValueProviderButtons()
     {
         if (ValueUi.ValProvCodexBtn is null || ValueUi.ValProvAgBtn is null) return;
-        Ui.ApplySegmentedSelection(valueProvider == ProviderKind.Antigravity ? "antigravity" : "codex", ValueUi.ValProvCodexBtn, ValueUi.ValProvAgBtn);
+        Ui.ApplySegmentedSelection(valueProvider.Tag(), ValueUi.ValProvCodexBtn, ValueUi.ValProvAgBtn, ValueUi.ValProvClaudeBtn);
     }
 
     private void SelectValueCalibSource(object sender, SelectionChangedEventArgs e)
@@ -81,6 +80,27 @@ public partial class MainWindow
         }
     }
 
+    private System.Windows.Threading.DispatcherTimer? monthlyPriceSaveTimer;
+
+    private void ScheduleMonthlyPriceSave(Dictionary<string, double> prices)
+    {
+        var snapshot = new Dictionary<string, double>(prices, StringComparer.OrdinalIgnoreCase);
+        monthlyPriceSaveTimer ??= new System.Windows.Threading.DispatcherTimer { Interval = TimeSpan.FromMilliseconds(350) };
+        monthlyPriceSaveTimer.Stop();
+        monthlyPriceSaveTimer.Tag = snapshot;
+        monthlyPriceSaveTimer.Tick -= FlushMonthlyPriceSave;
+        monthlyPriceSaveTimer.Tick += FlushMonthlyPriceSave;
+        monthlyPriceSaveTimer.Start();
+    }
+
+    private void FlushMonthlyPriceSave(object? sender, EventArgs e)
+    {
+        if (monthlyPriceSaveTimer is null) return;
+        monthlyPriceSaveTimer.Stop();
+        if (monthlyPriceSaveTimer.Tag is Dictionary<string, double> snapshot)
+            _ = Task.Run(() => AppSettings.SaveMonthlyPlanPrices(snapshot));
+    }
+
     private void EditBenchmarkValueMonthly(object sender, TextChangedEventArgs e)
     {
         if (!IsLoaded || updatingBenchmarkPrice || ValueUi.BenchmarkValueMonthly is null) return;
@@ -92,12 +112,12 @@ public partial class MainWindow
         {
             prices[planKey] = price;
             prices[valueProvider.ToString()] = price;
-            AppSettings.SaveMonthlyPlanPrices(prices);
+            ScheduleMonthlyPriceSave(prices);
         }
         else if (string.IsNullOrWhiteSpace(amount))
         {
             prices.Remove(planKey);
-            AppSettings.SaveMonthlyPlanPrices(prices);
+            ScheduleMonthlyPriceSave(prices);
         }
         RenderValueKpisAndTranslator();
         RenderBenchmarkValueRows();
@@ -121,6 +141,15 @@ public partial class MainWindow
                 ? FormatPlanLabel(rawPlan, sample.IsWeeklyOnly, ProviderKind.Codex)
                 : !string.IsNullOrWhiteSpace(rawPlan) ? FormatPlanLabel(rawPlan, false, ProviderKind.Codex) : "Codex (detectando…)";
             var key = !string.IsNullOrWhiteSpace(rawPlan) ? $"Codex|{rawPlan.Trim().ToLowerInvariant()}" : "Codex";
+            return (key, label);
+        }
+        else if (kind == ProviderKind.ClaudeCode)
+        {
+            var rawPlan = sample?.Quota.Text("plan");
+            var label = sample is not null
+                ? FormatPlanLabel(rawPlan, sample.IsWeeklyOnly, ProviderKind.ClaudeCode)
+                : !string.IsNullOrWhiteSpace(rawPlan) ? FormatPlanLabel(rawPlan, false, ProviderKind.ClaudeCode) : "Claude Code (chats locales)";
+            var key = !string.IsNullOrWhiteSpace(rawPlan) ? $"ClaudeCode|{rawPlan.Trim().ToLowerInvariant()}" : "ClaudeCode";
             return (key, label);
         }
         else
@@ -155,9 +184,12 @@ public partial class MainWindow
         UpdateValueProviderButtons();
         var (_, planLabel) = DetectProviderPlanKeyAndLabel(valueProvider);
         ValueUi.ValDetectedPlanText.Text = planLabel;
-        ValueUi.ValDetectedPlanPill.ToolTip = valueProvider == ProviderKind.Codex
-            ? "Plan detectado automáticamente desde tu cuenta de Codex."
-            : "Detectado automáticamente según las ventanas activas reportadas por Antigravity.";
+        ValueUi.ValDetectedPlanPill.ToolTip = valueProvider switch
+        {
+            ProviderKind.Codex => "Plan detectado automáticamente desde tu cuenta de Codex.",
+            ProviderKind.ClaudeCode => "Plan detectado automáticamente desde Claude Code.",
+            _ => "Detectado automáticamente según las ventanas activas reportadas por Antigravity.",
+        };
 
         var monthly = ResolveMonthlyUsd(valueProvider);
         updatingBenchmarkPrice = true;
@@ -254,6 +286,40 @@ public partial class MainWindow
             ValueUi.ValKpiWeekValue.Text = "—";
             ValueUi.ValKpiWeekSub.Text = "Sin bajas semanales medidas";
             ValueUi.ValKpiWeekCard.ToolTip = null;
+        }
+
+        // Visual Plan Break-Even Bar (1.0x reference marker)
+        if (ValueUi.ValBreakEvenCard is not null)
+        {
+            if (cal.Realized30dUsd is > 0 && monthly > 0)
+            {
+                var ceilingMid = cal.Week is { } bw ? bw.Mid * 100.0 * PlanValueEngine.WeeksPerMonth : (double?)null;
+                var scaleMax = Math.Max(Math.Max(cal.Realized30dUsd.Value, monthly * 1.5), ceilingMid ?? 0);
+                var fillPct = Math.Clamp(cal.Realized30dUsd.Value / scaleMax * 100.0, 2.0, 100.0);
+                var breakEvenPct = Math.Clamp(monthly / scaleMax * 100.0, 2.0, 96.0);
+                var mult = cal.Realized30dUsd.Value / monthly;
+                var barKey = mult >= 1.0 ? "AccentSecondary" : "AccentPrimary";
+
+                ValueUi.ValBreakEvenCard.Visibility = Visibility.Visible;
+                ValueUi.ValBreakEvenSummary.Text = $"{MoneyCompact(cal.Realized30dUsd)} API / {MoneyCompact(monthly)} abono ({mult.ToString("0.0", Locale)}×)";
+                ValueUi.ValBreakEvenSummary.SetResourceReference(TextBlock.ForegroundProperty, mult >= 1.0 ? "AccentSuccess" : "AccentPrimary");
+                ValueUi.ValBreakEvenBar.SetResourceReference(ProgressBar.ForegroundProperty, barKey);
+                Motion.AnimateProgress(ValueUi.ValBreakEvenBar, fillPct);
+
+                ValueUi.ValBreakEvenMarkerTrack.ColumnDefinitions[0].Width = new GridLength(breakEvenPct, GridUnitType.Star);
+                ValueUi.ValBreakEvenMarkerTrack.ColumnDefinitions[1].Width = new GridLength(100.0 - breakEvenPct, GridUnitType.Star);
+                ValueUi.ValBreakEvenMarkerTrack.ToolTip = $"Punto de equilibrio (1,0× = {MoneyCompact(monthly)}/mes)";
+                ValueUi.ValBreakEvenMarkerTrack.Visibility = Visibility.Visible;
+
+                ValueUi.ValBreakEvenLeftLabel.Text = $"Equilibrio (1,0×): {MoneyCompact(monthly)}";
+                ValueUi.ValBreakEvenRightLabel.Text = ceilingMid is > 0
+                    ? $"Capacidad est.: {MoneyCompact(ceilingMid)}/mes"
+                    : $"Escala: {MoneyCompact(scaleMax)}";
+            }
+            else
+            {
+                ValueUi.ValBreakEvenCard.Visibility = Visibility.Collapsed;
+            }
         }
 
         // Interactive Artificial Analysis -> Plan Translator
@@ -399,11 +465,14 @@ public partial class MainWindow
             {
                 var arr = g.ToArray();
                 var med5h = BenchmarkLeaderboardEngine.MedianObserved(arr.Select(r => r.Attempt.Short));
-                var prov = string.Equals(g.Key.Provider, "Antigravity", StringComparison.OrdinalIgnoreCase)
-                    ? ProviderKind.Antigravity : ProviderKind.Codex;
-                var planLabel = prov == ProviderKind.Codex
-                    ? FormatPlanLabel(g.Key.Plan, false, ProviderKind.Codex)
-                    : $"Antigravity · {g.Key.Plan}";
+                var prov = ProviderKindExtensions.TryParseName(g.Key.Provider, out var parsedProv)
+                    ? parsedProv : ProviderKind.Codex;
+                var planLabel = prov switch
+                {
+                    ProviderKind.Codex => FormatPlanLabel(g.Key.Plan, false, ProviderKind.Codex),
+                    ProviderKind.ClaudeCode => FormatPlanLabel(g.Key.Plan, false, ProviderKind.ClaudeCode),
+                    _ => $"Antigravity · {g.Key.Plan}",
+                };
                 var (skillsShort, skillsTip) = PlanValueEngine.CompactSkills(g.Key.Skills);
                 return new ValueScope(
                     VersusEngine.ShortTaskName(g.Key.Task),
@@ -514,8 +583,8 @@ public partial class MainWindow
         ValueUi.BenchmarkValueGrid.ItemsSource = valueSummaries.Select((summary, index) =>
         {
             var scope = valueScopes[index];
-            var prov = string.Equals(scope.ProviderName, "Antigravity", StringComparison.OrdinalIgnoreCase)
-                ? ProviderKind.Antigravity : ProviderKind.Codex;
+            var prov = ProviderKindExtensions.TryParseName(scope.ProviderName, out var parsedRowProv)
+                ? parsedRowProv : ProviderKind.Codex;
             var monthly = ResolveMonthlyUsd(prov);
             var windows = providers[prov].QuotaFor();
 

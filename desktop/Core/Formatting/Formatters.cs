@@ -1,8 +1,8 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
-using AIUsage.Core.Models;
+using QuotaLab.Core.Models;
 
-namespace AIUsage.Core.Formatting;
+namespace QuotaLab.Core.Formatting;
 
 internal static class Formatters
 {
@@ -150,6 +150,23 @@ internal static class Formatters
         if (provider == ProviderKind.Antigravity)
             return weeklyOnly ? "Antigravity · Solo semanal" : "Antigravity";
         var norm = (rawPlan ?? "").Trim().ToLowerInvariant().Replace(" ", "").Replace("-", "").Replace("_", "");
+        if (provider == ProviderKind.ClaudeCode)
+        {
+            var claudeBase = norm switch
+            {
+                "" or "claude" => "Claude Code",
+                "free" => "Claude Free",
+                "pro" => "Claude Pro",
+                "max" => "Claude Max",
+                "max5x" => "Claude Max 5×",
+                "max20x" => "Claude Max 20×",
+                "team" => "Claude Team",
+                "enterprise" => "Claude Enterprise",
+                "api" => "Claude API",
+                _ => $"Claude {rawPlan!.Trim()}",
+            };
+            return weeklyOnly ? $"{claudeBase} · Solo semanal" : claudeBase;
+        }
         var baseName = norm switch
         {
             "" => "ChatGPT",

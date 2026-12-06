@@ -17,7 +17,7 @@ import tempfile
 _DEFAULTS: dict = {
     "benchmarks": {
         "minAgyVersion": "1.5.19",
-        "nativeAgentTimeoutSeconds": 1500,
+        "nativeAgentTimeoutSeconds": 3600,
         "nativeEvalTimeoutSeconds": 180,
         "harborAntigravityTimeoutSeconds": 1230,
         "cliVersionTimeoutSeconds": 15,
@@ -28,6 +28,10 @@ _DEFAULTS: dict = {
             "OPENAI_BASE_URL",
             "CODEX_AUTH_JSON_PATH",
             "CODEX_FORCE_AUTH_JSON",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_BASE_URL",
+            "CLAUDE_CODE_USE_BEDROCK",
+            "CLAUDE_CODE_USE_VERTEX",
             "DOCKER_HOST",
             "DOCKER_CONTEXT",
         ],
@@ -57,6 +61,8 @@ _DEFAULTS: dict = {
     "tools": {
         "codexHomeEnvVar": "CODEX_HOME",
         "codexDefaultHomeDir": ".codex",
+        "claudeHomeEnvVar": "CLAUDE_CONFIG_DIR",
+        "claudeDefaultHomeDir": ".claude",
     },
 }
 
@@ -70,16 +76,25 @@ def expand_env_path(raw: str | None) -> str:
 
 
 def resolve_data_dir() -> Path:
-    env_dir = (os.environ.get("AIUSAGE_DATA_DIR") or "").strip()
+    env_dir = (os.environ.get("QUOTALAB_DATA_DIR") or os.environ.get("AIUSAGE_DATA_DIR") or "").strip()
     if env_dir:
         return Path(expand_env_path(env_dir)).resolve()
     base = os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()
-    return (Path(base) / "AIUsageIntelligence").resolve()
+    canonical = (Path(base) / "QuotaLab").resolve()
+    pointer = canonical / "data-location.txt"
+    try:
+        if pointer.is_file():
+            custom = pointer.read_text(encoding="utf-8-sig").strip()
+            if custom:
+                return Path(expand_env_path(custom)).resolve()
+    except OSError:
+        pass
+    return canonical
 
 
 def resolve_benchmark_work_dir() -> Path:
     """Return a per-user workspace root isolated from app/runtime files while keeping explicit user-SID ACLs."""
-    if (os.environ.get("AIUSAGE_DATA_DIR") or "").strip():
+    if (os.environ.get("QUOTALAB_DATA_DIR") or os.environ.get("AIUSAGE_DATA_DIR") or "").strip():
         return resolve_data_dir() / "benchmark-work"
     return (Path(tempfile.gettempdir()) / "bench-runs").resolve()
 
@@ -126,7 +141,7 @@ def load_app_config(force_reload: bool = False) -> dict:
     cfg = deepcopy(_DEFAULTS)
     bundled = Path(__file__).resolve().parents[2] / "config" / "app-config.json"
     user_override = resolve_data_dir() / "config" / "app-config.json"
-    env_cfg_dir = (os.environ.get("AIUSAGE_CONFIG_DIR") or "").strip()
+    env_cfg_dir = (os.environ.get("QUOTALAB_CONFIG_DIR") or os.environ.get("AIUSAGE_CONFIG_DIR") or "").strip()
     env_override = (Path(expand_env_path(env_cfg_dir)) / "app-config.json") if env_cfg_dir else None
 
     for candidate in (bundled, user_override, env_override):

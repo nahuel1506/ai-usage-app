@@ -10,7 +10,7 @@ Consulta la cuota oficial mediante `codex app-server` y analiza los rollouts loc
 # Muestra única en JSON legible
 node poc/codex-poc.mjs
 
-# Monitoreo continuo cada 30 segundos grabando en %LOCALAPPDATA%\AIUsageIntelligence\poc
+# Monitoreo continuo cada 30 segundos grabando en %LOCALAPPDATA%\QuotaLab\poc
 node poc/codex-poc.mjs --watch --interval 30 --json --details --session-view
 ```
 

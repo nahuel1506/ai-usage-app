@@ -203,7 +203,7 @@ class IsolatedAntigravity(BaseAgent):
         skills = load_skills_bundle(self.skills_bundle) if self.skills_bundle else []
         skill_names = [name for name, _ in skills]
 
-        with tempfile.TemporaryDirectory(prefix="aiusage-agy-") as directory:
+        with tempfile.TemporaryDirectory(prefix="quotalab-agy-") as directory:
             root = Path(directory).resolve()
             workspace = root / "workspace"
             home = root / "profile"

@@ -378,7 +378,7 @@ class BenchmarkAdaptersTests(unittest.TestCase):
         import subprocess
         from native_benchmark_runner import extract_eval_error_snippet, inherited_run_dir
 
-        parent = Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "AIUsageIntelligence" / "benchmark-work"
+        parent = Path(os.environ.get("LOCALAPPDATA") or tempfile.gettempdir()) / "QuotaLab" / "benchmark-work"
         created_path = None
         with inherited_run_dir(parent) as root:
             created_path = root
@@ -412,7 +412,7 @@ class BenchmarkAdaptersTests(unittest.TestCase):
                 encoding="utf-8",
             )
             data_dir = Path(tmp) / "data"
-            with patch.dict(os.environ, {"AIUSAGE_CONFIG_DIR": str(override_dir), "AIUSAGE_DATA_DIR": str(data_dir)}):
+            with patch.dict(os.environ, {"QUOTALAB_CONFIG_DIR": str(override_dir), "QUOTALAB_DATA_DIR": str(data_dir)}):
                 overridden = bm_config.load_app_config(force_reload=True)
                 self.assertEqual(overridden["benchmarks"]["nativeEvalTimeoutSeconds"], 321)
                 self.assertEqual(bm_config.min_agy_version_tuple(), (2, 1, 0))
@@ -426,9 +426,10 @@ class BenchmarkAdaptersTests(unittest.TestCase):
         from benchmarks import runner
         from benchmarks.process_io import detect_integrity_violations, sanitize_eval_workspace
 
-        # Default benchmark work dir is isolated outside AIUsageIntelligence
-        with patch.dict(os.environ, {"AIUSAGE_DATA_DIR": ""}):
+        # Default benchmark work dir is isolated outside QuotaLab
+        with patch.dict(os.environ, {"QUOTALAB_DATA_DIR": "", "AIUSAGE_DATA_DIR": ""}):
             work_root = bm_config.resolve_benchmark_work_dir()
+            self.assertNotIn("quotalab", str(work_root).lower())
             self.assertNotIn("aiusageintelligence", str(work_root).lower())
             if os.name == "nt":
                 with runner.inherited_run_dir(work_root) as run_root:
@@ -437,8 +438,8 @@ class BenchmarkAdaptersTests(unittest.TestCase):
                     self.assertEqual(acl.returncode, 0)
                     self.assertNotIn("OWNER RIGHTS", acl.stdout)
 
-        # Strip AIUSAGE_* and API keys from child agent env
-        env = {"AIUSAGE_DATA_DIR": "x", "AIUSAGE_CODEX_BIN": "y", "OPENAI_API_KEY": "k", "PATH": "p"}
+        # Strip QUOTALAB_*, AIUSAGE_* and API keys from child agent env
+        env = {"QUOTALAB_DATA_DIR": "z", "AIUSAGE_DATA_DIR": "x", "AIUSAGE_CODEX_BIN": "y", "OPENAI_API_KEY": "k", "PATH": "p"}
         runner._strip_sensitive_agent_env(env, {"strippedEnvVars": ["OPENAI_API_KEY"]})
         self.assertEqual(env, {"PATH": "p"})
 
@@ -446,7 +447,7 @@ class BenchmarkAdaptersTests(unittest.TestCase):
             root = Path(tmp).resolve()
             work = root / "bench-runs" / "run-1" / "work"
             app_root = root / "repo-app"
-            data_dir = root / "AIUsageIntelligence"
+            data_dir = root / "QuotaLab"
             work.mkdir(parents=True)
             app_root.mkdir()
             data_dir.mkdir()
@@ -511,6 +512,153 @@ class BenchmarkAdaptersTests(unittest.TestCase):
             self.assertEqual(payload["tests_passed"], 0)
             self.assertEqual(payload["method"], "Nativo · integridad")
             self.assertTrue(payload["failed_tests"][0].startswith("integrity:"))
+
+            # Timeout (rc=124) still evaluates partial workspace on disk, preserves usage, and marks Passed=False
+            def timeout_provider(**kwargs):
+                return 124, {"calls": 17, "total_tokens": 123456}, "Codex superó el límite de 3600 s."
+
+            timeout_res = root / "timeout_res.json"
+            args_to = ["runner", "--provider", "codex", "--binary", "unused", "--model", "fixture",
+                       "--task", "lossless-codec-frontier", "--nonce", "fixture", "--timeout", "3600",
+                       "--result-out", str(timeout_res)]
+            with patch.object(sys, "argv", args_to), patch.object(runner, "run_codex_native", side_effect=timeout_provider):
+                self.assertEqual(runner.main(), 0)
+            tp = json.loads(timeout_res.read_text(encoding="utf-8"))
+            self.assertEqual(tp["status"], "timeout")
+            self.assertTrue(tp["timed_out"])
+            self.assertFalse(tp["passed"])
+            self.assertEqual(tp["tests_total"], 18)
+            self.assertGreater(tp["tests_passed"], 0)
+            self.assertEqual(tp["method"], "Nativo · tiempo agotado")
+            self.assertIn("Tiempo agotado (60 min)", tp["eval_summary"])
+            self.assertEqual(tp["usage"]["calls"], 17)
+            self.assertEqual(tp["usage"]["total_tokens"], 123456)
+
+    def test_claude_native_stream_json_and_artifact_caps(self):
+        from benchmarks import runner
+        from benchmarks.process_io import save_artifacts
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work = root / "work"
+            art = root / "artifacts"
+            work.mkdir()
+            (work / "src").mkdir()
+            (work / "src" / "main.py").write_text("print('ok')\n", encoding="utf-8")
+            (work / ".claude").mkdir()
+            (work / ".claude" / "ignored.txt").write_text("hidden", encoding="utf-8")
+            (work / "huge.bin").write_bytes(b"0" * (2 * 1024 * 1024))  # > 1 MiB cap
+
+            save_artifacts(work, art)
+            self.assertTrue((art / "src" / "main.py").is_file())
+            self.assertFalse((art / ".claude").exists())
+            self.assertFalse((art / "huge.bin").exists())
+
+            fake_py = root / "fake_claude.py"
+            fake_py.write_text(
+                "import json, sys\n"
+                "if '--version' in sys.argv:\n"
+                "    print('2.2.0 (Claude Code)')\n"
+                "    raise SystemExit(0)\n"
+                "print(json.dumps({'type':'assistant','message':{'id':'m1','content':[{'type':'tool_use','id':'t1','name':'Write','input':{'file_path':'src/app.py'}}],'usage':{'input_tokens':500,'cache_read_input_tokens':4500,'cache_creation_input_tokens':100,'output_tokens':200}}}))\n"
+                "print(json.dumps({'type':'result','num_turns':1,'is_error':False}))\n",
+                encoding="utf-8",
+            )
+            fake_cmd = root / "claude.cmd"
+            fake_cmd.write_text(f'@echo off\r\n"{sys.executable}" "{fake_py}" %*\r\n', encoding="utf-8")
+
+            violations: list[str] = []
+            rc, usage, err = runner.run_claude_native(
+                binary=str(fake_cmd),
+                model="claude-sonnet-4-6",
+                effort="high",
+                prompt="hello",
+                work_dir=work,
+                skills_loaded=[],
+                timeout_sec=30,
+                integrity_violations=violations,
+            )
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(violations, [])
+            self.assertEqual(usage["calls"], 1)
+            self.assertEqual(usage["input_tokens"], 500)
+            self.assertEqual(usage["cached_input_tokens"], 4500)
+            self.assertEqual(usage["cache_write_input_tokens"], 100)
+            self.assertEqual(usage["output_tokens"], 200)
+            self.assertEqual(usage["total_tokens"], 5300)
+            self.assertIn("2.2.0", usage["cli_version"])
+
+    def test_stream_process_raises_pause_requested_cleanly(self):
+        import subprocess
+        from benchmarks.process_io import PauseRequestedError, stream_process_with_timeout
+
+        proc = subprocess.Popen(
+            [sys.executable, "-c", "import time; time.sleep(10)"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        with self.assertRaises(PauseRequestedError):
+            stream_process_with_timeout(proc, 10, "TestAgent", lambda _line: None, should_pause=lambda: True)
+        self.assertIsNotNone(proc.poll())
+
+    def test_stream_process_supports_unlimited_timeout(self):
+        import subprocess
+        from benchmarks.process_io import stream_process_with_timeout
+
+        lines: list[str] = []
+        proc = subprocess.Popen(
+            [sys.executable, "-c", "print('ok-unlimited')"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        rc, _stderr = stream_process_with_timeout(proc, 0, "TestAgent", lambda line: lines.append(line.strip()))
+        self.assertEqual(rc, 0)
+        self.assertEqual(lines, ["ok-unlimited"])
+
+    def test_directory_listing_stdout_does_not_falsely_activate_skills(self):
+        from benchmarks import runner
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work = root / "work"
+            work.mkdir()
+            codex_home = root / "codex_home"
+            codex_home.mkdir()
+            (codex_home / "auth.json").write_text("{}", encoding="utf-8")
+
+            fake_py = root / "fake_codex.py"
+            fake_py.write_text(
+                "import json, sys\n"
+                "if '--version' in sys.argv:\n"
+                "    print('codex-cli 0.170.0')\n"
+                "    raise SystemExit(0)\n"
+                "if 'app-server' in sys.argv:\n"
+                "    raise SystemExit(0)\n"
+                "_ = sys.stdin.read()\n"
+                "# Step 1: listing files outputs 3 SKILL.md paths in aggregated_output (must NOT count as activated)\n"
+                "print(json.dumps({'type':'item.completed','item':{'id':'1','type':'command_execution','command':'Get-ChildItem -Recurse -File','aggregated_output':'.agents\\\\skills\\\\implementar\\\\SKILL.md\\n.agents\\\\skills\\\\revisar-codigo\\\\SKILL.md\\n.agents\\\\skills\\\\pruebas-primero\\\\SKILL.md'}}))\n"
+                "# Step 2: explicitly reading ONLY implementar/SKILL.md\n"
+                "print(json.dumps({'type':'item.started','item':{'id':'2','type':'command_execution','command':'Get-Content .agents\\\\skills\\\\implementar\\\\SKILL.md'}}))\n"
+                "print(json.dumps({'type':'turn.completed','usage':{'input_tokens':100,'cached_input_tokens':0,'output_tokens':20}}))\n",
+                encoding="utf-8",
+            )
+            fake_cmd = root / "codex.cmd"
+            fake_cmd.write_text(f'@echo off\r\n"{sys.executable}" "{fake_py}" %*\r\n', encoding="utf-8")
+
+            rc, usage, err = runner.run_codex_native(
+                binary=str(fake_cmd),
+                model="gpt-6.1-terra",
+                effort="medium",
+                prompt="hello",
+                work_dir=work,
+                auth_json=codex_home / "auth.json",
+                skills_loaded=["implementar", "revisar-codigo", "pruebas-primero"],
+                timeout_sec=30,
+            )
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(usage["skills_activated"], ["implementar"])
 
 
 if __name__ == "__main__":

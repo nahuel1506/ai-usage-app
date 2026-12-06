@@ -1,6 +1,6 @@
 // Automatic, non-blocking public pricing catalog synchronizer.
 // Fetches public model pricing metadata at most once every 24 hours, validates
-// every numeric field strictly, and persists to %LOCALAPPDATA%\AIUsageIntelligence\pricing-cache.json.
+// every numeric field strictly, and persists to %LOCALAPPDATA%\QuotaLab\pricing-cache.json.
 // Built-in dated official tariffs in pricing.mjs remain the baseline fallback when offline.
 
 import { randomUUID } from 'node:crypto';
@@ -100,7 +100,7 @@ export async function syncPricingCache(cachePath, options = {}) {
   try {
     const response = await fetch(parsedUrl, {
       signal: controller.signal,
-      headers: { 'User-Agent': 'AIUsageIntelligence/1.0' },
+      headers: { 'User-Agent': 'QuotaLab/1.0' },
     });
     if (!response.ok) return existing;
     const declaredLen = Number(response.headers.get('content-length'));

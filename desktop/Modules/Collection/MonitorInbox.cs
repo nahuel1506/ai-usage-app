@@ -1,8 +1,8 @@
 using System.IO;
 using System.Text.Json;
-using AIUsage.Core.Json;
+using QuotaLab.Core.Json;
 
-namespace AIUsage.Modules.Collection;
+namespace QuotaLab.Modules.Collection;
 
 internal sealed record MonitorEvent(string Type, long Revision, JsonElement Body);
 

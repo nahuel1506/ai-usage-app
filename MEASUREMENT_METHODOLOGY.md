@@ -86,7 +86,7 @@ El índice v2.1 de Artificial Analysis combina Terminal-Bench 4.1, FrontierCode-
 
 [Artificial Analysis Coding Agent Index](https://artificialanalysis.ai/methodology/coding-agents-benchmarking/) · [Terminal-Bench 4.1.0](https://github.com/harbor-framework/terminal-bench/releases/tag/v4.1.0) · [SWE-Atlas-QnA-AA](https://huggingface.co/datasets/ArtificialAnalysis/SWE-Atlas-QnA-AA/tree/1f28d51b6e191e9f2bfdc22b09d92eecdab6654e)
 
-El registro local guarda etiquetas, resultados y metadatos de medición en `%LOCALAPPDATA%\AIUsageIntelligence\benchmarks.json`. Para los registros manuales, la evaluación queda a cargo de quien registra. El registro excluye el texto del chat.
+El registro local guarda etiquetas, resultados y metadatos de medición en `%LOCALAPPDATA%\QuotaLab\benchmarks.json`. Para los registros manuales, la evaluación queda a cargo de quien registra. El registro excluye el texto del chat.
 
 ## Autonomía estimada en el monitor
 

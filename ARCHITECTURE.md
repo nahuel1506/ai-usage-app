@@ -1,25 +1,26 @@
 # Arquitectura
 
-AI Usage Intelligence utiliza una **arquitectura modular en capas con fronteras estrictas y unidireccionales**, tanto en los colectores y motores de cálculo (`poc/` + `config/`) como en la aplicación de escritorio nativa (`desktop/`).
+QuotaLab utiliza una **arquitectura modular en capas con fronteras estrictas y unidireccionales**, tanto en los colectores y motores de cálculo (`poc/` + `config/`) como en la aplicación de escritorio nativa (`desktop/`).
 
 El objetivo de esta estructura es aislar responsabilidades para que **un fallo visual nunca corrompa la lógica**, **un error de recolección de un proveedor nunca afecte al otro ni a los cálculos**, y **los cambios de entornos, rutas, versiones o tareas se resuelvan editando configuración externa en lugar de recompilar código**.
 
 ```mermaid
 flowchart TB
-    CFG["config/ (app-config.json · benchmarks.json) + AIUSAGE_* env + overrides de usuario"]
+    CFG["config/ (app-config.json · benchmarks.json) + QUOTALAB_* env + overrides de usuario"]
 
     subgraph POC["Colectores, Cálculo y Harness (Node.js 24 + Python 3.12 · poc/)"]
         PS["shared/ (config, async, monitor-stream, collector-runtime, quota-recordings, projects)"]
         PC["providers/codex/ (app-server, rollouts)"]
         PA["providers/antigravity/ (cli, db, proto)"]
+        PCL["providers/claude/ (cli, sessions)"]
         PAN["analytics/ (pricing, pricing-sync, interaction-quota, quota-explorer, cost-analytics, report, benchmark-value)"]
         PBM["benchmarks/ (config, process_io, evaluators, runner, isolation, antigravity_adapter, tasks_*)"]
     end
 
     subgraph DESKTOP["Aplicación de Escritorio WPF (.NET 10 · desktop/)"]
         CORE["Core/ (Config, Formatting, Json, Models) — núcleo puro sin WPF"]
-        MCOL["Modules/Collection/ (Collector, MonitorInbox, ProviderState)"]
-        MAN["Modules/Analytics/ (InteractionAnalyticsService, QuotaHierarchyService)"]
+        MCOL["Modules/Collection/ (Collector, CodexLocator, AntigravityLocator, ClaudeLocator, AntigravitySetup, MonitorInbox, ProviderState)"]
+        MAN["Modules/Analytics/ (InteractionAnalyticsService, QuotaHierarchyService, QuotaPaceService, QuotaAlertTracker)"]
         MPR["Modules/Pricing/ (PlanValueEngine)"]
         MBD["Modules/Benchmarks/Domain/ (Models, Catalog, LeaderboardEngine, VersusEngine)"]
         MBS["Modules/Benchmarks/Storage/ (BenchmarkStore, Attempts)"]
@@ -28,8 +29,8 @@ flowchart TB
     end
 
     CFG --> PS & PBM & CORE
-    PS --> PC & PA & PAN
-    PC & PA -.->|NDJSON stdout| MCOL
+    PS --> PC & PA & PCL & PAN
+    PC & PA & PCL -.->|NDJSON stdout| MCOL
     PAN -.->|NDJSON / CLI| MPR & MCOL
     PBM -.->|Subproceso| MBE
 
@@ -53,14 +54,14 @@ Las fronteras entre capas y módulos se verifican automáticamente en cada corri
   - `Modules/Benchmarks/Execution/` coordina prerrequisitos, subprocesos y verificación de cuota.
 - **`desktop/Presentation/`**: única capa con WPF (`Shared/`, `Themes/`, `Charts/`, `Views/`). Dentro de ella, `Charts/` nunca depende de `Views/`, `MainWindow.xaml` es una carcasa delgada (<= 160 líneas) y los `UserControl`s modulares (`*View.xaml.cs`) son vistas puras sin referencia a `MainWindow`, `Core` ni `Modules`.
 - **`poc/analytics/`**: cálculo puro de tarifas, atribución de cuota y resúmenes. **0** dependencias de `poc/providers/`.
-- **`poc/providers/codex/` y `poc/providers/antigravity/`**: estrictamente aislados entre sí y respecto a `poc/analytics/`.
+- **`poc/providers/codex/`, `poc/providers/antigravity/` y `poc/providers/claude/`**: estrictamente aislados entre sí y respecto a `poc/analytics/`.
 
 ## Configuración externalizada (`config/`)
 
 La resolución de parámetros sigue una jerarquía determinista en los tres runtimes (`desktop/Core/Config/AppConfig.cs`, `poc/shared/config.mjs` y `poc/benchmarks/config.py`):
 
-1. Variables de entorno (`AIUSAGE_DATA_DIR`, `AIUSAGE_CONFIG_DIR`, `AIUSAGE_INTERVAL_SECONDS`, `AIUSAGE_NODE_BIN`, `AIUSAGE_PYTHON_BIN`, `AIUSAGE_CODEX_BIN`, `AIUSAGE_AGY_BIN`, `AIUSAGE_DOCKER_BIN`, `AIUSAGE_UVX_BIN`, `AIUSAGE_DOCKER_CONTEXT`, `AIUSAGE_HARBOR_PACKAGE`, `AIUSAGE_PRICING_URL`, etc.).
-2. Overrides opcionales del usuario en `%LOCALAPPDATA%\AIUsageIntelligence\config\app-config.json` y `benchmarks.json`.
+1. Variables de entorno (`QUOTALAB_DATA_DIR`, `QUOTALAB_CONFIG_DIR`, `QUOTALAB_INTERVAL_SECONDS`, `QUOTALAB_NODE_BIN`, `QUOTALAB_PYTHON_BIN`, `QUOTALAB_CODEX_BIN`, `QUOTALAB_AGY_BIN`, `QUOTALAB_DOCKER_BIN`, `QUOTALAB_UVX_BIN`, `QUOTALAB_DOCKER_CONTEXT`, `QUOTALAB_HARBOR_PACKAGE`, `QUOTALAB_PRICING_URL`, etc.).
+2. Overrides opcionales del usuario en `%LOCALAPPDATA%\QuotaLab\config\app-config.json` y `benchmarks.json`.
 3. Configuración base incluida en `config/app-config.json` y `config/benchmarks.json`.
 4. Valores seguros por defecto en caso de ausencia de archivo.
 
@@ -73,27 +74,28 @@ La resolución de parámetros sigue una jerarquía determinista en los tres runt
 | `shared/` | `config.mjs` (carga unificada de `config/app-config.json`), `async.mjs` (`mapConcurrent`), `monitor-stream.mjs` (streaming NDJSON por tramos acotados), `collector-runtime.mjs` (cadencia, `stdin`, sincronización de precios), `quota-recordings.mjs` (lectura de grabaciones y seudonimización HMAC), `projects.mjs` (resolución de carpetas de proyectos). |
 | `providers/codex/` | `app-server.mjs` (cliente JSON-RPC oficial de `codex app-server`) y `rollouts.mjs` (lector incremental `.jsonl`/`.jsonl.zst` con caché por firma de archivo). |
 | `providers/antigravity/` | `cli.mjs` (wrapper oficial de `agy /usage` y `agy models`), `db.mjs` (lector SQLite de solo lectura con caché por archivo + WAL) y `proto.mjs` (decodificador Protobuf sin dependencias). |
+| `providers/claude/` | `cli.mjs` (estado oficial vía `claude auth status`, catálogo de modelos y lectura pasiva del puente `statusLine`) y `sessions.mjs` (lector incremental read-only de `~/.claude/projects/**/*.jsonl`). |
 | `analytics/` | `pricing.mjs` (tarifario oficial fechado + tramos de contexto largo), `pricing-sync.mjs` (sincronización HTTPS cada 24 h con escritura atómica), `interaction-quota.mjs` (atribución de ventanas por búsqueda binaria), `quota-explorer.mjs` (jerarquía semana/5 h, rankings y perfil típico por prompt), `cost-analytics.mjs` (rollups `24h/7d/30d`, buckets de contexto, esfuerzo y `Modelo × Esfuerzo`), `report.mjs` (fachada pública, reconciliación y detalle de interacciones) y `benchmark-value.mjs` (equivalencia API y proyecciones por ventana). |
-| `benchmarks/` | Paquete Python: `config.py` (cargador unificado de `config/app-config.json` y overrides `AIUSAGE_*`), `process_io.py` (staging de workspace/skills, auditoría de integridad, sanitización, exportación de artefactos y streaming con timeout real), `evaluators.py` (parsers TAP/unittest/pytest y ejecución aislada de tests ocultos/personalizados), `runner.py` (invocación nativa de Codex y Antigravity), `isolation.py` (aislamiento Harbor/Codex y nonces anti-caché), `antigravity_adapter.py` (adaptador Harbor one-shot), `task_spec.py`, `tasks_standard.py` (registro), `tasks_frontier/` y `tasks_extreme/` (suites curadas con tests ocultos). |
+| `benchmarks/` | Paquete Python: `config.py` (cargador unificado de `config/app-config.json` y overrides `QUOTALAB_*`), `process_io.py` (staging de workspace/skills, auditoría de integridad, sanitización, exportación de artefactos y streaming con timeout real), `evaluators.py` (parsers TAP/unittest/pytest y ejecución aislada de tests ocultos/personalizados), `runner.py` (invocación nativa de Codex y Antigravity), `isolation.py` (aislamiento Harbor/Codex y nonces anti-caché), `antigravity_adapter.py` (adaptador Harbor one-shot), `task_spec.py`, `tasks_standard.py` (registro), `tasks_frontier/` y `tasks_extreme/` (suites curadas con tests ocultos). |
 | Raíz `poc/` | Puntos de entrada CLI delgados (`codex-poc.mjs`, `antigravity-poc.mjs`, `benchmark-value.mjs`, `native_benchmark_runner.py`, `benchmark_isolation.py`, `benchmark_antigravity.py`) y suites de pruebas (`*.test.mjs`, `test_benchmarks.py`). |
 
 ### Escritorio WPF (`desktop/`)
 
 | Capa / Módulo | Contenido y responsabilidad |
 |---|---|
-| `Core/` | `Config/` (`AppConfig.cs`, `AppSettings.cs`), `Formatting/` (`Formatters.cs`), `Json/` (`JsonFields.cs`), `Models/` (`ProviderModels.cs`, `PaginatorState.cs`). |
-| `Modules/Collection/` | `Collector.cs` (ciclo de procesos Node y descubrimiento de Codex), `MonitorInbox.cs` (ensamblado y validación NDJSON) y `ProviderState.cs` (estado vivo por proveedor). |
-| `Modules/Analytics/` | `InteractionAnalyticsService.cs` (resúmenes de chat, bloques filtrados, promedios por ventana) y `QuotaHierarchyService.cs` (consultas y ordenamiento de la jerarquía semanal/5 h). |
+| `Core/` | `Config/` (`AppConfig.cs`, `AppSettings.cs`, `PortableRuntime.cs`, `WindowsStartup.cs`), `Formatting/` (`Formatters.cs`), `Json/` (`JsonFields.cs`), `Models/` (`ProviderModels.cs`, `PaginatorState.cs`). |
+| `Modules/Collection/` | `Collector.cs` (ciclo de procesos Node multi-proveedor), `CodexLocator.cs`, `AntigravityLocator.cs`, `ClaudeLocator.cs` (localización robusta de binarios CLI y directorios de datos), `AntigravitySetup.cs`, `MonitorInbox.cs` y `ProviderState.cs`. |
+| `Modules/Analytics/` | `InteractionAnalyticsService.cs` (resúmenes de chat, bloques filtrados, promedios por ventana), `QuotaHierarchyService.cs`, `QuotaPaceService.cs` (ritmo semanal y proyección de agotamiento) y `QuotaAlertTracker.cs` (transiciones de cuota baja / reinicio). |
 | `Modules/Pricing/` | `PlanValueEngine.cs` (calibración empírica del plan, puente Node de equivalencia API y traductor de costos). |
 | `Modules/Benchmarks/` | Submódulos `Domain/` (`BenchmarkModels.cs`, `BenchmarkCatalog.cs`, `BenchmarkLeaderboardEngine.cs`, `VersusModels.cs`), `Storage/` (`BenchmarkStore.cs`, `BenchmarkStore.Attempts.cs`) y `Execution/` (`BenchmarkExecutionService.cs`). |
-| `Presentation/` | `Shared/` (`ThemeManager.cs`, `UiPrimitives.cs`, `Paginator.cs`), `Themes/` (`Light.xaml`, `Dark.xaml`, `Icons.xaml` y `Styles.xaml`), `Charts/` (`ChartPrimitives.cs`, `UsageCharts.cs`, `BenchmarkScatterChart.cs`) y `Views/` (`MainWindow.xaml` delgado + `MainWindow.Shell.cs` y 8 `UserControl`s modulares con sus parciales divididos por responsabilidad en `Overview/`, `Activity/`, `Benchmarks/` y `Collector/`). |
+| `Presentation/` | `Shared/` (`ThemeManager.cs`, `UiPrimitives.cs`, `Paginator.cs`, `TrayIconService.cs`), `Themes/` (`Light.xaml`, `Dark.xaml`, `Icons.xaml` y `Styles.xaml`), `Charts/` (`ChartPrimitives.cs`, `UsageCharts.cs`, `BenchmarkScatterChart.cs`) y `Views/` (`MainWindow.xaml` delgado + `MainWindow.Shell.cs` y 9 `UserControl`s modulares con sus parciales divididos por responsabilidad en `Overview/`, `Activity/`, `Benchmarks/` y `Collector/`). |
 | Raíz `desktop/` | `App.xaml` / `App.xaml.cs` (arranque y escudo global contra excepciones en `crash.log`) y `Assets/App.ico`. |
 
 Las paletas claro y oscuro definen las mismas claves semánticas en `Presentation/Themes/Light.xaml` y `Dark.xaml`. Los estilos compartidos, las vistas y las gráficas consumen esas claves. `ThemeManager` intercambia la paleta activa y la vista vuelve a dibujar las gráficas visibles. La prueba de arquitectura verifica las claves y el contraste de los pares de color principales.
 
 ## Almacenamiento local (fuera del repositorio)
 
-Todos los datos generados por el usuario se guardan bajo `%LOCALAPPDATA%\AIUsageIntelligence\` (o el directorio indicado en `AIUSAGE_DATA_DIR`):
+Todos los datos generados por el usuario se guardan bajo `%LOCALAPPDATA%\QuotaLab\` (o el directorio indicado en `QUOTALAB_DATA_DIR`):
 
 - `poc/codex-*.jsonl` y `poc/antigravity-*.jsonl`: series históricas de cuota (sin prompts ni rutas locales).
 - `pricing-cache.json`: copia local del catálogo público de precios sincronizado cada 24 h.

@@ -134,7 +134,7 @@ export async function openCodex(executable, cwd, projects = false) {
 
   try {
     await request('initialize', {
-      clientInfo: { name: 'ai_usage_intelligence_poc', version: '0.1.0' },
+      clientInfo: { name: 'quotalab_collector', version: '1.0.0' },
       ...(projects ? { capabilities: { experimentalApi: true } } : {}),
     });
     send('initialized', {});

@@ -1,7 +1,7 @@
 // Shared runtime configuration loader for Node.js collectors and pricing sync.
 // Reads the same config/app-config.json used by the WPF desktop app and Python runner,
-// plus optional user overrides in %LOCALAPPDATA%/AIUsageIntelligence/config/app-config.json
-// and AIUSAGE_* environment variables.
+// plus optional user overrides in %LOCALAPPDATA%/QuotaLab/config/app-config.json
+// and QUOTALAB_* (legacy AIUSAGE_*) environment variables.
 
 import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -22,7 +22,7 @@ const DEFAULTS = {
     codexCloseTimeoutMs: 1500,
     antigravityHomeEnvVar: 'ANTIGRAVITY_HOME',
     antigravityDefaultHomeDir: '.gemini/antigravity',
-    agyEnvVar: 'AIUSAGE_AGY_BIN',
+    agyEnvVar: 'QUOTALAB_AGY_BIN',
     agyCandidates: [
       '%LOCALAPPDATA%\\agy\\bin\\agy.exe',
       '%USERPROFILE%\\.local\\bin\\agy.exe',
@@ -32,6 +32,17 @@ const DEFAULTS = {
     agyUsageTimeoutMs: 15000,
     agyModelsTimeoutMs: 15000,
     agyPrintTimeout: '12s',
+    claudeEnvVar: 'QUOTALAB_CLAUDE_BIN',
+    claudeHomeEnvVar: 'CLAUDE_CONFIG_DIR',
+    claudeDefaultHomeDir: '.claude',
+    claudeCandidates: [
+      '%USERPROFILE%\\.local\\bin\\claude.exe',
+      '%LOCALAPPDATA%\\Programs\\claude-code\\claude.exe',
+      '%APPDATA%\\npm\\claude.cmd',
+      '%USERPROFILE%\\.local\\bin\\claude',
+    ],
+    claudeFallback: process.platform === 'win32' ? 'claude.exe' : 'claude',
+    claudeTimeoutMs: 15000,
   },
 };
 
@@ -45,10 +56,17 @@ export function expandEnvPath(template) {
 }
 
 export function resolveDataFolder() {
-  if (process.env.AIUSAGE_DATA_DIR?.trim()) {
-    return resolve(expandEnvPath(process.env.AIUSAGE_DATA_DIR.trim()));
+  const envDir = process.env.QUOTALAB_DATA_DIR?.trim() || process.env.AIUSAGE_DATA_DIR?.trim();
+  if (envDir) {
+    return resolve(expandEnvPath(envDir));
   }
-  return join(process.env.LOCALAPPDATA || join(homedir(), '.local', 'state'), 'AIUsageIntelligence');
+  const base = process.env.LOCALAPPDATA || join(homedir(), '.local', 'state');
+  const canonical = join(base, 'QuotaLab');
+  try {
+    const pointer = readFileSync(join(canonical, 'data-location.txt'), 'utf8').trim();
+    if (pointer) return resolve(expandEnvPath(pointer));
+  } catch { /* no custom data dir pointer */ }
+  return canonical;
 }
 
 export function resolveCodexHome(explicitPath) {
@@ -66,6 +84,15 @@ export function resolveAntigravityHome(explicitPath) {
   const envName = tools.antigravityHomeEnvVar || 'ANTIGRAVITY_HOME';
   if (process.env[envName]?.trim()) return expandEnvPath(process.env[envName].trim());
   const relParts = (tools.antigravityDefaultHomeDir || '.gemini/antigravity').split(/[\\/]+/).filter(Boolean);
+  return join(homedir(), ...relParts);
+}
+
+export function resolveClaudeHome(explicitPath) {
+  if (explicitPath?.trim()) return expandEnvPath(explicitPath.trim());
+  const tools = loadAppConfig().tools;
+  const envName = tools.claudeHomeEnvVar || 'CLAUDE_CONFIG_DIR';
+  if (process.env[envName]?.trim()) return expandEnvPath(process.env[envName].trim());
+  const relParts = (tools.claudeDefaultHomeDir || '.claude').split(/[\\/]+/).filter(Boolean);
   return join(homedir(), ...relParts);
 }
 
@@ -91,8 +118,9 @@ export function loadAppConfig() {
   const sharedDir = dirname(fileURLToPath(import.meta.url));
   const bundledPath = join(sharedDir, '..', '..', 'config', 'app-config.json');
   const userPath = join(resolveDataFolder(), 'config', 'app-config.json');
-  const envPath = process.env.AIUSAGE_CONFIG_DIR?.trim()
-    ? join(expandEnvPath(process.env.AIUSAGE_CONFIG_DIR.trim()), 'app-config.json')
+  const envCfgDir = process.env.QUOTALAB_CONFIG_DIR?.trim() || process.env.AIUSAGE_CONFIG_DIR?.trim();
+  const envPath = envCfgDir
+    ? join(expandEnvPath(envCfgDir), 'app-config.json')
     : null;
 
   let pricing = { ...DEFAULTS.pricing };
@@ -106,10 +134,11 @@ export function loadAppConfig() {
     tools = mergeSection(tools, raw.tools);
   }
 
-  if (process.env.AIUSAGE_PRICING_URL?.trim()) {
-    pricing.catalogUrl = process.env.AIUSAGE_PRICING_URL.trim();
+  const envPricingUrl = process.env.QUOTALAB_PRICING_URL?.trim() || process.env.AIUSAGE_PRICING_URL?.trim();
+  if (envPricingUrl) {
+    pricing.catalogUrl = envPricingUrl;
   }
-  const envHours = Number(process.env.AIUSAGE_PRICING_SYNC_HOURS);
+  const envHours = Number(process.env.QUOTALAB_PRICING_SYNC_HOURS || process.env.AIUSAGE_PRICING_SYNC_HOURS);
   if (Number.isFinite(envHours) && envHours >= 1 && envHours <= 168) {
     pricing.syncIntervalHours = envHours;
   }

@@ -2,10 +2,10 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
-using AIUsage.Core.Models;
-using static AIUsage.Core.Formatting.Formatters;
+using QuotaLab.Core.Models;
+using static QuotaLab.Core.Formatting.Formatters;
 
-namespace AIUsage.Presentation.Shared;
+namespace QuotaLab.Presentation.Shared;
 
 /// <summary>
 /// Unified, coherent pagination control shared across every tab (Resumen, Chats y análisis, Benchmarks):

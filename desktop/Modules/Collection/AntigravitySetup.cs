@@ -5,9 +5,9 @@ using System.Net.Http;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
-using AIUsage.Core.Config;
+using QuotaLab.Core.Config;
 
-namespace AIUsage.Modules.Collection;
+namespace QuotaLab.Modules.Collection;
 
 internal static class AntigravitySetup
 {
@@ -17,33 +17,7 @@ internal static class AntigravitySetup
         MaxResponseContentBufferSize = 256 * 1024,
     };
 
-    internal static string? FindDesktop()
-    {
-        foreach (var name in new[] { "Antigravity", "Antigravity IDE" })
-        {
-            var exe = name + ".exe";
-            var paths = new[]
-            {
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Programs", name, exe),
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), name, exe),
-                AppConfig.FindOnPath(exe),
-            };
-            if (Array.Find(paths, File.Exists) is { } path) return path;
-            foreach (var process in Process.GetProcessesByName(name))
-            {
-                using (process)
-                {
-                    try
-                    {
-                        if (process.MainModule?.FileName is { } running && File.Exists(running)) return running;
-                    }
-                    catch (Win32Exception) { }
-                    catch (InvalidOperationException) { }
-                }
-            }
-        }
-        return null;
-    }
+    internal static string? FindDesktop() => AntigravityLocator.FindDesktop();
 
     internal static async Task InstallCliAsync(CancellationToken cancellation, IProgress<string>? progress = null)
     {
@@ -130,11 +104,11 @@ internal static class AntigravitySetup
         start.ArgumentList.Add("Bypass");
         start.ArgumentList.Add("-Command");
         start.ArgumentList.Add("""
-            $signature = Get-AuthenticodeSignature -LiteralPath $env:AIUSAGE_AGY_VERIFY
+            $signature = Get-AuthenticodeSignature -LiteralPath $env:QUOTALAB_AGY_VERIFY
             if ($signature.Status -ne 'Valid' -or
                 $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -cne 'Google LLC') { exit 1 }
             """);
-        start.Environment["AIUSAGE_AGY_VERIFY"] = path;
+        start.Environment["QUOTALAB_AGY_VERIFY"] = path;
         using var process = Process.Start(start) ?? throw new InvalidOperationException("No se pudo verificar la firma de Antigravity.");
         try { await process.WaitForExitAsync(cancellation); }
         catch (OperationCanceledException)

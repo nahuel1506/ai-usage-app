@@ -2,11 +2,11 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Shapes;
-using AIUsage.Core.Formatting;
-using AIUsage.Modules.Benchmarks.Domain;
-using AIUsage.Presentation.Shared;
+using QuotaLab.Core.Formatting;
+using QuotaLab.Modules.Benchmarks.Domain;
+using QuotaLab.Presentation.Shared;
 
-namespace AIUsage.Presentation.Charts;
+namespace QuotaLab.Presentation.Charts;
 
 internal static partial class ChartRenderer
 {
@@ -177,29 +177,11 @@ internal static partial class ChartRenderer
             canvas.Children.Add(lbl);
         }
 
-        // Y-axis title & Top-Left Efficiency badge
+        // Y-axis title (keep top-left subtle emerald wash without tutorial badge clutter)
         var yTitle = new TextBlock { Text = yAxisTitle, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = muted, IsHitTestVisible = false };
         Canvas.SetLeft(yTitle, left);
         Canvas.SetTop(yTitle, 4);
         canvas.Children.Add(yTitle);
-
-        var effCueText = isApi
-            ? "↖ Mejor eficiencia (mayor score, menor costo API)"
-            : "↖ Mejor eficiencia (mayor score, menor cuota)";
-        var effBadge = new Border
-        {
-            Background = FrozenAlphaBrush(success.Color, 22),
-            BorderBrush = FrozenAlphaBrush(success.Color, 85),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(5),
-            Padding = new Thickness(7, 1.5, 7, 1.5),
-            IsHitTestVisible = false,
-            Child = new TextBlock { Text = effCueText, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = success },
-        };
-        effBadge.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        Canvas.SetLeft(effBadge, Math.Max(left + 170, left + plotW - effBadge.DesiredSize.Width));
-        Canvas.SetTop(effBadge, 2);
-        canvas.Children.Add(effBadge);
 
         var xTitleText = isApi
             ? "Costo API equivalente por corrida (USD · tarifa estándar)"
@@ -249,6 +231,24 @@ internal static partial class ChartRenderer
             }
         }
 
+        // Hover crosshair guide lines (ReUI interactive focus)
+        var hoverVLine = new Line
+        {
+            Y1 = top, Y2 = top + plotH, Stroke = muted, StrokeThickness = 1,
+            StrokeDashArray = DashedStroke, Opacity = 0.65, Visibility = Visibility.Collapsed, IsHitTestVisible = false,
+        };
+        var hoverHLine = new Line
+        {
+            X1 = left, X2 = left + plotW, Stroke = muted, StrokeThickness = 1,
+            StrokeDashArray = DashedStroke, Opacity = 0.65, Visibility = Visibility.Collapsed, IsHitTestVisible = false,
+        };
+        canvas.Children.Add(hoverVLine);
+        canvas.Children.Add(hoverHLine);
+
+        // Track visuals per model for smooth hover spotlight
+        var modelTrajectories = new List<(string Model, UIElement Visual, double BaseOpacity)>();
+        var nodeVisuals = new List<(ScatterNode Node, UIElement Marker, Border Chip, SolidColorBrush Color, bool IsSel, bool IsPareto, bool Dimmed)>();
+
         // Same-model effort trajectory curves with directional chevrons (Bajo -> Medio -> Alto -> Máximo)
         var trajectorySegments = new List<(Point A, Point B)>();
         foreach (var group in nodes.GroupBy(n => (n.Entry.Provider, n.Entry.Model, n.Entry.HasSkills)))
@@ -265,13 +265,16 @@ internal static partial class ChartRenderer
                 if (i > 0) trajectorySegments.Add((new Point(orderedPts[i - 1].Cx, orderedPts[i - 1].Cy), pt));
             }
             pts.Freeze();
-            canvas.Children.Add(new Polyline
+            var baseOp = dimmed ? 0.14 : 0.72;
+            var trajLine = new Polyline
             {
                 Stroke = color, StrokeThickness = dimmed ? 1.5 : 2.4,
-                Opacity = dimmed ? 0.14 : 0.72,
+                Opacity = baseOp,
                 StrokeDashArray = group.Key.HasSkills ? SkillTrajectoryDash : null,
                 StrokeLineJoin = PenLineJoin.Round, IsHitTestVisible = false, Points = pts,
-            });
+            };
+            canvas.Children.Add(trajLine);
+            modelTrajectories.Add((group.Key.Model, trajLine, baseOp));
 
             // Small midpoint chevron along each trajectory segment to make effort direction obvious
             for (var i = 1; i < orderedPts.Length; i++)
@@ -291,11 +294,14 @@ internal static partial class ChartRenderer
                     new(mx - ux * 4.5 + uy * 3.5, my - uy * 4.5 - ux * 3.5),
                 };
                 arrow.Freeze();
-                canvas.Children.Add(new Polyline
+                var arrowOp = dimmed ? 0.14 : 0.78;
+                var arrowPoly = new Polyline
                 {
-                    Stroke = color, StrokeThickness = 1.6, Opacity = dimmed ? 0.14 : 0.78,
+                    Stroke = color, StrokeThickness = 1.6, Opacity = arrowOp,
                     StrokeLineJoin = PenLineJoin.Round, IsHitTestVisible = false, Points = arrow,
-                });
+                };
+                canvas.Children.Add(arrowPoly);
+                modelTrajectories.Add((group.Key.Model, arrowPoly, arrowOp));
             }
         }
 
@@ -307,7 +313,7 @@ internal static partial class ChartRenderer
         var chipBg = FrozenAlphaBrush(surface.Color, 244);
 
         var orderedNodes = nodes.OrderBy(n => n.Entry.Key == selectedKey ? 1 : 0).ToArray();
-        var labelSpecs = new List<(ScatterNode Node, double Radius, SolidColorBrush Color, bool IsSel, bool IsPareto, bool Dimmed, string Tip)>();
+        var labelSpecs = new List<(ScatterNode Node, UIElement Marker, double Radius, SolidColorBrush Color, bool IsSel, bool IsPareto, bool Dimmed, string Tip)>();
 
         foreach (var node in orderedNodes)
         {
@@ -318,14 +324,23 @@ internal static partial class ChartRenderer
             var color = modelColors.TryGetValue(entry.Model, out var c) ? c : SeriesBrush(0);
             var radius = isSel ? 8.5 : 7.0;
 
-            var apiPart = entry.MedianApiCost is { } ac ? $"  ·  API: {ac.FormatCompact()}" : "";
+            var testSummary = entry.DistinctTaskCount > 1
+                ? $" · {entry.DistinctTaskCount} tareas"
+                : entry.SingleTaskTestTotal is > 0 && entry.AvgTestsPassed.HasValue
+                    ? (entry.EvaluatedCount == 1
+                        ? $" · {entry.AvgTestsPassed.Value.ToString("0", Formatters.Locale)}/{entry.SingleTaskTestTotal.Value} tests"
+                        : $" · prom. {entry.AvgTestsPassed.Value.ToString("0.#", Formatters.Locale)}/{entry.SingleTaskTestTotal.Value} tests")
+                    : "";
+            var costLine = isApi
+                ? $"Costo API: {(entry.MedianApiCost is { } ac ? ac.FormatCompact() : "—")}"
+                : isWeek
+                    ? $"Cuota semanal: {(entry.MedianWeek.HasValue ? Formatters.Percent(entry.MedianWeek) : "—")}"
+                    : $"Cuota 5 h: {(entry.Median5h.HasValue ? Formatters.Percent(entry.Median5h) : "—")}";
             var tip = $"{entry.Model} · {entry.Effort} ({entry.Provider})\n"
                 + $"Skills: {(entry.HasSkills ? entry.SkillsHint : "Sin skills (baseline)")}\n"
-                + $"Score: {Formatters.Percent(entry.ScorePct)}  (n={entry.EvaluatedCount}"
-                + (entry.TestsTotalSum > 0 ? $" · {entry.TestsPassedSum}/{entry.TestsTotalSum} tests" : "")
-                + (entry.ScoreStdDev.HasValue ? $" · ±{Formatters.Percent(entry.ScoreStdDev)}" : "") + ")\n"
-                + $"Cuota 5 h: {(entry.Median5h.HasValue ? Formatters.Percent(entry.Median5h) : "—")}  ·  Semanal: {(entry.MedianWeek.HasValue ? Formatters.Percent(entry.MedianWeek) : "—")}{apiPart}\n"
-                + $"Tiempo mediano: {entry.DurationDisplay}"
+                + $"Score: {Formatters.Percent(entry.ScorePct)}  (n={entry.EvaluatedCount}{testSummary}"
+                + (entry.ScoreStdDev is >= 0.05 ? $" · ±{Formatters.Percent(entry.ScoreStdDev)}" : "") + ")\n"
+                + $"{costLine}  ·  Tiempo mediano: {entry.DurationDisplay}"
                 + (entry.AvgCachePct.HasValue ? $"  ·  Caché: {entry.CacheDisplay}" : "")
                 + (isPareto ? "\n★ En la frontera eficiente (Pareto)" : "")
                 + "\n\nHacé clic para inspeccionar sus corridas abajo.";
@@ -379,12 +394,12 @@ internal static partial class ChartRenderer
                 marker = dot;
             }
             canvas.Children.Add(marker);
-            labelSpecs.Add((node, radius, color, isSel, isPareto, dimmed, tip));
+            labelSpecs.Add((node, marker, radius, color, isSel, isPareto, dimmed, tip));
         }
 
-        // Artificial Analysis-style structured callout chips (colored dot + crisp Model·Effort + inline metric readout)
+        // Structured callout chips (colored dot + crisp Model·Effort + inline metric readout)
         var showValuesInChips = labelSpecs.Count <= 10;
-        foreach (var (node, radius, color, isSel, isPareto, dimmed, tip) in labelSpecs)
+        foreach (var (node, marker, radius, color, isSel, isPareto, dimmed, tip) in labelSpecs)
         {
             var entry = node.Entry;
             var hasPair = sameModelEffortCounts.GetValueOrDefault((entry.Model, entry.Effort)) > 1;
@@ -430,8 +445,6 @@ internal static partial class ChartRenderer
                 Child = chipContent,
             };
             chip.MouseLeftButtonUp += (_, _) => onSelectEntry(entry);
-            chip.MouseEnter += (_, _) => { if (!isSel) chip.BorderBrush = color; };
-            chip.MouseLeave += (_, _) => { if (!isSel) chip.BorderBrush = isPareto ? FrozenAlphaBrush(success.Color, 145) : borderSubtle; };
             chip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
             var tw = chip.DesiredSize.Width;
             var th = chip.DesiredSize.Height;
@@ -509,6 +522,46 @@ internal static partial class ChartRenderer
             Canvas.SetLeft(chip, chosen.X);
             Canvas.SetTop(chip, chosen.Y);
             canvas.Children.Add(chip);
+            nodeVisuals.Add((node, marker, chip, color, isSel, isPareto, dimmed));
+        }
+
+        // Calm local hover focus: crosshair guides + active chip border + slight trajectory highlight (never dims unrelated models!)
+        void ApplyHoverFocus(ScatterNode? focused)
+        {
+            if (focused is null)
+            {
+                hoverVLine.Visibility = hoverHLine.Visibility = Visibility.Collapsed;
+                foreach (var (_, visual, baseOp) in modelTrajectories) visual.Opacity = baseOp;
+                foreach (var nv in nodeVisuals)
+                {
+                    if (!nv.IsSel) nv.Chip.BorderBrush = nv.IsPareto ? FrozenAlphaBrush(success.Color, 145) : borderSubtle;
+                }
+                return;
+            }
+
+            hoverVLine.X1 = hoverVLine.X2 = focused.Cx;
+            hoverHLine.Y1 = hoverHLine.Y2 = focused.Cy;
+            hoverVLine.Visibility = hoverHLine.Visibility = Visibility.Visible;
+
+            var focusModel = focused.Entry.Model;
+            foreach (var (model, visual, baseOp) in modelTrajectories)
+                visual.Opacity = string.Equals(model, focusModel, StringComparison.OrdinalIgnoreCase) ? 0.96 : baseOp;
+
+            foreach (var nv in nodeVisuals)
+            {
+                var exactNode = ReferenceEquals(nv.Node, focused);
+                if (exactNode) nv.Chip.BorderBrush = nv.Color;
+                else if (!nv.IsSel) nv.Chip.BorderBrush = nv.IsPareto ? FrozenAlphaBrush(success.Color, 145) : borderSubtle;
+            }
+        }
+
+        foreach (var nv in nodeVisuals)
+        {
+            var target = nv.Node;
+            nv.Marker.MouseEnter += (_, _) => ApplyHoverFocus(target);
+            nv.Marker.MouseLeave += (_, _) => ApplyHoverFocus(null);
+            nv.Chip.MouseEnter += (_, _) => ApplyHoverFocus(target);
+            nv.Chip.MouseLeave += (_, _) => ApplyHoverFocus(null);
         }
     }
 

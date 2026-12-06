@@ -1,10 +1,10 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Threading;
-using AIUsage.Core.Config;
-using AIUsage.Modules.Updates;
+using QuotaLab.Core.Config;
+using QuotaLab.Modules.Updates;
 
-namespace AIUsage;
+namespace QuotaLab;
 
 public partial class App : Application
 {
@@ -30,19 +30,22 @@ public partial class App : Application
             {
                 LogCrash("ApplyUpdate", error);
                 MessageBox.Show("No se pudo aplicar la actualización. Si la app no vuelve a abrirse, abrí el ejecutable de nuevo.",
-                    "AI Usage Intelligence", MessageBoxButton.OK, MessageBoxImage.Warning);
+                    "QuotaLab", MessageBoxButton.OK, MessageBoxImage.Warning);
                 Shutdown(1);
             }
             return;
         }
 
         var startupSignal = e.Args is [AppUpdates.StartupSignalArgument, var signal] ? signal : null;
+        var startMinimized = e.Args.Any(a => string.Equals(a, WindowsStartup.MinimizedArgument, StringComparison.OrdinalIgnoreCase));
         try
         {
             await Task.Run(PortableRuntime.Prepare);
-            MainWindow = new MainWindow();
+            var main = new MainWindow();
+            MainWindow = main;
             ShutdownMode = ShutdownMode.OnMainWindowClose;
-            MainWindow.Show();
+            if (startMinimized) main.StartMinimizedToTray();
+            else main.Show();
             AppUpdates.SignalStarted(startupSignal);
         }
         catch (Exception error)
@@ -50,7 +53,7 @@ public partial class App : Application
             LogCrash("Startup", error);
             if (startupSignal is null)
                 MessageBox.Show("No se pudo preparar la aplicación. Revisá el espacio disponible y volvé a abrirla.",
-                    "AI Usage Intelligence", MessageBoxButton.OK, MessageBoxImage.Error);
+                    "QuotaLab", MessageBoxButton.OK, MessageBoxImage.Error);
             Shutdown(1);
         }
     }

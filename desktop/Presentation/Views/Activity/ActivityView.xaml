@@ -1,72 +1,86 @@
-<UserControl x:Class="AIUsage.Presentation.Views.Activity.ActivityView"
+<UserControl x:Class="QuotaLab.Presentation.Views.Activity.ActivityView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:local="clr-namespace:AIUsage.Presentation.Shared"
-             xmlns:act="clr-namespace:AIUsage.Presentation.Views.Activity">
+             xmlns:local="clr-namespace:QuotaLab.Presentation.Shared"
+             xmlns:act="clr-namespace:QuotaLab.Presentation.Views.Activity">
     <StackPanel>
         <!-- Row 0: Prominent Provider Switcher with Official Brand Logos & Live Availability -->
-        <Grid Margin="0,0,0,12">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="CodexColumn"/>
-                <ColumnDefinition x:Name="ProviderGap" Width="12"/>
-                <ColumnDefinition x:Name="AntigravityColumn"/>
-            </Grid.ColumnDefinitions>
-            <Button x:Name="ActProvCodexBtn" Grid.Column="0" Style="{StaticResource ProviderCardTab}" Tag="codex" Click="SwitchProvider">
+        <UniformGrid x:Name="ActivityProvidersGrid" Rows="1" Margin="-6,0,-6,12">
+            <Button x:Name="ActProvCodexBtn" Style="{StaticResource ProviderCardTab}" Tag="codex" Click="SwitchProvider" Margin="6,0" Padding="13,9">
                 <DockPanel LastChildFill="True">
-                    <Border x:Name="ActProvCodexActivePill" DockPanel.Dock="Right" Style="{StaticResource Badge}" Margin="10,0,0,0">
-                        <TextBlock Text="Viendo" Style="{StaticResource BadgeText}"/>
-                    </Border>
-                    <Border DockPanel.Dock="Left" Width="38" Height="38" CornerRadius="10"
+                    <Border DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="8"
                             Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
-                            Margin="0,0,12,0" VerticalAlignment="Center">
-                        <Viewbox Width="21" Height="21" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            Margin="0,0,10,0" VerticalAlignment="Center">
+                        <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <Path Width="24" Height="24" Fill="{DynamicResource TextPrimary}" Data="{StaticResource OpenAiBrandGeo}"/>
                         </Viewbox>
                     </Border>
                     <StackPanel VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="Codex" FontSize="15.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <TextBlock Text="Codex" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
                             <Border Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}"
-                                    BorderThickness="1" CornerRadius="5" Padding="7,1.5" Margin="8,0,0,0" VerticalAlignment="Center">
+                                    BorderThickness="1" CornerRadius="5" Padding="7,1" Margin="8,0,0,0" VerticalAlignment="Center">
                                 <TextBlock x:Name="ActCodexPlanText" Text="ChatGPT" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimary}"/>
                             </Border>
                         </StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,3,0,0" VerticalAlignment="Center">
-                            <Ellipse x:Name="ActProvCodexDot" Width="7" Height="7" Fill="{DynamicResource TextMuted}" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="ActProvCodexSub" Text="Conectando…" Style="{StaticResource Meta}" FontSize="11.5" VerticalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,2,0,0" VerticalAlignment="Center">
+                            <Ellipse x:Name="ActProvCodexDot" Width="6.5" Height="6.5" Fill="{DynamicResource TextMuted}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="ActProvCodexSub" Text="Conectando…" Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center"/>
                         </StackPanel>
                     </StackPanel>
                 </DockPanel>
             </Button>
 
-            <Button x:Name="ActProvAgBtn" Grid.Column="2" Style="{StaticResource ProviderCardTab}" Tag="antigravity" Click="SwitchProvider">
+            <Button x:Name="ActProvAgBtn" Style="{StaticResource ProviderCardTab}" Tag="antigravity" Click="SwitchProvider" Margin="6,0" Padding="13,9">
                 <DockPanel LastChildFill="True">
-                    <Border x:Name="ActProvAgActivePill" DockPanel.Dock="Right" Style="{StaticResource Badge}" Margin="10,0,0,0" Visibility="Collapsed">
-                        <TextBlock Text="Viendo" Style="{StaticResource BadgeText}"/>
-                    </Border>
-                    <Border DockPanel.Dock="Left" Width="38" Height="38" CornerRadius="10"
+                    <Border DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="8"
                             Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
-                            Margin="0,0,12,0" VerticalAlignment="Center">
-                        <Viewbox Width="21" Height="21" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            Margin="0,0,10,0" VerticalAlignment="Center">
+                        <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <Path Width="24" Height="24" Fill="{StaticResource AntigravityBrandBrush}" Data="{StaticResource AntigravityBrandGeo}"/>
                         </Viewbox>
                     </Border>
                     <StackPanel VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="Antigravity" FontSize="15.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                            <Border Background="{DynamicResource BgSurfaceMint}" BorderBrush="{DynamicResource BorderMint}"
-                                    BorderThickness="1" CornerRadius="5" Padding="7,1.5" Margin="8,0,0,0" VerticalAlignment="Center">
-                                <TextBlock x:Name="ActAgPlanText" Text="Cuota" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentSecondary}"/>
+                            <TextBlock Text="Antigravity" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <Border Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}"
+                                    BorderThickness="1" CornerRadius="5" Padding="7,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                <TextBlock x:Name="ActAgPlanText" Text="Cuota" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimary}"/>
                             </Border>
                         </StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,3,0,0" VerticalAlignment="Center">
-                            <Ellipse x:Name="ActProvAgDot" Width="7" Height="7" Fill="{DynamicResource TextMuted}" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="ActProvAgSub" Text="Conectando…" Style="{StaticResource Meta}" FontSize="11.5" VerticalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,2,0,0" VerticalAlignment="Center">
+                            <Ellipse x:Name="ActProvAgDot" Width="6.5" Height="6.5" Fill="{DynamicResource TextMuted}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="ActProvAgSub" Text="Conectando…" Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center"/>
                         </StackPanel>
                     </StackPanel>
                 </DockPanel>
             </Button>
-        </Grid>
+
+            <Button x:Name="ActProvClaudeBtn" Style="{StaticResource ProviderCardTab}" Tag="claude" Click="SwitchProvider" Margin="6,0" Padding="13,9" Visibility="Collapsed">
+                <DockPanel LastChildFill="True">
+                    <Border DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="8"
+                            Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
+                            Margin="0,0,10,0" VerticalAlignment="Center">
+                        <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Path Width="24" Height="24" Fill="{StaticResource ClaudeBrandBrush}" Data="{StaticResource ClaudeBrandGeo}"/>
+                        </Viewbox>
+                    </Border>
+                    <StackPanel VerticalAlignment="Center">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <TextBlock Text="Claude Code" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            <Border Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}"
+                                    BorderThickness="1" CornerRadius="5" Padding="7,1" Margin="8,0,0,0" VerticalAlignment="Center">
+                                <TextBlock x:Name="ActClaudePlanText" Text="Claude" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimary}"/>
+                            </Border>
+                        </StackPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,2,0,0" VerticalAlignment="Center">
+                            <Ellipse x:Name="ActProvClaudeDot" Width="6.5" Height="6.5" Fill="{DynamicResource TextMuted}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                            <TextBlock x:Name="ActProvClaudeSub" Text="Conectando…" Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </StackPanel>
+                </DockPanel>
+            </Button>
+        </UniformGrid>
 
         <!-- Row 1: Progressive Granularity Scope Bar (Project -> Chat + Period) -->
         <Border Style="{StaticResource Card}" Padding="14,12" Margin="0,0,0,14">

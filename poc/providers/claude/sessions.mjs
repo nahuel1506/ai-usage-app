@@ -1,0 +1,451 @@
+// Passive, read-only incremental JSONL session history collector for Anthropic Claude Code.
+// Scans ~/.claude/projects/**/*.jsonl (or CLAUDE_CONFIG_DIR) with byte-offset tailing,
+// mtime+size+ino caching, HMAC memoization, and deleted-file cache eviction.
+// Strictly credential-free: never reads .credentials.json or OAuth tokens.
+
+import { createHmac } from 'node:crypto';
+import { createReadStream } from 'node:fs';
+import { readdir, stat } from 'node:fs/promises';
+import { basename, join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { mapConcurrent } from '../../shared/async.mjs';
+import { projectPath } from '../../shared/projects.mjs';
+import { parseClaudeRateLimits } from './cli.mjs';
+
+const MAX_FILES = 256;
+const STAT_CONCURRENCY = 16;
+const RECENT_WINDOW_MS = 35 * 86_400_000;
+const MAX_FILE_BYTES = 128 * 1024 * 1024;
+const VALID_EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
+
+function reference(salt, value) {
+  return createHmac('sha256', salt).update(value).digest('hex').slice(0, 16);
+}
+
+function addLabels(previous, next) {
+  return [...new Set([...(previous ?? []), ...(next ?? [])].filter(Boolean))];
+}
+
+function decodeProjectDirName(dirName) {
+  if (!dirName || typeof dirName !== 'string') return 'Proyecto Claude Code';
+  const cleaned = dirName.replace(/^-+/, '').replace(/--+/g, '/');
+  const parts = cleaned.split(/[-/\\]+/).filter(Boolean);
+  return parts.at(-1) || 'Proyecto Claude Code';
+}
+
+function projectNameFromCwd(cwd, fallbackDirName) {
+  const norm = projectPath(cwd);
+  if (norm) {
+    const seg = norm.split(/[\\/]+/).filter(Boolean).at(-1);
+    if (seg) return seg;
+  }
+  return decodeProjectDirName(fallbackDirName);
+}
+
+function extractTextFromContent(content) {
+  if (typeof content === 'string') return content.trim();
+  if (!Array.isArray(content)) return '';
+  const parts = [];
+  for (const item of content) {
+    if (typeof item === 'string') parts.push(item);
+    else if (item?.type === 'text' && typeof item.text === 'string') parts.push(item.text);
+  }
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+function isToolResultOnlyUserMessage(message) {
+  if (!message || !Array.isArray(message.content) || message.content.length === 0) return false;
+  return message.content.every(item => item && typeof item === 'object' && item.type === 'tool_result');
+}
+
+function detectEffort(record, message) {
+  const explicit = (record.effort ?? record.effortLevel ?? message?.effort ?? '').toString().trim().toLowerCase();
+  if (VALID_EFFORTS.has(explicit)) return explicit;
+  if (Array.isArray(message?.content) && message.content.some(c => c?.type === 'thinking')) {
+    return 'high';
+  }
+  return null;
+}
+
+function createInitialFileState(filePath, dirName) {
+  return {
+    sessionId: basename(filePath, '.jsonl'),
+    sessionRefId: null,
+    sessionRef: null,
+    dirName,
+    cwd: null,
+    firstTs: Infinity,
+    lastTs: -Infinity,
+    latestTitle: null,
+    malformed: 0,
+    activeTurnKey: null,
+    turnSeq: 0,
+    cursor: 0,
+    turns: new Map(),
+    requests: new Map(),
+    snapshots: [],
+  };
+}
+
+function finalizeFileState(state, salt) {
+  if (state.sessionRefId !== state.sessionId || !state.sessionRef) {
+    state.sessionRefId = state.sessionId;
+    state.sessionRef = reference(salt, 'claude-session/' + state.sessionId);
+  }
+  const projKey = projectPath(state.cwd) ?? `claude-dir/${state.dirName}`;
+  const projectReference = reference(salt, 'claude-project/' + projKey);
+  const projectName = projectNameFromCwd(state.cwd, state.dirName);
+  const updatedAt = Number.isFinite(state.lastTs) ? new Date(state.lastTs).toISOString() : undefined;
+
+  return {
+    rawId: state.sessionId,
+    malformed: state.malformed,
+    turns: state.turns,
+    requests: state.requests,
+    snapshots: state.snapshots,
+    session: {
+      reference: state.sessionRef,
+      updatedAt,
+      nativeTitle: state.latestTitle ?? undefined,
+      projectReference,
+      projectSource: 'claude',
+      projectName,
+      partial: false,
+    },
+  };
+}
+
+async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, startByte, endByte) {
+  if (endByte <= startByte) return;
+  const input = createReadStream(filePath, { start: startByte, end: endByte - 1 });
+  let remainder = Buffer.alloc(0);
+  let consumedBytes = startByte;
+
+  const processLine = rawLine => {
+    const line = rawLine.trim();
+    if (!line || line[0] !== '{') return;
+    let rec;
+    try {
+      rec = JSON.parse(line);
+    } catch {
+      state.malformed++;
+      return;
+    }
+    if (!rec || typeof rec !== 'object') return;
+    if (typeof rec.sessionId === 'string' && rec.sessionId.trim()) state.sessionId = rec.sessionId.trim();
+    if (!state.cwd && typeof rec.cwd === 'string' && rec.cwd.trim()) state.cwd = rec.cwd.trim();
+
+    if (state.sessionRefId !== state.sessionId || !state.sessionRef) {
+      state.sessionRefId = state.sessionId;
+      state.sessionRef = reference(salt, 'claude-session/' + state.sessionId);
+    }
+    const sessionRef = state.sessionRef;
+
+    const ts = Date.parse(rec.timestamp ?? rec.createdAt ?? '');
+    const time = Number.isFinite(ts) ? ts : (Number.isFinite(state.lastTs) ? state.lastTs : Date.now());
+    if (Number.isFinite(ts)) {
+      if (ts < state.firstTs) state.firstTs = ts;
+      if (ts > state.lastTs) state.lastTs = ts;
+    }
+
+    if (rec.rate_limits || rec.rateLimits || rec.type === 'rate_limit_event') {
+      const parsedRate = parseClaudeRateLimits(rec.rate_limits ? rec : (rec.rateLimits ?? rec), 'Claude', rec.timestamp);
+      if (parsedRate?.windows?.length) {
+        for (const w of parsedRate.windows) {
+          state.snapshots.push({ ...w, time, source: 'claude-jsonl', plan: parsedRate.plan });
+        }
+      }
+    }
+
+    const isUser = rec.type === 'user' || rec.message?.role === 'user';
+    const isAssistant = rec.type === 'assistant' || rec.message?.role === 'assistant';
+
+    if (isUser && !rec.isMeta && !isToolResultOnlyUserMessage(rec.message)) {
+      const text = extractTextFromContent(rec.message?.content ?? rec.content ?? '');
+      if (!text || /^<local-command-|^<command-name>\/clear</i.test(text)) return;
+
+      const turnId = rec.uuid || `u-${++state.turnSeq}`;
+      const turnKey = reference(salt, `${state.sessionId}/${turnId}`);
+      state.activeTurnKey = turnKey;
+
+      let preview;
+      if (includePreviews) {
+        const compact = text.slice(0, 180).replace(/\s+/g, ' ').trim();
+        preview = compact.length > 96 ? compact.slice(0, 96).trimEnd() + '…' : compact || undefined;
+        if (preview && !state.latestTitle) state.latestTitle = preview;
+      }
+
+      const turn = state.turns.get(turnKey) ?? {
+        key: turnKey,
+        session: sessionRef,
+        scope: 'same',
+        started: time,
+        ended: null,
+        first: time,
+        last: time,
+        composer: true,
+        messages: new Map(),
+        models: [],
+        efforts: [],
+      };
+      turn.started = Math.min(turn.started ?? time, time);
+      turn.first = Math.min(turn.first, time);
+      turn.last = Math.max(turn.last, time);
+      const msgKey = reference(salt, `msg/${state.sessionId}/${turnId}`);
+      turn.messages.set(msgKey, { time, preview });
+      state.turns.set(turnKey, turn);
+      return;
+    }
+
+    if (isAssistant) {
+      const msg = rec.message ?? rec;
+      const turnKey = state.activeTurnKey ?? reference(salt, `${state.sessionId}/orphan-${rec.uuid ?? ++state.turnSeq}`);
+      state.activeTurnKey = turnKey;
+      const turn = state.turns.get(turnKey) ?? {
+        key: turnKey,
+        session: sessionRef,
+        scope: 'same',
+        started: time,
+        ended: null,
+        first: time,
+        last: time,
+        composer: false,
+        messages: new Map(),
+        models: [],
+        efforts: [],
+      };
+      turn.first = Math.min(turn.first, time);
+      turn.last = Math.max(turn.last, time);
+      turn.ended = Math.max(turn.ended ?? time, time);
+      turn.outcome = 'completed';
+      if (turn.started !== null && turn.ended >= turn.started) {
+        turn.durationMs = turn.ended - turn.started;
+      }
+
+      const model = typeof msg.model === 'string' && msg.model.trim() ? msg.model.trim() : null;
+      const effort = detectEffort(rec, msg);
+      turn.models = addLabels(turn.models, [model]);
+      turn.efforts = addLabels(turn.efforts, [effort]);
+
+      if (Array.isArray(msg.content)) {
+        for (const block of msg.content) {
+          if (block?.type === 'tool_use' && typeof block.name === 'string') {
+            turn.tools ??= new Map();
+            const toolKey = reference(salt, `tool/${state.sessionId}/${block.id ?? `${time}/${block.name}`}`);
+            if (!turn.tools.has(toolKey)) {
+              turn.tools.set(toolKey, { time, name: block.name.slice(0, 80) });
+            }
+          }
+        }
+      }
+      state.turns.set(turnKey, turn);
+
+      const usage = msg.usage;
+      if (usage && typeof usage === 'object') {
+        const inputTokens = Number.isFinite(usage.input_tokens) ? Math.max(0, usage.input_tokens) : 0;
+        const cacheRead = Number.isFinite(usage.cache_read_input_tokens) ? Math.max(0, usage.cache_read_input_tokens) : 0;
+        const cacheWrite = Number.isFinite(usage.cache_creation_input_tokens) ? Math.max(0, usage.cache_creation_input_tokens) : 0;
+        const outputTokens = Number.isFinite(usage.output_tokens) ? Math.max(0, usage.output_tokens) : 0;
+        const totalTokens = inputTokens + cacheRead + cacheWrite + outputTokens;
+
+        if (totalTokens > 0) {
+          const dedupId = msg.id || rec.requestId || rec.uuid || `${turnKey}/${time}`;
+          const reqKey = reference(salt, `req/${state.sessionId}/${dedupId}`);
+          const prev = state.requests.get(reqKey);
+          if (!prev || totalTokens >= (prev.usage.total_tokens ?? 0)) {
+            state.requests.set(reqKey, {
+              turn: turnKey,
+              time,
+              scope: 'same',
+              model,
+              effort,
+              usage: {
+                input_tokens: inputTokens,
+                cached_input_tokens: cacheRead,
+                cache_write_input_tokens: cacheWrite,
+                output_tokens: outputTokens,
+                reasoning_output_tokens: 0,
+                total_tokens: totalTokens,
+              },
+            });
+          }
+        }
+      }
+    }
+  };
+
+  try {
+    for await (const chunk of input) {
+      const buf = remainder.length ? Buffer.concat([remainder, chunk]) : chunk;
+      let offset = 0;
+      while (offset < buf.length) {
+        const nl = buf.indexOf(0x0a, offset);
+        if (nl === -1) break;
+        processLine(buf.toString('utf8', offset, nl));
+        consumedBytes += (nl - offset) + 1;
+        offset = nl + 1;
+      }
+      remainder = offset < buf.length ? Buffer.from(buf.subarray(offset)) : Buffer.alloc(0);
+    }
+    // Only process a trailing non-newline-terminated line if valid JSON (avoids partial write corruption)
+    if (remainder.length > 0) {
+      const tail = remainder.toString('utf8').trim();
+      if (tail.startsWith('{') && tail.endsWith('}')) {
+        try {
+          JSON.parse(tail);
+          processLine(tail);
+          consumedBytes += remainder.length;
+        } catch {
+          /* Leave cursor before incomplete trailing line so next tick retries cleanly */
+        }
+      }
+    }
+    state.cursor = consumedBytes;
+  } finally {
+    input.destroy();
+  }
+}
+
+export async function parseClaudeSessionFile(filePath, dirName, salt, includePreviews = false) {
+  const info = await stat(filePath);
+  const state = createInitialFileState(filePath, dirName);
+  if (info.size > 0) {
+    await ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 0, info.size);
+  }
+  return finalizeFileState(state, salt);
+}
+
+async function discoverClaudeJsonlFiles(projectsDir) {
+  let dirs;
+  try {
+    dirs = await readdir(projectsDir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+
+  const subDirs = dirs.filter(d => d.isDirectory());
+  const perDir = await mapConcurrent(subDirs, 8, async dirEntry => {
+    const subPath = join(projectsDir, dirEntry.name);
+    try {
+      const entries = await readdir(subPath, { withFileTypes: true });
+      return entries
+        .filter(e => e.isFile() && e.name.endsWith('.jsonl'))
+        .map(e => ({ path: join(subPath, e.name), dirName: dirEntry.name }));
+    } catch {
+      return [];
+    }
+  });
+  const candidates = perDir.flat();
+
+  const cutoff = Date.now() - RECENT_WINDOW_MS;
+  const stats = await mapConcurrent(candidates, STAT_CONCURRENCY, async item => {
+    try {
+      const info = await stat(item.path);
+      if (info.size === 0 || info.size > MAX_FILE_BYTES) return null;
+      return {
+        ...item,
+        mtimeMs: info.mtimeMs,
+        size: info.size,
+        ino: info.ino,
+        recent: info.mtimeMs >= cutoff,
+      };
+    } catch {
+      return null;
+    }
+  });
+
+  return stats
+    .filter(Boolean)
+    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+}
+
+export async function recentClaudeHistory(claudeHome, salt, includePreviews = false, workspace = null) {
+  const projectsDir = join(claudeHome, 'projects');
+  const discovered = await discoverClaudeJsonlFiles(projectsDir);
+  const toScan = discovered.slice(0, MAX_FILES);
+
+  const cache = workspace?.fileCache ?? new Map();
+  const activePaths = new Set(toScan.map(f => f.path));
+  for (const key of cache.keys()) {
+    if (!activePaths.has(key)) cache.delete(key);
+  }
+
+  const parsedEntries = await mapConcurrent(toScan, 8, async file => {
+    const cached = cache.get(file.path);
+    if (cached && cached.mtimeMs === file.mtimeMs && cached.size === file.size &&
+        cached.ino === file.ino && cached.includePreviews === includePreviews && cached.salt === salt) {
+      return cached.parsed;
+    }
+    try {
+      // Incremental append fast path: reuse state & only read bytes appended after previous cursor
+      const canAppend = cached && cached.state && cached.ino === file.ino &&
+        cached.includePreviews === includePreviews && cached.salt === salt &&
+        file.size >= cached.state.cursor;
+      const state = canAppend ? cached.state : createInitialFileState(file.path, file.dirName);
+      const startByte = canAppend ? state.cursor : 0;
+      await ingestClaudeSessionBytes(file.path, state, salt, includePreviews, startByte, file.size);
+      const parsed = finalizeFileState(state, salt);
+      cache.set(file.path, {
+        mtimeMs: file.mtimeMs,
+        size: file.size,
+        ino: file.ino,
+        includePreviews,
+        salt,
+        state,
+        parsed,
+      });
+      return parsed;
+    } catch {
+      return null;
+    }
+  });
+
+  const turns = new Map();
+  const requests = new Map();
+  const snapshots = [];
+  const sessionsMap = new Map();
+  const projectsMap = new Map();
+  let malformedLines = 0;
+  let scannedFiles = 0;
+
+  for (const parsed of parsedEntries) {
+    if (!parsed) continue;
+    scannedFiles++;
+    malformedLines += parsed.malformed;
+    for (const [k, t] of parsed.turns) turns.set(k, t);
+    for (const [k, r] of parsed.requests) requests.set(k, r);
+    for (const s of parsed.snapshots) snapshots.push(s);
+
+    const { projectName, ...session } = parsed.session;
+    const prev = sessionsMap.get(session.reference);
+    if (!prev || (session.updatedAt ?? '') > (prev.updatedAt ?? '')) {
+      sessionsMap.set(session.reference, session);
+    }
+    if (session.projectReference && !projectsMap.has(session.projectReference)) {
+      projectsMap.set(session.projectReference, { reference: session.projectReference, name: projectName });
+    }
+  }
+
+  const sessionCatalog = [...sessionsMap.values()]
+    .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
+  const selected = workspace?.selected;
+  const selectedSession = workspace && sessionCatalog.some(s => s.reference === selected)
+    ? selected
+    : sessionCatalog[0]?.reference ?? null;
+  const projects = [...projectsMap.values()]
+    .sort((a, b) => a.name.localeCompare(b.name, 'es'));
+
+  return {
+    coverage: {
+      discoveredFiles: discovered.length,
+      scannedFiles,
+      malformedLines,
+    },
+    turns,
+    requests,
+    snapshots,
+    sessionCatalog,
+    selectedSession,
+    projects,
+  };
+}

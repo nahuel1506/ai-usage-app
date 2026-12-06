@@ -28,6 +28,7 @@ from .isolation import (
     normalize_usage_summary,
 )
 from .process_io import (
+    PauseRequestedError,
     RUN_LOG,
     copy_tree_clean,
     detect_activated_skills,
@@ -62,6 +63,7 @@ __all__ = [
     "parse_test_output",
     "run_antigravity_native",
     "run_attempt",
+    "run_claude_native",
     "run_codex_native",
     "sanitize_eval_workspace",
     "save_artifacts",
@@ -152,7 +154,7 @@ def discover_codex_host_skill_paths(binary: str, work_dir: Path, codex_home: Pat
             except queue.Empty:
                 return None
 
-        proc.stdin.write(json.dumps({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "aiusage-bench", "version": "1.0"}}}) + "\n")
+        proc.stdin.write(json.dumps({"id": 1, "method": "initialize", "params": {"clientInfo": {"name": "quotalab-bench", "version": "1.0"}}}) + "\n")
         proc.stdin.flush()
         if next_line() is not None:
             proc.stdin.write(json.dumps({"method": "initialized"}) + "\n")
@@ -226,10 +228,10 @@ def detect_codex_windows_sandbox(codex_home: Path) -> str:
 
 
 def _strip_sensitive_agent_env(env: dict[str, str], bm_cfg: dict) -> None:
-    """Remove API/override and AIUSAGE_* host path variables so isolated agents cannot discover runner/test paths."""
+    """Remove API/override and QUOTALAB_*/AIUSAGE_* host path variables so isolated agents cannot discover runner/test paths."""
     for k in bm_cfg.get("strippedEnvVars", ("OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL")):
         env.pop(k, None)
-    for k in [key for key in env if key.upper().startswith("AIUSAGE_")]:
+    for k in [key for key in env if key.upper().startswith(("QUOTALAB_", "AIUSAGE_"))]:
         env.pop(k, None)
 
 
@@ -248,6 +250,7 @@ def run_codex_native(
     skills_loaded: list[str],
     timeout_sec: int,
     integrity_violations: list[str] | None = None,
+    should_pause=None,
 ) -> tuple[int, dict, str]:
     app_cfg = load_app_config()
     bm_cfg = app_cfg["benchmarks"]
@@ -336,9 +339,9 @@ def run_codex_native(
         line = raw_line.strip()
         if not line:
             return
-        detect_activated_skills(line, loaded_map, activated_seen, activated)
-        detect_unexpected_skill_reads(line, loaded_map, unexpected_seen, unexpected_skills)
         if not line.startswith("{"):
+            detect_activated_skills(line, loaded_map, activated_seen, activated)
+            detect_unexpected_skill_reads(line, loaded_map, unexpected_seen, unexpected_skills)
             return
         try:
             ev = json.loads(line)
@@ -362,6 +365,8 @@ def run_codex_native(
                 step_num += 1
                 if itype == "command_execution":
                     full_cmd = str(item.get("command") or "")
+                    detect_activated_skills(full_cmd, loaded_map, activated_seen, activated)
+                    detect_unexpected_skill_reads(full_cmd, loaded_map, unexpected_seen, unexpected_skills)
                     detect_integrity_violations(
                         full_cmd,
                         work_dir=work_dir,
@@ -377,6 +382,9 @@ def run_codex_native(
                 elif itype == "file_change":
                     log_line(f"[PASO {step_num}] Editando archivos...")
                 else:
+                    mcp_args = json.dumps(item.get("arguments") or item.get("input") or {}, ensure_ascii=False)
+                    detect_activated_skills(mcp_args, loaded_map, activated_seen, activated)
+                    detect_unexpected_skill_reads(mcp_args, loaded_map, unexpected_seen, unexpected_skills)
                     log_line(f"[PASO {step_num}] Herramienta: {item.get('name') or itype}")
         elif ev_type == "item.completed":
             item = ev.get("item") or {}
@@ -400,8 +408,11 @@ def run_codex_native(
                     )
                     log_line(f"[ARCHIVO] {', '.join(paths[:5])}")
             elif itype == "command_execution" and item.get("command"):
+                cmd_done = str(item.get("command") or "")
+                detect_activated_skills(cmd_done, loaded_map, activated_seen, activated)
+                detect_unexpected_skill_reads(cmd_done, loaded_map, unexpected_seen, unexpected_skills)
                 detect_integrity_violations(
-                    str(item.get("command") or ""),
+                    cmd_done,
                     work_dir=work_dir,
                     app_root=app_root,
                     data_dir=data_dir,
@@ -422,8 +433,15 @@ def run_codex_native(
                     f"(caché={counted.get('cached_input_tokens', 0)}) salida={counted.get('output_tokens', 0)}"
                 )
 
-    rc, stderr_lines = stream_process_with_timeout(proc, timeout_sec, "Codex", handle_codex_line)
-    if stderr_lines and rc != 0:
+    try:
+        rc, stderr_lines = stream_process_with_timeout(proc, timeout_sec, "Codex", handle_codex_line, should_pause=should_pause)
+    except TimeoutError as exc:
+        rc = 124
+        stderr_lines = []
+        msg = str(exc)
+        error_lines.append(msg)
+        log_line(f"[TIMEOUT] {msg} Evaluando código parcial en disco...")
+    if stderr_lines and rc not in {0, 124}:
         for l in stderr_lines[-6:]:
             error_lines.append(l)
             log_line(f"[stderr] {l}")
@@ -455,6 +473,7 @@ def run_antigravity_native(
     skills_loaded: list[str],
     timeout_sec: int,
     integrity_violations: list[str] | None = None,
+    should_pause=None,
 ) -> tuple[int, dict, str]:
     bm_cfg = load_app_config()["benchmarks"]
     cli_ver_timeout = int(bm_cfg.get("cliVersionTimeoutSeconds") or 15)
@@ -523,8 +542,8 @@ def run_antigravity_native(
         line = raw_line.strip()
         if not line:
             return
-        detect_activated_skills(line, loaded_map, activated_seen, activated)
         if not line.startswith("{"):
+            detect_activated_skills(line, loaded_map, activated_seen, activated)
             return
         try:
             ev = json.loads(line)
@@ -539,7 +558,10 @@ def run_antigravity_native(
             st = step.get("step_type", "")
             tool_name = step.get("tool_name") or (step.get("tool_info") or {}).get("name")
             if tool_name:
-                tool_payload = json.dumps(step.get("tool_info") or {}, ensure_ascii=False)
+                tool_info = step.get("tool_info") or {}
+                tool_params = json.dumps(tool_info.get("parameters") or tool_info, ensure_ascii=False)
+                detect_activated_skills(tool_params, loaded_map, activated_seen, activated)
+                tool_payload = json.dumps(tool_info, ensure_ascii=False)
                 detect_integrity_violations(
                     tool_payload,
                     work_dir=work_dir,
@@ -564,8 +586,15 @@ def run_antigravity_native(
         elif "status" in ev and "usage" in ev and result_obj is None:
             result_obj = ev
 
-    rc, stderr_lines = stream_process_with_timeout(proc, timeout_sec, "Antigravity", handle_ag_line)
-    if stderr_lines and rc != 0:
+    try:
+        rc, stderr_lines = stream_process_with_timeout(proc, timeout_sec, "Antigravity", handle_ag_line, should_pause=should_pause)
+    except TimeoutError as exc:
+        rc = 124
+        stderr_lines = []
+        msg = str(exc)
+        error_lines.append(msg)
+        log_line(f"[TIMEOUT] {msg} Evaluando código parcial en disco...")
+    if stderr_lines and rc not in {0, 124}:
         for l in stderr_lines[-6:]:
             error_lines.append(l)
             log_line(f"[stderr] {l}")
@@ -584,10 +613,199 @@ def run_antigravity_native(
     return rc, usage, "\n".join(error_lines)
 
 
+def _claude_command(binary: str, args: list[str]) -> list[str]:
+    if os.name == "nt" and binary.lower().endswith((".cmd", ".bat")):
+        comspec = os.environ.get("ComSpec") or "cmd.exe"
+        return [comspec, "/d", "/s", "/c", binary, *args]
+    return [binary, *args]
+
+
+def run_claude_native(
+    *,
+    binary: str,
+    model: str,
+    effort: str,
+    prompt: str,
+    work_dir: Path,
+    skills_loaded: list[str],
+    timeout_sec: int,
+    integrity_violations: list[str] | None = None,
+    should_pause=None,
+) -> tuple[int, dict, str]:
+    bm_cfg = load_app_config()["benchmarks"]
+    cli_ver_timeout = int(bm_cfg.get("cliVersionTimeoutSeconds") or 15)
+
+    cli_args = [
+        "-p", prompt,
+        "--output-format", "stream-json",
+        "--verbose",
+        "--model", model,
+        "--dangerously-skip-permissions",
+        "--disallowedTools", "WebFetch,WebSearch",
+    ]
+    if effort and effort not in {"default", "unspecified"}:
+        cli_args.extend(["--effort", effort])
+
+    env = dict(os.environ)
+    _strip_sensitive_agent_env(env, bm_cfg)
+
+    cli_version = None
+    try:
+        ver_out = subprocess.run(
+            _claude_command(binary, ["--version"]),
+            capture_output=True,
+            text=True,
+            timeout=cli_ver_timeout,
+            creationflags=0x08000000,
+        )
+        if ver_out.stdout.strip():
+            cli_version = ver_out.stdout.strip().splitlines()[0]
+    except Exception:
+        pass
+
+    log_line(f"[FASE] Ejecutando Claude Code nativo ({model} · {effort})...")
+    proc = subprocess.Popen(
+        _claude_command(binary, cli_args),
+        cwd=str(work_dir),
+        env=env,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        creationflags=0x08000000,
+    )
+    assert proc.stdout is not None and proc.stderr is not None
+
+    loaded_map = {s.lower(): s for s in skills_loaded}
+    activated: list[str] = []
+    activated_seen: set[str] = set()
+    app_root = _runner_app_root()
+    data_dir = resolve_data_dir()
+    violations = integrity_violations if integrity_violations is not None else []
+    violation_seen: set[str] = set()
+    audit_seen: set[str] = set()
+    audit_warnings: list[str] = []
+    error_lines: list[str] = []
+
+    step_num = 0
+    seen_tool_ids: set[str] = set()
+    msg_usage: dict[str, dict[str, int]] = {}
+    result_usage: dict | None = None
+    result_turns = 0
+
+    def handle_claude_line(raw_line: str) -> None:
+        nonlocal step_num, result_usage, result_turns
+        line = raw_line.strip()
+        if not line:
+            return
+        if not line.startswith("{"):
+            detect_activated_skills(line, loaded_map, activated_seen, activated)
+            return
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            return
+        if not isinstance(ev, dict):
+            return
+
+        kind = ev.get("type") or ""
+        if kind == "assistant":
+            msg = ev.get("message") if isinstance(ev.get("message"), dict) else {}
+            content = msg.get("content")
+            if isinstance(content, list):
+                for block in content:
+                    if not isinstance(block, dict):
+                        continue
+                    if block.get("type") == "tool_use":
+                        tool_name = str(block.get("name") or "tool")
+                        tool_id = str(block.get("id") or f"{step_num}:{tool_name}")
+                        tool_input = json.dumps(block.get("input") or {}, ensure_ascii=False)
+                        detect_activated_skills(tool_input, loaded_map, activated_seen, activated)
+                        detect_integrity_violations(
+                            tool_input,
+                            work_dir=work_dir,
+                            app_root=app_root,
+                            data_dir=data_dir,
+                            seen=violation_seen,
+                            violations=violations,
+                            audit_seen=audit_seen,
+                            audit_warnings=audit_warnings,
+                        )
+                        if tool_id not in seen_tool_ids:
+                            seen_tool_ids.add(tool_id)
+                            step_num += 1
+                            log_line(f"[PASO {step_num}] Herramienta: {tool_name}")
+            usage_obj = msg.get("usage")
+            if isinstance(usage_obj, dict):
+                mid = str(msg.get("id") or f"msg-{len(msg_usage) + 1}")
+                rec = {
+                    "input": int(usage_obj.get("input_tokens") or 0),
+                    "cache_read": int(usage_obj.get("cache_read_input_tokens") or 0),
+                    "cache_write": int(usage_obj.get("cache_creation_input_tokens") or 0),
+                    "output": int(usage_obj.get("output_tokens") or 0),
+                }
+                prev = msg_usage.get(mid)
+                if prev is None or sum(rec.values()) >= sum(prev.values()):
+                    msg_usage[mid] = rec
+        elif kind == "result":
+            if isinstance(ev.get("usage"), dict):
+                result_usage = ev["usage"]
+            if isinstance(ev.get("num_turns"), int):
+                result_turns = ev["num_turns"]
+            if ev.get("is_error") and ev.get("result"):
+                error_lines.append(str(ev["result"])[:240])
+
+    try:
+        rc, stderr_lines = stream_process_with_timeout(proc, timeout_sec, "Claude Code", handle_claude_line, should_pause=should_pause)
+    except TimeoutError as exc:
+        rc = 124
+        stderr_lines = []
+        msg = str(exc)
+        error_lines.append(msg)
+        log_line(f"[TIMEOUT] {msg} Evaluando código parcial en disco...")
+    if stderr_lines and rc not in {0, 124}:
+        for l in stderr_lines[-6:]:
+            error_lines.append(l)
+            log_line(f"[stderr] {l}")
+
+    if msg_usage:
+        in_tok = sum(u["input"] for u in msg_usage.values())
+        cache_r = sum(u["cache_read"] for u in msg_usage.values())
+        cache_w = sum(u["cache_write"] for u in msg_usage.values())
+        out_tok = sum(u["output"] for u in msg_usage.values())
+        calls = max(len(msg_usage), result_turns, step_num)
+    elif result_usage:
+        in_tok = int(result_usage.get("input_tokens") or 0)
+        cache_r = int(result_usage.get("cache_read_input_tokens") or 0)
+        cache_w = int(result_usage.get("cache_creation_input_tokens") or 0)
+        out_tok = int(result_usage.get("output_tokens") or 0)
+        calls = max(result_turns, step_num, 1)
+    else:
+        in_tok = cache_r = cache_w = out_tok = 0
+        calls = max(result_turns, step_num)
+
+    usage = normalize_usage_summary(
+        calls=calls,
+        input_tokens=in_tok,
+        cached_input_tokens=cache_r,
+        cache_write_input_tokens=cache_w,
+        output_tokens=out_tok,
+        total_tokens=in_tok + cache_r + cache_w + out_tok,
+        inclusive_input=False,
+        cli_version=cli_version,
+        mode="Agéntico",
+        skills_loaded=skills_loaded,
+        skills_activated=activated,
+    )
+    return rc, usage, "\n".join(error_lines)
+
+
 def main() -> int:
-    default_timeout = int(load_app_config()["benchmarks"].get("nativeAgentTimeoutSeconds") or 1500)
+    default_timeout = int(load_app_config()["benchmarks"].get("nativeAgentTimeoutSeconds") or 3600)
     parser = argparse.ArgumentParser()
-    parser.add_argument("--provider", required=True, choices=["codex", "antigravity"])
+    parser.add_argument("--provider", required=True, choices=["codex", "antigravity", "claude"])
     parser.add_argument("--binary", required=True)
     parser.add_argument("--model", required=True)
     parser.add_argument("--effort", default="default")
@@ -602,6 +820,7 @@ def main() -> int:
     parser.add_argument("--auth-json", default="")
     parser.add_argument("--artifacts-dir", default="")
     parser.add_argument("--timeout", type=int, default=default_timeout)
+    parser.add_argument("--pause-flag", default="")
     parser.add_argument("--result-out", required=True)
     parser.add_argument("--log-out", default="")
     args = parser.parse_args()
@@ -658,39 +877,113 @@ def run_attempt(args: argparse.Namespace) -> int:
             if skills_loaded:
                 log_line(f"[FASE] {len(skills_loaded)} skills inyectadas en el perfil aislado.")
 
-            full_prompt = f"[benchmark-run: {args.nonce}]\n\n{base_prompt}"
-            if skills_loaded:
-                full_prompt += (
-                    "\n\nNote: Optional workflow skills are installed in `.agents/skills/` inside this workspace. "
-                    "Read and apply only skills that are directly relevant to solving and verifying this task."
-                )
+            skills_note = (
+                "\n\nNote: Optional workflow skills are installed in `.agents/skills/` inside this workspace. "
+                "Read and apply only skills that are directly relevant to solving and verifying this task."
+                if skills_loaded
+                else ""
+            )
+            active_prompt = f"[benchmark-run: {args.nonce}]\n\n{base_prompt}{skills_note}"
+            pause_flag = Path(args.pause_flag) if getattr(args, "pause_flag", "") else None
+            should_pause = (lambda: pause_flag.exists()) if pause_flag is not None else None
+
+            def _merge_usage(acc: dict | None, part: dict | None) -> dict | None:
+                if part is None:
+                    return acc
+                if acc is None:
+                    return dict(part)
+                merged = dict(acc)
+                for key in (
+                    "calls", "input_tokens", "cached_input_tokens", "cache_write_input_tokens",
+                    "output_tokens", "reasoning_output_tokens", "total_tokens",
+                ):
+                    merged[key] = int(acc.get(key) or 0) + int(part.get(key) or 0)
+                if merged.get("input_tokens", 0) > 0:
+                    merged["cache_hit_rate_pct"] = round(
+                        (merged.get("cached_input_tokens", 0) / merged["input_tokens"]) * 100.0, 1
+                    )
+                seen_act = list(acc.get("skills_activated") or [])
+                for sk in part.get("skills_activated") or []:
+                    if sk not in seen_act:
+                        seen_act.append(sk)
+                merged["skills_activated"] = seen_act
+                return merged
 
             integrity_violations: list[str] = []
-            if args.provider == "codex":
-                rc, usage, err_text = run_codex_native(
-                    binary=args.binary,
-                    model=args.model,
-                    effort=args.effort,
-                    prompt=full_prompt,
-                    work_dir=work_dir,
-                    auth_json=Path(args.auth_json),
-                    skills_loaded=skills_loaded,
-                    timeout_sec=args.timeout,
-                    integrity_violations=integrity_violations,
-                )
-            else:
-                rc, usage, err_text = run_antigravity_native(
-                    binary=args.binary,
-                    model=args.model,
-                    prompt=full_prompt,
-                    work_dir=work_dir,
-                    profile_dir=profile_dir,
-                    skills_loaded=skills_loaded,
-                    timeout_sec=args.timeout,
-                    integrity_violations=integrity_violations,
-                )
+            active_elapsed = 0.0
+            pause_count = 0
+            combined_usage: dict | None = None
+            rc = 0
+            err_text = ""
 
-            duration_ms = int((time.monotonic() - started) * 1000)
+            while True:
+                if should_pause is not None and should_pause():
+                    log_line("[PAUSA] Corrida en pausa antes de continuar. Esperando reanudación...")
+                    while pause_flag is not None and pause_flag.exists():
+                        time.sleep(0.4)
+                    log_line("[PAUSA] Reanudando corrida sobre el workspace guardado...")
+
+                seg_timeout = 0 if args.timeout <= 0 else max(30, int(args.timeout - active_elapsed))
+                seg_start = time.monotonic()
+                try:
+                    if args.provider == "codex":
+                        rc, seg_usage, err_text = run_codex_native(
+                            binary=args.binary,
+                            model=args.model,
+                            effort=args.effort,
+                            prompt=active_prompt,
+                            work_dir=work_dir,
+                            auth_json=Path(args.auth_json),
+                            skills_loaded=skills_loaded,
+                            timeout_sec=seg_timeout,
+                            integrity_violations=integrity_violations,
+                            should_pause=should_pause,
+                        )
+                    elif args.provider == "claude":
+                        rc, seg_usage, err_text = run_claude_native(
+                            binary=args.binary,
+                            model=args.model,
+                            effort=args.effort,
+                            prompt=active_prompt,
+                            work_dir=work_dir,
+                            skills_loaded=skills_loaded,
+                            timeout_sec=seg_timeout,
+                            integrity_violations=integrity_violations,
+                            should_pause=should_pause,
+                        )
+                    else:
+                        rc, seg_usage, err_text = run_antigravity_native(
+                            binary=args.binary,
+                            model=args.model,
+                            prompt=active_prompt,
+                            work_dir=work_dir,
+                            profile_dir=profile_dir,
+                            skills_loaded=skills_loaded,
+                            timeout_sec=seg_timeout,
+                            integrity_violations=integrity_violations,
+                            should_pause=should_pause,
+                        )
+                    active_elapsed += max(0.0, time.monotonic() - seg_start)
+                    combined_usage = _merge_usage(combined_usage, seg_usage)
+                    break
+                except PauseRequestedError:
+                    active_elapsed += max(0.0, time.monotonic() - seg_start)
+                    pause_count += 1
+                    log_line(
+                        f"[PAUSA] Corrida pausada (#{pause_count}) · archivos en disco preservados. Esperando reanudación..."
+                    )
+                    while pause_flag is not None and pause_flag.exists():
+                        time.sleep(0.4)
+                    log_line(f"[PAUSA] Reanudando corrida (#{pause_count}) desde el estado guardado en disco...")
+                    active_prompt = (
+                        f"[benchmark-run: {args.nonce} · resume #{pause_count}]\n\n"
+                        "You were paused mid-task. All files you already created or edited remain intact in this workspace. "
+                        "Inspect the existing files in the workspace and continue directly from where you left off "
+                        f"until the original task is fully complete:\n\n{base_prompt}{skills_note}"
+                    )
+
+            usage = combined_usage or {}
+            duration_ms = int(active_elapsed * 1000)
 
             entry_file = None
             saved_artifacts = None
@@ -698,7 +991,8 @@ def run_attempt(args: argparse.Namespace) -> int:
                 entry_file = save_artifacts(work_dir, Path(args.artifacts_dir))
                 saved_artifacts = args.artifacts_dir
 
-            if rc != 0:
+            timed_out = rc == 124
+            if rc != 0 and not timed_out:
                 payload = {
                     "status": "error",
                     "error": err_text or f"El CLI terminó con código {rc}.",
@@ -740,9 +1034,33 @@ def run_attempt(args: argparse.Namespace) -> int:
                     eval_cmd=args.eval_cmd,
                     entry_file=entry_file,
                 )
+                if timed_out:
+                    limit_min = max(1, round(args.timeout / 60))
+                    base_method = "Nativo" if native_task is not None else "Personalizado"
+                    eval_res = {
+                        **eval_res,
+                        "passed": False,
+                        "method": f"{base_method} · tiempo agotado",
+                        "eval_summary": f"Tiempo agotado ({limit_min} min) · {eval_res.get('eval_summary') or 'sin completar'}",
+                    }
+                if pause_count > 0:
+                    eval_res = {
+                        **eval_res,
+                        "method": f"{eval_res.get('method') or 'Nativo'} · reanudada",
+                    }
+            if saved_artifacts and eval_res.get("eval_output"):
+                try:
+                    (Path(saved_artifacts) / "eval-output.txt").write_text(
+                        str(eval_res["eval_output"]),
+                        encoding="utf-8",
+                    )
+                except OSError:
+                    pass
             payload = {
-                "status": "ok",
-                "error": None,
+                "status": "timeout" if timed_out else "ok",
+                "timed_out": timed_out,
+                "resumed_from_pause": pause_count > 0,
+                "error": err_text if timed_out else None,
                 **eval_res,
                 "duration_ms": duration_ms,
                 "task_ref": task_ref,

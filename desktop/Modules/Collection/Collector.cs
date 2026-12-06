@@ -1,19 +1,22 @@
-using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json;
-using AIUsage.Core.Config;
-using AIUsage.Core.Models;
+using QuotaLab.Core.Config;
+using QuotaLab.Core.Models;
 
-namespace AIUsage.Modules.Collection;
+namespace QuotaLab.Modules.Collection;
 
 internal sealed class Collector
 {
     internal static int IntervalSeconds => AppConfig.Current.Collector.IntervalSeconds;
     private static string? cachedCodexPath;
+    private static string? cachedAgyPath;
+    private static string? cachedClaudePath;
     private static readonly SemaphoreSlim CodexPathLock = new(1, 1);
+    private static readonly SemaphoreSlim AgyPathLock = new(1, 1);
+    private static readonly SemaphoreSlim ClaudePathLock = new(1, 1);
 
     private readonly ProviderKind provider;
     private readonly string script;
@@ -23,7 +26,13 @@ internal sealed class Collector
     internal Collector(ProviderKind provider)
     {
         this.provider = provider;
-        script = FindScript(provider == ProviderKind.Codex ? "codex-poc.mjs" : "antigravity-poc.mjs");
+        script = FindScript(provider switch
+        {
+            ProviderKind.Codex => "codex-poc.mjs",
+            ProviderKind.Antigravity => "antigravity-poc.mjs",
+            ProviderKind.ClaudeCode => "claude-poc.mjs",
+            _ => throw new ArgumentOutOfRangeException(nameof(provider)),
+        });
     }
 
     internal static string FindScript(string fileName) =>
@@ -43,6 +52,7 @@ internal sealed class Collector
             StandardErrorEncoding = Encoding.UTF8,
             WorkingDirectory = Path.GetDirectoryName(script)!,
         };
+        start.Environment["QUOTALAB_DATA_DIR"] = AppConfig.Current.DataDir;
         start.ArgumentList.Add(script);
         start.ArgumentList.Add("--json");
         if (benchmarkModels) start.ArgumentList.Add("--benchmark-models");
@@ -69,6 +79,42 @@ internal sealed class Collector
                 start.ArgumentList.Add("--codex");
                 start.ArgumentList.Add(codexPath);
             }
+            var codexHome = CodexLocator.FindCodexHome();
+            if (codexHome is not null)
+            {
+                start.ArgumentList.Add("--home");
+                start.ArgumentList.Add(codexHome);
+            }
+        }
+        else if (provider == ProviderKind.Antigravity)
+        {
+            var agyPath = await GetAgyPathAsync().ConfigureAwait(false);
+            if (agyPath is not null)
+            {
+                start.ArgumentList.Add("--agy");
+                start.ArgumentList.Add(agyPath);
+            }
+            var agHome = AntigravityLocator.FindAntigravityHome();
+            if (agHome is not null)
+            {
+                start.ArgumentList.Add("--home");
+                start.ArgumentList.Add(agHome);
+            }
+        }
+        else if (provider == ProviderKind.ClaudeCode)
+        {
+            var claudePath = await GetClaudePathAsync().ConfigureAwait(false);
+            if (claudePath is not null)
+            {
+                start.ArgumentList.Add("--claude");
+                start.ArgumentList.Add(claudePath);
+            }
+            var claudeHome = ClaudeLocator.FindClaudeHome();
+            if (claudeHome is not null)
+            {
+                start.ArgumentList.Add("--home");
+                start.ArgumentList.Add(claudeHome);
+            }
         }
         return Process.Start(start) ?? throw new InvalidOperationException("No se pudo iniciar el colector.");
     }
@@ -82,8 +128,32 @@ internal sealed class Collector
 
     internal static void InvalidateCodexPath() => SetCodexPath(null);
 
+    internal static void SetAgyPath(string? path)
+    {
+        AgyPathLock.Wait();
+        try { cachedAgyPath = string.IsNullOrWhiteSpace(path) ? null : path.Trim(); }
+        finally { AgyPathLock.Release(); }
+    }
+
+    internal static void InvalidateAgyPath() => SetAgyPath(null);
+
+    internal static void SetClaudePath(string? path)
+    {
+        ClaudePathLock.Wait();
+        try { cachedClaudePath = string.IsNullOrWhiteSpace(path) ? null : path.Trim(); }
+        finally { ClaudePathLock.Release(); }
+    }
+
+    internal static void InvalidateClaudePath() => SetClaudePath(null);
+
     internal static string? ResolveCodexCliFromCandidate(string? candidate) =>
         CodexLocator.ResolveCodexCliFromCandidate(candidate);
+
+    internal static string? ResolveAgyCliFromCandidate(string? candidate) =>
+        AntigravityLocator.ResolveAgyCliFromCandidate(candidate);
+
+    internal static string? ResolveClaudeCliFromCandidate(string? candidate) =>
+        ClaudeLocator.ResolveClaudeCliFromCandidate(candidate);
 
     internal static async Task<string?> GetCodexPathAsync()
     {
@@ -92,13 +162,36 @@ internal sealed class Collector
         try
         {
             if (!CodexLocator.IsUsableCodexPath(cachedCodexPath))
-                cachedCodexPath = await CodexLocator.FindCodexAsync().ConfigureAwait(false);
+                cachedCodexPath = await Task.Run(CodexLocator.FindCodexAsync).ConfigureAwait(false);
             return cachedCodexPath;
         }
-        finally
+        finally { CodexPathLock.Release(); }
+    }
+
+    internal static async Task<string?> GetAgyPathAsync()
+    {
+        if (AntigravityLocator.IsUsableAgyPath(cachedAgyPath)) return cachedAgyPath;
+        await AgyPathLock.WaitAsync().ConfigureAwait(false);
+        try
         {
-            CodexPathLock.Release();
+            if (!AntigravityLocator.IsUsableAgyPath(cachedAgyPath))
+                cachedAgyPath = await Task.Run(AntigravityLocator.FindAgyCliAsync).ConfigureAwait(false);
+            return cachedAgyPath;
         }
+        finally { AgyPathLock.Release(); }
+    }
+
+    internal static async Task<string?> GetClaudePathAsync()
+    {
+        if (ClaudeLocator.IsUsableClaudePath(cachedClaudePath)) return cachedClaudePath;
+        await ClaudePathLock.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            if (!ClaudeLocator.IsUsableClaudePath(cachedClaudePath))
+                cachedClaudePath = await Task.Run(ClaudeLocator.FindClaudeCliAsync).ConfigureAwait(false);
+            return cachedClaudePath;
+        }
+        finally { ClaudePathLock.Release(); }
     }
 
     internal static async Task StopAsync(Process process)
@@ -130,7 +223,13 @@ internal sealed class Collector
         var result = new List<QuotaSample>();
         if (!Directory.Exists(Recordings)) return result;
         var colCfg = AppConfig.Current.Collector;
-        var pattern = provider == ProviderKind.Codex ? "codex-*.jsonl" : "antigravity-*.jsonl";
+        var pattern = provider switch
+        {
+            ProviderKind.Codex => "codex-*.jsonl",
+            ProviderKind.Antigravity => "antigravity-*.jsonl",
+            ProviderKind.ClaudeCode => "claude-*.jsonl",
+            _ => "codex-*.jsonl",
+        };
         var files = new DirectoryInfo(Recordings).EnumerateFiles(pattern)
             .OrderByDescending(file => file.LastWriteTimeUtc).Take(colCfg.MaxSavedFiles);
         foreach (var file in files)
@@ -144,7 +243,7 @@ internal sealed class Collector
                 while (await reader.ReadLineAsync().ConfigureAwait(false) is { } line)
                     if (Decode(line) is { } root && QuotaSample.From(root, true, provider) is { } sample &&
                         (sample.AccountScope == accountScope ||
-                         (provider == ProviderKind.Antigravity && sample.AccountScope is null)))
+                         (provider != ProviderKind.Codex && sample.AccountScope is null)))
                         result.Add(sample);
             }
             catch (IOException) { }

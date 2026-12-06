@@ -1,10 +1,10 @@
-import { randomBytes, randomUUID } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { appendFile, mkdir } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { liveQuotaPoints } from './analytics/interaction-quota.mjs';
 import { resolveCodexHome } from './shared/config.mjs';
-import { quotaReadingFrame, recordedQuotaPoints, readQuotaRecordings, recordingScope } from './shared/quota-recordings.mjs';
+import { monthlyRecordingPath, quotaReadingFrame, recordedQuotaPoints, readQuotaRecordings, recordingScope } from './shared/quota-recordings.mjs';
 import { prepareProjectIndex, readProjectFolders } from './shared/projects.mjs';
 import { openCodex } from './providers/codex/app-server.mjs';
 import {
@@ -20,7 +20,7 @@ import { MonitorStream } from './shared/monitor-stream.mjs';
 
 const HELP = `node poc/codex-poc.mjs
 node poc/codex-poc.mjs --watch --interval 90 [--samples 10]
-Opciones adicionales: --hours 24, --codex RUTA_ABSOLUTA, --help`;
+Opciones adicionales: --hours 24, --home RUTA_ABSOLUTA, --codex RUTA_ABSOLUTA, --help`;
 
 async function main() {
   const { values } = parseArgs({ options: {
@@ -37,6 +37,7 @@ async function main() {
     interval: { type: 'string', default: '90' },
     samples: { type: 'string' },
     hours: { type: 'string', default: '24' },
+    home: { type: 'string' },
     codex: { type: 'string' },
   } });
   if (values.help) {
@@ -47,9 +48,10 @@ async function main() {
   const interval = numberInRange(values.interval, '--interval', 30, 3600);
   const samples = values.samples ? numberInRange(values.samples, '--samples', 1, 10000) : Infinity;
   const hours = numberInRange(values.hours, '--hours', 1, 168);
+  if (values.home && !isAbsolute(values.home)) throw new Error('--home requiere una ruta absoluta.');
   if (values.codex && !isAbsolute(values.codex)) throw new Error('--codex requiere una ruta absoluta.');
 
-  const home = resolveCodexHome();
+  const home = resolveCodexHome(values.home);
   const executable = values.codex || (process.platform === 'win32' ? 'codex.exe' : 'codex');
   const dataFolder = defaultDataFolder();
   if (values['benchmark-models']) {
@@ -138,7 +140,7 @@ async function main() {
   try {
     if (values.watch) {
       await mkdir(recordingsFolder, { recursive: true, mode: 0o700 });
-      output = join(recordingsFolder, 'codex-' + randomUUID() + '.jsonl');
+      output = monthlyRecordingPath(recordingsFolder, 'codex');
       console.error('Grabación local: ' + output);
     }
     for (let fullSamples = 0; fullSamples < (values.watch ? samples : 1);) {
@@ -206,7 +208,7 @@ async function main() {
           changes: changesBetween(previous, current, history),
         };
         if (details) stream?.publishChats(details, { history, prepared, provider: 'codex' });
-        const analytics = analyticsSummary(history, until, 'codex', quotaPoints, undefined, prepared);
+        const analytics = analyticsSummary(history, until, 'codex', quotaPoints, undefined, prepared, { desktopLean: Boolean(stream) });
         stream?.report('analytics', { analytics, ...evidence });
         await record({ ...quotaFrame, ...evidence }, details, analytics);
         previous = current;

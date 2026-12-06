@@ -2,48 +2,92 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using Shape = System.Windows.Shapes.Shape;
-using AIUsage.Core.Json;
-using AIUsage.Core.Models;
-using AIUsage.Modules.Collection;
-using AIUsage.Presentation.Shared;
-using static AIUsage.Core.Formatting.Formatters;
+using QuotaLab.Core.Json;
+using QuotaLab.Core.Models;
+using QuotaLab.Modules.Analytics;
+using QuotaLab.Modules.Benchmarks.Domain;
+using QuotaLab.Modules.Benchmarks.Storage;
+using QuotaLab.Modules.Collection;
+using QuotaLab.Presentation.Shared;
+using static QuotaLab.Core.Formatting.Formatters;
 
-namespace AIUsage;
+namespace QuotaLab;
 
 public partial class MainWindow
 {
     private void SelectOverviewChartProvider(object sender, RoutedEventArgs e)
     {
         var tag = (string)((Button)sender).Tag;
-        var next = tag == "antigravity" ? ProviderKind.Antigravity : ProviderKind.Codex;
-        if (next == overviewChartProvider || !providers[next].Detected) return;
-        overviewChartProvider = next;
-        providers[next].HistoryDirty = true;
+        if (tag == "all")
+        {
+            if (overviewChartProvider is null) return;
+            overviewChartProvider = null;
+        }
+        else
+        {
+            var next = ProviderKindExtensions.FromTag(tag);
+            if (overviewChartProvider == next || !providers[next].Detected) return;
+            overviewChartProvider = next;
+            providers[next].HistoryDirty = true;
+        }
         UpdateOverviewChartButtons();
-        RefreshHistoryIfVisible();
+        DrawVisibleCharts();
+    }
+
+    private void SelectOverviewChartWindow(object sender, RoutedEventArgs e)
+    {
+        var minutes = int.Parse((string)((Button)sender).Tag, System.Globalization.CultureInfo.InvariantCulture);
+        if (minutes == overviewAllWindowMinutes) return;
+        overviewAllWindowMinutes = minutes;
+        UpdateOverviewChartButtons();
+        DrawVisibleCharts();
+    }
+
+    private void SelectOverviewAgPool(object sender, RoutedEventArgs e)
+    {
+        var pool = (string)((Button)sender).Tag;
+        if (pool is not ("gemini" or "claude_gpt") || pool == overviewAgPool) return;
+        overviewAgPool = pool;
+        UpdateOverviewChartButtons();
         DrawVisibleCharts();
     }
 
     private void UpdateOverviewChartButtons()
     {
         if (OverviewUi.OvChartCodexBtn is null) return;
-        var isCodex = overviewChartProvider == ProviderKind.Codex;
-        Ui.ApplySegmentedSelection(isCodex ? "codex" : "antigravity", OverviewUi.OvChartCodexBtn, OverviewUi.OvChartAgBtn);
+        var selectedTag = overviewChartProvider?.Tag() ?? "all";
+        Ui.ApplySegmentedSelection(selectedTag,
+            OverviewUi.OvChartAllBtn, OverviewUi.OvChartCodexBtn, OverviewUi.OvChartAgBtn, OverviewUi.OvChartClaudeBtn);
 
-        var chartState = providers[overviewChartProvider];
-        var pool = chartState.PrimaryQuotaPool;
+        var isAll = overviewChartProvider is null;
+        var isAg = overviewChartProvider == ProviderKind.Antigravity;
+        OverviewUi.OverviewAllWindowToggle.Visibility = VisibleWhen(isAll);
+        OverviewUi.OverviewSingleLegend.Visibility = VisibleWhen(!isAll);
+        OverviewUi.OverviewMultiLegend.Visibility = VisibleWhen(isAll);
+
+        if (isAll)
+        {
+            OverviewUi.OverviewAgPoolToggle.Visibility = Visibility.Collapsed;
+            Ui.ApplySegmentedSelection(overviewAllWindowMinutes.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                OverviewUi.OvAll5hBtn, OverviewUi.OvAllWeekBtn);
+            return;
+        }
+
+        var chartState = providers[overviewChartProvider!.Value];
+        var showAgPool = isAg && chartState.QuotaFor("gemini").Any && chartState.QuotaFor("claude_gpt").Any;
+        OverviewUi.OverviewAgPoolToggle.Visibility = VisibleWhen(showAgPool);
+        if (showAgPool)
+            Ui.ApplySegmentedSelection(overviewAgPool, OverviewUi.OvAgPoolGeminiBtn, OverviewUi.OvAgPoolAltBtn);
+
+        var pool = isAg
+            ? (chartState.QuotaFor(overviewAgPool).Any ? overviewAgPool : chartState.PrimaryQuotaPool)
+            : chartState.PrimaryQuotaPool;
         var quota = chartState.QuotaFor(pool);
-        var group = pool is null ? "" : Ui.PoolLabel(pool) + " · ";
-        OverviewUi.OverviewLegend1.Text = $"●  {group}5 h";
-        OverviewUi.OverviewLegend2.Text = $"●  {group}Semanal";
+        var group = isAg && pool is not null ? Ui.PoolLabel(pool) + " · " : "";
+        OverviewUi.OverviewLegend1.Text = $"━━  {group}5 h";
+        OverviewUi.OverviewLegend2.Text = $"┄┄  {group}Semanal";
         OverviewUi.OverviewLegend1.Visibility = VisibleWhen(quota.HasFiveHours);
         OverviewUi.OverviewLegend2.Visibility = VisibleWhen(quota.HasWeekly);
-        OverviewUi.HistoryCol1.Header = group + "5 h disponible";
-        OverviewUi.HistoryCol2.Header = group + "Semanal disponible";
-        OverviewUi.HistoryCol1.Visibility = VisibleWhen(quota.HasFiveHours);
-        OverviewUi.HistoryCol2.Visibility = VisibleWhen(quota.HasWeekly);
-        if (OverviewUi.HistoryExpander is not null)
-            OverviewUi.HistoryExpander.Header = $"Historial de lecturas · {(isCodex ? "Codex" : "Antigravity")}";
     }
 
     private void RenderOverviewProvider(ProviderState state, QuotaSample sample)
@@ -55,12 +99,15 @@ public partial class MainWindow
             sample.At >= DateTimeOffset.UtcNow.AddSeconds(-2 * Collector.IntervalSeconds)
             ? state.CurrentAnalytics.Rows("promptQuota").ToArray() : [];
 
+        var cardMeta = state.StatusLevel == ProviderStatusLevel.Live ? "" : state.StatusMessage;
+
         if (state.Kind == ProviderKind.Codex)
         {
             OverviewUi.OvCodexQuotaGrid.Visibility = VisibleWhen(state.LatestSample is not null);
             OverviewUi.OvCodexDot.SetResourceReference(Shape.FillProperty, ThemeManager.StatusBrushKey(state.StatusLevel));
             OverviewUi.OvCodexPlanText.Text = FormatPlanLabel(sample.Quota.Text("plan"), weeklyOnly, ProviderKind.Codex);
-            OverviewUi.OvCodexMeta.Text = $"{state.StatusMessage} · {ClockTime(sample.At)}";
+            OverviewUi.OvCodexMeta.Text = cardMeta;
+            OverviewUi.OvCodexMeta.Visibility = VisibleWhen(!string.IsNullOrEmpty(cardMeta));
             var quota = sample.AvailableWindows();
             OverviewUi.OvCodexShortCard.Visibility = VisibleWhen(quota.HasFiveHours);
             OverviewUi.OvCodexWeekCard.Visibility = VisibleWhen(quota.HasWeekly);
@@ -68,34 +115,202 @@ public partial class MainWindow
 
             SetQuota(sample, 300, null, OverviewUi.OvCodexShortQuota, OverviewUi.OvCodexShortBar, OverviewUi.OvCodexShortReset, "AccentPrimary");
             SetQuota(sample, 10080, null, OverviewUi.OvCodexWeekQuota, OverviewUi.OvCodexWeekBar, OverviewUi.OvCodexWeekReset, "AccentSecondary");
+            SetWeeklyPace(sample, null, OverviewUi.OvCodexWeekPace, OverviewUi.OvCodexWeekPaceTrack);
             SetAutonomyEstimate(profiles, "codex", 300, sample, OverviewUi.OvCodexShortAutonomy);
             SetAutonomyEstimate(profiles, "codex", 10080, sample, OverviewUi.OvCodexWeekAutonomy);
         }
-        else
+        else if (state.Kind == ProviderKind.Antigravity)
         {
             OverviewUi.OvAgDot.SetResourceReference(Shape.FillProperty, ThemeManager.StatusBrushKey(state.StatusLevel));
             OverviewUi.OvAgPlanText.Text = AntigravityQuotaLabel(sample);
-            OverviewUi.OvAgMeta.Text = $"{state.StatusMessage} · {ClockTime(sample.At)}";
+            OverviewUi.OvAgMeta.Text = cardMeta;
+            OverviewUi.OvAgMeta.Visibility = VisibleWhen(!string.IsNullOrEmpty(cardMeta));
             OverviewUi.OvAgQuotaGrid.Visibility = VisibleWhen(state.LatestSample is not null);
-            OverviewUi.OvAgGemShortCard.Visibility = VisibleWhen(sample.Left(300, "gemini").HasValue);
-            OverviewUi.OvAgGemWeekCard.Visibility = VisibleWhen(sample.Left(10080, "gemini").HasValue);
-            OverviewUi.OvAgAltShortCard.Visibility = VisibleWhen(sample.Left(300, "claude_gpt").HasValue);
-            OverviewUi.OvAgAltWeekCard.Visibility = VisibleWhen(sample.Left(10080, "claude_gpt").HasValue);
-            OverviewUi.OvAgQuotaGrid.Columns = Math.Max(1, OverviewUi.OvAgQuotaGrid.Children.Cast<UIElement>()
-                .Count(child => child.Visibility == Visibility.Visible));
+            var hasGem5 = sample.Left(300, "gemini").HasValue;
+            var hasGemW = sample.Left(10080, "gemini").HasValue;
+            var hasAlt5 = sample.Left(300, "claude_gpt").HasValue;
+            var hasAltW = sample.Left(10080, "claude_gpt").HasValue;
+            var showGem = hasGem5 || hasGemW;
+            var showAlt = hasAlt5 || hasAltW;
+            OverviewUi.OvAgGemShortCard.Visibility = VisibleWhen(hasGem5);
+            OverviewUi.OvAgGemWeekCard.Visibility = VisibleWhen(hasGemW);
+            OverviewUi.OvAgGemCardsGrid.Columns = (hasGem5 && hasGemW) ? 2 : 1;
+            OverviewUi.OvAgGemGroupBox.Visibility = VisibleWhen(showGem);
+            OverviewUi.OvAgGemGroupCol.Width = showGem ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
 
+            OverviewUi.OvAgAltShortCard.Visibility = VisibleWhen(hasAlt5);
+            OverviewUi.OvAgAltWeekCard.Visibility = VisibleWhen(hasAltW);
+            OverviewUi.OvAgAltCardsGrid.Columns = (hasAlt5 && hasAltW) ? 2 : 1;
+            OverviewUi.OvAgAltGroupBox.Visibility = VisibleWhen(showAlt);
+            OverviewUi.OvAgAltGroupCol.Width = showAlt ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+
+            // Strict 2+1 semantic palette: 5h = AccentPrimary, Weekly = AccentSecondary (Amber/Danger reserved for low alerts only)
             SetQuota(sample, 300, "gemini", OverviewUi.OvAgGemShortQuota, OverviewUi.OvAgGemShortBar, OverviewUi.OvAgGemShortReset, "AccentPrimary");
             SetQuota(sample, 10080, "gemini", OverviewUi.OvAgGemWeekQuota, OverviewUi.OvAgGemWeekBar, OverviewUi.OvAgGemWeekReset, "AccentSecondary");
-            SetQuota(sample, 300, "claude_gpt", OverviewUi.OvAgAltShortQuota, OverviewUi.OvAgAltShortBar, OverviewUi.OvAgAltShortReset, "AccentPurple");
-            SetQuota(sample, 10080, "claude_gpt", OverviewUi.OvAgAltWeekQuota, OverviewUi.OvAgAltWeekBar, OverviewUi.OvAgAltWeekReset, "AccentAmber");
+            SetQuota(sample, 300, "claude_gpt", OverviewUi.OvAgAltShortQuota, OverviewUi.OvAgAltShortBar, OverviewUi.OvAgAltShortReset, "AccentPrimary");
+            SetQuota(sample, 10080, "claude_gpt", OverviewUi.OvAgAltWeekQuota, OverviewUi.OvAgAltWeekBar, OverviewUi.OvAgAltWeekReset, "AccentSecondary");
+            SetWeeklyPace(sample, "gemini", OverviewUi.OvAgGemWeekPace, OverviewUi.OvAgGemWeekPaceTrack);
+            SetWeeklyPace(sample, "claude_gpt", OverviewUi.OvAgAltWeekPace, OverviewUi.OvAgAltWeekPaceTrack);
             SetAutonomyEstimate(profiles, "gemini", 300, sample, OverviewUi.OvAgGemShortAutonomy);
             SetAutonomyEstimate(profiles, "gemini", 10080, sample, OverviewUi.OvAgGemWeekAutonomy);
             SetAutonomyEstimate(profiles, "claude_gpt", 300, sample, OverviewUi.OvAgAltShortAutonomy);
             SetAutonomyEstimate(profiles, "claude_gpt", 10080, sample, OverviewUi.OvAgAltWeekAutonomy);
         }
+        else if (state.Kind == ProviderKind.ClaudeCode)
+        {
+            OverviewUi.OvClaudeQuotaGrid.Visibility = VisibleWhen(state.LatestSample is not null);
+            OverviewUi.OvClaudeDot.SetResourceReference(Shape.FillProperty, ThemeManager.StatusBrushKey(state.StatusLevel));
+            OverviewUi.OvClaudePlanText.Text = FormatPlanLabel(sample.Quota.Text("plan"), weeklyOnly, ProviderKind.ClaudeCode);
+            OverviewUi.OvClaudeMeta.Text = cardMeta;
+            OverviewUi.OvClaudeMeta.Visibility = VisibleWhen(!string.IsNullOrEmpty(cardMeta));
+            var quota = sample.AvailableWindows("claude");
+            OverviewUi.OvClaudeShortCard.Visibility = VisibleWhen(quota.HasFiveHours);
+            OverviewUi.OvClaudeWeekCard.Visibility = VisibleWhen(quota.HasWeekly);
+            OverviewUi.OvClaudeQuotaGrid.Columns = quota.Both ? 2 : 1;
 
-        if (state.Kind == overviewChartProvider)
+            SetQuota(sample, 300, "claude", OverviewUi.OvClaudeShortQuota, OverviewUi.OvClaudeShortBar, OverviewUi.OvClaudeShortReset, "AccentPrimary");
+            SetQuota(sample, 10080, "claude", OverviewUi.OvClaudeWeekQuota, OverviewUi.OvClaudeWeekBar, OverviewUi.OvClaudeWeekReset, "AccentSecondary");
+            SetWeeklyPace(sample, "claude", OverviewUi.OvClaudeWeekPace, OverviewUi.OvClaudeWeekPaceTrack);
+            SetAutonomyEstimate(profiles, "claude", 300, sample, OverviewUi.OvClaudeShortAutonomy);
+            SetAutonomyEstimate(profiles, "claude", 10080, sample, OverviewUi.OvClaudeWeekAutonomy);
+        }
+
+        if (overviewChartProvider is null || state.Kind == overviewChartProvider)
             UpdateOverviewChartButtons();
+        RenderUnifiedOverviewRollup();
+    }
+
+    private void RenderUnifiedOverviewRollup()
+    {
+        if (OverviewUi.UnifiedRollupCard is null) return;
+        var now = DateTimeOffset.UtcNow;
+        var pools = new List<LivePoolSnapshot>();
+        long totalChats30d = 0;
+        long totalPrompts30d = 0;
+        double totalApi30d = 0;
+        var anyApi30d = false;
+
+        foreach (var state in DetectedProviders())
+        {
+            var p30 = state.CurrentAnalytics.Get("periods").Get("30d");
+            if (p30.ValueKind == JsonValueKind.Object)
+            {
+                totalChats30d += p30.Count("observedSessions") ?? 0;
+                totalPrompts30d += p30.Count("observedQuestions") ?? 0;
+                if (p30.Get("apiCost").Number("usd") is { } u)
+                {
+                    totalApi30d += u;
+                    anyApi30d = true;
+                }
+            }
+
+            if (state.LatestSample is not { } sample) continue;
+            var stale = !state.LatestSucceeded || sample.At.AddSeconds(3 * Collector.IntervalSeconds) < now;
+
+            if (state.Kind == ProviderKind.Codex)
+            {
+                pools.Add(new LivePoolSnapshot("codex", "Codex", "codex", "Codex",
+                    sample.Left(300, null), sample.Left(10080, null), stale));
+            }
+            else if (state.Kind == ProviderKind.Antigravity)
+            {
+                if (sample.Left(300, "gemini").HasValue || sample.Left(10080, "gemini").HasValue)
+                    pools.Add(new LivePoolSnapshot("antigravity", "Antigravity", "gemini", "Gemini",
+                        sample.Left(300, "gemini"), sample.Left(10080, "gemini"), stale));
+                if (sample.Left(300, "claude_gpt").HasValue || sample.Left(10080, "claude_gpt").HasValue)
+                    pools.Add(new LivePoolSnapshot("antigravity", "Antigravity", "claude_gpt", "Claude/GPT",
+                        sample.Left(300, "claude_gpt"), sample.Left(10080, "claude_gpt"), stale));
+            }
+            else if (state.Kind == ProviderKind.ClaudeCode)
+            {
+                pools.Add(new LivePoolSnapshot("claude", "Claude Code", "claude", "Claude Code",
+                    sample.Left(300, "claude"), sample.Left(10080, "claude"), stale));
+            }
+        }
+
+        var hints = new List<BenchmarkModelHint>();
+        try
+        {
+            var runs = BenchmarkStore.Read();
+            var entries = BenchmarkLeaderboardEngine.ComputeLeaderboard(runs, "5h", 1);
+            foreach (var e in entries.Where(x => x.EvaluatedCount > 0))
+            {
+                var provKey = e.Provider.Equals("Antigravity", StringComparison.OrdinalIgnoreCase) ? "antigravity"
+                    : e.Provider.Equals("ClaudeCode", StringComparison.OrdinalIgnoreCase) ? "claude"
+                    : "codex";
+                var poolKey = e.Runs.FirstOrDefault()?.Attempt.Pool ?? (provKey == "codex" ? "codex" : provKey == "claude" ? "claude" : "gemini");
+                hints.Add(new BenchmarkModelHint(provKey, poolKey, e.Model, e.Effort, e.ScorePct, e.EvaluatedCount));
+            }
+        }
+        catch { /* Benchmarks optional */ }
+
+        var recommendation = BestAvailableAdvisor.Evaluate(pools, hints);
+        OverviewUi.UnifiedRollupCard.Visibility = VisibleWhen(recommendation is not null);
+        if (recommendation is null) return;
+
+        OverviewUi.BestModelHeadline.Text = recommendation.Headline;
+        OverviewUi.BestModelDetail.Text = recommendation.Detail;
+        OverviewUi.BestModelDot.SetResourceReference(Shape.FillProperty, recommendation.SeverityKey);
+        OverviewUi.BestModelOpenBtn.Tag = recommendation.TargetProviderTag;
+
+        var activityParts = new List<string>();
+        if (totalChats30d > 0 || totalPrompts30d > 0)
+            activityParts.Add($"{Number(totalChats30d)} chats · {Number(totalPrompts30d)} pr.");
+        if (anyApi30d)
+            activityParts.Add($"{Money(totalApi30d)} API");
+        OverviewUi.UnifiedRollupActivityValue.Text = activityParts.Count > 0 ? string.Join(" · ", activityParts) : "—";
+    }
+
+    private static void SetWeeklyPace(QuotaSample sample, string? pool, TextBlock? paceText, Grid? paceTrack)
+    {
+        var left = sample.Left(10080, pool);
+        var resetsAt = sample.Window(10080, pool).Date("resetsAt");
+        var now = DateTimeOffset.UtcNow;
+
+        if (paceTrack is not null)
+        {
+            if (left.HasValue && resetsAt is { } reset && reset > now)
+            {
+                var remainingHours = (reset - now).TotalHours;
+                if (remainingHours is > 0.5 and < 167.5)
+                {
+                    var idealRemainingPct = Math.Clamp(remainingHours / 168.0 * 100.0, 2.0, 98.0);
+                    paceTrack.ColumnDefinitions[0].Width = new GridLength(idealRemainingPct, GridUnitType.Star);
+                    paceTrack.ColumnDefinitions[1].Width = new GridLength(100.0 - idealRemainingPct, GridUnitType.Star);
+                    paceTrack.ToolTip = $"Ritmo ideal a esta altura de la semana: {Percent(idealRemainingPct)} disponible";
+                    paceTrack.Visibility = Visibility.Visible;
+                }
+                else
+                {
+                    paceTrack.Visibility = Visibility.Collapsed;
+                }
+            }
+            else
+            {
+                paceTrack.Visibility = Visibility.Collapsed;
+            }
+        }
+
+        if (paceText is null) return;
+        var pace = QuotaPaceService.AssessWeeklyPace(left, resetsAt, now);
+        if (pace is null)
+        {
+            paceText.Visibility = Visibility.Collapsed;
+            paceText.Text = "";
+            paceText.ToolTip = null;
+            return;
+        }
+
+        var brushKey = pace.Severity switch
+        {
+            PaceSeverity.Critical => "AccentDanger",
+            PaceSeverity.Elevated => "AccentAmber",
+            _ => "AccentSuccess",
+        };
+        paceText.Text = pace.SummaryText;
+        paceText.ToolTip = pace.DetailTooltip;
+        paceText.SetResourceReference(TextBlock.ForegroundProperty, brushKey);
+        paceText.Visibility = Visibility.Visible;
     }
 
     private static string AntigravityQuotaLabel(QuotaSample sample) =>
@@ -136,7 +351,6 @@ public partial class MainWindow
 
     private void UpdateSourcesView(ProviderState state, QuotaSample sample)
     {
-        var isCodex = state.Kind == ProviderKind.Codex;
         var evidence = state.SourceEvidence;
         var coverage = evidence.Get("historyCoverage");
         var read = coverage.Count("scannedFiles");
@@ -150,26 +364,34 @@ public partial class MainWindow
         {
             var syncedAt = catalog.Date("syncedAt");
             var extCount = catalog.Count("externalModels") ?? 0;
-            OverviewUi.PricingSourceDetail.Text = $"Tarifas base fechadas ({catalog.Text("builtInVersion") ?? "2026-11-24"}) para OpenAI, Google Gemini y Anthropic, con tramos de contexto (>272 k / >200 k).\n"
+            SettingsUi.PricingSourceDetail.Text = $"Tarifas base ({catalog.Text("builtInVersion") ?? "2026-11-24"}) para OpenAI, Google Gemini y Anthropic.\n"
                 + (syncedAt.HasValue
-                    ? $"Última sincronización pública: {LocalTime(syncedAt.Value)} ({Number(extCount)} modelos en caché, se renueva cada 24 h)."
-                    : "Sincronización automática cada 24 h activa en segundo plano.");
+                    ? $"Sincronización pública: {LocalTime(syncedAt.Value)} ({Number(extCount)} modelos)."
+                    : "Sincronización automática cada 24 h.");
         }
 
-        if (isCodex)
+        if (state.Kind == ProviderKind.Codex)
         {
             var planLabel = FormatPlanLabel(sample.Quota.Text("plan"), sample.IsWeeklyOnly, ProviderKind.Codex);
-            OverviewUi.CodexSourceDetail.Text = $"Plan detectado: {planLabel} · Última lectura {LocalTime(sample.At)} ({Number(sample.Quota.Count("readMs"))} ms).\n"
+            SettingsUi.CodexSourceDetail.Text = $"Plan: {planLabel} · Lectura {LocalTime(sample.At)} ({Number(sample.Quota.Count("readMs"))} ms).\n"
                 + $"Rollouts: {Number(read)}/{Number(discovered)} archivos · {Number(requestCount)} pasos (24 h)"
-                + (unverified > 0 ? $" · {Number(unverified)} excluidos sin cuenta verificable." : ".");
+                + (unverified > 0 ? $" · {Number(unverified)} sin cuenta verificable." : ".");
         }
-        else
+        else if (state.Kind == ProviderKind.Antigravity)
         {
-            OverviewUi.AgSourceDetail.Text = (sample.Quota.Text("source") == "agy-cli"
+            SettingsUi.AgSourceDetail.Text = (sample.Quota.Text("source") == "agy-cli"
                     ? $"agy /usage: {LocalTime(sample.At)} ({Number(sample.Quota.Count("readMs"))} ms · 0 tokens).\n"
                     : "Esperando lectura de agy /usage.\n")
-                + (sample.AccountScope is null ? "Cuenta sin verificar. La cuota disponible corresponde a la lectura indicada.\n" : "")
-                + $"SQLite: {Number(read)}/{Number(discovered)} chats · {Number(requestCount)} pasos en las últimas 24 h.";
+                + (sample.AccountScope is null ? "Cuenta sin verificar.\n" : "")
+                + $"SQLite: {Number(read)}/{Number(discovered)} chats · {Number(requestCount)} pasos (24 h).";
+        }
+        else if (state.Kind == ProviderKind.ClaudeCode)
+        {
+            var planLabel = FormatPlanLabel(sample.Quota.Text("plan"), sample.IsWeeklyOnly, ProviderKind.ClaudeCode);
+            SettingsUi.ClaudeSourceDetail.Text = (sample.Quota.Text("source") is "claude-statusline" or "claude-jsonl"
+                    ? $"Plan: {planLabel} · Cuota vía {sample.Quota.Text("source")} ({LocalTime(sample.At)}).\n"
+                    : "Chats y costos locales activos · activá el puente statusLine para cuota 5 h/semanal.\n")
+                + $"Sesiones JSONL: {Number(read)}/{Number(discovered)} archivos · {Number(requestCount)} pasos (24 h).";
         }
     }
 
@@ -177,72 +399,21 @@ public partial class MainWindow
     {
         var left = sample.Left(minutes, pool);
         text.Text = Percent(left);
-        bar.Value = left ?? 0;
+        Motion.AnimateProgress(bar, left ?? 0);
         var brushKey = left is < 15 ? "AccentDanger" : left is < 30 ? "AccentAmber" : defaultBrushKey;
         bar.SetResourceReference(ProgressBar.ForegroundProperty, brushKey);
-        if (sample.Window(minutes, pool).Date("resetsAt") is { } time)
+        text.SetResourceReference(TextBlock.ForegroundProperty, brushKey);
+        if (sample.Window(minutes, pool).Date("resetsAt") is { } time && time.Year >= 2000)
         {
             reset.Text = FormatCountdown(time);
             reset.ToolTip = $"Reinicio exacto: {LocalTime(time)}";
         }
         else
         {
-            reset.Text = "Sin datos de reinicio";
+            reset.Text = left is >= 99.9 ? "Sin uso en esta ventana" : "—";
             reset.ToolTip = null;
         }
     }
 
-    private void RefreshHistoryIfVisible()
-    {
-        var state = providers[overviewChartProvider];
-        if (OverviewPanel.Visibility != Visibility.Visible || !state.HistoryDirty) return;
-        state.HistoryDirty = false;
-        RefreshHistoryTable();
-    }
-
-    private void RefreshHistoryTable()
-    {
-        if (OverviewUi.HistoryGrid is null) return;
-        var state = providers[overviewChartProvider];
-        UpdateOverviewChartButtons();
-        var isCodex = state.Kind == ProviderKind.Codex;
-        var pool = state.PrimaryQuotaPool;
-        var minutes = state.QuotaFor(pool).HasFiveHours ? 300 : 10080;
-
-        var reversed = state.Samples.OrderByDescending(s => s.At).ToArray();
-        var (pagedSamples, _) = state.HistoryPager.Slice(reversed);
-        var pageOffset = state.HistoryPager.FirstItemIndex;
-
-        var rows = new object[pagedSamples.Length];
-        for (var i = 0; i < pagedSamples.Length; i++)
-        {
-            var sample = pagedSamples[i];
-            var globalIdx = pageOffset + i;
-            var previous = globalIdx + 1 < reversed.Length ? reversed[globalIdx + 1] : null;
-            var shortVal = sample.Left(300, pool);
-            var weekVal = sample.Left(10080, pool);
-            var tracked = sample.Left(minutes, pool);
-            var prevTracked = previous?.Left(minutes, pool);
-            string deltaStr = "—";
-            if (tracked.HasValue && prevTracked.HasValue && previous?.IsComparableTo(sample, minutes, pool ?? "codex") == true)
-            {
-                var diff = tracked.Value - prevTracked.Value;
-                deltaStr = Math.Abs(diff) < 0.005 ? "0 %" : diff.ToString("+0.##;-0.##;0", Locale) + " %";
-            }
-            rows[i] = new
-            {
-                Time = LocalTime(sample.At),
-                Short = Percent(shortVal),
-                Delta = deltaStr,
-                Week = Percent(weekVal),
-                Storage = isCodex
-                    ? (sample.Saved ? "Codex · Grabación local" : "Solo esta sesión")
-                    : (sample.Quota.Text("source") == "agy-cli" ? "agy CLI · Grabación local" : "Manual"),
-            };
-        }
-
-        OverviewUi.HistoryGrid.ItemsSource = rows;
-        Paginator.RenderBar(OverviewUi.HistoryPagerBar, OverviewUi.HistoryPager, OverviewUi.HistoryPageInfo,
-            reversed.Length, state.HistoryPager, Paginator.TableSizes, RefreshHistoryTable);
-    }
+    private void RefreshHistoryIfVisible() { }
 }

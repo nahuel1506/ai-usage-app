@@ -4,16 +4,16 @@ using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
-using AIUsage.Core.Config;
-using AIUsage.Core.Json;
-using AIUsage.Core.Models;
-using AIUsage.Modules.Benchmarks.Domain;
-using AIUsage.Modules.Benchmarks.Execution;
-using AIUsage.Modules.Benchmarks.Storage;
-using AIUsage.Presentation.Shared;
-using static AIUsage.Core.Formatting.Formatters;
+using QuotaLab.Core.Config;
+using QuotaLab.Core.Json;
+using QuotaLab.Core.Models;
+using QuotaLab.Modules.Benchmarks.Domain;
+using QuotaLab.Modules.Benchmarks.Execution;
+using QuotaLab.Modules.Benchmarks.Storage;
+using QuotaLab.Presentation.Shared;
+using static QuotaLab.Core.Formatting.Formatters;
 
-namespace AIUsage;
+namespace QuotaLab;
 
 public partial class MainWindow
 {
@@ -25,6 +25,7 @@ public partial class MainWindow
         bmDeltaPager.Reset();
         lbDetailOpen = false;
         bmDetailOpen = false;
+        SaveBenchmarkPreferences();
         RenderBenchmarks();
     }
 
@@ -134,10 +135,79 @@ public partial class MainWindow
             if (dialog.ShowDialog(this) != true) return;
             BenchmarkStore.ExportCsv(rows, dialog.FileName);
             ResultsUi.BenchmarkStatus.Text = $"Exportados {Number(rows.Length)} intentos a {Path.GetFileName(dialog.FileName)}.";
+            ResultsUi.BenchmarkStatus.Visibility = Visibility.Visible;
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
             ResultsUi.BenchmarkStatus.Text = "No se pudo exportar el archivo CSV.";
+            ResultsUi.BenchmarkStatus.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void ExportBenchmarksJson(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var rows = FilterLeaderboardModelEffort(GetFilteredBenchmarkRuns(BenchmarkStore.Read()));
+            if (rows.Length == 0)
+            {
+                ResultsUi.BenchmarkStatus.Text = "No hay corridas visibles para exportar.";
+                ResultsUi.BenchmarkStatus.Visibility = Visibility.Visible;
+                return;
+            }
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Exportar corridas anonimizadas (.json)",
+                Filter = "JSON de benchmarks (*.json)|*.json",
+                FileName = $"benchmarks-compartido-{DateTime.Now:yyyyMMdd-HHmm}.json",
+            };
+            if (dialog.ShowDialog(this) != true) return;
+            BenchmarkStore.ExportAnonymizedJson(rows, dialog.FileName);
+            ResultsUi.BenchmarkStatus.Text = $"Exportadas {Number(rows.Length)} corridas anonimizadas a {Path.GetFileName(dialog.FileName)} (sin cuentas ni rutas locales).";
+            ResultsUi.BenchmarkStatus.Visibility = Visibility.Visible;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            ResultsUi.BenchmarkStatus.Text = "No se pudo exportar el archivo JSON.";
+            ResultsUi.BenchmarkStatus.Visibility = Visibility.Visible;
+        }
+    }
+
+    private void ImportBenchmarksJson(object sender, RoutedEventArgs e)
+    {
+        if (benchmarkSuiteRunning)
+        {
+            ResultsUi.BenchmarkStatus.Text = "Esperá a que termine el benchmark actual antes de importar corridas.";
+            ResultsUi.BenchmarkStatus.Visibility = Visibility.Visible;
+            return;
+        }
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Importar corridas anonimizadas de benchmarks (.json)",
+            Filter = "JSON de benchmarks (*.json)|*.json",
+            CheckFileExists = true,
+        };
+        if (dialog.ShowDialog(this) != true) return;
+        try
+        {
+            var summary = BenchmarkStore.ImportAnonymizedJson(dialog.FileName);
+            RenderBenchmarks();
+            if (IsVersusVisible) RenderVersus();
+            var parts = new List<string> { $"Se importaron {Number(summary.Imported)} corridas nuevas" };
+            if (summary.Duplicates > 0) parts.Add($"{Number(summary.Duplicates)} duplicadas omitidas");
+            if (summary.Invalid > 0) parts.Add($"{Number(summary.Invalid)} inválidas ignoradas");
+            ResultsUi.BenchmarkStatus.Text = string.Join(" · ", parts) + ".";
+            ResultsUi.BenchmarkStatus.Visibility = Visibility.Visible;
+        }
+        catch (InvalidDataException error)
+        {
+            ResultsUi.BenchmarkStatus.Text = error.Message;
+            ResultsUi.BenchmarkStatus.Visibility = Visibility.Visible;
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+        {
+            ResultsUi.BenchmarkStatus.Text = "No se pudo importar el archivo JSON de benchmarks.";
+            ResultsUi.BenchmarkStatus.Visibility = Visibility.Visible;
         }
     }
 
@@ -179,9 +249,11 @@ public partial class MainWindow
         updatingBenchmarkFilters = true;
         try
         {
-            var currentTaskId = (RunUi.BenchmarkTaskPicker.SelectedItem as TaskTemplate)?.Id;
+            RestoreBenchmarkPreferences();
+            var savedBm = AppSettings.Load().Benchmarks;
+            var currentTaskId = (RunUi.BenchmarkTaskPicker.SelectedItem as TaskTemplate)?.Id ?? savedBm.LastTaskId;
             var updatedTasks = BenchmarkCatalog.GetEnriched(allRows, task => task.CanRunIsolated &&
-                (providers[ProviderKind.Codex].Detected || task.SupportsAntigravity));
+                (providers[ProviderKind.Codex].Detected || providers[ProviderKind.ClaudeCode].Detected && !task.UsesDocker || task.SupportsAntigravity));
             if (RunUi.BenchmarkTaskPicker.ItemsSource is not TaskTemplate[] existingTasks || !existingTasks.SequenceEqual(updatedTasks))
             {
                 RunUi.BenchmarkTaskPicker.ItemsSource = updatedTasks;
@@ -191,18 +263,24 @@ public partial class MainWindow
             {
                 RunUi.BenchmarkTaskPicker.SelectedIndex = 0;
             }
-            var prevTask = ResultsUi.BenchmarkFilterTask.SelectedItem as string;
+            SyncBenchmarkQueueList(updatedTasks);
+            var prevTask = (ResultsUi.BenchmarkFilterTask.SelectedItem as string) ?? savedBm.LeaderboardTask;
             var taskOptions = new[] { "Todas las tareas" }
                 .Concat(allRows.Select(r => r.Task).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(t => t, TextOrder))
                 .ToArray();
             if (ResultsUi.BenchmarkFilterTask.ItemsSource is not string[] cur || !cur.SequenceEqual(taskOptions))
                 ResultsUi.BenchmarkFilterTask.ItemsSource = taskOptions;
             ResultsUi.BenchmarkFilterTask.SelectedItem = prevTask is not null && taskOptions.Contains(prevTask) ? prevTask : taskOptions[0];
+            if (ResultsUi.ClaudeLeaderboardFilter is not null)
+                ResultsUi.ClaudeLeaderboardFilter.Visibility = VisibleWhen(
+                    providers[ProviderKind.ClaudeCode].Detected ||
+                    allRows.Any(r => r.Attempt.Provider.Equals("ClaudeCode", StringComparison.OrdinalIgnoreCase)));
         }
         finally { updatingBenchmarkFilters = false; }
 
         UpdateBenchmarkTaskDetails();
         UpdateRecentScopeButtons();
+        RefreshPendingQueueBanner();
         _ = EnsureBenchmarkApiCostsAsync(allRows);
         RenderBenchmarkLeaderboard(allRows);
         RenderBenchmarkRunsAndDeltas(allRows, providerName);
@@ -212,13 +290,26 @@ public partial class MainWindow
     private void RenderBenchmarkRunsAndDeltas(List<BenchmarkRun> allRows, string providerName)
     {
         var windows = BenchmarkWindows(allRows.ToArray());
-        ResultsUi.DeltaShortCol.Visibility = ResultsUi.RecentShortCol.Visibility = VisibleWhen(windows.HasFiveHours);
-        ResultsUi.DeltaWeekCol.Visibility = ResultsUi.RecentWeekCol.Visibility = VisibleWhen(windows.HasWeekly);
-        var deltas = BenchmarkLeaderboardEngine.ComputeSkillDeltas(allRows);
+        var show5h = benchmarkAxisMode == "5h" && windows.HasFiveHours;
+        var showWeek = benchmarkAxisMode == "week" && windows.HasWeekly;
+        var showApi = benchmarkAxisMode == "api";
+        ResultsUi.DeltaShortCol.Visibility = ResultsUi.RecentShortCol.Visibility = ResultsUi.DriftShortCol.Visibility = VisibleWhen(show5h);
+        ResultsUi.DeltaWeekCol.Visibility = ResultsUi.RecentWeekCol.Visibility = ResultsUi.DriftWeekCol.Visibility = VisibleWhen(showWeek);
+        ResultsUi.DeltaApiCol.Visibility = ResultsUi.RecentApiCol.Visibility = ResultsUi.DriftApiCol.Visibility = VisibleWhen(showApi);
+
+        var deltas = BenchmarkLeaderboardEngine.ComputeSkillDeltas(allRows, benchmarkApiCosts);
         ResultsUi.BenchmarkSkillDeltaHistory.Visibility = deltas.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (ResultsUi.BenchmarkSkillDeltaExpander is not null)
+            ResultsUi.BenchmarkSkillDeltaExpander.Header = $"Impacto de skills · {deltas.Length} {(deltas.Length == 1 ? "par A/B" : "pares A/B")}";
         var (deltaPage, _) = bmDeltaPager.Slice(deltas);
         ResultsUi.BenchmarkSkillDeltaGrid.ItemsSource = deltaPage;
         Paginator.RenderBar(ResultsUi.BmDeltaPagerBar, ResultsUi.BmDeltaPager, ResultsUi.BmDeltaPageInfo, deltas.Length, bmDeltaPager, Paginator.CompactTableSizes, RenderBenchmarks);
+
+        var driftRows = BenchmarkLeaderboardEngine.ComputeVersionDrift(allRows, benchmarkApiCosts);
+        ResultsUi.BenchmarkDriftCard.Visibility = driftRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (ResultsUi.BenchmarkDriftExpander is not null)
+            ResultsUi.BenchmarkDriftExpander.Header = $"Evolución por fecha y versión · {driftRows.Length} {(driftRows.Length == 1 ? "serie" : "series")}";
+        ResultsUi.BenchmarkDriftGrid.ItemsSource = driftRows;
 
         ResultsUi.BenchmarkStatus.Text = benchmarkCandidate?.Provider != providerName
             ? ""
@@ -229,6 +320,10 @@ public partial class MainWindow
         var recentSource = recentRunsScope == "task" && !string.IsNullOrWhiteSpace(activeRunnerTaskId)
             ? allRows.Where(r => string.Equals(r.Task, activeRunnerTaskId, StringComparison.OrdinalIgnoreCase)).OrderByDescending(r => r.Attempt.Sent).ToArray()
             : allRows.OrderByDescending(r => r.Attempt.Sent).ToArray();
+        if (ResultsUi.BenchmarkRunsExpander is not null)
+            ResultsUi.BenchmarkRunsExpander.Header = recentSource.Length > 0
+                ? $"Historial completo de corridas · {recentSource.Length}"
+                : "Historial completo de corridas";
 
         var prevRunId = (ResultsUi.BenchmarkRunsGrid.SelectedItem as BenchmarkRunRow)?.RunId ?? lastOpenedBmRunId;
         var (runsSlice, _) = bmRunsPager.Slice(recentSource);
@@ -333,7 +428,9 @@ public partial class MainWindow
             ResultsUi.BenchmarkRunDetailCard.Visibility = Visibility.Collapsed;
             return;
         }
+        var wasHidden = ResultsUi.BenchmarkRunDetailCard.Visibility != Visibility.Visible;
         ResultsUi.BenchmarkRunDetailCard.Visibility = Visibility.Visible;
+        if (wasHidden) Motion.RevealDrawer(ResultsUi.BenchmarkRunDetailCard, bringIntoView: true);
         var run = row.Raw;
         var att = run.Attempt;
 
@@ -352,7 +449,7 @@ public partial class MainWindow
             actions.Children.Add(logButton);
         }
         Ui.AddArtifactGradeButtons(actions, run, OpenBenchmarkArtifact, GradeBenchmarkRun, compact: false);
-        var delBtn = new Button { Content = "Eliminar intento", Style = Ui.FindStyle("DangerButton"), Padding = new Thickness(9, 4, 9, 4), FontSize = 11.5, Margin = new Thickness(0, 0, 6, 0) };
+        var delBtn = new Button { Content = "Eliminar intento", Style = Ui.FindStyle("DangerButton"), Padding = new Thickness(9, 4, 9, 4), FontSize = 11.5, Margin = new Thickness(12, 0, 12, 0) };
         delBtn.Click += DeleteSelectedBenchmarkRun;
         actions.Children.Add(delBtn);
         var closeBtn = new Button { Content = "Ocultar detalle ✕", Padding = new Thickness(9, 4, 9, 4), FontSize = 11.5 };
@@ -379,11 +476,14 @@ public partial class MainWindow
         ResultsUi.BenchmarkRunDetailPanel.Children.Add(header);
 
         var runApi = run.RunId is not null && benchmarkApiCosts.TryGetValue(run.RunId, out var rc) ? rc.FormatCompact() : "—";
-        var tiles = new System.Windows.Controls.Primitives.UniformGrid { Columns = 6, Margin = new Thickness(-3, 0, -3, 10) };
+        var tiles = new System.Windows.Controls.Primitives.UniformGrid { Columns = 4, Margin = new Thickness(-3, 0, -3, 10) };
         var windows = BenchmarkWindows(att);
-        if (windows.HasFiveHours) AddMiniMetricTile(tiles, "Cuota 5 h", Ui.FormatReading(att.Short), surfaceAlt, border, muted, primary);
-        if (windows.HasWeekly) AddMiniMetricTile(tiles, "Cuota semanal", Ui.FormatReading(att.Week), surfaceAlt, border, muted, primary);
-        AddMiniMetricTile(tiles, "Costo API equiv.", runApi, surfaceAlt, border, muted, primary);
+        if (benchmarkAxisMode == "api")
+            AddMiniMetricTile(tiles, "Costo API equiv.", runApi, surfaceAlt, border, muted, primary);
+        else if (benchmarkAxisMode == "week" && windows.HasWeekly)
+            AddMiniMetricTile(tiles, "Cuota semanal", Ui.FormatReading(att.Week), surfaceAlt, border, muted, primary);
+        else if (windows.HasFiveHours)
+            AddMiniMetricTile(tiles, "Cuota 5 h", Ui.FormatReading(att.Short), surfaceAlt, border, muted, primary);
         AddMiniMetricTile(tiles, "Tiempo", FormatDuration(att.DurationMs), surfaceAlt, border, muted, primary);
         AddMiniMetricTile(tiles, "Pasos · tokens",
             (att.Calls.HasValue ? $"{Number(att.Calls)} p." : "—") + (att.TokensTotal.HasValue ? $" · {CompactTokens(att.TokensTotal.Value)}" : ""),

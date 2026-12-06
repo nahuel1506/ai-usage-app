@@ -625,7 +625,7 @@ test('solicitudes deduplicadas; ausencias quedan fuera de la suma y de la cobert
 });
 
 test('una solicitud sin identidad que se omite del rollout deja el tramo sin atribución', async () => {
-  const home = await mkdtemp(join(tmpdir(), 'ai-usage-quota-gap-'));
+  const home = await mkdtemp(join(tmpdir(), 'quotalab-quota-gap-'));
   const sessions = join(home, 'sessions');
   const file = join(sessions, 'rollout-fixture.jsonl');
   try {
@@ -933,7 +933,7 @@ test('una pregunta agrupa llamadas propias y delegadas sin convertirlas en otros
 });
 
 test('la sesión elegida recupera mensajes fuera de la cola, procesa anexos y separa otros chats', async () => {
-  const home = await mkdtemp(join(tmpdir(), 'ai-usage-session-test-'));
+  const home = await mkdtemp(join(tmpdir(), 'quotalab-session-test-'));
   try {
     const sessions = join(home, 'sessions');
     const archives = join(home, 'archived_sessions');
@@ -1044,7 +1044,7 @@ test('vincula carpetas movidas y agrupa carpetas históricas sin cambiar asignac
 });
 
 test('recupera una lectura anterior de la misma cuenta aunque se reinicie el monitor', async () => {
-  const folder = await mkdtemp(join(tmpdir(), 'ai-usage-recording-test-'));
+  const folder = await mkdtemp(join(tmpdir(), 'quotalab-recording-test-'));
   const file = join(folder, 'codex-0123.jsonl');
   try {
     const scope = await recordingScope(folder, 'account-a');
@@ -1134,7 +1134,7 @@ test('detecta mensajes de usuario sin content_item_metadata, envíos en medio de
   assert.equal(recordedQuotaPoints([legacyWeeklyOnly], 'account-scope', { snapshots: weekObs }).length, 1);
 
   // Incremental cache detects appended bytes even when mtime stays identical (Windows NTFS behavior)
-  const home = await mkdtemp(join(tmpdir(), 'ai-usage-mtime-test-'));
+  const home = await mkdtemp(join(tmpdir(), 'quotalab-mtime-test-'));
   try {
     const sessions = join(home, 'sessions');
     await mkdir(sessions);
@@ -1165,7 +1165,7 @@ test('detecta mensajes de usuario sin content_item_metadata, envíos en medio de
 });
 
 test('oculta subagentes guardian de Codex del catálogo, recupera chats legacy verificados por thread/list y filtra bloques ambientales', async () => {
-  const home = await mkdtemp(join(tmpdir(), 'ai-usage-codex-subagent-test-'));
+  const home = await mkdtemp(join(tmpdir(), 'quotalab-codex-subagent-test-'));
   try {
     const sessions = join(home, 'sessions');
     await mkdir(sessions);

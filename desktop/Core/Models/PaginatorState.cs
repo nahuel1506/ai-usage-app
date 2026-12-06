@@ -1,4 +1,4 @@
-namespace AIUsage.Core.Models;
+namespace QuotaLab.Core.Models;
 
 /// <summary>
 /// Tracks current page index and coherent page size for any paginated table, card grid, or list.

@@ -4,12 +4,12 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
-using AIUsage.Core.Json;
-using AIUsage.Modules.Benchmarks.Domain;
-using AIUsage.Modules.Benchmarks.Storage;
-using static AIUsage.Core.Formatting.Formatters;
+using QuotaLab.Core.Json;
+using QuotaLab.Modules.Benchmarks.Domain;
+using QuotaLab.Modules.Benchmarks.Storage;
+using static QuotaLab.Core.Formatting.Formatters;
 
-namespace AIUsage.Presentation.Shared;
+namespace QuotaLab.Presentation.Shared;
 
 /// <summary>
 /// Shared WPF UI primitives, theme resource accessors, icons, segmented toggle styling,
@@ -220,13 +220,13 @@ internal static class Ui
     internal static string FormatReading(BenchmarkReading? reading) => reading switch
     {
         null => "—",
-        { Drop: { } drop, Status: "observed" } => $"{Percent(drop)} observado",
-        { Drop: { } drop, Status: "partial" } => $"{Percent(drop)} parcial",
+        { Drop: { } drop, Status: "observed" } => Percent(drop),
+        { Drop: { } drop, Status: "partial" } => $"{Percent(drop)} (parcial)",
         { Status: "shared" } => "Compartido",
         { Status: "discontinuity" or "reset" } => "Reinició",
-        { Status: "outside" } => "Sin lectura",
+        { Status: "outside" or "unavailable" or "" } => "—",
         { Status: "combined" } => "Combinado",
-        _ => reading.Status ?? "—",
+        _ => "—",
     };
 
     private static readonly System.Text.RegularExpressions.Regex SafeModelIdPattern =
@@ -251,22 +251,35 @@ internal static class Ui
             .Where(o => IsSafeModelId(o.Id) && o.Efforts.Length > 0)
             .ToArray();
 
+    internal static bool IsTimeoutRun(BenchmarkRun run) =>
+        string.Equals(run.RunStatus, "Tiempo agotado", StringComparison.OrdinalIgnoreCase)
+        || (run.Evaluation?.Method?.Contains("tiempo agotado", StringComparison.OrdinalIgnoreCase) == true);
+
     internal static (string Text, Brush Color) FormatVerdict(BenchmarkRun run)
     {
         var scoreSuffix = run.Evaluation is { Completed: { } c, Total: > 0 } ? $" ({c}/{run.Evaluation.Total})" : "";
+        var timedOut = IsTimeoutRun(run);
+        var isVisual = IsVisualOrManualGrading(run);
         var text = run.Passed switch
         {
             true => "✓ Pasó" + scoreSuffix,
-            false => "✗ Falló" + scoreSuffix,
-            _ => run.Evaluation?.ArtifactsDir is not null ? "Revisar visual" : (run.RunStatus ?? "Sin evaluar"),
+            false => (timedOut ? "⏱ Tiempo agotado" : "✗ Falló") + scoreSuffix,
+            _ => isVisual ? "Revisar visual" : (run.RunStatus ?? "Sin evaluar"),
         };
         var color = run.Passed switch
         {
             true => Theme("AccentSuccess"),
-            false => Theme("AccentDanger"),
+            false => timedOut ? Theme("AccentAmber") : Theme("AccentDanger"),
             _ => Theme("AccentAmber"),
         };
         return (text, color);
+    }
+
+    internal static bool IsVisualOrManualGrading(BenchmarkRun run)
+    {
+        var method = run.Evaluation?.Method ?? "";
+        return method.Contains("visual", StringComparison.OrdinalIgnoreCase)
+            || method.Contains("manual", StringComparison.OrdinalIgnoreCase);
     }
 
     /// <summary>
@@ -284,15 +297,38 @@ internal static class Ui
 
         if (run.Evaluation?.ArtifactsDir is { } artDir && Directory.Exists(artDir))
         {
-            var openBtn = new Button { Content = "Abrir resultado", Padding = pad, FontSize = fs, Margin = new Thickness(0, 0, 5, 0) };
-            openBtn.Click += (_, _) => onOpenArtifact(artDir, run.Evaluation?.EntryFile);
+            var isWebEntry = run.Evaluation.EntryFile?.EndsWith(".html", StringComparison.OrdinalIgnoreCase) == true;
+            var openBtn = new Button
+            {
+                Content = isWebEntry ? "Abrir resultado" : "Abrir código",
+                Style = FindStyle("SubtleAccentButton"),
+                Padding = pad,
+                FontSize = fs,
+                Margin = new Thickness(0, 0, 6, 0),
+                ToolTip = isWebEntry ? "Abrir archivo visual generado" : "Abrir carpeta con el código generado por el modelo",
+            };
+            openBtn.Click += (_, _) => onOpenArtifact(artDir, isWebEntry ? run.Evaluation?.EntryFile : null);
             target.Children.Add(openBtn);
         }
-        if (run.Evaluation?.ArtifactsDir is not null || run.Passed is null)
+        if (IsVisualOrManualGrading(run) || (run.Passed is null && string.IsNullOrWhiteSpace(run.RunStatus)))
         {
-            var passBtn = new Button { Content = "✓ Pasó", Padding = pad, FontSize = fs, Margin = new Thickness(0, 0, 4, 0) };
+            var passBtn = new Button
+            {
+                Content = "✓ Pasó",
+                Style = FindStyle("SuccessButton"),
+                Padding = pad,
+                FontSize = fs,
+                Margin = new Thickness(0, 0, 8, 0),
+            };
             passBtn.Click += (_, _) => onGrade(run, true);
-            var failBtn = new Button { Content = "✗ Falló", Padding = pad, FontSize = fs, Margin = new Thickness(0, 0, 5, 0) };
+            var failBtn = new Button
+            {
+                Content = "✗ Falló",
+                Style = FindStyle("WarningButton"),
+                Padding = pad,
+                FontSize = fs,
+                Margin = new Thickness(0, 0, 5, 0),
+            };
             failBtn.Click += (_, _) => onGrade(run, false);
             target.Children.Add(passBtn);
             target.Children.Add(failBtn);

@@ -79,6 +79,11 @@ async function readTailJsonlFile(path, size, rows, acceptRecord) {
   }
 }
 
+export function monthlyRecordingPath(folder, provider, now = new Date()) {
+  const ym = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}`;
+  return join(folder, `${provider}-${ym}.jsonl`);
+}
+
 async function readJsonlTailDirectory(folder, filePattern, acceptRecord) {
   let entries;
   try { entries = await readdir(folder, { withFileTypes: true }); }
@@ -95,10 +100,15 @@ async function readJsonlTailDirectory(folder, filePattern, acceptRecord) {
     }
   });
   const files = statResults.filter(Boolean).sort((left, right) => right.mtimeMs - left.mtimeMs);
-  const rows = [];
-  for (const file of files.slice(0, MAX_FILES)) {
-    try { await readTailJsonlFile(file.path, file.size, rows, acceptRecord); }
+  const perFile = await mapConcurrent(files.slice(0, MAX_FILES), 8, async file => {
+    const local = [];
+    try { await readTailJsonlFile(file.path, file.size, local, acceptRecord); }
     catch { /* The other recordings remain usable. */ }
+    return local;
+  });
+  const rows = [];
+  for (const local of perFile) {
+    for (const item of local) rows.push(item);
   }
   return rows.sort((left, right) => left.time - right.time).slice(-MAX_CAPTURE_COUNT);
 }
@@ -194,6 +204,44 @@ export function antigravityQuotaPoints(records) {
       out.push({
         ...row,
         pool: row.pool || 'gemini',
+        plan,
+        time,
+        scope: 'same',
+        source,
+        recorded: Boolean(record.recorded),
+      });
+    }
+    return out;
+  });
+}
+
+export function readClaudeRecordings(folder, accountScope = null) {
+  return readJsonlTailDirectory(folder, /^claude-[a-f0-9-]+\.jsonl$/i, record => {
+    const time = Date.parse(record.quota?.observedAt);
+    const recordScope = typeof record.accountScope === 'string' && record.accountScope ? record.accountScope : null;
+    if (record.type === 'sample' && Array.isArray(record.quota?.windows) && record.quota.windows.length &&
+        Number.isFinite(time) && (!accountScope || recordScope === null || recordScope === accountScope)) {
+      return { time, quota: record.quota, accountScope: recordScope, recorded: true };
+    }
+    return null;
+  });
+}
+
+export function claudeQuotaPoints(records) {
+  if (!Array.isArray(records) || !records.length) return [];
+  return records.flatMap(record => {
+    const time = record.time ?? Date.parse(record.quota?.observedAt);
+    if (!Number.isFinite(time)) return [];
+    const source = record.quota?.source || 'claude-statusline';
+    const plan = record.quota?.plan || 'Claude';
+    const out = [];
+    for (const row of record.quota?.windows ?? []) {
+      const resetMs = Date.parse(row.resetsAt);
+      if (!MAIN_WINDOWS.includes(row.minutes) || !Number.isFinite(row.usedPercent) || row.usedPercent < 0 ||
+          !Number.isFinite(resetMs) || resetMs <= 86_400_000) continue;
+      out.push({
+        ...row,
+        pool: row.pool || 'claude',
         plan,
         time,
         scope: 'same',

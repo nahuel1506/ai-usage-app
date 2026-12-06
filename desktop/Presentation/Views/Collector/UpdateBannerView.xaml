@@ -1,0 +1,22 @@
+<UserControl x:Class="QuotaLab.Presentation.Views.Collector.UpdateBannerView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Visibility="Collapsed">
+    <Border Margin="0,0,0,14" Padding="14,10" CornerRadius="10"
+            Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}" BorderThickness="1">
+        <DockPanel LastChildFill="True">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
+                <Button x:Name="NotesButton" Click="ShowNotes" Content="Ver novedades" Padding="10,6" Margin="0,0,8,0" Visibility="Collapsed"/>
+                <Button x:Name="ActionButton" Style="{StaticResource PrimaryButton}" Click="TriggerAction" Content="Actualizar y reiniciar" Padding="12,6"/>
+                <Button x:Name="DismissButton" Click="Dismiss" Content="Después" Padding="10,6" Margin="8,0,0,0"/>
+            </StackPanel>
+            <DockPanel VerticalAlignment="Center">
+                <Ellipse x:Name="StatusDot" DockPanel.Dock="Left" Width="8" Height="8" Fill="{DynamicResource AccentPrimary}" Margin="0,0,10,0" VerticalAlignment="Center"/>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock x:Name="TitleText" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}"/>
+                    <TextBlock x:Name="DetailText" FontSize="11.5" Foreground="{DynamicResource TextMuted}" TextWrapping="Wrap"/>
+                </StackPanel>
+            </DockPanel>
+        </DockPanel>
+    </Border>
+</UserControl>

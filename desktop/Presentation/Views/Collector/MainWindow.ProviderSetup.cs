@@ -4,11 +4,11 @@ using System.IO;
 using System.Net.Http;
 using System.Text.Json;
 using System.Windows;
-using AIUsage.Core.Config;
-using AIUsage.Core.Models;
-using AIUsage.Modules.Collection;
+using QuotaLab.Core.Config;
+using QuotaLab.Core.Models;
+using QuotaLab.Modules.Collection;
 
-namespace AIUsage;
+namespace QuotaLab;
 
 public partial class MainWindow
 {
@@ -21,8 +21,20 @@ public partial class MainWindow
     private string? antigravityQuotaFailure;
     private string? codexSetupError;
     private string? codexQuotaFailure;
+    private string? claudeSetupError;
+    private string? claudeQuotaFailure;
     private bool agyAvailable;
     private string? detectedCodexPath;
+    private string? detectedAgyPath;
+    private string? detectedClaudePath;
+
+    internal sealed record ProviderDiagnostic(
+        ProviderKind Kind,
+        string Name,
+        bool Detected,
+        string? CliPath,
+        string? HomePath,
+        string StatusDetail);
 
     private ProviderState[] DetectedProviders() => providers.Values.Where(state => state.Detected).ToArray();
 
@@ -31,17 +43,19 @@ public partial class MainWindow
 
     private static Visibility VisibleWhen(bool condition) => condition ? Visibility.Visible : Visibility.Collapsed;
 
-    private static bool HasLocalCodexHome()
-    {
-        try
-        {
-            var authPath = AppConfig.Current.ResolveCodexAuthPath();
-            if (File.Exists(authPath)) return true;
-            var homeDir = Path.GetDirectoryName(authPath);
-            return homeDir is not null && Directory.Exists(Path.Combine(homeDir, "sessions"));
-        }
-        catch { return false; }
-    }
+    private static bool HasLocalCodexHome() => CodexLocator.HasCodexData(CodexLocator.FindCodexHome());
+    private static bool HasLocalAntigravityHome() => AntigravityLocator.HasAntigravityData(AntigravityLocator.FindAntigravityHome());
+    private static bool HasLocalClaudeHome() => ClaudeLocator.HasClaudeData(ClaudeLocator.FindClaudeHome());
+
+    internal ProviderDiagnostic[] GetProviderDiagnostics() =>
+    [
+        new(ProviderKind.Codex, "Codex", providers[ProviderKind.Codex].Detected,
+            detectedCodexPath, CodexLocator.FindCodexHome(), providers[ProviderKind.Codex].StatusMessage),
+        new(ProviderKind.Antigravity, "Antigravity", providers[ProviderKind.Antigravity].Detected,
+            detectedAgyPath, AntigravityLocator.FindAntigravityHome(), providers[ProviderKind.Antigravity].StatusMessage),
+        new(ProviderKind.ClaudeCode, "Claude Code", providers[ProviderKind.ClaudeCode].Detected,
+            detectedClaudePath, ClaudeLocator.FindClaudeHome(), providers[ProviderKind.ClaudeCode].StatusMessage),
+    ];
 
     private async Task DetectProvidersAsync()
     {
@@ -50,27 +64,48 @@ public partial class MainWindow
         UpdateButtons();
         try
         {
-            var codex = Collector.GetCodexPathAsync();
-            var antigravityDesktop = await Task.Run(AntigravitySetup.FindDesktop);
-            var codexPath = await codex;
-            var hasCodex = codexPath is not null || HasLocalCodexHome();
+            var codexTask = Collector.GetCodexPathAsync();
+            var agyTask = Collector.GetAgyPathAsync();
+            var claudeTask = Collector.GetClaudePathAsync();
+            var agDesktopTask = Task.Run(AntigravityLocator.FindDesktop);
+            var homesTask = Task.Run(() => (
+                Codex: HasLocalCodexHome(),
+                Antigravity: HasLocalAntigravityHome(),
+                Claude: HasLocalClaudeHome(),
+                ClaudeBridge: ClaudeSetup.IsStatusLineBridgeInstalled()));
+
+            await Task.WhenAll(codexTask, agyTask, claudeTask, agDesktopTask, homesTask);
+            var codexPath = codexTask.Result;
+            var agyPath = agyTask.Result;
+            var claudePath = claudeTask.Result;
+            var antigravityDesktop = agDesktopTask.Result;
+            var homes = homesTask.Result;
+            claudeStatusLineBridgeInstalled = homes.ClaudeBridge;
             if (lifetime.IsCancellationRequested) return;
 
-            var codexPathChanged = !string.Equals(codexPath, detectedCodexPath, StringComparison.OrdinalIgnoreCase);
+            var hasCodex = codexPath is not null || homes.Codex;
+            var hasAntigravity = agyPath is not null || antigravityDesktop is not null || homes.Antigravity;
+            var hasClaude = claudePath is not null || homes.Claude;
+
+            await RestartCollectorIfPathChangedAsync(ProviderKind.Codex, codexPath, detectedCodexPath);
+            await RestartCollectorIfPathChangedAsync(ProviderKind.Antigravity, agyPath, detectedAgyPath);
+            await RestartCollectorIfPathChangedAsync(ProviderKind.ClaudeCode, claudePath, detectedClaudePath);
+
             detectedCodexPath = codexPath;
-            if (codexPathChanged && codexPath is not null && providers[ProviderKind.Codex].Active is { } staleCodex)
-            {
-                providers[ProviderKind.Codex].Stopping = true;
-                await StopSafeAsync(staleCodex);
-            }
+            detectedAgyPath = agyPath;
+            detectedClaudePath = claudePath;
 
             var wasAgyAvailable = agyAvailable;
-            agyAvailable = AppConfig.Current.ResolveAgy() is not null;
-            var hasAntigravity = agyAvailable || antigravityDesktop is not null;
+            agyAvailable = agyPath is not null;
+
             var changed = hasCodex != providers[ProviderKind.Codex].Detected ||
-                          hasAntigravity != providers[ProviderKind.Antigravity].Detected || wasAgyAvailable != agyAvailable;
+                          hasAntigravity != providers[ProviderKind.Antigravity].Detected ||
+                          hasClaude != providers[ProviderKind.ClaudeCode].Detected ||
+                          wasAgyAvailable != agyAvailable;
+
             providers[ProviderKind.Codex].Detected = hasCodex;
             providers[ProviderKind.Antigravity].Detected = hasAntigravity;
+            providers[ProviderKind.ClaudeCode].Detected = hasClaude;
             providersChecked = true;
             if (changed) requestedVersusCatalogs = false;
 
@@ -88,42 +123,74 @@ public partial class MainWindow
         }
     }
 
+    private async Task RestartCollectorIfPathChangedAsync(ProviderKind kind, string? newPath, string? oldPath)
+    {
+        if (newPath is null || string.Equals(newPath, oldPath, StringComparison.OrdinalIgnoreCase)) return;
+        if (providers[kind].Active is { } stale)
+        {
+            providers[kind].Stopping = true;
+            await StopSafeAsync(stale);
+        }
+    }
+
     private void ApplyProviderAvailability()
     {
         var codex = providers[ProviderKind.Codex].Detected;
         var antigravity = providers[ProviderKind.Antigravity].Detected;
-        var any = codex || antigravity;
-        var both = codex && antigravity;
-        var fallback = codex ? ProviderKind.Codex : ProviderKind.Antigravity;
-        OverviewUi.CodexOverviewCard.Visibility = OverviewUi.CodexSourceCard.Visibility = VisibleWhen(codex);
-        OverviewUi.AntigravityOverviewCard.Visibility = OverviewUi.AntigravitySourceCard.Visibility = VisibleWhen(antigravity);
-        OverviewUi.QuotaEvolutionCard.Visibility = OverviewUi.QuotaHistoryCard.Visibility = VisibleWhen(any);
-        OverviewUi.OverviewProviderPicker.Visibility = VisibleWhen(both);
+        var claude = providers[ProviderKind.ClaudeCode].Detected;
+        var detectedCount = (codex ? 1 : 0) + (antigravity ? 1 : 0) + (claude ? 1 : 0);
+        var any = detectedCount > 0;
+        var multi = detectedCount > 1;
+        var fallback = codex ? ProviderKind.Codex
+            : antigravity ? ProviderKind.Antigravity
+            : ProviderKind.ClaudeCode;
+
+        OverviewUi.CodexOverviewCard.Visibility = SettingsUi.CodexSourceCard.Visibility = VisibleWhen(codex);
+        OverviewUi.AntigravityOverviewCard.Visibility = SettingsUi.AntigravitySourceCard.Visibility = VisibleWhen(antigravity);
+        OverviewUi.ClaudeOverviewCard.Visibility = SettingsUi.ClaudeSourceCard.Visibility = VisibleWhen(claude);
+        OverviewUi.QuotaEvolutionCard.Visibility = VisibleWhen(any);
+        OverviewUi.OverviewProviderPicker.Visibility = VisibleWhen(multi);
+        OverviewUi.OvChartAllBtn.Visibility = VisibleWhen(multi);
+        OverviewUi.OvChartCodexBtn.Visibility = VisibleWhen(codex);
+        OverviewUi.OvChartAgBtn.Visibility = VisibleWhen(antigravity);
+        OverviewUi.OvChartClaudeBtn.Visibility = VisibleWhen(claude);
+
         OverviewUi.ProviderDiscoveryCard.Visibility = VisibleWhen(!any);
         OverviewUi.ProviderDiscoveryTitle.Text = providersChecked ? "No se detectaron agentes" : "Buscando agentes…";
         OverviewUi.ProviderDiscoveryHint.Visibility = VisibleWhen(providersChecked && !any);
-        OverviewUi.ProviderLocateCodexButton.Visibility = VisibleWhen(providersChecked && !any);
+        OverviewUi.ProviderLocateButtons.Visibility = VisibleWhen(providersChecked && !any);
+
         ActivityUi.ActProvCodexBtn.Visibility = VisibleWhen(codex);
         ActivityUi.ActProvAgBtn.Visibility = VisibleWhen(antigravity);
-        ActivityUi.CodexColumn.Width = new GridLength(codex ? 1 : 0, GridUnitType.Star);
-        ActivityUi.AntigravityColumn.Width = new GridLength(antigravity ? 1 : 0, GridUnitType.Star);
-        ActivityUi.ProviderGap.Width = new GridLength(both ? 12 : 0);
+        ActivityUi.ActProvClaudeBtn.Visibility = VisibleWhen(claude);
+        ActivityUi.ActivityProvidersGrid.Columns = Math.Max(1, detectedCount);
+
         ActivityNav.Visibility = VisibleWhen(any);
-        ValueUi.ValueProviderPicker.Visibility = VisibleWhen(both);
+        ValueUi.ValueProviderPicker.Visibility = VisibleWhen(multi);
+        ValueUi.ValProvCodexBtn.Visibility = VisibleWhen(codex);
+        ValueUi.ValProvAgBtn.Visibility = VisibleWhen(antigravity);
+        ValueUi.ValProvClaudeBtn.Visibility = VisibleWhen(claude);
         BenchmarksUi.BmValueTab.Visibility = VisibleWhen(any);
         ResultsUi.CodexLeaderboardFilter.Visibility = VisibleWhen(codex);
         ResultsUi.AntigravityLeaderboardFilter.Visibility = VisibleWhen(antigravity);
+        ResultsUi.ClaudeLeaderboardFilter.Visibility = VisibleWhen(claude);
 
         if (!any && activePage == "activity") SelectPage("overview");
         if (!any && IsValueTabVisible) BenchmarksUi.BenchmarksTabControl.SelectedItem = BenchmarksUi.BmResultsTab;
-        if (any && !providers[overviewChartProvider].Detected)
+        if (any && !multi)
         {
             overviewChartProvider = fallback;
             providers[fallback].HistoryDirty = true;
         }
+        else if (any && overviewChartProvider is { } selProv && !providers[selProv].Detected)
+        {
+            overviewChartProvider = null;
+        }
         if (any && !providers[valueProvider].Detected) valueProvider = fallback;
         if (any && !Current.Detected) SelectProvider(fallback, refreshView: true);
+
         UpdateOverviewChartButtons();
+        UpdateValueProviderButtons();
         RefreshHistoryIfVisible();
         DrawVisibleCharts();
         if (activePage == "benchmarks")
@@ -133,7 +200,9 @@ public partial class MainWindow
         }
         UpdateCodexSetup();
         UpdateAntigravitySetup();
+        UpdateClaudeSetup();
         RefreshTopStatus();
+        RefreshTrayTooltip();
     }
 
     private void UpdateCodexSetup()
@@ -151,7 +220,9 @@ public partial class MainWindow
         }
     }
 
-    private async void LocateCodex(object sender, RoutedEventArgs e)
+    private async void LocateCodex(object sender, RoutedEventArgs e) => await LocateCodexInteractiveAsync();
+
+    internal async Task<bool> LocateCodexInteractiveAsync()
     {
         try
         {
@@ -161,13 +232,13 @@ public partial class MainWindow
                 Filter = "Codex (codex.exe;codex.cmd)|codex.exe;codex.cmd|Todos los ejecutables (*.exe;*.cmd)|*.exe;*.cmd",
                 CheckFileExists = true,
             };
-            if (dialog.ShowDialog(this) != true) return;
+            if (dialog.ShowDialog(this) != true) return false;
             var resolved = Collector.ResolveCodexCliFromCandidate(dialog.FileName);
             if (resolved is null)
             {
                 codexSetupError = "Ese archivo no contiene un ejecutable CLI de Codex válido. Buscá codex.exe (por ejemplo en resources\\codex.exe).";
                 UpdateCodexSetup();
-                return;
+                return false;
             }
             codexSetupError = null;
             codexQuotaFailure = null;
@@ -175,26 +246,105 @@ public partial class MainWindow
             Collector.SetCodexPath(resolved);
             await DetectProvidersAsync();
             await RefreshProviderAsync(providers[ProviderKind.Codex]);
+            return true;
         }
         catch (Exception error)
         {
             App.LogCrash("LocateCodex", error);
             codexSetupError = "No se pudo configurar la ruta de Codex. Probá de nuevo.";
             UpdateCodexSetup();
+            return false;
+        }
+    }
+
+    private async void LocateAgy(object sender, RoutedEventArgs e) => await LocateAgyInteractiveAsync();
+
+    internal async Task<bool> LocateAgyInteractiveAsync()
+    {
+        try
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Seleccioná agy.exe (o Antigravity.exe)",
+                Filter = "Antigravity (agy.exe;Antigravity.exe)|agy.exe;Antigravity.exe|Todos los ejecutables (*.exe)|*.exe",
+                CheckFileExists = true,
+            };
+            if (dialog.ShowDialog(this) != true) return false;
+            var resolved = Collector.ResolveAgyCliFromCandidate(dialog.FileName);
+            if (resolved is null)
+            {
+                antigravitySetupError = "Ese archivo no corresponde a agy.exe. Podés elegir agy.exe o usar 'Instalar lector de cuota'.";
+                UpdateAntigravitySetup();
+                return false;
+            }
+            antigravitySetupError = null;
+            antigravityQuotaFailure = null;
+            AppSettings.SaveAgyExecutablePath(resolved);
+            Collector.SetAgyPath(resolved);
+            await DetectProvidersAsync();
+            await RefreshProviderAsync(providers[ProviderKind.Antigravity]);
+            return true;
+        }
+        catch (Exception error)
+        {
+            App.LogCrash("LocateAgy", error);
+            antigravitySetupError = "No se pudo configurar la ruta de Antigravity CLI. Probá de nuevo.";
+            UpdateAntigravitySetup();
+            return false;
+        }
+    }
+
+    private async void LocateClaude(object sender, RoutedEventArgs e) => await LocateClaudeInteractiveAsync();
+
+    internal async Task<bool> LocateClaudeInteractiveAsync()
+    {
+        try
+        {
+            var dialog = new Microsoft.Win32.OpenFileDialog
+            {
+                Title = "Seleccioná claude.exe (o claude.cmd)",
+                Filter = "Claude Code (claude.exe;claude.cmd;claude.bat)|claude.exe;claude.cmd;claude.bat|Todos los ejecutables (*.exe;*.cmd;*.bat)|*.exe;*.cmd;*.bat",
+                CheckFileExists = true,
+            };
+            if (dialog.ShowDialog(this) != true) return false;
+            var resolved = Collector.ResolveClaudeCliFromCandidate(dialog.FileName);
+            if (resolved is null)
+            {
+                claudeSetupError = "Ese archivo no corresponde al CLI de Claude Code (evitá el ejecutable de escritorio Electron). Buscá claude.exe en .local\\bin o claude.cmd en npm.";
+                UpdateClaudeSetup();
+                return false;
+            }
+            claudeSetupError = null;
+            claudeQuotaFailure = null;
+            AppSettings.SaveClaudeExecutablePath(resolved);
+            Collector.SetClaudePath(resolved);
+            await DetectProvidersAsync();
+            await RefreshProviderAsync(providers[ProviderKind.ClaudeCode]);
+            return true;
+        }
+        catch (Exception error)
+        {
+            App.LogCrash("LocateClaude", error);
+            claudeSetupError = "No se pudo configurar la ruta de Claude Code. Probá de nuevo.";
+            UpdateClaudeSetup();
+            return false;
         }
     }
 
     private void UpdateAntigravitySetup()
     {
+        if (OverviewUi.AntigravitySetupRow is null) return;
         var signIn = antigravityQuotaFailure == "agy-sign-in-required";
         var missing = !agyAvailable || antigravityQuotaFailure == "agy-missing";
-        var offerSetup = installingAntigravityReader || missing || signIn || antigravitySetupError is not null;
+        var offerSetup = providers[ProviderKind.Antigravity].Detected &&
+            (installingAntigravityReader || missing || signIn || antigravitySetupError is not null);
         OverviewUi.AntigravitySetupRow.Visibility = VisibleWhen(offerSetup);
         OverviewUi.AntigravitySetupButton.Content = installingAntigravityReader ? "Instalando…" : missing ? "Instalar lector de cuota" : "Iniciar sesión";
         OverviewUi.AntigravitySetupButton.IsEnabled = !installingAntigravityReader;
+        OverviewUi.AntigravityLocateButton.Visibility = VisibleWhen(missing && !installingAntigravityReader);
         OverviewUi.AntigravitySetupHint.Text = antigravitySetupError ?? (installingAntigravityReader
             ? (antigravityInstallProgress ?? "Descargando la herramienta oficial de Google…")
-            : missing ? "Para leer tu cuota hace falta la herramienta oficial de Antigravity."
+            : missing ? "Para leer tu cuota hace falta la herramienta oficial de Antigravity (agy.exe)."
             : "Iniciá sesión en Antigravity y volvé a consultar la cuota.");
     }
 
@@ -205,7 +355,7 @@ public partial class MainWindow
         antigravitySetupError = null;
         try
         {
-            if (AppConfig.Current.ResolveAgy() is { } cli)
+            if (await Collector.GetAgyPathAsync() is { } cli)
             {
                 Process.Start(new ProcessStartInfo(cli) { UseShellExecute = true })?.Dispose();
                 SetProviderStatus(providers[ProviderKind.Antigravity], "Volvé a consultar después de iniciar sesión", ProviderStatusLevel.Neutral);
@@ -223,7 +373,9 @@ public partial class MainWindow
             });
             await AntigravitySetup.InstallCliAsync(token, progress);
             token.ThrowIfCancellationRequested();
-            agyAvailable = AppConfig.Current.ResolveAgy() is not null;
+            Collector.InvalidateAgyPath();
+            detectedAgyPath = await Collector.GetAgyPathAsync();
+            agyAvailable = detectedAgyPath is not null;
             antigravityQuotaFailure = null;
             requestedVersusCatalogs = false;
             _ = RefreshProviderAsync(providers[ProviderKind.Antigravity]);
@@ -248,6 +400,56 @@ public partial class MainWindow
             antigravityInstallProgress = null;
             UpdateAntigravitySetup();
             UpdateAppUpdateButton();
+        }
+    }
+
+    private bool claudeStatusLineBridgeInstalled;
+
+    private void UpdateClaudeSetup()
+    {
+        if (OverviewUi.ClaudeSetupRow is null) return;
+        var detected = providers[ProviderKind.ClaudeCode].Detected;
+        var missing = detectedClaudePath is null || claudeQuotaFailure == "claude-missing";
+        var signIn = claudeQuotaFailure == "claude-sign-in-required";
+        var statusLinePending = claudeQuotaFailure == "claude-statusline-required";
+        var needsBridge = statusLinePending && !claudeStatusLineBridgeInstalled;
+        var waitingFirstTurn = statusLinePending && claudeStatusLineBridgeInstalled;
+        var offer = detected && (missing || signIn || needsBridge || waitingFirstTurn || claudeSetupError is not null);
+        OverviewUi.ClaudeSetupRow.Visibility = VisibleWhen(offer);
+        OverviewUi.ClaudeLocateButton.Visibility = VisibleWhen(missing);
+        OverviewUi.ClaudeSetupButton.Visibility = VisibleWhen(!missing && !waitingFirstTurn);
+        OverviewUi.ClaudeSetupButton.Content = signIn ? "Abrir Claude Code" : "Activar lector oficial (statusLine)";
+        OverviewUi.ClaudeSetupHint.Text = claudeSetupError ?? (missing
+            ? "No se encontró claude.exe automáticamente. Ubicalo manualmente."
+            : signIn
+                ? "Iniciá sesión en Claude Code (`claude`) y volvé a consultar."
+                : waitingFirstTurn
+                    ? "Puente statusLine activo · la cuota aparecerá tras tu próxima respuesta en Claude Code."
+                    : "Chats y costos locales activos. Activá el puente oficial statusLine para leer la cuota 5 h y semanal.");
+    }
+
+    private async void SetupClaude(object sender, RoutedEventArgs e)
+    {
+        claudeSetupError = null;
+        try
+        {
+            if (claudeQuotaFailure == "claude-sign-in-required" && await Collector.GetClaudePathAsync() is { } cli)
+            {
+                Process.Start(new ProcessStartInfo(cli) { UseShellExecute = true })?.Dispose();
+                SetProviderStatus(providers[ProviderKind.ClaudeCode], "Volvé a consultar tras iniciar sesión", ProviderStatusLevel.Neutral);
+                return;
+            }
+            await Task.Run(() => ClaudeSetup.InstallStatusLineBridge());
+            claudeStatusLineBridgeInstalled = true;
+            UpdateClaudeSetup();
+            SetProviderStatus(providers[ProviderKind.ClaudeCode], "Lector statusLine listo · esperando turno", ProviderStatusLevel.Neutral);
+            await RefreshProviderAsync(providers[ProviderKind.ClaudeCode]);
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException or Win32Exception)
+        {
+            App.LogCrash("SetupClaude", error);
+            claudeSetupError = "No se pudo configurar el puente statusLine en ~/.claude/settings.json.";
+            UpdateClaudeSetup();
         }
     }
 }

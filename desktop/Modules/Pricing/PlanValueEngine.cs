@@ -3,13 +3,13 @@ using System.Globalization;
 using System.IO;
 using System.Text;
 using System.Text.Json;
-using AIUsage.Core.Config;
-using AIUsage.Core.Json;
-using AIUsage.Core.Models;
-using AIUsage.Modules.Benchmarks.Domain;
-using static AIUsage.Core.Formatting.Formatters;
+using QuotaLab.Core.Config;
+using QuotaLab.Core.Json;
+using QuotaLab.Core.Models;
+using QuotaLab.Modules.Benchmarks.Domain;
+using static QuotaLab.Core.Formatting.Formatters;
 
-namespace AIUsage.Modules.Pricing;
+namespace QuotaLab.Modules.Pricing;
 
 internal sealed record ValueScope(
     string Task,

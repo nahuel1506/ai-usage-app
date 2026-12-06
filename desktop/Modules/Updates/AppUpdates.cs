@@ -5,12 +5,18 @@ using System.Net;
 using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text.Json;
-using AIUsage.Core.Config;
-using AIUsage.Core.Json;
+using QuotaLab.Core.Config;
+using QuotaLab.Core.Json;
 
-namespace AIUsage.Modules.Updates;
+namespace QuotaLab.Modules.Updates;
 
-internal sealed record ReleaseAsset(Version Version, Uri Url, string Sha256, long Size);
+internal sealed record ReleaseAsset(
+    Version Version,
+    Uri Url,
+    string Sha256,
+    long Size,
+    string? ReleaseNotes = null,
+    Uri? ReleasePageUrl = null);
 internal sealed record PreparedUpdate(ReleaseAsset Asset, string Path);
 internal enum UpdateCheckStatus { UpToDate, UpdateAvailable, Error }
 internal sealed record UpdateCheckResult(UpdateCheckStatus Status, ReleaseAsset? Asset = null, string? ErrorMessage = null);
@@ -19,11 +25,15 @@ internal static class AppUpdates
 {
     internal const string ApplyArgument = "--apply-app-update";
     internal const string StartupSignalArgument = "--app-update-started";
-    private const string StartupSignalPrefix = @"Local\AIUsage-Update-";
-    private const string Repository = "nahuel1506/ai-usage-app";
-    private const string Package = "AI-Usage-Intelligence-win-x64.exe";
+    private const string StartupSignalPrefix = @"Local\QuotaLab-Update-";
+    private const string Repository = "nahuel1506/quotalab";
+    private const string LegacyRepository = "nahuel1506/ai-usage-app";
+    private static readonly string[] Repositories = [Repository, LegacyRepository];
+    private const string Package = "QuotaLab-win-x64.exe";
+    private const string LegacyPackage = "AI-Usage-Intelligence-win-x64.exe";
     private const long MaxPackageBytes = 512 * 1024 * 1024;
     private static readonly object EtagGate = new();
+    private static string? cachedRepo;
     private static string? cachedEtag;
     private static ReleaseAsset? cachedRelease;
     private static readonly HttpClient Http = new()
@@ -40,64 +50,71 @@ internal static class AppUpdates
 
     internal static async Task<UpdateCheckResult> CheckAsync(CancellationToken cancellation)
     {
-        string? etag;
-        lock (EtagGate) etag = cachedEtag;
-
-        using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{Repository}/releases/latest");
-        request.Headers.UserAgent.ParseAdd($"AIUsageIntelligence/{CurrentVersion}");
-        request.Headers.Accept.ParseAdd("application/vnd.github+json");
-        if (!string.IsNullOrEmpty(etag))
-            request.Headers.TryAddWithoutValidation("If-None-Match", etag);
-
-        try
+        foreach (var repo in Repositories)
         {
-            using var response = await Http.SendAsync(request, cancellation);
-            if (response.StatusCode == HttpStatusCode.NotModified)
+            string? etag;
+            lock (EtagGate) etag = string.Equals(cachedRepo, repo, StringComparison.OrdinalIgnoreCase) ? cachedEtag : null;
+
+            using var request = new HttpRequestMessage(HttpMethod.Get, $"https://api.github.com/repos/{repo}/releases/latest");
+            request.Headers.UserAgent.ParseAdd($"QuotaLab/{CurrentVersion}");
+            request.Headers.Accept.ParseAdd("application/vnd.github+json");
+            if (!string.IsNullOrEmpty(etag))
+                request.Headers.TryAddWithoutValidation("If-None-Match", etag);
+
+            try
             {
-                ReleaseAsset? cached;
-                lock (EtagGate) cached = cachedRelease;
-                return cached is not null && cached.Version > CurrentVersion
-                    ? new UpdateCheckResult(UpdateCheckStatus.UpdateAvailable, cached)
+                using var response = await Http.SendAsync(request, cancellation);
+                if (response.StatusCode == HttpStatusCode.NotModified)
+                {
+                    ReleaseAsset? cached;
+                    lock (EtagGate) cached = cachedRelease;
+                    return cached is not null && cached.Version > CurrentVersion
+                        ? new UpdateCheckResult(UpdateCheckStatus.UpdateAvailable, cached)
+                        : new UpdateCheckResult(UpdateCheckStatus.UpToDate);
+                }
+                if (response.StatusCode == HttpStatusCode.NotFound)
+                {
+                    // Before the GitHub repository rename takes effect, fall back to the legacy slug.
+                    continue;
+                }
+                if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
+                    return new UpdateCheckResult(UpdateCheckStatus.Error, ErrorMessage: "Límite de consultas de GitHub alcanzado. Reintentá en unos minutos.");
+                if (!response.IsSuccessStatusCode)
+                    return new UpdateCheckResult(UpdateCheckStatus.Error, ErrorMessage: $"GitHub respondió HTTP {(int)response.StatusCode}.");
+
+                using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellation));
+                var selected = SelectRelease(json.RootElement, CurrentVersion);
+                var responseEtag = response.Headers.ETag?.ToString();
+                lock (EtagGate)
+                {
+                    cachedRepo = repo;
+                    cachedEtag = string.IsNullOrWhiteSpace(responseEtag) ? null : responseEtag;
+                    cachedRelease = selected;
+                }
+                return selected is not null
+                    ? new UpdateCheckResult(UpdateCheckStatus.UpdateAvailable, selected)
                     : new UpdateCheckResult(UpdateCheckStatus.UpToDate);
             }
-            if (response.StatusCode == HttpStatusCode.NotFound)
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
             {
-                lock (EtagGate) { cachedEtag = null; cachedRelease = null; }
-                return new UpdateCheckResult(UpdateCheckStatus.UpToDate);
+                throw;
             }
-            if (response.StatusCode is HttpStatusCode.Forbidden or HttpStatusCode.TooManyRequests)
-                return new UpdateCheckResult(UpdateCheckStatus.Error, ErrorMessage: "Límite de consultas de GitHub alcanzado. Reintentá en unos minutos.");
-            if (!response.IsSuccessStatusCode)
-                return new UpdateCheckResult(UpdateCheckStatus.Error, ErrorMessage: $"GitHub respondió HTTP {(int)response.StatusCode}.");
+            catch (OperationCanceledException)
+            {
+                return new UpdateCheckResult(UpdateCheckStatus.Error, ErrorMessage: "Tiempo agotado al consultar GitHub.");
+            }
+            catch (HttpRequestException)
+            {
+                return new UpdateCheckResult(UpdateCheckStatus.Error, ErrorMessage: "Sin conexión para comprobar actualizaciones.");
+            }
+            catch (JsonException)
+            {
+                return new UpdateCheckResult(UpdateCheckStatus.Error, ErrorMessage: "Respuesta inválida al consultar actualizaciones.");
+            }
+        }
 
-            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(cancellation));
-            var selected = SelectRelease(json.RootElement, CurrentVersion);
-            var responseEtag = response.Headers.ETag?.ToString();
-            lock (EtagGate)
-            {
-                cachedEtag = string.IsNullOrWhiteSpace(responseEtag) ? null : responseEtag;
-                cachedRelease = selected;
-            }
-            return selected is not null
-                ? new UpdateCheckResult(UpdateCheckStatus.UpdateAvailable, selected)
-                : new UpdateCheckResult(UpdateCheckStatus.UpToDate);
-        }
-        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (OperationCanceledException)
-        {
-            return new UpdateCheckResult(UpdateCheckStatus.Error, ErrorMessage: "Tiempo agotado al consultar GitHub.");
-        }
-        catch (HttpRequestException)
-        {
-            return new UpdateCheckResult(UpdateCheckStatus.Error, ErrorMessage: "Sin conexión para comprobar actualizaciones.");
-        }
-        catch (JsonException)
-        {
-            return new UpdateCheckResult(UpdateCheckStatus.Error, ErrorMessage: "Respuesta inválida al consultar actualizaciones.");
-        }
+        lock (EtagGate) { cachedRepo = null; cachedEtag = null; cachedRelease = null; }
+        return new UpdateCheckResult(UpdateCheckStatus.UpToDate);
     }
 
     internal static ReleaseAsset? SelectRelease(JsonElement release, Version current)
@@ -109,16 +126,32 @@ internal static class AppUpdates
             version.Build < 0 || version.Revision >= 0 || version <= ThreePartVersion(current))
             return null;
 
-        var expectedUrl = $"https://github.com/{Repository}/releases/download/{tag}/{Package}";
-        foreach (var asset in release.Rows("assets"))
+        var rawNotes = release.Text("body")?.Trim();
+        if (rawNotes is { Length: > 12_000 }) rawNotes = rawNotes[..12_000].TrimEnd() + "\n…";
+        Uri? pageUrl = null;
+        if (release.Text("html_url") is { } rawHtml &&
+            Uri.TryCreate(rawHtml, UriKind.Absolute, out var parsedHtml) &&
+            parsedHtml.Scheme == Uri.UriSchemeHttps &&
+            parsedHtml.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) &&
+            Repositories.Any(repo => parsedHtml.AbsolutePath.StartsWith($"/{repo}/releases/", StringComparison.OrdinalIgnoreCase)))
         {
-            if (asset.Text("name") != Package || asset.Text("state") != "uploaded" ||
-                asset.Text("browser_download_url") != expectedUrl ||
-                asset.Text("digest") is not { Length: 71 } digest || !digest.StartsWith("sha256:", StringComparison.Ordinal) ||
-                !digest[7..].All(Uri.IsHexDigit) ||
-                asset.Count("size") is not long size || size is <= 0 or > MaxPackageBytes)
-                continue;
-            return new ReleaseAsset(version, new Uri(expectedUrl), digest[7..].ToUpperInvariant(), size);
+            pageUrl = parsedHtml;
+        }
+        var candidates = new[] { Package, LegacyPackage };
+        foreach (var packageName in candidates)
+        {
+            foreach (var asset in release.Rows("assets"))
+            {
+                var downloadUrl = asset.Text("browser_download_url");
+                if (asset.Text("name") != packageName || asset.Text("state") != "uploaded" ||
+                    downloadUrl is null ||
+                    !Repositories.Any(repo => string.Equals(downloadUrl, $"https://github.com/{repo}/releases/download/{tag}/{packageName}", StringComparison.OrdinalIgnoreCase)) ||
+                    asset.Text("digest") is not { Length: 71 } digest || !digest.StartsWith("sha256:", StringComparison.Ordinal) ||
+                    !digest[7..].All(Uri.IsHexDigit) ||
+                    asset.Count("size") is not long size || size is <= 0 or > MaxPackageBytes)
+                    continue;
+                return new ReleaseAsset(version, new Uri(downloadUrl), digest[7..].ToUpperInvariant(), size, rawNotes, pageUrl);
+            }
         }
         return null;
     }
@@ -186,7 +219,7 @@ internal static class AppUpdates
     internal static async Task LaunchInstallerAsync(PreparedUpdate update, CancellationToken cancellation)
     {
         var target = Environment.ProcessPath ?? throw new InvalidOperationException("No se encontró el ejecutable en uso.");
-        var pending = Path.Combine(Path.GetDirectoryName(target)!, $".aiusage-update-{Guid.NewGuid():N}.exe");
+        var pending = Path.Combine(Path.GetDirectoryName(target)!, $".quotalab-update-{Guid.NewGuid():N}.exe");
         var helper = Path.Combine(UpdatesFolder, $"apply-{Guid.NewGuid():N}.exe");
         try
         {
@@ -224,8 +257,10 @@ internal static class AppUpdates
         var target = Path.GetFullPath(args[3]);
         var pending = Path.GetFullPath(args[4]);
         var dir = Path.GetDirectoryName(target);
+        var pendingName = Path.GetFileName(pending);
         if (!string.Equals(dir, Path.GetDirectoryName(pending), StringComparison.OrdinalIgnoreCase) ||
-            !Path.GetFileName(pending).StartsWith(".aiusage-update-", StringComparison.OrdinalIgnoreCase) ||
+            (!pendingName.StartsWith(".quotalab-update-", StringComparison.OrdinalIgnoreCase) &&
+             !pendingName.StartsWith(".aiusage-update-", StringComparison.OrdinalIgnoreCase)) ||
             !await IsPackageValidAsync(pending, size, args[7], CancellationToken.None) || FileVersion(pending) != version)
             throw new InvalidDataException("El archivo preparado no es válido.");
 

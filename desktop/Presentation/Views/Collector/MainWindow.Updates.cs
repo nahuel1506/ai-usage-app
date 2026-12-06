@@ -4,10 +4,10 @@ using System.Net.Http;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Threading;
-using AIUsage.Core.Config;
-using AIUsage.Modules.Updates;
+using QuotaLab.Core.Config;
+using QuotaLab.Modules.Updates;
 
-namespace AIUsage;
+namespace QuotaLab;
 
 public partial class MainWindow
 {
@@ -17,6 +17,7 @@ public partial class MainWindow
     private readonly DispatcherTimer appUpdateTimer = new() { Interval = AutoUpdatePollInterval };
     private readonly DispatcherTimer updateFeedbackTimer = new() { Interval = TimeSpan.FromSeconds(6) };
     private PreparedUpdate? readyUpdate;
+    private ReleaseAsset? pendingReleaseAsset;
     private Version? downloadingVersion;
     private Version? dismissedBannerVersion;
     private int downloadProgressPercent;
@@ -33,9 +34,9 @@ public partial class MainWindow
     private void StartAppUpdateChecks()
     {
         if (!PortableRuntime.IsPortable || appUpdateTimer.IsEnabled) return;
-        AppUpdateButton.Visibility = Visibility.Visible;
-        AppUpdateStatusText.Visibility = Visibility.Visible;
-        appUpdateStatus = $"v{AppUpdates.CurrentVersion} · Auto";
+        SettingsUi.AppUpdateButton.Visibility = Visibility.Visible;
+        SettingsUi.AppUpdateStatusText.Visibility = Visibility.Visible;
+        appUpdateStatus = $"v{AppUpdates.CurrentVersion}";
         appUpdateTimer.Tick += CheckUpdateTick;
         updateFeedbackTimer.Tick += ClearTransientUpdateFeedback;
         Activated += CheckUpdateOnWindowActivated;
@@ -78,99 +79,208 @@ public partial class MainWindow
         UpdateAppUpdateButton();
     }
 
+    private void ShowUpdateNotes(object sender, RoutedEventArgs e)
+    {
+        var asset = readyUpdate?.Asset ?? pendingReleaseAsset;
+        if (asset is null) return;
+        var notes = string.IsNullOrWhiteSpace(asset.ReleaseNotes)
+            ? "Esta versión incluye mejoras y correcciones publicadas en GitHub Releases."
+            : asset.ReleaseNotes;
+
+        var dialog = new Window
+        {
+            Title = $"Novedades · v{asset.Version}",
+            Owner = this,
+            WindowStartupLocation = WindowStartupLocation.CenterOwner,
+            Width = 560,
+            Height = 460,
+            MinWidth = 420,
+            MinHeight = 320,
+            Background = Presentation.Shared.Ui.Theme("BgCanvas"),
+            Foreground = Presentation.Shared.Ui.Theme("TextPrimary"),
+            FontFamily = FontFamily,
+            FontSize = 13,
+        };
+
+        var root = new System.Windows.Controls.DockPanel { Margin = new Thickness(18) };
+
+        var header = new System.Windows.Controls.StackPanel { Margin = new Thickness(0, 0, 0, 12) };
+        header.Children.Add(new System.Windows.Controls.TextBlock
+        {
+            Text = $"QuotaLab v{asset.Version}",
+            FontSize = 17,
+            FontWeight = FontWeights.SemiBold,
+        });
+        header.Children.Add(new System.Windows.Controls.TextBlock
+        {
+            Text = $"Tu versión actual: v{AppUpdates.CurrentVersion}",
+            FontSize = 11.5,
+            Foreground = Presentation.Shared.Ui.Theme("TextMuted"),
+            Margin = new Thickness(0, 2, 0, 0),
+        });
+        System.Windows.Controls.DockPanel.SetDock(header, System.Windows.Controls.Dock.Top);
+        root.Children.Add(header);
+
+        var footer = new System.Windows.Controls.DockPanel { Margin = new Thickness(0, 14, 0, 0) };
+        var rightBtns = new System.Windows.Controls.StackPanel { Orientation = System.Windows.Controls.Orientation.Horizontal };
+        if (readyUpdate is not null && !benchmarkSuiteRunning && !installingAntigravityReader && !applyingUpdate)
+        {
+            var applyBtn = new System.Windows.Controls.Button
+            {
+                Content = "Actualizar y reiniciar",
+                Style = Presentation.Shared.Ui.FindStyle("PrimaryButton"),
+                Padding = new Thickness(13, 6, 13, 6),
+                Margin = new Thickness(0, 0, 8, 0),
+            };
+            applyBtn.Click += (_, _) =>
+            {
+                dialog.Close();
+                UpdateApplication(sender, e);
+            };
+            rightBtns.Children.Add(applyBtn);
+        }
+        var closeBtn = new System.Windows.Controls.Button { Content = "Cerrar", Padding = new Thickness(12, 6, 12, 6), IsCancel = true };
+        closeBtn.Click += (_, _) => dialog.Close();
+        rightBtns.Children.Add(closeBtn);
+        System.Windows.Controls.DockPanel.SetDock(rightBtns, System.Windows.Controls.Dock.Right);
+        footer.Children.Add(rightBtns);
+
+        if (asset.ReleasePageUrl is { } url)
+        {
+            var linkBtn = new System.Windows.Controls.Button { Content = "Abrir en GitHub ↗", Padding = new Thickness(10, 6, 10, 6) };
+            linkBtn.Click += (_, _) =>
+            {
+                try { System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true })?.Dispose(); }
+                catch { }
+            };
+            footer.Children.Add(linkBtn);
+        }
+
+        System.Windows.Controls.DockPanel.SetDock(footer, System.Windows.Controls.Dock.Bottom);
+        root.Children.Add(footer);
+
+        var boxBorder = new System.Windows.Controls.Border
+        {
+            Background = Presentation.Shared.Ui.Theme("BgSurface"),
+            BorderBrush = Presentation.Shared.Ui.Theme("BorderSubtle"),
+            BorderThickness = new Thickness(1),
+            CornerRadius = new CornerRadius(9),
+            Padding = new Thickness(12),
+        };
+        boxBorder.Child = new System.Windows.Controls.TextBox
+        {
+            Text = notes,
+            IsReadOnly = true,
+            TextWrapping = TextWrapping.Wrap,
+            VerticalScrollBarVisibility = System.Windows.Controls.ScrollBarVisibility.Auto,
+            Background = System.Windows.Media.Brushes.Transparent,
+            Foreground = Presentation.Shared.Ui.Theme("TextPrimary"),
+            BorderThickness = new Thickness(0),
+            FontSize = 12.5,
+        };
+        root.Children.Add(boxBorder);
+
+        dialog.Content = root;
+        dialog.ShowDialog();
+    }
+
     private void UpdateAppUpdateButton()
     {
         var busyWithOtherOp = benchmarkSuiteRunning || installingAntigravityReader;
         var activeVersion = readyUpdate?.Asset.Version ?? downloadingVersion;
+        var updateBtn = SettingsUi.AppUpdateButton;
+        var statusText = SettingsUi.AppUpdateStatusText;
 
         if (applyingUpdate)
         {
-            AppUpdateButton.Content = "Reiniciando…";
-            AppUpdateButton.SetResourceReference(ForegroundProperty, "AccentPrimary");
-            AppUpdateButton.FontWeight = FontWeights.SemiBold;
+            updateBtn.Content = "Reiniciando…";
             appUpdateStatus = activeVersion is not null ? $"Aplicando v{activeVersion}…" : "Aplicando actualización…";
             appUpdateStatusBrush = "AccentPrimary";
         }
         else if (downloadingUpdate)
         {
-            AppUpdateButton.Content = downloadProgressPercent > 0
-                ? $"Descargando… {downloadProgressPercent}%"
-                : "Descargando…";
-            AppUpdateButton.SetResourceReference(ForegroundProperty, "AccentPrimary");
-            AppUpdateButton.FontWeight = FontWeights.SemiBold;
+            updateBtn.Content = downloadProgressPercent > 0 ? $"Descargando {downloadProgressPercent}%" : "Descargando…";
         }
         else if (manualCheckInProgress)
         {
-            AppUpdateButton.Content = "Buscando…";
-            AppUpdateButton.SetResourceReference(ForegroundProperty, "TextMuted");
-            AppUpdateButton.FontWeight = FontWeights.Normal;
+            updateBtn.Content = "Buscando…";
         }
         else if (readyUpdate is { } ready)
         {
-            AppUpdateButton.Content = $"Actualizar a v{ready.Asset.Version}";
-            AppUpdateButton.SetResourceReference(ForegroundProperty, "AccentPrimary");
-            AppUpdateButton.FontWeight = FontWeights.SemiBold;
+            updateBtn.Content = $"Actualizar a v{ready.Asset.Version}";
         }
         else if (recentManualUpToDate)
         {
-            AppUpdateButton.Content = "Al día";
-            AppUpdateButton.SetResourceReference(ForegroundProperty, "AccentSuccess");
-            AppUpdateButton.FontWeight = FontWeights.SemiBold;
+            updateBtn.Content = "Al día";
         }
         else
         {
-            AppUpdateButton.Content = "Buscar actualización";
-            AppUpdateButton.SetResourceReference(ForegroundProperty, "TextMuted");
-            AppUpdateButton.FontWeight = FontWeights.Normal;
+            updateBtn.Content = "Buscar actualización";
         }
 
-        AppUpdateButton.IsEnabled = !manualCheckInProgress && !downloadingUpdate && !applyingUpdate && !closing &&
+        updateBtn.IsEnabled = !manualCheckInProgress && !downloadingUpdate && !applyingUpdate && !closing &&
             (readyUpdate is null || !busyWithOtherOp);
-
-        AppUpdateStatusText.Text = appUpdateStatus ?? $"v{AppUpdates.CurrentVersion}";
-        AppUpdateStatusText.SetResourceReference(ForegroundProperty, appUpdateStatusBrush);
-
-        AppUpdateButton.ToolTip = readyUpdate is { } readyInfo
+        statusText.Text = appUpdateStatus ?? $"v{AppUpdates.CurrentVersion}";
+        statusText.SetResourceReference(ForegroundProperty, appUpdateStatusBrush);
+        updateBtn.ToolTip = readyUpdate is { } readyInfo
             ? busyWithOtherOp
-                ? $"Versión v{readyInfo.Asset.Version} descargada. Podés aplicarla cuando termine la operación en curso."
-                : $"Versión v{readyInfo.Asset.Version} descargada y verificada. Al hacer clic la app se reinicia actualizada."
-            : appUpdateHint ?? $"Versión actual v{AppUpdates.CurrentVersion} · Revisa automáticamente cada 30 min";
+                ? $"v{readyInfo.Asset.Version} lista. Podés aplicarla cuando termine la tarea en curso."
+                : $"v{readyInfo.Asset.Version} lista para instalar."
+            : appUpdateHint ?? $"v{AppUpdates.CurrentVersion} · Comprobación automática cada 30 min";
+
+        // Sidebar button ONLY appears when an update is actively downloading or ready (zero idle noise)
+        var showSidebarShortcut = PortableRuntime.IsPortable && (downloadingUpdate || readyUpdate is not null || applyingUpdate);
+        SidebarUpdateButton.Visibility = showSidebarShortcut ? Visibility.Visible : Visibility.Collapsed;
+        if (showSidebarShortcut)
+        {
+            SidebarUpdateLabel.Text = applyingUpdate ? "Reiniciando…"
+                : downloadingUpdate ? $"Bajando {downloadProgressPercent}%"
+                : $"Actualizar v{readyUpdate!.Asset.Version}";
+            SidebarUpdateButton.SetResourceReference(ForegroundProperty, "AccentPrimary");
+            SidebarUpdateButton.IsEnabled = updateBtn.IsEnabled;
+        }
 
         var showBanner = PortableRuntime.IsPortable &&
             activeVersion is not null &&
             (downloadingUpdate || readyUpdate is not null || applyingUpdate) &&
             dismissedBannerVersion != activeVersion;
-        AppUpdateBanner.Visibility = showBanner ? Visibility.Visible : Visibility.Collapsed;
+        var wasHidden = UpdateBanner.Visibility != Visibility.Visible;
+        UpdateBanner.Visibility = showBanner ? Visibility.Visible : Visibility.Collapsed;
         if (!showBanner) return;
+        if (wasHidden) Presentation.Shared.Motion.RevealView(UpdateBanner, offsetY: -4, durationMs: 145);
+
+        var activeAsset = readyUpdate?.Asset ?? pendingReleaseAsset;
+        var hasNotes = !string.IsNullOrWhiteSpace(activeAsset?.ReleaseNotes);
+        UpdateBanner.NotesButton.Visibility = hasNotes && !applyingUpdate ? Visibility.Visible : Visibility.Collapsed;
 
         if (applyingUpdate)
         {
-            AppUpdateBannerDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "AccentPrimary");
-            AppUpdateBannerTitle.Text = $"Instalando actualización v{activeVersion}…";
-            AppUpdateBannerDetail.Text = "La aplicación se cerrará y volverá a abrir automáticamente en unos segundos.";
-            AppUpdateBannerAction.Content = "Reiniciando…";
-            AppUpdateBannerAction.IsEnabled = false;
-            AppUpdateBannerDismiss.Visibility = Visibility.Collapsed;
+            UpdateBanner.StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "AccentPrimary");
+            UpdateBanner.TitleText.Text = $"Instalando v{activeVersion}…";
+            UpdateBanner.DetailText.Text = "QuotaLab se reiniciará en unos segundos.";
+            UpdateBanner.ActionButton.Content = "Reiniciando…";
+            UpdateBanner.ActionButton.IsEnabled = false;
+            UpdateBanner.DismissButton.Visibility = Visibility.Collapsed;
         }
         else if (downloadingUpdate)
         {
-            AppUpdateBannerDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "AccentPrimary");
-            AppUpdateBannerTitle.Text = $"Nueva versión v{activeVersion} detectada · Descargando ({downloadProgressPercent}%)";
-            AppUpdateBannerDetail.Text = $"Versión actual v{AppUpdates.CurrentVersion}. Se prepara automáticamente en segundo plano.";
-            AppUpdateBannerAction.Content = $"Descargando {downloadProgressPercent}%";
-            AppUpdateBannerAction.IsEnabled = false;
-            AppUpdateBannerDismiss.Visibility = Visibility.Visible;
+            UpdateBanner.StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "AccentPrimary");
+            UpdateBanner.TitleText.Text = $"Descargando v{activeVersion} ({downloadProgressPercent}%)";
+            UpdateBanner.DetailText.Text = $"Versión actual v{AppUpdates.CurrentVersion}.";
+            UpdateBanner.ActionButton.Content = $"{downloadProgressPercent}%";
+            UpdateBanner.ActionButton.IsEnabled = false;
+            UpdateBanner.DismissButton.Visibility = Visibility.Visible;
         }
         else if (readyUpdate is { } readyBanner)
         {
-            AppUpdateBannerDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, busyWithOtherOp ? "AccentAmber" : "AccentSuccess");
-            AppUpdateBannerTitle.Text = $"Nueva versión v{readyBanner.Asset.Version} lista para instalar";
-            AppUpdateBannerDetail.Text = busyWithOtherOp
-                ? $"Actual: v{AppUpdates.CurrentVersion}. Podés actualizar apenas termine el benchmark o la instalación en curso."
-                : $"Actual: v{AppUpdates.CurrentVersion}. Descarga verificada (SHA-256). La app se reiniciará al actualizar.";
-            AppUpdateBannerAction.Content = "Actualizar y reiniciar";
-            AppUpdateBannerAction.IsEnabled = !busyWithOtherOp && !closing;
-            AppUpdateBannerDismiss.Visibility = Visibility.Visible;
+            UpdateBanner.StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, busyWithOtherOp ? "AccentAmber" : "AccentSuccess");
+            UpdateBanner.TitleText.Text = $"v{readyBanner.Asset.Version} lista para instalar";
+            UpdateBanner.DetailText.Text = busyWithOtherOp
+                ? "Disponible apenas termine la operación en curso."
+                : $"Actual: v{AppUpdates.CurrentVersion}.";
+            UpdateBanner.ActionButton.Content = "Actualizar y reiniciar";
+            UpdateBanner.ActionButton.IsEnabled = !busyWithOtherOp && !closing;
+            UpdateBanner.DismissButton.Visibility = Visibility.Visible;
         }
     }
 
@@ -228,6 +338,7 @@ public partial class MainWindow
             }
 
             var release = check.Asset;
+            pendingReleaseAsset = release;
             if (release == readyUpdate?.Asset)
             {
                 appUpdateStatus = $"v{release.Version} lista para instalar";
@@ -288,6 +399,7 @@ public partial class MainWindow
         try
         {
             await AppUpdates.LaunchInstallerAsync(update, lifetime.Token);
+            forceExit = true;
             Close();
         }
         catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
@@ -297,7 +409,7 @@ public partial class MainWindow
             appUpdateHint = "No se pudo aplicar la actualización desde esta carpeta.";
             appUpdateStatus = "Error al aplicar actualización";
             appUpdateStatusBrush = "AccentDanger";
-            MessageBox.Show(appUpdateHint, "AI Usage Intelligence", MessageBoxButton.OK, MessageBoxImage.Warning);
+            MessageBox.Show(appUpdateHint, "QuotaLab", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
         finally
         {

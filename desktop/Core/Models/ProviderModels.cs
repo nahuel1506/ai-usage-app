@@ -1,13 +1,64 @@
 using System.Text.Json;
-using AIUsage.Core.Formatting;
-using AIUsage.Core.Json;
+using QuotaLab.Core.Formatting;
+using QuotaLab.Core.Json;
 
-namespace AIUsage.Core.Models;
+namespace QuotaLab.Core.Models;
 
 internal enum ProviderKind
 {
     Codex,
     Antigravity,
+    ClaudeCode,
+}
+
+internal static class ProviderKindExtensions
+{
+    internal static string DisplayName(this ProviderKind kind) => kind switch
+    {
+        ProviderKind.Codex => "Codex",
+        ProviderKind.Antigravity => "Antigravity",
+        ProviderKind.ClaudeCode => "Claude Code",
+        _ => kind.ToString(),
+    };
+
+    internal static string Tag(this ProviderKind kind) => kind switch
+    {
+        ProviderKind.Codex => "codex",
+        ProviderKind.Antigravity => "antigravity",
+        ProviderKind.ClaudeCode => "claude",
+        _ => "codex",
+    };
+
+    internal static string DefaultPool(this ProviderKind kind) => kind switch
+    {
+        ProviderKind.Codex => "codex",
+        ProviderKind.Antigravity => "gemini",
+        ProviderKind.ClaudeCode => "claude",
+        _ => "codex",
+    };
+
+    internal static ProviderKind FromTag(string? tag) => (tag ?? "").Trim().ToLowerInvariant() switch
+    {
+        "antigravity" => ProviderKind.Antigravity,
+        "claude" or "claudecode" or "claude-code" => ProviderKind.ClaudeCode,
+        _ => ProviderKind.Codex,
+    };
+
+    internal static bool TryParseName(string? name, out ProviderKind kind)
+    {
+        switch ((name ?? "").Trim().ToLowerInvariant())
+        {
+            case "codex": kind = ProviderKind.Codex; return true;
+            case "antigravity": kind = ProviderKind.Antigravity; return true;
+            case "claude":
+            case "claudecode":
+            case "claude code":
+            case "claude-code":
+                kind = ProviderKind.ClaudeCode; return true;
+            default:
+                kind = ProviderKind.Codex; return false;
+        }
+    }
 }
 
 internal enum ProviderStatusLevel
@@ -46,7 +97,7 @@ internal sealed record QuotaSample(DateTimeOffset At, JsonElement Root, bool Sav
 
     internal JsonElement Window(int minutes, string? pool = null)
     {
-        var targetPool = pool ?? (Provider == ProviderKind.Codex ? "codex" : "gemini");
+        var targetPool = pool ?? Provider.DefaultPool();
         var match = Quota.Rows("windows").FirstOrDefault(window =>
             window.Text("pool") == targetPool && window.Count("minutes") == minutes);
         if (match.ValueKind != JsonValueKind.Undefined) return match;

@@ -229,6 +229,34 @@ test('aplica la tarifa oficial de GPT-6.2 Astra con su propio tramo de contexto'
   assert.deepEqual(tariff.longContext, { threshold: 272_000, input: 16, cacheRead: 0.8, cacheWrite: 20, output: 60 });
 });
 
+test('resuelve tarifas para nombres visibles con espacios, guiones y variantes orchestrator de todos los modelos', () => {
+  const cases = [
+    ['GPT-6.1 Terra', 'gpt-6-terra'],
+    ['gpt-6.1-terra', 'gpt-6-terra'],
+    ['GPT-6.2 Sol', 'gpt-6-sol'],
+    ['GPT-6.2-Sol', 'gpt-6-sol'],
+    ['GPT-6.2 Astra', 'gpt-6.2-astra'],
+    ['GPT-6-Astra', 'gpt-6-astra'],
+    ['GPT-6 Luna', 'gpt-6-luna'],
+    ['GPT-5.6 Luna', 'gpt-5.6-luna'],
+    ['GPT-5.3 Codex', 'gpt-5.3-codex'],
+    ['gemini-pro-orchestrator-neon', 'gemini-4-neon'],
+    ['Orchestrator (Neon)', 'gemini-4-neon'],
+    ['gemini-pro-orchestrator', 'gemini-4-carbon'],
+    ['Orchestrator (Carbon)', 'gemini-4-carbon'],
+    ['gemini-pro-orchestrator-argon', 'gemini-4-argon'],
+    ['Orchestrator (Argon)', 'gemini-4-argon'],
+    ['Claude Opus 5.5', 'claude-opus-5-5'],
+    ['claude-opus-5-5', 'claude-opus-5-5'],
+    ['Claude Sonnet 5.5', 'claude-sonnet-5-5'],
+  ];
+  for (const [name, expectedSku] of cases) {
+    const tariff = resolveTariff(name, Date.UTC(2026, 11, 5));
+    assert.ok(tariff, `Falta tarifa para ${name}`);
+    assert.equal(tariff.sku, expectedSku, `SKU inesperado para ${name}`);
+  }
+});
+
 test('estimateBenchmarkValue expone estimación preliminar con 1-2 lecturas y mantiene el umbral estricto de 3', async () => {
   const { estimateBenchmarkValue } = await import('./benchmark-value.mjs');
   const single = estimateBenchmarkValue([{
@@ -245,4 +273,60 @@ test('estimateBenchmarkValue expone estimación preliminar con 1-2 lecturas y ma
   assert.equal(single.blockEstimate.attempts, 10);
   assert.equal(single.weekEstimate.low, 50);
   assert.equal(single.weekEstimate.high, 80);
+});
+
+test('analyticsSummary detecta alertas de desperdicio (cache-bust, long-context y tool-loop)', () => {
+  const now = Date.UTC(2026, 11, 6, 15, 0, 0);
+  const requests = new Map();
+  // Turn 1: 16 steps + >280k context + low cache (<50%) -> triggers all 3 waste flags
+  for (let i = 0; i < 16; i++) {
+    requests.set(`r-w-${i}`, {
+      turn: 't-waste',
+      time: now - (20 - i) * 1000,
+      model: 'gpt-6.2-sol',
+      effort: 'high',
+      scope: 'same',
+      usage: { input_tokens: 280_000, cached_input_tokens: 40_000, output_tokens: 500 },
+    });
+  }
+  // Turn 2: healthy 2-step turn with 95% cache hit
+  for (let i = 0; i < 2; i++) {
+    requests.set(`r-ok-${i}`, {
+      turn: 't-ok',
+      time: now - 3000 + i * 500,
+      model: 'gpt-6.2-sol',
+      effort: 'medium',
+      scope: 'same',
+      usage: { input_tokens: 100_000, cached_input_tokens: 95_000, output_tokens: 400 },
+    });
+  }
+  const history = {
+    requests,
+    turns: new Map([
+      ['t-waste', {
+        key: 't-waste', session: 's-1', scope: 'same', composer: true,
+        started: now - 25_000, ended: now - 4_000, first: now - 25_000, last: now - 4_000,
+        models: ['gpt-6.2-sol'], efforts: ['high'],
+        messages: new Map([['m1', { time: now - 25_000, preview: 'Refactor gigante' }]]),
+      }],
+      ['t-ok', {
+        key: 't-ok', session: 's-2', scope: 'same', composer: true,
+        started: now - 3_000, ended: now - 2_000, first: now - 3_000, last: now - 2_000,
+        models: ['gpt-6.2-sol'], efforts: ['medium'],
+        messages: new Map([['m2', { time: now - 3_000, preview: 'Fix puntual' }]]),
+      }],
+    ]),
+    sessionCatalog: [
+      { reference: 's-1', title: 'Chat pesado', projectReference: 'p1' },
+      { reference: 's-2', title: 'Chat limpio', projectReference: 'p1' },
+    ],
+    projects: [{ reference: 'p1', name: 'QuotaLab' }],
+  };
+  const summary = analyticsSummary(history, now, 'codex', [], { provider: 'codex' });
+  const waste = summary.periods['24h'].wasteSummary;
+  assert.equal(waste.longContextThreshold, 272_000);
+  assert.equal(waste.cacheBust.count, 1);
+  assert.equal(waste.longContext.count, 1);
+  assert.equal(waste.toolLoop.count, 1);
+  assert.equal(waste.cacheBust.topExamples[0].title, 'Chat pesado');
 });

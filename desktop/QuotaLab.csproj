@@ -5,14 +5,14 @@
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <AssemblyName>AI Usage Intelligence</AssemblyName>
+    <AssemblyName>QuotaLab</AssemblyName>
     <ApplicationIcon>Assets\App.ico</ApplicationIcon>
-    <RootNamespace>AIUsage</RootNamespace>
+    <RootNamespace>QuotaLab</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets\App.ico"/>
   </ItemGroup>
   <ItemGroup Condition="'$(PortablePayload)' != ''">
-    <EmbeddedResource Include="$(PortablePayload)" LogicalName="AIUsage.Portable.zip"/>
+    <EmbeddedResource Include="$(PortablePayload)" LogicalName="QuotaLab.Portable.zip"/>
   </ItemGroup>
 </Project>

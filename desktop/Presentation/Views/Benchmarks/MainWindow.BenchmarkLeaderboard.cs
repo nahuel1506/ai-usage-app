@@ -4,20 +4,22 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
-using AIUsage.Core.Models;
-using AIUsage.Modules.Benchmarks.Domain;
-using AIUsage.Modules.Benchmarks.Storage;
-using AIUsage.Presentation.Charts;
-using AIUsage.Presentation.Shared;
-using static AIUsage.Core.Formatting.Formatters;
+using QuotaLab.Core.Models;
+using QuotaLab.Modules.Benchmarks.Domain;
+using QuotaLab.Modules.Benchmarks.Storage;
+using QuotaLab.Presentation.Charts;
+using QuotaLab.Presentation.Shared;
+using static QuotaLab.Core.Formatting.Formatters;
 
-namespace AIUsage;
+namespace QuotaLab;
 
 public partial class MainWindow
 {
     private string benchmarkAxisMode = "5h"; // "5h" | "week" | "api"
+    private string lastBenchmarkQuotaWindow = "5h";
+    private string heatmapFilterMode = "all"; // "all" | "diff"
     private bool benchmarkShowPareto = true;
-    private bool updatingAaChecks;
+    private readonly ReentrancyGuard filterMenusGuard = new();
     private readonly HashSet<string> excludedLeaderboardModels = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> excludedLeaderboardEfforts = new(StringComparer.OrdinalIgnoreCase);
     private (string Model, string Provider, int RunCount)[] availableLeaderboardModels = [];
@@ -71,25 +73,51 @@ public partial class MainWindow
         Brush SampleBorder,
         Brush SampleFg);
 
-    private void SelectBenchmarkAxis(object sender, RoutedEventArgs e)
+    private void SelectBenchmarkUnit(object sender, RoutedEventArgs e)
     {
-        var mode = (string)((Button)sender).Tag;
+        var unit = (string)((Button)sender).Tag;
+        var nextMode = unit == "api"
+            ? "api"
+            : lastBenchmarkQuotaWindow is "week" ? "week" : "5h";
+        ApplyBenchmarkAxisMode(nextMode);
+    }
+
+    private void SelectBenchmarkWindow(object sender, RoutedEventArgs e)
+    {
+        var window = (string)((Button)sender).Tag;
+        if (window is not ("5h" or "week")) return;
+        lastBenchmarkQuotaWindow = window;
+        ApplyBenchmarkAxisMode(window);
+    }
+
+    private void ApplyBenchmarkAxisMode(string mode)
+    {
         if (mode is not ("5h" or "week" or "api") || mode == benchmarkAxisMode) return;
         benchmarkAxisMode = mode;
+        if (mode is "5h" or "week") lastBenchmarkQuotaWindow = mode;
         UpdateBenchmarkAxisButtons();
+        SaveBenchmarkPreferences();
         RenderBenchmarks();
     }
 
-    private void UpdateBenchmarkAxisButtons()
+    private void UpdateBenchmarkAxisButtons(QuotaAvailability? available = null)
     {
-        if (ResultsUi.BmAxis5hBtn is null || ResultsUi.BmAxisWeekBtn is null || ResultsUi.BmAxisApiBtn is null) return;
-        Ui.ApplySegmentedSelection(benchmarkAxisMode, ResultsUi.BmAxis5hBtn, ResultsUi.BmAxisWeekBtn, ResultsUi.BmAxisApiBtn);
+        if (ResultsUi.BmUnitQuotaBtn is null || ResultsUi.BmUnitApiBtn is null) return;
+        var quota = available ?? new QuotaAvailability(true, true);
+        var isApi = benchmarkAxisMode == "api" || !quota.Any;
+        ResultsUi.BmUnitQuotaBtn.Visibility = VisibleWhen(quota.Any);
+        Ui.ApplySegmentedSelection(isApi ? "api" : "quota", ResultsUi.BmUnitQuotaBtn, ResultsUi.BmUnitApiBtn);
+
+        ResultsUi.BmWindowToggleBox.Visibility = VisibleWhen(!isApi && quota.HasFiveHours && quota.HasWeekly);
+        Ui.ApplySegmentedSelection(benchmarkAxisMode == "week" ? "week" : "5h",
+            ResultsUi.BmWindow5hBtn, ResultsUi.BmWindowWeekBtn);
     }
 
     private void ToggleBenchmarkPareto(object sender, RoutedEventArgs e)
     {
         if (!IsLoaded) return;
         benchmarkShowPareto = ResultsUi.BmParetoCheck?.IsChecked == true;
+        SaveBenchmarkPreferences();
         RedrawBenchmarkScatter();
     }
 
@@ -103,6 +131,7 @@ public partial class MainWindow
 
     private void SelectCodexLeaderboardModels(object sender, RoutedEventArgs e) => FilterLeaderboardModelsByProvider("Codex");
     private void SelectAntigravityLeaderboardModels(object sender, RoutedEventArgs e) => FilterLeaderboardModelsByProvider("Antigravity");
+    private void SelectClaudeLeaderboardModels(object sender, RoutedEventArgs e) => FilterLeaderboardModelsByProvider("ClaudeCode");
 
     private void FilterLeaderboardModelsByProvider(string providerName)
     {
@@ -155,16 +184,20 @@ public partial class MainWindow
     {
         var scopedRuns = GetFilteredBenchmarkRuns(allRows);
         var quota = BenchmarkWindows(scopedRuns);
-        ResultsUi.BmAxis5hBtn.Visibility = ResultsUi.LeaderboardShortCol.Visibility = VisibleWhen(quota.HasFiveHours);
-        ResultsUi.BmAxisWeekBtn.Visibility = ResultsUi.LeaderboardWeekCol.Visibility = VisibleWhen(quota.HasWeekly);
-        if (benchmarkAxisMode == "5h" && !quota.HasFiveHours && quota.HasWeekly) benchmarkAxisMode = "week";
-        if (benchmarkAxisMode == "week" && !quota.HasWeekly && quota.HasFiveHours) benchmarkAxisMode = "5h";
-        UpdateBenchmarkAxisButtons();
-        RenderArtificialAnalysisFilters(scopedRuns);
+        if (!quota.Any) benchmarkAxisMode = "api";
+        else if (benchmarkAxisMode == "5h" && !quota.HasFiveHours && quota.HasWeekly) benchmarkAxisMode = "week";
+        else if (benchmarkAxisMode == "week" && !quota.HasWeekly && quota.HasFiveHours) benchmarkAxisMode = "5h";
+        if (benchmarkAxisMode is "5h" or "week") lastBenchmarkQuotaWindow = benchmarkAxisMode;
 
-        var aaRuns = FilterLeaderboardModelEffort(scopedRuns);
+        ResultsUi.LeaderboardShortCol.Visibility = VisibleWhen(benchmarkAxisMode == "5h" && quota.HasFiveHours);
+        ResultsUi.LeaderboardWeekCol.Visibility = VisibleWhen(benchmarkAxisMode == "week" && quota.HasWeekly);
+        ResultsUi.LeaderboardApiCol.Visibility = VisibleWhen(benchmarkAxisMode == "api");
+        UpdateBenchmarkAxisButtons(quota);
+        RenderLeaderboardFilterMenus(scopedRuns);
+
+        var filteredRuns = FilterLeaderboardModelEffort(scopedRuns);
         var minRuns = ResultsUi.BenchmarkFilterMinRuns?.SelectedIndex == 1 ? 3 : 1;
-        var entries = BenchmarkLeaderboardEngine.ComputeLeaderboard(aaRuns, benchmarkAxisMode, minRuns, benchmarkApiCosts);
+        var entries = BenchmarkLeaderboardEngine.ComputeLeaderboard(filteredRuns, benchmarkAxisMode, minRuns, benchmarkApiCosts);
         lastLeaderboardEntries = entries;
 
         var selectedTaskFilter = ResultsUi.BenchmarkFilterTask?.SelectedItem as string;
@@ -177,13 +210,173 @@ public partial class MainWindow
             _ => "Puntaje de las pruebas",
         };
         if (ResultsUi.BmScatterScopeLabel is not null)
-            ResultsUi.BmScatterScopeLabel.Text = isSingleTask ? VersusEngine.ShortTaskName(selectedTaskFilter!) : "Promedio de suite";
+            ResultsUi.BmScatterScopeLabel.Text = isSingleTask ? VersusEngine.ShortTaskName(selectedTaskFilter!) : "Promedio ponderado";
         ResultsUi.BmEmptyJumpRunBtn.Visibility = allRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
         RenderScatterLegend(entries);
-        lastLeaderboardRowVms = entries.Select(e => BuildLeaderboardRowVm(e, benchmarkAxisMode)).ToArray();
+        lastLeaderboardRowVms = entries.Select(e => BuildLeaderboardRowVm(e, benchmarkAxisMode, isSingleTask)).ToArray();
         ApplyLeaderboardPageAndSelection();
         RedrawBenchmarkScatter();
+        RenderTestHeatmap(entries);
+    }
+
+    private void SelectHeatmapFilter(object sender, RoutedEventArgs e)
+    {
+        var next = (string)((Button)sender).Tag;
+        if (next is not ("all" or "diff") || next == heatmapFilterMode) return;
+        heatmapFilterMode = next;
+        RenderTestHeatmap(lastLeaderboardEntries);
+    }
+
+    private void RenderTestHeatmap(LeaderboardEntry[] entries)
+    {
+        if (ResultsUi.BenchmarkHeatmapCard is null || ResultsUi.BenchmarkHeatmapGrid is null) return;
+        var data = BenchmarkLeaderboardEngine.ComputeTestHeatmap(
+            entries,
+            BenchmarkStore.HumanizeTestName,
+            BenchmarkStore.ExtractFailedTests);
+
+        if (data.Columns.Length == 0 || data.Rows.Length == 0)
+        {
+            ResultsUi.BenchmarkHeatmapCard.Visibility = Visibility.Collapsed;
+            ResultsUi.BenchmarkHeatmapGrid.Children.Clear();
+            return;
+        }
+
+        ResultsUi.BenchmarkHeatmapCard.Visibility = Visibility.Visible;
+        Ui.ApplySegmentedSelection(heatmapFilterMode, ResultsUi.BmHeatmapAllBtn, ResultsUi.BmHeatmapDiffBtn);
+        ResultsUi.BmHeatmapDiffBtn.IsEnabled = data.DisagreementCount > 0;
+        if (heatmapFilterMode == "diff" && data.DisagreementCount == 0)
+        {
+            heatmapFilterMode = "all";
+            Ui.ApplySegmentedSelection("all", ResultsUi.BmHeatmapAllBtn, ResultsUi.BmHeatmapDiffBtn);
+        }
+
+        var visibleRows = heatmapFilterMode == "diff"
+            ? data.Rows.Where(r => r.HasDisagreement).ToArray()
+            : data.Rows;
+
+        if (ResultsUi.BenchmarkHeatmapExpander is not null)
+            ResultsUi.BenchmarkHeatmapExpander.Header = $"Mapa de calor · {data.Rows.Length} tests × {data.Columns.Length} configs"
+                + (data.DisagreementCount > 0 ? $" ({data.DisagreementCount} con diferencias)" : "");
+        if (ResultsUi.BenchmarkHeatmapSummary is not null)
+            ResultsUi.BenchmarkHeatmapSummary.Text = heatmapFilterMode == "diff"
+                ? $"Mostrando los {visibleRows.Length} tests donde divergen los modelos"
+                : $"{visibleRows.Length} tests evaluados · verde = 100 %, ámbar = parcial, rojo = 0 %";
+
+        var grid = ResultsUi.BenchmarkHeatmapGrid;
+        grid.Children.Clear();
+        grid.RowDefinitions.Clear();
+        grid.ColumnDefinitions.Clear();
+
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(250), MinWidth = 190 });
+        for (var ci = 0; ci < data.Columns.Length; ci++)
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(106), MinWidth = 94 });
+
+        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Header row
+        for (var ri = 0; ri < visibleRows.Length; ri++)
+            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(30) });
+
+        var muted = Ui.Theme("TextMuted");
+        var primary = Ui.Theme("TextPrimary");
+        var border = Ui.Theme("BorderSubtle");
+        var surfaceAlt = Ui.Theme("BgSurfaceAlt");
+        var successBg = Ui.Theme("BgSuccessTint");
+        var successBorder = Ui.Theme("BorderSuccess");
+        var successFg = Ui.Theme("AccentSuccess");
+        var warnBg = Ui.Theme("BgWarningTint");
+        var warnFg = Ui.Theme("AccentAmber");
+        var dangerBg = Ui.Theme("BgDangerTint");
+        var dangerBorder = Ui.Theme("BorderDanger");
+        var dangerFg = Ui.Theme("AccentDanger");
+
+        var testColHdr = new TextBlock
+        {
+            Text = "Test",
+            FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = muted,
+            VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(4, 2, 8, 6),
+        };
+        Grid.SetRow(testColHdr, 0);
+        Grid.SetColumn(testColHdr, 0);
+        grid.Children.Add(testColHdr);
+
+        for (var ci = 0; ci < data.Columns.Length; ci++)
+        {
+            var col = data.Columns[ci];
+            var hdr = new StackPanel
+            {
+                HorizontalAlignment = HorizontalAlignment.Center,
+                Margin = new Thickness(3, 0, 3, 6),
+                ToolTip = col.Tooltip,
+            };
+            hdr.Children.Add(new TextBlock
+            {
+                Text = col.Header, FontSize = 11, FontWeight = FontWeights.SemiBold,
+                Foreground = primary, TextTrimming = TextTrimming.CharacterEllipsis,
+                MaxWidth = 98, HorizontalAlignment = HorizontalAlignment.Center,
+            });
+            hdr.Children.Add(new TextBlock
+            {
+                Text = col.SubHeader, FontSize = 10, Foreground = muted,
+                TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 98,
+                HorizontalAlignment = HorizontalAlignment.Center,
+            });
+            Grid.SetRow(hdr, 0);
+            Grid.SetColumn(hdr, ci + 1);
+            grid.Children.Add(hdr);
+        }
+
+        for (var ri = 0; ri < visibleRows.Length; ri++)
+        {
+            var row = visibleRows[ri];
+            var lbl = new TextBlock
+            {
+                Text = row.DisplayLabel,
+                FontSize = 11.5,
+                FontWeight = row.HasDisagreement ? FontWeights.Medium : FontWeights.Normal,
+                Foreground = row.HasDisagreement ? primary : muted,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(4, 0, 10, 0),
+                ToolTip = row.TestId,
+            };
+            Grid.SetRow(lbl, ri + 1);
+            Grid.SetColumn(lbl, 0);
+            grid.Children.Add(lbl);
+
+            for (var ci = 0; ci < row.Cells.Length; ci++)
+            {
+                var cell = row.Cells[ci];
+                var (cellBg, cellBorder, cellFg) = cell.PassRatePct switch
+                {
+                    null => (surfaceAlt, border, muted),
+                    >= 99.9 => (successBg, successBorder, successFg),
+                    <= 0.1 => (dangerBg, dangerBorder, dangerFg),
+                    _ => (warnBg, warnFg, warnFg),
+                };
+                var box = new Border
+                {
+                    Background = cellBg,
+                    BorderBrush = cellBorder,
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(5),
+                    Margin = new Thickness(3, 2, 3, 2),
+                    ToolTip = cell.Tooltip,
+                    Child = new TextBlock
+                    {
+                        Text = cell.Display,
+                        Foreground = cellFg,
+                        FontSize = 11.5,
+                        FontWeight = FontWeights.SemiBold,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                    },
+                };
+                Grid.SetRow(box, ri + 1);
+                Grid.SetColumn(box, ci + 1);
+                grid.Children.Add(box);
+            }
+        }
     }
 
     private void ApplyLeaderboardPageAndSelection()
@@ -223,7 +416,13 @@ public partial class MainWindow
         RenderSelectedLeaderboardDetail();
     }
 
-    private void RenderArtificialAnalysisFilters(BenchmarkRun[] scopedRuns)
+    private void InvalidateLeaderboardFilterMenus()
+    {
+        ResultsUi?.BmModelsMenuList?.Children.Clear();
+        ResultsUi?.BmEffortsMenuList?.Children.Clear();
+    }
+
+    private void RenderLeaderboardFilterMenus(BenchmarkRun[] scopedRuns)
     {
         if (ResultsUi.BmModelsMenuList is null || ResultsUi.BmEffortsMenuList is null) return;
 
@@ -294,9 +493,8 @@ public partial class MainWindow
         }
         else
         {
-            updatingAaChecks = true;
-            try { Ui.SyncPopupChecks(ResultsUi.BmModelsMenuList, name => !excludedLeaderboardModels.Contains(name)); }
-            finally { updatingAaChecks = false; }
+            using (filterMenusGuard.Enter())
+                Ui.SyncPopupChecks(ResultsUi.BmModelsMenuList, name => !excludedLeaderboardModels.Contains(name));
         }
 
         if ((effortsChanged || ResultsUi.BmEffortsMenuList.Children.Count == 0) && ResultsUi.BmEffortsPopup?.IsOpen != true)
@@ -321,15 +519,14 @@ public partial class MainWindow
         }
         else
         {
-            updatingAaChecks = true;
-            try { Ui.SyncPopupChecks(ResultsUi.BmEffortsMenuList, name => !excludedLeaderboardEfforts.Contains(name)); }
-            finally { updatingAaChecks = false; }
+            using (filterMenusGuard.Enter())
+                Ui.SyncPopupChecks(ResultsUi.BmEffortsMenuList, name => !excludedLeaderboardEfforts.Contains(name));
         }
     }
 
     private void OnToggleModelCheck(string modelName, bool isOn)
     {
-        if (updatingAaChecks) return;
+        if (filterMenusGuard.IsActive) return;
         if (isOn) excludedLeaderboardModels.Remove(modelName);
         else excludedLeaderboardModels.Add(modelName);
         if (!isOn && string.Equals(highlightedLeaderboardModel, modelName, StringComparison.OrdinalIgnoreCase))
@@ -340,7 +537,7 @@ public partial class MainWindow
 
     private void OnToggleEffortCheck(string effortName, bool isOn)
     {
-        if (updatingAaChecks) return;
+        if (filterMenusGuard.IsActive) return;
         if (isOn) excludedLeaderboardEfforts.Remove(effortName);
         else excludedLeaderboardEfforts.Add(effortName);
         bmLeaderboardPager.Reset();
@@ -442,7 +639,7 @@ public partial class MainWindow
         }
     }
 
-    private LeaderboardRowVm BuildLeaderboardRowVm(LeaderboardEntry entry, string axisMode)
+    private LeaderboardRowVm BuildLeaderboardRowVm(LeaderboardEntry entry, string axisMode, bool isSingleTask)
     {
         var surfaceAlt = Ui.Theme("BgSurfaceAlt");
         var borderSubtle = Ui.Theme("BorderSubtle");
@@ -450,7 +647,7 @@ public partial class MainWindow
         var borderTint = Ui.Theme("BorderTint");
         var successTint = Ui.Theme("BgSuccessTint");
         var borderSuccess = Ui.Theme("BorderSuccess");
-        var partialBg = Ui.Theme("MeasurementPartialBg");
+        var partialBg = Ui.Theme("BgWarningTint");
         var primary = Ui.Theme("TextPrimary");
         var muted = Ui.Theme("TextMuted");
         var accent = Ui.Theme("AccentPrimary");
@@ -479,11 +676,15 @@ public partial class MainWindow
         var scoreText = hasEval ? Percent(entry.ScorePct) : "Sin evaluar";
         var scoreSub = !hasEval
             ? $"{entry.TotalRuns} sin vered."
-            : entry.TestsTotalSum > 0
-                ? $"{entry.TestsPassedSum}/{entry.TestsTotalSum} tests"
-                : entry.ScoreStdDev.HasValue
-                    ? $"±{Percent(entry.ScoreStdDev)}"
-                    : $"{entry.PassedRuns}/{entry.EvaluatedCount}";
+            : isSingleTask && entry.SingleTaskTestTotal is > 0 && entry.AvgTestsPassed.HasValue
+                ? (entry.EvaluatedCount == 1
+                    ? $"{entry.AvgTestsPassed.Value.ToString("0", Locale)}/{entry.SingleTaskTestTotal.Value} tests"
+                    : $"{entry.AvgTestsPassed.Value.ToString("0.#", Locale)}/{entry.SingleTaskTestTotal.Value} prom.")
+                : entry.DistinctTaskCount > 1
+                    ? $"{entry.DistinctTaskCount} tareas"
+                    : entry.ScoreStdDev is >= 0.05
+                        ? $"1 tarea · ±{Percent(entry.ScoreStdDev)}"
+                        : "1 tarea";
         var scoreBarVal = hasEval ? Math.Clamp(entry.ScorePct, 0, 100) : 0;
         var scoreBarBrush = !hasEval ? muted : entry.ScorePct switch
         {
@@ -616,7 +817,9 @@ public partial class MainWindow
             return;
         }
         var entry = rowVm.Entry;
+        var wasHidden = ResultsUi.BenchmarkGroupDetailCard.Visibility != Visibility.Visible;
         ResultsUi.BenchmarkGroupDetailCard.Visibility = Visibility.Visible;
+        if (wasHidden) Motion.RevealDrawer(ResultsUi.BenchmarkGroupDetailCard, bringIntoView: true);
 
         var surfaceAlt = Ui.Theme("BgSurfaceAlt");
         var border = Ui.Theme("BorderSubtle");
@@ -654,7 +857,14 @@ public partial class MainWindow
             var top = new DockPanel();
             var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             Ui.AddArtifactGradeButtons(actions, run, OpenBenchmarkArtifact, GradeBenchmarkRun, compact: true);
-            var delBtn = new Button { Content = "Eliminar", Style = Ui.FindStyle("DangerButton"), Padding = new Thickness(8, 3, 8, 3), FontSize = 11 };
+            var delBtn = new Button
+            {
+                Content = "Eliminar",
+                Style = Ui.FindStyle("DangerButton"),
+                Padding = new Thickness(8, 3, 8, 3),
+                FontSize = 11,
+                Margin = new Thickness(12, 0, 0, 0),
+            };
             delBtn.Click += (_, _) => DeleteBenchmarkRun(run, VersusEngine.ShortTaskName(run.Task), $"{att.Model} · {att.Effort}", LocalTime(att.Sent));
             actions.Children.Add(delBtn);
             DockPanel.SetDock(actions, Dock.Right);
@@ -668,16 +878,28 @@ public partial class MainWindow
             headline.Children.Add(new TextBlock { Text = LocalTime(att.Sent), Foreground = muted, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center });
             leftInfo.Children.Add(headline);
 
-            var runApiText = run.RunId is not null && benchmarkApiCosts.TryGetValue(run.RunId, out var rCost)
-                ? $" · API: {rCost.FormatCompact()}" : "";
-            var quota = FormatBenchmarkQuota(att);
-            var metricsLine = (quota.Length > 0 ? quota + " · " : "") + $"Tiempo {FormatDuration(att.DurationMs)}{runApiText}"
-                + (att.Calls.HasValue ? $" · {Number(att.Calls)} p." : "")
-                + (att.TokensTotal.HasValue ? $" · {CompactTokens(att.TokensTotal.Value)}" : "")
-                + (att.CacheHitPct.HasValue ? $" · Caché {Percent(att.CacheHitPct)}" : "");
-            if (att.SkillsActivated is { Length: > 0 } act)
-                metricsLine += $" · Skills usadas: {string.Join(", ", act)}";
-            leftInfo.Children.Add(new TextBlock { Text = metricsLine, Foreground = muted, FontSize = 11.5, Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap });
+            var metricParts = new List<string>();
+            if (benchmarkAxisMode == "api")
+            {
+                if (run.RunId is not null && benchmarkApiCosts.TryGetValue(run.RunId, out var rCost))
+                    metricParts.Add($"API {rCost.FormatCompact()}");
+            }
+            else if (benchmarkAxisMode == "week")
+            {
+                var w = Ui.FormatReading(att.Week);
+                if (w != "—") metricParts.Add($"Semanal {w}");
+            }
+            else
+            {
+                var s = Ui.FormatReading(att.Short);
+                if (s != "—") metricParts.Add($"5 h {s}");
+            }
+            metricParts.Add($"Tiempo {FormatDuration(att.DurationMs)}");
+            if (att.Calls.HasValue) metricParts.Add($"{Number(att.Calls)} p.");
+            if (att.TokensTotal.HasValue) metricParts.Add(CompactTokens(att.TokensTotal.Value));
+            if (att.CacheHitPct.HasValue) metricParts.Add($"Caché {Percent(att.CacheHitPct)}");
+            if (att.SkillsActivated is { Length: > 0 } act) metricParts.Add($"Skills usadas: {string.Join(", ", act)}");
+            leftInfo.Children.Add(new TextBlock { Text = string.Join(" · ", metricParts), Foreground = muted, FontSize = 11.5, Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap });
             top.Children.Add(leftInfo);
             cardBody.Children.Add(top);
 

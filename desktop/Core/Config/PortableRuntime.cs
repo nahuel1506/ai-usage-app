@@ -1,11 +1,11 @@
 using System.IO;
 using System.IO.Compression;
 
-namespace AIUsage.Core.Config;
+namespace QuotaLab.Core.Config;
 
 internal static class PortableRuntime
 {
-    private const string ResourceName = "AIUsage.Portable.zip";
+    private const string ResourceName = "QuotaLab.Portable.zip";
     private static readonly System.Reflection.Assembly Assembly = typeof(PortableRuntime).Assembly;
 
     internal static bool IsPortable => Array.IndexOf(Assembly.GetManifestResourceNames(), ResourceName) >= 0;

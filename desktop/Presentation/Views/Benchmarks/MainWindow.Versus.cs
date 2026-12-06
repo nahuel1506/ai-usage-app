@@ -7,22 +7,23 @@ using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Shapes;
-using AIUsage.Core.Models;
-using AIUsage.Modules.Benchmarks.Domain;
-using AIUsage.Modules.Benchmarks.Execution;
-using AIUsage.Modules.Benchmarks.Storage;
-using AIUsage.Presentation.Charts;
-using AIUsage.Presentation.Shared;
-using static AIUsage.Core.Formatting.Formatters;
-using SkillMode = AIUsage.Modules.Benchmarks.Domain.BenchmarkSkillMode;
+using QuotaLab.Core.Models;
+using QuotaLab.Modules.Benchmarks.Domain;
+using QuotaLab.Modules.Benchmarks.Execution;
+using QuotaLab.Modules.Benchmarks.Storage;
+using QuotaLab.Presentation.Charts;
+using QuotaLab.Presentation.Shared;
+using static QuotaLab.Core.Formatting.Formatters;
+using SkillMode = QuotaLab.Modules.Benchmarks.Domain.BenchmarkSkillMode;
 
-namespace AIUsage;
+namespace QuotaLab;
 
 public partial class MainWindow
 {
     private sealed class VersusSlotState
     {
         public string? OptionKey { get; set; }
+        public SkillMode SkillMode { get; set; } = SkillMode.Without;
     }
 
     private sealed record VersusFamilyChoice(string FamilyKey, string FamilyLabel);
@@ -31,13 +32,14 @@ public partial class MainWindow
     private readonly Dictionary<ProviderKind, BenchmarkModelOption[]> versusLiveCatalogs = [];
     private VersusOption[] versusOptions = [];
     private VersusOption[] renderedPickerOptions = [];
-    private string?[] renderedPickerKeys = [];
+    private string[] renderedPickerSignatures = [];
     private bool pickersWereLocked;
     private bool pickersWereLoading;
     private VersusRaceSummary[] versusRaces = [];
     private VersusContenderSnapshot[] currentVersusSnapshots = [];
     private string versusPeriod = "30d";
     private string versusScopeMode = "race";
+    private string globalSkillsMode = "off"; // "off" | "on" | "ab" | "per_model"
     private string? selectedVersusBatchId;
     private string? plannedBatchId;
     private PlannedTrial[] plannedTrials = [];
@@ -53,15 +55,29 @@ public partial class MainWindow
         BenchmarksPanel?.Visibility == Visibility.Visible
         && ReferenceEquals(BenchmarksUi.BenchmarksTabControl?.SelectedItem, BenchmarksUi.BmValueTab);
 
-    private SkillMode SelectedSkillMode => (SkillMode)Math.Max(0, RunUi.BenchmarkSkillMode?.SelectedIndex ?? 0);
+    private bool AnySlotUsesSkills => versusSlots.Any(s => s.SkillMode != SkillMode.Without);
+
+    private (VersusOption Option, SkillMode SkillMode)[] ConfiguredVersusSlots(bool includeHistory = false)
+    {
+        var list = new List<(VersusOption, SkillMode)>();
+        foreach (var slot in versusSlots)
+        {
+            var opt = versusOptions.FirstOrDefault(option =>
+                (includeHistory || (option.VariantId is not null && CanRunProvider(option.Provider)))
+                && option.Key.Equals(slot.OptionKey, StringComparison.OrdinalIgnoreCase));
+            if (opt is not null) list.Add((opt, slot.SkillMode));
+        }
+        return [.. list];
+    }
 
     private VersusOption[] ConfiguredVersusOptions(bool includeHistory = false) =>
-        versusSlots.Select(slot => versusOptions.FirstOrDefault(option => (includeHistory || option.VariantId is not null && CanRunProvider(option.Provider))
-            && option.Key.Equals(slot.OptionKey, StringComparison.OrdinalIgnoreCase))).OfType<VersusOption>().ToArray();
+        ConfiguredVersusSlots(includeHistory).Select(s => s.Option).ToArray();
 
     private void SelectBenchmarkTab(object sender, SelectionChangedEventArgs e)
     {
         if (!IsLoaded || !ReferenceEquals(e.OriginalSource, BenchmarksUi.BenchmarksTabControl)) return;
+        if (BenchmarksUi.BenchmarksTabControl.SelectedContent is FrameworkElement tabBody)
+            Motion.RevealView(tabBody, offsetY: 4, durationMs: 145);
         RenderBenchmarks();
         if (IsVersusVisible) RenderVersus();
         if (IsValueTabVisible) RenderBenchmarkValueTab();
@@ -121,12 +137,70 @@ public partial class MainWindow
             ?? available.FirstOrDefault(o => o.Provider == main?.Provider)
             ?? available.FirstOrDefault();
         if (next is null) return;
-        versusSlots.Add(new VersusSlotState { OptionKey = next.Key });
+        var inheritedSkill = versusSlots.Count > 0 ? versusSlots[0].SkillMode : SkillMode.Without;
+        versusSlots.Add(new VersusSlotState { OptionKey = next.Key, SkillMode = inheritedSkill });
+        SaveBenchmarkPreferences();
         RenderVersus();
     }
 
-    private bool CanRunProvider(ProviderKind kind) =>
-        providers[kind].Detected && (kind != ProviderKind.Antigravity || agyAvailable);
+    private void SweepBaseModelEfforts(object sender, RoutedEventArgs e)
+    {
+        if (benchmarkSuiteRunning) return;
+        var main = ConfiguredVersusOptions().FirstOrDefault();
+        if (main is null) return;
+        var sameModelEfforts = versusOptions
+            .Where(o => o.VariantId is not null && CanRunProvider(o.Provider)
+                && o.FamilyKey.Equals(main.FamilyKey, StringComparison.OrdinalIgnoreCase)
+                && o.Model.Equals(main.Model, StringComparison.OrdinalIgnoreCase))
+            .Take(VersusEngine.SlotLetters.Length)
+            .ToArray();
+        if (sameModelEfforts.Length <= 1) return;
+        var baseSkill = versusSlots.Count > 0 ? versusSlots[0].SkillMode : SkillMode.Without;
+        versusSlots.Clear();
+        foreach (var opt in sameModelEfforts)
+            versusSlots.Add(new VersusSlotState { OptionKey = opt.Key, SkillMode = baseSkill });
+        SaveBenchmarkPreferences();
+        RenderVersus();
+    }
+
+    private void ResetVersusSlots(object sender, RoutedEventArgs e)
+    {
+        if (benchmarkSuiteRunning || versusSlots.Count <= 1) return;
+        var first = versusSlots[0];
+        versusSlots.Clear();
+        versusSlots.Add(first);
+        if (globalSkillsMode == "per_model")
+            globalSkillsMode = first.SkillMode switch { SkillMode.With => "on", SkillMode.Compare => "ab", _ => "off" };
+        SaveBenchmarkPreferences();
+        RenderVersus();
+    }
+
+    private void SelectGlobalSkillsMode(object sender, RoutedEventArgs e)
+    {
+        if (benchmarkSuiteRunning || sender is not Button { Tag: string mode }) return;
+        globalSkillsMode = mode;
+        if (mode == "off")
+            foreach (var slot in versusSlots) slot.SkillMode = SkillMode.Without;
+        else if (mode == "on")
+            foreach (var slot in versusSlots) slot.SkillMode = SkillMode.With;
+        else if (mode == "ab")
+            foreach (var slot in versusSlots) slot.SkillMode = SkillMode.Compare;
+        else if (mode == "per_model" && versusSlots.All(s => s.SkillMode == SkillMode.Without) && versusSlots.Count > 1)
+            versusSlots[^1].SkillMode = SkillMode.With;
+
+        if (AnySlotUsesSkills && benchmarkSkillItems.Length == 0)
+            LoadBenchmarkSkills();
+        SaveBenchmarkPreferences();
+        RenderVersus();
+    }
+
+    private bool CanRunProvider(ProviderKind kind) => kind switch
+    {
+        ProviderKind.Codex => providers[kind].Detected && detectedCodexPath is not null,
+        ProviderKind.Antigravity => providers[kind].Detected && agyAvailable,
+        ProviderKind.ClaudeCode => providers[kind].Detected && detectedClaudePath is not null,
+        _ => false,
+    };
 
     private void FilterVersusTask(object sender, SelectionChangedEventArgs e)
     {
@@ -180,6 +254,7 @@ public partial class MainWindow
             : versusOptions.Where(option => option.VariantId is not null && CanRunProvider(option.Provider)).ToArray();
         if (available.Length > 0)
         {
+            TryRestoreSavedVersusSlots(available);
             var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             foreach (var slot in versusSlots)
             {

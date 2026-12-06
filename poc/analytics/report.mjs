@@ -135,6 +135,7 @@ function quotaGroup({ reference, members, requests }, history, provider, until) 
   const lastActivity = requests.at(-1)?.time ?? started ?? sent;
   if (firstActivity === null) return null;
   const pools = provider === 'codex' ? ['codex']
+    : provider === 'claude' ? ['claude']
     : requests.length > 0 ? [...new Set(requests.map(req => antigravityRequestPool(req, history.turns.get(req.turn))))]
     : [antigravityRequestPool({}, turn)];
   const quotaTurn = {
@@ -158,7 +159,7 @@ export function prepareQuotaReport(history, until, provider, live, quotaOptions)
   return { series, groups, windows, rootByMember, impacts: turnQuotaLedger(series, turns, history, windows) };
 }
 
-export function analyticsSummary(history, until, provider = 'codex', live = [], quotaOptions = undefined, prepared = undefined) {
+export function analyticsSummary(history, until, provider = 'codex', live = [], quotaOptions = undefined, prepared = undefined, options = undefined) {
   const sameRequests = [...history.requests.values()].filter(row => row.scope === 'same' && row.time <= until);
   const projectNames = new Map();
   for (const p of history.projects ?? []) {
@@ -195,13 +196,14 @@ export function analyticsSummary(history, until, provider = 'codex', live = [], 
 
   const labels = modelEffortLabels(sameRequests, history, resolveTurnRoot);
   const pricedCache = new WeakMap();
+  const periodOpts = { desktopLean: Boolean(options?.desktopLean) };
   return {
     catalog: pricingCatalogStatus(),
     promptQuota: hasAnyQuota ? promptQuotaProfile(series, groups, impacts, until, provider) : [],
     periods: {
-      '24h': buildPeriodAnalytics(sameRequests, history, until - 24 * 3_600_000, until, provider, 'hour', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot, measuredWindows, windowPrompts, labels, pricedCache),
-      '7d': buildPeriodAnalytics(sameRequests, history, until - 7 * 86_400_000, until, provider, '7d', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot, measuredWindows, windowPrompts, labels, pricedCache),
-      '30d': buildPeriodAnalytics(sameRequests, history, until - 30 * 86_400_000, until, provider, '30d', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot, measuredWindows, windowPrompts, labels, pricedCache),
+      '24h': buildPeriodAnalytics(sameRequests, history, until - 24 * 3_600_000, until, provider, 'hour', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot, measuredWindows, windowPrompts, labels, pricedCache, periodOpts),
+      '7d': buildPeriodAnalytics(sameRequests, history, until - 7 * 86_400_000, until, provider, '7d', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot, measuredWindows, windowPrompts, labels, pricedCache, periodOpts),
+      '30d': buildPeriodAnalytics(sameRequests, history, until - 30 * 86_400_000, until, provider, '30d', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot, measuredWindows, windowPrompts, labels, pricedCache, periodOpts),
     },
   };
 }
@@ -232,7 +234,8 @@ function interactionCalls(reference, requests, history, provider, quotaTurn, quo
     actor.models.add(resolveReqModel(request, turn));
     labels.set(request, actor.label);
     labelsByTurn.set(request.turn, actor.label);
-    const pool = provider === 'antigravity' ? antigravityRequestPool(request, turn) : 'codex';
+    const pool = provider === 'antigravity' ? antigravityRequestPool(request, turn)
+      : provider === 'claude' ? 'claude' : 'codex';
     if (!pool) allPoolsKnown = false;
     if (!poolOwners.has(pool)) poolOwners.set(pool, new Set());
     poolOwners.get(pool).add(key);
@@ -296,7 +299,7 @@ function interactionRow(group, history, provider, until, bySession, quota, summa
     childRequests: requests.filter(request => request.turn !== reference).length,
     ...(calls ? {
       activity: calls.activity,
-      ...(provider === 'codex' ? { toolCalls: calls.tools, observedTools: calls.observedTools } : {}),
+      ...(provider === 'codex' || provider === 'claude' ? { toolCalls: calls.tools, observedTools: calls.observedTools } : {}),
     } : {}),
     requests: summariesOnly ? undefined : requests.slice(recentSliceStart).map((request, idx) => {
       const priced = pricedAll[recentSliceStart + idx];
