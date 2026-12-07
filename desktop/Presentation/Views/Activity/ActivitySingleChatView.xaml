@@ -201,11 +201,11 @@
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ToolTip="{Binding ShortQuota.Hint}">
-                                            <TextBlock Text="↓ " FontWeight="Bold" VerticalAlignment="Center">
+                                            <TextBlock Text="↓ " FontWeight="SemiBold" VerticalAlignment="Center">
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock">
                                                         <Setter Property="Visibility" Value="Collapsed"/>
-                                                        <Setter Property="Foreground" Value="{DynamicResource AccentDanger}"/>
+                                                        <Setter Property="Foreground" Value="{DynamicResource AccentPrimary}"/>
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding ShortQuota.HasDrop}" Value="True">
                                                                 <Setter Property="Visibility" Value="Visible"/>
@@ -242,11 +242,11 @@
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ToolTip="{Binding WeeklyQuota.Hint}">
-                                            <TextBlock Text="↓ " FontWeight="Bold" VerticalAlignment="Center">
+                                            <TextBlock Text="↓ " FontWeight="SemiBold" VerticalAlignment="Center">
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock">
                                                         <Setter Property="Visibility" Value="Collapsed"/>
-                                                        <Setter Property="Foreground" Value="{DynamicResource AccentDanger}"/>
+                                                        <Setter Property="Foreground" Value="{DynamicResource AccentPrimary}"/>
                                                         <Style.Triggers>
                                                             <DataTrigger Binding="{Binding WeeklyQuota.HasDrop}" Value="True">
                                                                 <Setter Property="Visibility" Value="Visible"/>

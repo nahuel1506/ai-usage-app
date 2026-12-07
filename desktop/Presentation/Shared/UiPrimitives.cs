@@ -34,36 +34,34 @@ internal static class Ui
     internal static Style FindStyle(string key) => (Style)Application.Current.FindResource(key);
 
     /// <summary>
-    /// Renders a clean visual consumption indicator ("↓ 17,86 %") with subtle danger-tinted down arrow
-    /// and crisp value typography (no confusing minus signs or heavy chips).
+    /// Renders a clean, unified quota consumption indicator ("↓ 17,86 %") where both the arrow and
+    /// numeric value share the same calm accent color across 5 h and weekly windows.
     /// </summary>
     internal static StackPanel BuildDropIndicator(
         double value,
         string? unitSuffix = null,
         double fontSize = 11.5,
-        bool isWeekly = false)
+        bool mutedTone = false)
     {
         var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var valueBrush = value <= 0
+            ? Theme("TextMuted")
+            : Theme(mutedTone ? "TextMuted" : "AccentPrimary");
         if (value > 0)
         {
             row.Children.Add(new TextBlock
             {
                 Text = "↓",
-                Foreground = Theme("AccentDanger"),
+                Foreground = valueBrush,
                 FontSize = fontSize,
-                FontWeight = FontWeights.Bold,
+                FontWeight = FontWeights.SemiBold,
                 Margin = new Thickness(0, 0, 2.5, 0),
                 VerticalAlignment = VerticalAlignment.Center,
             });
-            var heavy = isWeekly ? value >= 5.0 : value >= 15.0;
-            var medium = isWeekly ? value >= 2.0 : value >= 5.0;
-            var valBrush = heavy ? Theme("AccentDanger")
-                : medium ? Theme("AccentAmber")
-                : Theme("TextPrimary");
             row.Children.Add(new TextBlock
             {
                 Text = Percent(value),
-                Foreground = valBrush,
+                Foreground = valueBrush,
                 FontSize = fontSize,
                 FontWeight = FontWeights.SemiBold,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -74,7 +72,7 @@ internal static class Ui
             row.Children.Add(new TextBlock
             {
                 Text = Percent(value),
-                Foreground = Theme("TextMuted"),
+                Foreground = valueBrush,
                 FontSize = fontSize,
                 FontWeight = FontWeights.Medium,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -280,54 +278,77 @@ internal static class Ui
     }
 
     /// <summary>
-    /// Unified color-swatch legend matching the vertical timeline bars AND the horizontal breakdown bar 1-to-1:
-    /// Exactos medidos (Indigo) · Parciales (Amber) · Sin aislar / resto de la cuenta (Muted translucent).
+    /// Renders a clean timeline chart header control: when there are more windows than fit on screen,
+    /// shows chronological viewport navigation ("‹ 12–35 de 35 ›") plus a concise action hint.
+    /// Detailed color categories live exclusively in the selected-window breakdown below the chart.
     /// </summary>
-    internal static void RenderTimelineLegend(Panel host, bool scopedToSubset, string actionHint)
+    internal static void RenderTimelineViewportHeader(
+        Panel host,
+        int startIndex,
+        int visibleCount,
+        int totalCount,
+        string actionHint,
+        Action<int>? onPanViewport)
     {
         host.Children.Clear();
-        var accent = Theme("AccentPrimary");
-        var amber = Theme("AccentAmber");
-        var unassigned = Theme("QuotaUnassigned");
         var muted = Theme("TextMuted");
 
-        void AddSwatch(Brush fill, double opacity, string label, bool outline = false)
+        if (totalCount > visibleCount && onPanViewport is not null)
         {
-            var item = new StackPanel
+            var step = Math.Max(1, visibleCount / 2);
+            var maxStart = Math.Max(0, totalCount - visibleCount);
+            var canPrev = startIndex > 0;
+            var canNext = startIndex < maxStart;
+
+            var prevBtn = new Button
             {
-                Orientation = Orientation.Horizontal,
+                Content = "‹",
+                Padding = new Thickness(7, 1, 7, 1),
+                FontSize = 11.5,
+                IsEnabled = canPrev,
+                ToolTip = "Ver ventanas más antiguas",
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 12, 0),
             };
-            item.Children.Add(new Border
+            prevBtn.Click += (_, _) => onPanViewport(Math.Max(0, startIndex - step));
+
+            var rangeLabel = new TextBlock
             {
-                Width = 9,
-                Height = 9,
-                CornerRadius = new CornerRadius(2),
-                Background = fill,
-                Opacity = opacity,
-                BorderBrush = outline ? fill : Brushes.Transparent,
-                BorderThickness = new Thickness(outline ? 1 : 0),
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 5, 0),
-            });
-            item.Children.Add(new TextBlock
-            {
-                Text = label,
+                Text = $"{startIndex + 1}–{startIndex + visibleCount} de {totalCount}",
                 Foreground = muted,
                 FontSize = 11.5,
                 VerticalAlignment = VerticalAlignment.Center,
-            });
-            host.Children.Add(item);
-        }
+                Margin = new Thickness(7, 0, 7, 0),
+                ToolTip = "Desplazá el rango visible del historial cronológico de ventanas.",
+            };
 
-        AddSwatch(accent, 1.0, "Exactos medidos");
-        AddSwatch(amber, 1.0, "Parciales");
-        AddSwatch(unassigned, scopedToSubset ? 0.58 : 0.72, scopedToSubset ? "Resto de la cuenta" : "Sin aislar / otros", outline: true);
+            var nextBtn = new Button
+            {
+                Content = "›",
+                Padding = new Thickness(7, 1, 7, 1),
+                FontSize = 11.5,
+                IsEnabled = canNext,
+                ToolTip = "Ver ventanas más recientes",
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            nextBtn.Click += (_, _) => onPanViewport(Math.Min(maxStart, startIndex + step));
+
+            host.Children.Add(prevBtn);
+            host.Children.Add(rangeLabel);
+            host.Children.Add(nextBtn);
+            host.Children.Add(new TextBlock
+            {
+                Text = $"· {actionHint}",
+                Foreground = muted,
+                FontSize = 11.5,
+                Margin = new Thickness(9, 0, 0, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            return;
+        }
 
         host.Children.Add(new TextBlock
         {
-            Text = $"· {actionHint}",
+            Text = actionHint,
             Foreground = muted,
             FontSize = 11.5,
             VerticalAlignment = VerticalAlignment.Center,

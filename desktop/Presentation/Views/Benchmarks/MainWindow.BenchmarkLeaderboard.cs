@@ -760,8 +760,8 @@ public partial class MainWindow
         var shortHint = entry.Median5h.HasValue
             ? $"Mediana de cuota 5 h: {Percent(entry.Median5h)} ({entry.Obs5hCount} de {entry.TotalRuns} corridas con lectura)"
             : "Sin lecturas de cuota 5 h en estas corridas";
-        var shortFg = axisMode == "5h" && entry.Median5h.HasValue ? accent : muted;
-        var shortWeight = axisMode == "5h" && entry.Median5h.HasValue ? FontWeights.Bold : FontWeights.Normal;
+        var shortFg = entry.Median5h.HasValue ? (axisMode == "5h" ? accent : primary) : muted;
+        var shortWeight = axisMode == "5h" && entry.Median5h.HasValue ? FontWeights.Bold : FontWeights.SemiBold;
 
         var weekText = !entry.MedianWeek.HasValue ? "—"
             : entry.WeekIsSubOnePct ? "< 1 %"
@@ -773,8 +773,8 @@ public partial class MainWindow
                 ? $"Mediana semanal estimada: ~{Percent(entry.MedianWeek)} ({entry.ObsWeekCount} de {entry.TotalRuns} corridas)\n{entry.WeekCalibrationNote}"
                 : $"Mediana semanal: {Percent(entry.MedianWeek)} ({entry.ObsWeekCount} de {entry.TotalRuns} corridas con lectura)"
                     + (string.IsNullOrEmpty(entry.WeekCalibrationNote) ? "" : $"\n{entry.WeekCalibrationNote}");
-        var weekFg = axisMode == "week" && entry.MedianWeek.HasValue ? accent : muted;
-        var weekWeight = axisMode == "week" && entry.MedianWeek.HasValue ? FontWeights.Bold : FontWeights.Normal;
+        var weekFg = entry.MedianWeek.HasValue ? (axisMode == "week" ? accent : primary) : muted;
+        var weekWeight = axisMode == "week" && entry.MedianWeek.HasValue ? FontWeights.Bold : FontWeights.SemiBold;
 
         var apiCost = entry.MedianApiCost;
         var apiText = apiCost?.FormatCompact() ?? "—";
@@ -1004,8 +1004,9 @@ public partial class MainWindow
                 if (weekRes.EffectiveDrop is > 0 || weekRes.IsSubOnePct)
                 {
                     var wWrap = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-                    wWrap.Children.Add(new TextBlock { Text = "↓ ", Foreground = danger, FontSize = 11.2, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
-                    wWrap.Children.Add(MakeMetricText(weekRes.Display, benchmarkAxisMode == "week" ? accent : primary, FontWeights.SemiBold));
+                    var weekBrush = accent;
+                    wWrap.Children.Add(new TextBlock { Text = "↓ ", Foreground = weekBrush, FontSize = 11.2, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+                    wWrap.Children.Add(MakeMetricText(weekRes.Display, weekBrush, FontWeights.SemiBold));
                     wWrap.Children.Add(MakeMetricText(" sem.", muted, FontWeights.Normal));
                     AddMetricItem(metricsRow, wWrap, weekRes.Tooltip);
                 }

@@ -269,7 +269,7 @@
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ToolTip="{Binding ShortHint}">
-                                            <TextBlock Text="↓ " Foreground="{DynamicResource AccentDanger}" FontWeight="Bold" FontSize="12.5" VerticalAlignment="Center">
+                                            <TextBlock Text="↓ " Foreground="{Binding ShortFg}" FontWeight="{Binding ShortWeight}" FontSize="12.5" VerticalAlignment="Center">
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock">
                                                         <Setter Property="Visibility" Value="Collapsed"/>
@@ -291,7 +291,7 @@
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ToolTip="{Binding WeekHint}">
-                                            <TextBlock Text="↓ " Foreground="{DynamicResource AccentDanger}" FontWeight="Bold" FontSize="12.5" VerticalAlignment="Center">
+                                            <TextBlock Text="↓ " Foreground="{Binding WeekFg}" FontWeight="{Binding WeekWeight}" FontSize="12.5" VerticalAlignment="Center">
                                                 <TextBlock.Style>
                                                     <Style TargetType="TextBlock">
                                                         <Setter Property="Visibility" Value="Collapsed"/>

@@ -201,6 +201,8 @@ public partial class MainWindow
         if (minutes == chatBlocksGranularity) return;
         chatBlocksGranularity = minutes;
         Current.SelectedChatBlock = null;
+        Current.ChatTimelineViewportStart = -1;
+        Current.ChatTimelineFollowSelection = true;
         Current.PromptsPager.Reset();
         RenderInteractions();
     }

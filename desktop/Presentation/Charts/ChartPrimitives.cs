@@ -254,9 +254,10 @@ internal static partial class ChartRenderer
         Action OnClick);
 
     /// <summary>
-    /// Unified chronological quota timeline bar chart with ReUI hover focus.
-    /// Stacked bar colors match HierarchyRenderer.QuotaBreakdown 1-to-1:
-    /// Exactos medidos (AccentPrimary) · Parciales (AccentAmber) · Resto / sin aislar (QuotaUnassigned).
+    /// Unified chronological quota timeline bar chart using a single clean accent color on the bars
+    /// (unselected bars in muted accent, selected bar highlighted in vivid accent).
+    /// Detailed multi-color attribution (exact, partial, benchmarks, other) lives strictly in the
+    /// breakdown panel below the selected bar so the timeline stays scannable at a glance.
     /// </summary>
     private static void DrawQuotaTimelineChart(
         Canvas canvas,
@@ -270,21 +271,16 @@ internal static partial class ChartRenderer
 
         var gridBrush = Ui.Theme("ChartGrid");
         var muted = Ui.Theme("TextMuted");
-        var unassignedColor = Ui.ThemeSolid("QuotaUnassigned").Color;
-        var unassignedFill = FrozenAlphaBrush(unassignedColor,
-            scopedToSubset
-                ? (ThemeManager.IsDark ? (byte)96 : (byte)74)
-                : (ThemeManager.IsDark ? (byte)155 : (byte)118));
-        var unassignedTopLine = FrozenAlphaBrush(unassignedColor,
-            scopedToSubset
-                ? (ThemeManager.IsDark ? (byte)165 : (byte)150)
-                : (ThemeManager.IsDark ? (byte)225 : (byte)205));
         var primary = Ui.Theme("TextPrimary");
         var accent = Ui.Theme("AccentPrimary");
         var accentColor = Ui.ThemeSolid("AccentPrimary").Color;
+        var mutedBarFill = FrozenAlphaBrush(accentColor, ThemeManager.IsDark ? (byte)112 : (byte)96);
+        var mutedBarBorder = FrozenAlphaBrush(accentColor, ThemeManager.IsDark ? (byte)180 : (byte)155);
+        var hoverBarFill = FrozenAlphaBrush(accentColor, ThemeManager.IsDark ? (byte)165 : (byte)140);
+        var selectedBarFill = MakeBarGradient(accentColor);
+        var subsetTrackFill = FrozenAlphaBrush(Ui.ThemeSolid("TextMuted").Color, ThemeManager.IsDark ? (byte)36 : (byte)28);
+        var subsetTrackBorder = FrozenAlphaBrush(Ui.ThemeSolid("TextMuted").Color, ThemeManager.IsDark ? (byte)95 : (byte)85);
         var hoverColWash = FrozenAlphaBrush(accentColor, ThemeManager.IsDark ? (byte)22 : (byte)15);
-        var warn = Ui.Theme("AccentAmber");
-        var danger = Ui.Theme("AccentDanger");
         var track = Ui.Theme("TrackBg");
 
         const double left = 44, right = 12, top = 34, bottom = 42;
@@ -330,116 +326,109 @@ internal static partial class ChartRenderer
             Canvas.SetTop(hit, 2);
             canvas.Children.Add(hit);
 
-            var exactPp = Math.Clamp(bar.ExactPp, 0, 100);
-            var partialPp = Math.Clamp(bar.PartialPp, 0, Math.Max(0, 100 - exactPp));
-            var measuredSum = exactPp + partialPp;
             var primaryPct = bar.PrimaryPct is { } p ? Math.Clamp(p, 0, 100) : (double?)null;
-            if (scopedToSubset && primaryPct is > 0 && measuredSum <= 0.001)
-            {
-                exactPp = primaryPct.Value;
-                measuredSum = exactPp;
-            }
-            var ceilingPct = Math.Clamp(Math.Max(bar.AccountPct ?? 0, Math.Max(primaryPct ?? 0, measuredSum)), 0, 100);
+            var accountPct = bar.AccountPct is { } a ? Math.Clamp(a, 0, 100) : (double?)null;
+            var ceilingPct = scopedToSubset
+                ? Math.Clamp(Math.Max(accountPct ?? 0, primaryPct ?? 0), 0, 100)
+                : Math.Clamp(primaryPct ?? accountPct ?? 0, 0, 100);
 
             double ceilingTopY = baseline - 3;
-            Border? barOutline = null;
-            var selectedBarTint = FrozenAlphaBrush(unassignedColor, ThemeManager.IsDark ? (byte)185 : (byte)145);
-            var borderInset = bar.Selected ? 2.0 : 1.0;
-            if (ceilingPct > 0)
-            {
-                var bgH = Math.Max(5, plotH * ceilingPct / 100.0);
-                ceilingTopY = baseline - bgH;
-                var bgFill = new Border
-                {
-                    Width = barWidth, Height = bgH,
-                    Background = bar.Selected ? selectedBarTint : unassignedFill,
-                    CornerRadius = new CornerRadius(5, 5, 1, 1),
-                    SnapsToDevicePixels = true,
-                    UseLayoutRounding = true,
-                    IsHitTestVisible = false,
-                };
-                Canvas.SetLeft(bgFill, barLeft);
-                Canvas.SetTop(bgFill, ceilingTopY);
-                canvas.Children.Add(bgFill);
-            }
-            else
-            {
-                var emptyBar = new Border
-                {
-                    Width = barWidth, Height = bar.Selected ? 4 : 3, Background = bar.Selected ? accent : track,
-                    CornerRadius = new CornerRadius(2), IsHitTestVisible = false,
-                };
-                Canvas.SetLeft(emptyBar, barLeft);
-                Canvas.SetTop(emptyBar, baseline - (bar.Selected ? 4 : 3));
-                canvas.Children.Add(emptyBar);
-            }
-
             double measuredTopY = baseline;
-            if (measuredSum > 0)
-            {
-                var bgH = ceilingPct > 0 ? Math.Max(5, plotH * ceilingPct / 100.0) : plotH;
-                var maxInnerH = Math.Max(2, bgH - borderInset);
-                var totalMeasuredH = Math.Min(maxInnerH, Math.Max(4, plotH * Math.Min(100, measuredSum) / 100.0));
-                var exactH = exactPp > 0 ? Math.Max(partialPp > 0 ? 2 : 4, totalMeasuredH * (exactPp / measuredSum)) : 0;
-                var partialH = partialPp > 0 ? Math.Max(2, totalMeasuredH - exactH) : 0;
-                if (exactH + partialH > maxInnerH)
-                {
-                    var scale = maxInnerH / Math.Max(1, exactH + partialH);
-                    exactH *= scale;
-                    partialH *= scale;
-                }
-                var innerW = Math.Max(4, barWidth - borderInset * 2);
-                var innerLeft = barLeft + borderInset;
+            Border? mainBarVisual = null;
+            Brush defaultBarBg = bar.Selected ? selectedBarFill : mutedBarFill;
+            Brush defaultBarBorder = bar.Selected ? accent : mutedBarBorder;
 
-                if (exactH > 0)
+            if (!scopedToSubset)
+            {
+                if (ceilingPct > 0)
                 {
-                    var isTopSeg = partialH <= 0;
-                    var exactRect = new Border
+                    var barH = Math.Max(5, plotH * ceilingPct / 100.0);
+                    ceilingTopY = baseline - barH;
+                    measuredTopY = ceilingTopY;
+                    mainBarVisual = new Border
                     {
-                        Width = innerW, Height = exactH, Background = MakeBarGradient(accentColor),
-                        CornerRadius = isTopSeg ? new CornerRadius(3, 3, 0, 0) : new CornerRadius(0),
+                        Width = barWidth, Height = barH,
+                        Background = defaultBarBg,
+                        BorderBrush = defaultBarBorder,
+                        BorderThickness = bar.Selected ? new Thickness(2, 2, 2, 0) : new Thickness(1, 1.3, 1, 0),
+                        CornerRadius = new CornerRadius(5, 5, 1, 1),
+                        Effect = bar.Selected ? Ui.HoverGlow() : null,
                         SnapsToDevicePixels = true,
                         UseLayoutRounding = true,
                         IsHitTestVisible = false,
                     };
-                    Canvas.SetLeft(exactRect, innerLeft);
-                    Canvas.SetTop(exactRect, baseline - exactH);
-                    canvas.Children.Add(exactRect);
+                    Canvas.SetLeft(mainBarVisual, barLeft);
+                    Canvas.SetTop(mainBarVisual, ceilingTopY);
+                    canvas.Children.Add(mainBarVisual);
                 }
-                if (partialH > 0)
+                else
                 {
-                    var partialRect = new Border
+                    var emptyBar = new Border
                     {
-                        Width = innerW, Height = partialH, Background = warn,
+                        Width = barWidth, Height = bar.Selected ? 4 : 3, Background = bar.Selected ? accent : track,
+                        CornerRadius = new CornerRadius(2), IsHitTestVisible = false,
+                    };
+                    Canvas.SetLeft(emptyBar, barLeft);
+                    Canvas.SetTop(emptyBar, baseline - (bar.Selected ? 4 : 3));
+                    canvas.Children.Add(emptyBar);
+                }
+            }
+            else
+            {
+                // Scoped to single chat or project: subtle neutral account ceiling + single-color accent inner bar
+                defaultBarBg = subsetTrackFill;
+                defaultBarBorder = bar.Selected ? accent : subsetTrackBorder;
+                if (ceilingPct > 0)
+                {
+                    var bgH = Math.Max(5, plotH * ceilingPct / 100.0);
+                    ceilingTopY = baseline - bgH;
+                    mainBarVisual = new Border
+                    {
+                        Width = barWidth, Height = bgH,
+                        Background = subsetTrackFill,
+                        BorderBrush = defaultBarBorder,
+                        BorderThickness = bar.Selected ? new Thickness(2, 2, 2, 0) : new Thickness(1, 1.2, 1, 0),
+                        CornerRadius = new CornerRadius(5, 5, 1, 1),
+                        SnapsToDevicePixels = true,
+                        UseLayoutRounding = true,
+                        IsHitTestVisible = false,
+                    };
+                    Canvas.SetLeft(mainBarVisual, barLeft);
+                    Canvas.SetTop(mainBarVisual, ceilingTopY);
+                    canvas.Children.Add(mainBarVisual);
+                }
+                else
+                {
+                    var emptyBar = new Border
+                    {
+                        Width = barWidth, Height = bar.Selected ? 4 : 3, Background = bar.Selected ? accent : track,
+                        CornerRadius = new CornerRadius(2), IsHitTestVisible = false,
+                    };
+                    Canvas.SetLeft(emptyBar, barLeft);
+                    Canvas.SetTop(emptyBar, baseline - (bar.Selected ? 4 : 3));
+                    canvas.Children.Add(emptyBar);
+                }
+
+                if (primaryPct is > 0)
+                {
+                    var borderInset = bar.Selected ? 2.0 : 1.0;
+                    var bgH = ceilingPct > 0 ? Math.Max(5, plotH * ceilingPct / 100.0) : plotH;
+                    var innerH = Math.Min(Math.Max(2, bgH - borderInset), Math.Max(4, plotH * primaryPct.Value / 100.0));
+                    var innerW = Math.Max(4, barWidth - borderInset * 2);
+                    var innerRect = new Border
+                    {
+                        Width = innerW, Height = innerH,
+                        Background = bar.Selected ? selectedBarFill : mutedBarFill,
                         CornerRadius = new CornerRadius(3, 3, 0, 0),
                         SnapsToDevicePixels = true,
                         UseLayoutRounding = true,
                         IsHitTestVisible = false,
                     };
-                    Canvas.SetLeft(partialRect, innerLeft);
-                    Canvas.SetTop(partialRect, baseline - exactH - partialH);
-                    canvas.Children.Add(partialRect);
+                    measuredTopY = baseline - innerH;
+                    Canvas.SetLeft(innerRect, barLeft + borderInset);
+                    Canvas.SetTop(innerRect, measuredTopY);
+                    canvas.Children.Add(innerRect);
                 }
-                measuredTopY = baseline - (exactH + partialH);
-            }
-
-            if (ceilingPct > 0)
-            {
-                var bgH = Math.Max(5, plotH * ceilingPct / 100.0);
-                barOutline = new Border
-                {
-                    Width = barWidth, Height = bgH,
-                    Background = Brushes.Transparent,
-                    BorderBrush = bar.Selected ? accent : unassignedTopLine,
-                    BorderThickness = bar.Selected ? new Thickness(2, 2, 2, 0) : new Thickness(1, 1.3, 1, 0),
-                    CornerRadius = new CornerRadius(5, 5, 1, 1),
-                    SnapsToDevicePixels = true,
-                    UseLayoutRounding = true,
-                    IsHitTestVisible = false,
-                };
-                Canvas.SetLeft(barOutline, barLeft);
-                Canvas.SetTop(barOutline, ceilingTopY);
-                canvas.Children.Add(barOutline);
             }
 
             // Calm local hover + instant ReUI popover (never dims sibling bars!)
@@ -447,14 +436,18 @@ internal static partial class ChartRenderer
             var cyAnchor = Math.Min(ceilingTopY, measuredTopY);
             var tipText = bar.Tooltip;
             var isSel = bar.Selected;
-            var shellRef = barOutline;
+            var visualRef = mainBarVisual;
+            var baseBg = defaultBarBg;
+            var baseBorder = defaultBarBorder;
+            var isScoped = scopedToSubset;
             hit.MouseEnter += (_, _) =>
             {
                 hit.Background = hoverColWash;
-                if (shellRef is not null)
+                if (visualRef is not null && !isSel)
                 {
-                    if (!isSel) shellRef.BorderBrush = accent;
-                    shellRef.Effect = Ui.HoverGlow();
+                    if (!isScoped) visualRef.Background = hoverBarFill;
+                    visualRef.BorderBrush = accent;
+                    visualRef.Effect = Ui.HoverGlow();
                 }
                 popoverBody.Children.Clear();
                 var tipLines = tipText.Split('\n', StringSplitOptions.RemoveEmptyEntries);
@@ -475,10 +468,11 @@ internal static partial class ChartRenderer
             hit.MouseLeave += (_, _) =>
             {
                 hit.Background = Brushes.Transparent;
-                if (shellRef is not null)
+                if (visualRef is not null && !isSel)
                 {
-                    if (!isSel) shellRef.BorderBrush = unassignedTopLine;
-                    shellRef.Effect = null;
+                    visualRef.Background = baseBg;
+                    visualRef.BorderBrush = baseBorder;
+                    visualRef.Effect = null;
                 }
                 popover.Visibility = Visibility.Collapsed;
             };
@@ -518,8 +512,8 @@ internal static partial class ChartRenderer
                 {
                     if (primaryPct.HasValue)
                     {
-                        var valBrush = Ui.PctBrush(primaryPct, primary, warn, danger);
-                        AddLabel(Formatters.Percent(primaryPct), Math.Max(minLabelY, ceilingTopY - 16), valBrush, bar.Active || bar.Selected || primaryPct >= 70);
+                        var valBrush = bar.Selected || bar.Active ? primary : muted;
+                        AddLabel(Formatters.Percent(primaryPct), Math.Max(minLabelY, ceilingTopY - 16), valBrush, bar.Active || bar.Selected);
                     }
                     else
                     {
@@ -533,22 +527,19 @@ internal static partial class ChartRenderer
                     {
                         var ySub = Math.Clamp(measuredTopY - 16, minLabelY, baseline - 17);
                         subsetLabelY = ySub;
-                        var valBrush = partialPp > 0 && exactPp <= 0.001
-                            ? warn
-                            : Ui.PctBrush(primaryPct, accent, warn, danger);
-                        AddLabel(Formatters.Percent(primaryPct), ySub, valBrush, true, 11);
+                        AddLabel(Formatters.Percent(primaryPct), ySub, accent, true, 11);
                     }
                     else if (ceilingPct <= 0)
                     {
                         AddLabel("—", baseline - 17, muted, false, 10.5);
                     }
 
-                    if (bar.AccountPct is > 0)
+                    if (accountPct is > 0)
                     {
                         var yAcc = Math.Max(minLabelY, ceilingTopY - 15);
                         var collidesWithSubset = subsetLabelY.HasValue && Math.Abs(yAcc - subsetLabelY.Value) < 15;
                         if (!collidesWithSubset)
-                            AddLabel(Formatters.Percent(bar.AccountPct), yAcc, muted, false, 9.8, opacity: 0.72);
+                            AddLabel(Formatters.Percent(accountPct), yAcc, muted, false, 9.8, opacity: 0.72);
                     }
                 }
             }

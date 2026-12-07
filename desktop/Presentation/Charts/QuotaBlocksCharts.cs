@@ -10,37 +10,71 @@ namespace QuotaLab.Presentation.Charts;
 
 internal static partial class ChartRenderer
 {
-    internal static void DrawQuotaBlocksChart(
-        Canvas canvas, TextBlock emptyLabel, Panel legendHost, IEnumerable<JsonElement> blocks,
-        int minutes, string? selectedKey, bool projectScoped, Action<JsonElement> onSelectBlock)
+    private static int ResolveSlidingViewportStart(int total, int capacity, int selectedIndex, int currentStart, bool followSelection)
+    {
+        if (total <= capacity) return 0;
+        var maxStart = total - capacity;
+        var start = currentStart < 0 ? maxStart : Math.Clamp(currentStart, 0, maxStart);
+        if (followSelection && selectedIndex >= 0)
+        {
+            if (selectedIndex < start)
+                start = selectedIndex;
+            else if (selectedIndex >= start + capacity)
+                start = selectedIndex - capacity + 1;
+        }
+        return Math.Clamp(start, 0, maxStart);
+    }
+
+    internal static int DrawQuotaBlocksChart(
+        Canvas canvas,
+        TextBlock emptyLabel,
+        Panel legendHost,
+        IEnumerable<JsonElement> blocks,
+        int minutes,
+        string? selectedKey,
+        bool projectScoped,
+        Action<JsonElement> onSelectBlock,
+        int viewportStart = -1,
+        bool followSelection = true,
+        Action<int>? onPanViewport = null,
+        Func<JsonElement, (double AttributedPp, int RunCount, int RunningCount)>? benchmarkSummaryForBlock = null)
     {
         canvas.Children.Clear();
-        var recentFirst = QuotaHierarchyService.RecentFirst(blocks).ToArray();
-        emptyLabel.Visibility = recentFirst.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (recentFirst.Length == 0)
+        var orderedAll = QuotaHierarchyService.ChronoOrder(blocks).ToArray();
+        emptyLabel.Visibility = orderedAll.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (orderedAll.Length == 0)
         {
             legendHost.Children.Clear();
             legendHost.Visibility = Visibility.Collapsed;
-            return;
+            return -1;
         }
-
-        legendHost.Visibility = Visibility.Visible;
-        Ui.RenderTimelineLegend(legendHost, scopedToSubset: projectScoped, "Clic en una barra para inspeccionar");
 
         var plotW = canvas.ActualWidth - 56;
-        if (plotW < 84 || canvas.ActualHeight < 80) return;
-
-        var capacity = Math.Clamp((int)(plotW / 54), 5, 28);
-        var slice = recentFirst.Take(capacity).ToArray();
-        if (selectedKey is not null && !slice.Any(b => QuotaHierarchyService.WindowKey(b, minutes) == selectedKey))
+        if (plotW < 84 || canvas.ActualHeight < 80)
         {
-            var selected = recentFirst.FirstOrDefault(b => QuotaHierarchyService.WindowKey(b, minutes) == selectedKey);
-            if (selected.ValueKind == JsonValueKind.Object) slice[^1] = selected;
+            legendHost.Visibility = Visibility.Visible;
+            Ui.RenderTimelineViewportHeader(legendHost, 0, orderedAll.Length, orderedAll.Length, "Clic en una barra para inspeccionar", null);
+            return viewportStart;
         }
 
+        var capacity = Math.Clamp((int)(plotW / 54), 5, 28);
+        var selectedIdx = selectedKey is not null
+            ? Array.FindIndex(orderedAll, b => QuotaHierarchyService.WindowKey(b, minutes) == selectedKey)
+            : -1;
+        var resolvedStart = ResolveSlidingViewportStart(orderedAll.Length, capacity, selectedIdx, viewportStart, followSelection);
+        var visible = orderedAll.Skip(resolvedStart).Take(capacity).ToArray();
+
+        legendHost.Visibility = Visibility.Visible;
+        Ui.RenderTimelineViewportHeader(
+            legendHost,
+            resolvedStart,
+            visible.Length,
+            orderedAll.Length,
+            "Clic en una barra para inspeccionar",
+            onPanViewport);
+
         var weekly = minutes == 10080;
-        var ordered = QuotaHierarchyService.ChronoOrder(slice).ToArray();
-        var specs = ordered.Select(block =>
+        var specs = visible.Select(block =>
         {
             var used = block.Number("usedPct");
             var active = QuotaHierarchyService.IsCurrent(block);
@@ -53,15 +87,33 @@ internal static partial class ChartRenderer
             var usage = used.HasValue ? $"{Formatters.Percent(used)} {(projectScoped ? "medido" : "usado")}" : "Sin baja medida";
             var exactPp = block.Number("exactPp") ?? 0;
             var partialPp = block.Number("partialPp") ?? 0;
+            var rawUnassigned = block.Number("unassignedPp") ?? Math.Max(0, (used ?? 0) - exactPp - partialPp);
             var accountPct = projectScoped ? block.Number("accountUsedPct") : used;
+
+            var bm = !projectScoped && benchmarkSummaryForBlock is not null
+                ? benchmarkSummaryForBlock(block)
+                : (AttributedPp: 0.0, RunCount: 0, RunningCount: 0);
+            var benchmarkPp = Math.Min(rawUnassigned, bm.AttributedPp);
+            var otherPp = Math.Max(0, rawUnassigned - benchmarkPp);
 
             var tip = new List<string> { $"{range} · {poolLabel}" + (active ? " · En curso" : ""), usage };
             if (projectScoped && accountPct.HasValue)
                 tip.Add($"Total de la cuenta · {Formatters.Percent(accountPct)} usado");
-            if (used.HasValue || exactPp > 0 || partialPp > 0)
+            if (used.HasValue || exactPp > 0 || partialPp > 0 || bm.RunCount > 0)
             {
-                tip.Add($"Exactos medidos: {Formatters.Percent(exactPp)} · Parciales: {Formatters.Percent(partialPp)}");
-                if (!projectScoped) tip.Add($"Sin aislar / otros: {Formatters.Percent(block.Number("unassignedPp"))}");
+                if (exactPp > 0 || partialPp > 0)
+                    tip.Add($"Chats · exactos: {Formatters.Percent(exactPp)} · parciales: {Formatters.Percent(partialPp)}");
+                if (!projectScoped && bm.RunCount > 0)
+                {
+                    var bmNote = benchmarkPp > 0
+                        ? $"Benchmarks: {Formatters.Percent(benchmarkPp)} ({bm.RunCount} {(bm.RunCount == 1 ? "corrida" : "corridas")})"
+                        : bm.RunningCount > 0
+                            ? $"Benchmarks: {bm.RunningCount} en curso"
+                            : $"Benchmarks: {bm.RunCount} {(bm.RunCount == 1 ? "corrida" : "corridas")} en esta ventana";
+                    tip.Add(bmNote);
+                }
+                if (!projectScoped && otherPp > 0)
+                    tip.Add($"Sin aislar / otros: {Formatters.Percent(otherPp)}");
             }
 
             return new TimelineBarSpec(
@@ -73,6 +125,7 @@ internal static partial class ChartRenderer
         }).ToArray();
 
         DrawQuotaTimelineChart(canvas, specs, weekly, scopedToSubset: projectScoped);
+        return resolvedStart;
     }
 
     internal sealed record ChatTimelineBar(
@@ -91,14 +144,17 @@ internal static partial class ChartRenderer
         long Partial,
         string? WeeklySummary);
 
-    internal static void DrawChatQuotaBlocksChart(
+    internal static int DrawChatQuotaBlocksChart(
         Canvas canvas,
         TextBlock emptyLabel,
         Panel legendHost,
         IReadOnlyList<ChatTimelineBar> bars,
         bool weekly,
         string? selectedKey,
-        Action<string> onSelectKey)
+        Action<string> onSelectKey,
+        int viewportStart = -1,
+        bool followSelection = true,
+        Action<int>? onPanViewport = null)
     {
         canvas.Children.Clear();
         emptyLabel.Visibility = bars.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -106,33 +162,39 @@ internal static partial class ChartRenderer
         {
             legendHost.Children.Clear();
             legendHost.Visibility = Visibility.Collapsed;
-            return;
+            return -1;
         }
 
-        legendHost.Visibility = Visibility.Visible;
-        Ui.RenderTimelineLegend(legendHost, scopedToSubset: true, "Clic en una barra para filtrar");
-
-        var plotW = canvas.ActualWidth - 56;
-        if (plotW < 84 || canvas.ActualHeight < 80) return;
-
-        var capacity = Math.Clamp((int)(plotW / 58), 4, 24);
-        var recentFirst = bars
-            .OrderByDescending(b => b.Active)
-            .ThenByDescending(b => b.StartsAt ?? DateTimeOffset.MinValue)
-            .ToArray();
-        var slice = recentFirst.Take(capacity).ToArray();
-        if (selectedKey is not null && !slice.Any(b => b.Key == selectedKey))
-        {
-            var match = recentFirst.FirstOrDefault(b => b.Key == selectedKey);
-            if (match is not null) slice[^1] = match;
-        }
-
-        var ordered = slice
+        var orderedAll = bars
             .OrderBy(b => b.Active ? 1 : 0)
             .ThenBy(b => b.StartsAt ?? DateTimeOffset.MinValue)
             .ToArray();
 
-        var specs = ordered.Select(bar =>
+        var plotW = canvas.ActualWidth - 56;
+        if (plotW < 84 || canvas.ActualHeight < 80)
+        {
+            legendHost.Visibility = Visibility.Visible;
+            Ui.RenderTimelineViewportHeader(legendHost, 0, orderedAll.Length, orderedAll.Length, "Clic en una barra para filtrar", null);
+            return viewportStart;
+        }
+
+        var capacity = Math.Clamp((int)(plotW / 58), 4, 24);
+        var selectedIdx = selectedKey is not null
+            ? Array.FindIndex(orderedAll, b => b.Key == selectedKey)
+            : -1;
+        var resolvedStart = ResolveSlidingViewportStart(orderedAll.Length, capacity, selectedIdx, viewportStart, followSelection);
+        var visible = orderedAll.Skip(resolvedStart).Take(capacity).ToArray();
+
+        legendHost.Visibility = Visibility.Visible;
+        Ui.RenderTimelineViewportHeader(
+            legendHost,
+            resolvedStart,
+            visible.Length,
+            orderedAll.Length,
+            "Clic en una barra para filtrar",
+            onPanViewport);
+
+        var specs = visible.Select(bar =>
         {
             var selected = bar.Key == selectedKey;
             var tipLines = new List<string>
@@ -158,5 +220,6 @@ internal static partial class ChartRenderer
         }).ToArray();
 
         DrawQuotaTimelineChart(canvas, specs, weekly, scopedToSubset: true);
+        return resolvedStart;
     }
 }

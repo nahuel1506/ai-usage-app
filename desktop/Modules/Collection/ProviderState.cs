@@ -52,6 +52,8 @@ internal sealed class ProviderState(ProviderKind kind)
     public string SelectedChatFilter { get; set; } = "*";
     public ChatBlockSelection? SelectedChatBlock { get; set; }
     public string? SelectedChatBlockSession { get; set; }
+    public int ChatTimelineViewportStart { get; set; } = -1;
+    public bool ChatTimelineFollowSelection { get; set; } = true;
     public bool PromptDetailOpen { get; set; }
 
     public PaginatorState ModelEffortPager { get; } = new(10);

@@ -5,6 +5,8 @@ using System.Windows.Threading;
 using QuotaLab.Core.Json;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Analytics;
+using QuotaLab.Modules.Benchmarks.Domain;
+using QuotaLab.Modules.Benchmarks.Storage;
 using QuotaLab.Modules.Collection;
 using QuotaLab.Presentation.Charts;
 using QuotaLab.Presentation.Shared;
@@ -202,14 +204,21 @@ public partial class MainWindow
 
         var weeks = HierarchyRenderer.VisibleWeeks(period.Rows("quotaHierarchy"), projectFilter, weekly);
         var sel = hierarchySelections[activeProvider];
+        IReadOnlyList<BenchmarkRun> benchmarkRuns;
+        try { benchmarkRuns = BenchmarkStore.ReadSnapshot().Runs; }
+        catch { benchmarkRuns = []; }
+
         HierarchyRenderer.Render(AggregateUi.UsageHierarchyPanel, AggregateUi.UsageHierarchyEmpty, weeks, sel,
+            provider: activeProvider,
             showPool: activeProvider == ProviderKind.Antigravity,
             onSelectionChanged: () => RenderUsageRanking(),
             weekly: weekly,
             projectFilter: projectFilter,
-            onOpenChat: OpenChatFromExplorer);
+            onOpenChat: OpenChatFromExplorer,
+            benchmarkRuns: benchmarkRuns,
+            onOpenBenchmarks: () => SelectPage("benchmarks"));
         var blocks = precomputedBlocks ?? GetScopedQuotaBlocks(period, minutes, projectFilter, weeks);
-        DrawUsageQuotaChart(blocks, minutes, projectFilter is not null);
+        DrawUsageQuotaChart(blocks, minutes, projectFilter is not null, benchmarkRuns);
     }
 
     private (ProviderKind Provider, string? AccountScope, long Revision, string Period, int Minutes, string? Project)? scopedQuotaBlocksCacheKey;
@@ -226,14 +235,44 @@ public partial class MainWindow
         return blocks;
     }
 
-    private void DrawUsageQuotaChart(IEnumerable<JsonElement> blocks, int minutes, bool projectScoped)
+    private void DrawUsageQuotaChart(
+        IEnumerable<JsonElement> blocks,
+        int minutes,
+        bool projectScoped,
+        IReadOnlyList<BenchmarkRun>? preloadedBenchmarks = null)
     {
         if (!AggregateUi.QuotaBlocksChart.IsVisible) return;
         var selection = hierarchySelections[activeProvider];
         var key = minutes == 10080 ? selection.WeekKey : selection.BlockKey;
-        ChartRenderer.DrawQuotaBlocksChart(AggregateUi.QuotaBlocksChart, AggregateUi.QuotaBlocksEmpty, AggregateUi.QuotaBlocksLegend,
-            blocks, minutes, key, projectScoped,
-            block => SelectBlockFromChart(block, minutes));
+        var weekly = minutes == 10080;
+        var blockArray = blocks as JsonElement[] ?? blocks.ToArray();
+        var bmRuns = preloadedBenchmarks ?? (BenchmarkStore.ReadSnapshot().Runs);
+        var provider = activeProvider;
+
+        selection.ViewportStart = ChartRenderer.DrawQuotaBlocksChart(
+            AggregateUi.QuotaBlocksChart,
+            AggregateUi.QuotaBlocksEmpty,
+            AggregateUi.QuotaBlocksLegend,
+            blockArray,
+            minutes,
+            key,
+            projectScoped,
+            block => SelectBlockFromChart(block, minutes),
+            viewportStart: selection.ViewportStart,
+            followSelection: selection.FollowSelection,
+            onPanViewport: nextStart =>
+            {
+                selection.ViewportStart = nextStart;
+                selection.FollowSelection = false;
+                DrawUsageQuotaChart(blockArray, minutes, projectScoped, bmRuns);
+            },
+            benchmarkSummaryForBlock: projectScoped ? null : block =>
+            {
+                var summary = BenchmarkWindowMatcher.MatchForWindow(
+                    bmRuns, provider, block.Text("pool"),
+                    block.Date("startsAt"), block.Date("endsAt"), block.Date("resetsAt"), weekly);
+                return (summary.AttributedDropPp, summary.Runs.Length, summary.RunningCount);
+            });
     }
 
     private JsonElement SelectedModelEffortScope(JsonElement period) =>
@@ -598,6 +637,7 @@ public partial class MainWindow
             selection.BlockKey = key;
         }
         selection.ChatFilterKey = null;
+        selection.FollowSelection = true;
         selection.PromptPager.Reset();
         RenderUsageRanking();
     }

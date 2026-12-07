@@ -61,6 +61,8 @@ public partial class MainWindow
         {
             state.SelectedChatBlockSession = session.Reference;
             state.SelectedChatBlock = null;
+            state.ChatTimelineViewportStart = -1;
+            state.ChatTimelineFollowSelection = true;
             state.PromptsPager.Reset();
             state.ToolsPager.Reset();
             state.RequestsPager.Reset();
@@ -357,23 +359,33 @@ public partial class MainWindow
     private void RedrawChatQuotaBlocksChart()
     {
         if (ChatUi.ChatQuotaBlocksChart is null || !ChatUi.ChatQuotaBlocksChart.IsVisible) return;
-        ChartRenderer.DrawChatQuotaBlocksChart(
+        var state = Current;
+        state.ChatTimelineViewportStart = ChartRenderer.DrawChatQuotaBlocksChart(
             ChatUi.ChatQuotaBlocksChart,
             ChatUi.SessionQuotaBlocksEmpty,
             ChatUi.ChatQuotaBlocksLegend,
             lastChatTimelineBars,
             lastChatTimelineWeekly,
-            Current.SelectedChatBlock?.Key,
+            state.SelectedChatBlock?.Key,
             clickedKey =>
             {
-                var state = Current;
-                if (state.SelectedChatBlock?.Key == clickedKey)
-                    state.SelectedChatBlock = null;
+                var current = Current;
+                if (current.SelectedChatBlock?.Key == clickedKey)
+                    current.SelectedChatBlock = null;
                 else if (lastChatTimelineBars.FirstOrDefault(b => b.Key == clickedKey) is { } match)
-                    state.SelectedChatBlock = new ChatBlockSelection(match.Key, match.Label, lastChatTimelineWeekly ? 10080 : 300);
-                state.PromptsPager.Reset();
-                state.PromptDetailOpen = false;
+                    current.SelectedChatBlock = new ChatBlockSelection(match.Key, match.Label, lastChatTimelineWeekly ? 10080 : 300);
+                current.ChatTimelineFollowSelection = true;
+                current.PromptsPager.Reset();
+                current.PromptDetailOpen = false;
                 RenderInteractions();
+            },
+            viewportStart: state.ChatTimelineViewportStart,
+            followSelection: state.ChatTimelineFollowSelection,
+            onPanViewport: nextStart =>
+            {
+                state.ChatTimelineViewportStart = nextStart;
+                state.ChatTimelineFollowSelection = false;
+                RedrawChatQuotaBlocksChart();
             });
     }
 
@@ -417,6 +429,7 @@ public partial class MainWindow
             right.Children.Add(Ui.BuildWindowStepper(selectedIdx, entries.Length, nextIdx =>
             {
                 state.SelectedChatBlock = entries[nextIdx].Selection;
+                state.ChatTimelineFollowSelection = true;
                 state.PromptsPager.Reset();
                 state.PromptDetailOpen = false;
                 RenderInteractions();
