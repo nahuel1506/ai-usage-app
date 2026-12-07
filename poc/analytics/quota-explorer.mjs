@@ -81,6 +81,7 @@ function quotaProjects(window, records, prompts) {
         const measuredWeeks = weeks.filter(({ impact }) => impact.deltaPp !== null);
         const week = measuredWeeks.length === 1 ? measuredWeeks[0].impact : weeks[0]?.impact;
         return {
+          reference: row.reference,
           at: new Date(prompt.time).toISOString(),
           preview: prompt.preview || 'Prompt sin vista previa',
           model: prompt.model, effort: prompt.effort, steps: prompt.steps, tokens: prompt.tokens,

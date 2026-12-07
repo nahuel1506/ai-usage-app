@@ -136,11 +136,13 @@ public partial class MainWindow
             {
                 var removeBtn = new Button
                 {
-                    Content = "×",
-                    Style = Ui.FindStyle("DangerButton"),
-                    Padding = new Thickness(7, 1, 7, 1),
-                    FontSize = 12,
-                    Margin = new Thickness(showPerModelSkills ? 10 : 0, 0, 0, 0),
+                    Content = "✕",
+                    Style = Ui.FindStyle("TitleIconButton"),
+                    Width = 22,
+                    Height = 22,
+                    Padding = new Thickness(0),
+                    FontSize = 10.5,
+                    Margin = new Thickness(showPerModelSkills ? 8 : 0, 0, 0, 0),
                     IsEnabled = !benchmarkSuiteRunning,
                     ToolTip = "Quitar este modelo",
                 };
@@ -163,13 +165,26 @@ public partial class MainWindow
             var badge = Ui.BuildBadge(letter, "BgSurfaceAlt", ChartRenderer.SeriesColorKey(index));
             badge.Margin = new Thickness(0, 0, 8, 0);
             badgeRow.Children.Add(badge);
+            if (currentOpt is not null && Ui.ModelFamilyBadge(currentOpt.Model, 13.5, new Thickness(0, 0, 6, 0)) is { } famBadge)
+                badgeRow.Children.Add(famBadge);
             badgeRow.Children.Add(new TextBlock
             {
-                Text = $"Modelo {letter}",
+                Text = currentOpt is not null ? currentOpt.Model : $"Competidor {letter}",
                 FontWeight = FontWeights.SemiBold,
                 FontSize = 12.5,
+                TextTrimming = TextTrimming.CharacterEllipsis,
                 VerticalAlignment = VerticalAlignment.Center,
             });
+            if (currentOpt is not null && !string.IsNullOrWhiteSpace(currentOpt.EffortLabel) && currentOpt.EffortLabel != "—")
+            {
+                badgeRow.Children.Add(new TextBlock
+                {
+                    Text = $" · {currentOpt.EffortLabel}",
+                    FontSize = 11.5,
+                    Foreground = Ui.Theme("TextMuted"),
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+            }
             header.Children.Add(badgeRow);
             stack.Children.Add(header);
 

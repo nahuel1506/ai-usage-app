@@ -628,7 +628,7 @@ public partial class MainWindow
             return new ValueRow(
                 scope.Task,
                 scope.ModelEffort,
-                scope.SkillsShort,
+                string.Equals(scope.SkillsShort, "Sin skills", StringComparison.OrdinalIgnoreCase) ? "—" : scope.SkillsShort,
                 scope.SkillsTooltip,
                 apiText,
                 apiHint,

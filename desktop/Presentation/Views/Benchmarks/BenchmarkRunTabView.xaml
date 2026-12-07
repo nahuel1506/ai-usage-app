@@ -23,8 +23,17 @@
         <Border Style="{StaticResource Card}" Margin="0,0,0,14">
             <StackPanel>
                 <DockPanel Margin="0,0,0,12">
-                    <Button x:Name="BenchmarkReload" DockPanel.Dock="Right" Content="Actualizar modelos"
-                            Click="ReloadBenchmarkModels" Padding="10,4.5" FontSize="11.5"/>
+                    <Button x:Name="BenchmarkReload" DockPanel.Dock="Right"
+                            Click="ReloadBenchmarkModels" Padding="10,4.5" FontSize="11.5"
+                            ToolTip="Volver a consultar los modelos disponibles en cada proveedor">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Viewbox Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                                <Path Width="16" Height="16" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.65"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconRefreshGeo}"/>
+                            </Viewbox>
+                            <TextBlock Text="Actualizar modelos" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Viewbox Width="14.5" Height="14.5" Margin="0,0,7,0" VerticalAlignment="Center">
                             <Path Width="16" Height="16" Stroke="{DynamicResource AccentPrimary}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconTaskGeo}"/>
@@ -108,7 +117,15 @@
                 </DockPanel>
 
                 <!-- Optional Multi-Task Suite Queue -->
-                <Expander x:Name="BenchmarkQueueExpander" Header="Cola multi-tarea · Solo tarea seleccionada" Margin="0,0,0,12">
+                <Expander x:Name="BenchmarkQueueExpander" Margin="0,0,0,12">
+                    <Expander.Header>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Viewbox Width="12.5" Height="12.5" Margin="0,0,7,0" VerticalAlignment="Center">
+                                <Path Width="16" Height="16" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.6" StrokeStartLineCap="Round" Data="{StaticResource IconListGeo}"/>
+                            </Viewbox>
+                            <TextBlock x:Name="BenchmarkQueueHeaderText" Text="Cola multi-tarea · Solo tarea seleccionada" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Expander.Header>
                     <Border Style="{StaticResource SubCard}" Padding="12,10" Margin="0,6,0,0">
                         <StackPanel>
                             <DockPanel Margin="0,0,0,8">
@@ -197,7 +214,18 @@
                                 ToolTip="Agregar otro modelo o esfuerzo para comparar en la misma prueba (hasta 6)"/>
                         <Button x:Name="SweepAllEffortsBtn" Content="Comparar esfuerzos" Click="SweepBaseModelEfforts"
                                 Padding="10,4" FontSize="11.5" Margin="0,0,6,0"
-                                ToolTip="Reemplaza la lista por todos los niveles de esfuerzo del Modelo A para compararlos juntos"/>
+                                ToolTip="Reemplaza la lista por todos los niveles de esfuerzo del Modelo A para compararlos juntos">
+                            <Button.ContentTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <Viewbox Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                                            <Path Width="16" Height="16" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.6" StrokeStartLineCap="Round" Data="{StaticResource IconEffortGeo}"/>
+                                        </Viewbox>
+                                        <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </DataTemplate>
+                            </Button.ContentTemplate>
+                        </Button>
                         <Button x:Name="ResetVersusSlotsBtn" Content="Quitar extras" Click="ResetVersusSlots"
                                 Style="{StaticResource DangerButton}" Padding="9,4" FontSize="11.5" Margin="10,0,0,0" Visibility="Collapsed"
                                 ToolTip="Quita los modelos adicionales y deja solo el Modelo A"/>
@@ -222,7 +250,11 @@
                                         ToolTip="Abrir o cerrar el selector de skills disponibles"/>
                             </StackPanel>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <TextBlock Text="Skills:" Style="{StaticResource Meta}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                <Viewbox Width="12.5" Height="12.5" Margin="0,0,6,0" VerticalAlignment="Center">
+                                    <Path Width="16" Height="16" Stroke="{DynamicResource AccentAmber}" StrokeThickness="1.65"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconBoltGeo}"/>
+                                </Viewbox>
+                                <TextBlock Text="Skills" Style="{StaticResource Meta}" FontSize="11.5" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,9,0"/>
                                 <Border Style="{StaticResource SegmentedGroupBorder}" VerticalAlignment="Center">
                                     <StackPanel Orientation="Horizontal">
                                         <Button x:Name="ApplySkillsOffBtn" Style="{StaticResource SegmentButton}" Content="Sin skills" Tag="off" Click="SelectGlobalSkillsMode" Padding="9,3.5" FontSize="11.5"/>
@@ -244,13 +276,57 @@
                                               SelectionChanged="SelectBenchmarkSkillGroup" Margin="0,0,6,0"
                                               ToolTip="Seleccionar todas las skills de un grupo"/>
                                     <Button Content="Todas" Click="SelectAllBenchmarkSkills" Style="{StaticResource SubtleAccentButton}" Padding="8,4" FontSize="11.5" Margin="0,0,6,0"/>
-                                    <Button Content="Carpeta…" Click="SelectBenchmarkSkillsFolder" Padding="8,4" FontSize="11.5" Margin="0,0,5,0"/>
-                                    <Button Content="↻" Click="ReloadBenchmarkSkills" Padding="7,4" FontSize="11.5" ToolTip="Recargar skills"/>
-                                    <Button Content="Ninguna" Click="ClearBenchmarkSkills" Style="{StaticResource DangerButton}" Padding="8,4" FontSize="11.5" Margin="12,0,0,0"/>
+                                    <Button Click="SelectBenchmarkSkillsFolder" Padding="8,4" FontSize="11.5" Margin="0,0,5,0" ToolTip="Elegir carpeta raíz de skills">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                            <Viewbox Width="11.5" Height="11.5" Margin="0,0,5,0" VerticalAlignment="Center">
+                                                <Path Width="16" Height="16" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.6" StrokeLineJoin="Round" Data="{StaticResource IconFolderGeo}"/>
+                                            </Viewbox>
+                                            <TextBlock Text="Carpeta…" VerticalAlignment="Center"/>
+                                        </StackPanel>
+                                    </Button>
+                                    <Button Click="ReloadBenchmarkSkills" Padding="7,4" FontSize="11.5" ToolTip="Recargar skills">
+                                        <Viewbox Width="12" Height="12" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                            <Path Width="16" Height="16" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.65"
+                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconRefreshGeo}"/>
+                                        </Viewbox>
+                                    </Button>
+                                    <Button Content="Ninguna" Click="ClearBenchmarkSkills" Style="{StaticResource DangerButton}" Padding="8,4" FontSize="11.5" Margin="10,0,0,0"/>
                                 </StackPanel>
-                                <TextBox x:Name="BenchmarkSkillSearchBox" MinHeight="28" Padding="8,4" FontSize="11.5"
-                                         TextChanged="FilterBenchmarkSkills"
-                                         ToolTip="Filtrar skills por nombre o grupo"/>
+                                <Grid>
+                                    <TextBox x:Name="BenchmarkSkillSearchBox" MinHeight="28" Padding="26,4,24,4" FontSize="11.5"
+                                             TextChanged="FilterBenchmarkSkills"
+                                             ToolTip="Filtrar skills por nombre o grupo"/>
+                                    <Viewbox Width="11.5" Height="11.5" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="9,0,0,0" IsHitTestVisible="False">
+                                        <Path Width="16" Height="16" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.6" StrokeStartLineCap="Round" Data="{StaticResource IconSearchGeo}"/>
+                                    </Viewbox>
+                                    <TextBlock Text="Buscar skill o grupo…" FontSize="11.3" Foreground="{DynamicResource TextMuted}" Opacity="0.7"
+                                               HorizontalAlignment="Left" VerticalAlignment="Center" Margin="26,0,0,0" IsHitTestVisible="False">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Text, ElementName=BenchmarkSkillSearchBox}" Value="">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <Button Click="ClearSkillSearch" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,3,0"
+                                            Width="20" Height="20" Padding="0" Background="Transparent" BorderThickness="0"
+                                            Foreground="{DynamicResource TextMuted}" FontSize="10" Content="✕" ToolTip="Limpiar búsqueda">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource TitleIconButton}">
+                                                <Setter Property="Visibility" Value="Visible"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding Text, ElementName=BenchmarkSkillSearchBox}" Value="">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                </Grid>
                             </DockPanel>
                             <Border Background="{DynamicResource InputBg}" BorderBrush="{DynamicResource BorderSubtle}"
                                     BorderThickness="1" CornerRadius="8" Padding="8,6">
@@ -305,10 +381,17 @@
                 <!-- Clean Launch Footer (Execution Controls live separately in the Live Execution Card below) -->
                 <DockPanel>
                     <Button x:Name="BenchmarkRunButton" DockPanel.Dock="Left" Content="Ejecutar prueba" Click="RunBenchmarkSuite"
-                            Style="{StaticResource PrimaryButton}" IsEnabled="False" Padding="16,7" Margin="0,0,12,0">
+                            Style="{StaticResource PrimaryButton}" IsEnabled="False" Padding="15,7" Margin="0,0,12,0">
                         <Button.ContentTemplate>
                             <DataTemplate>
-                                <TextBlock Text="{Binding}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Viewbox Width="12" Height="12" Margin="0,0,7,0" VerticalAlignment="Center">
+                                        <Path Width="16" Height="16" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                              Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                              StrokeThickness="1.2" StrokeLineJoin="Round" Data="{StaticResource IconPlayGeo}"/>
+                                    </Viewbox>
+                                    <TextBlock Text="{Binding}" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" VerticalAlignment="Center"/>
+                                </StackPanel>
                             </DataTemplate>
                         </Button.ContentTemplate>
                     </Button>
@@ -339,25 +422,47 @@
             <StackPanel>
                 <DockPanel Margin="0,0,0,10">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                        <TextBlock x:Name="BenchmarkLiveCounters" Text="" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="BenchmarkLiveClock" Text="" Style="{StaticResource Meta}" FontSize="11.5" Margin="10,0,14,0" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="BenchmarkLivePassed" Text="" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center"/>
+                        <TextBlock Text="·" Style="{StaticResource Meta}" FontSize="11.5" Margin="6,0" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="BenchmarkLiveFailed" Text="" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center"/>
+                        <StackPanel Orientation="Horizontal" Margin="10,0,14,0" VerticalAlignment="Center">
+                            <Viewbox Width="12" Height="12" Margin="0,0,4,0" VerticalAlignment="Center">
+                                <Path Width="16" Height="16" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="{StaticResource IconTimerGeo}"/>
+                            </Viewbox>
+                            <TextBlock x:Name="BenchmarkLiveClock" Text="" Style="{StaticResource Meta}" FontSize="11.5" VerticalAlignment="Center"/>
+                        </StackPanel>
                         <Button x:Name="BenchmarkResumeWaitButton" Content="Continuar sin esperar" Click="ResumeBenchmarkQuotaWait"
                                 Style="{StaticResource SuccessButton}" Padding="10,4" FontSize="11.5" Visibility="Collapsed" Margin="0,0,6,0"/>
                         <Button x:Name="BenchmarkPauseAllButton" Content="Pausar todo" Click="TogglePauseAllBenchmarks"
                                 Style="{StaticResource WarningButton}" Padding="10,4" FontSize="11.5" Visibility="Collapsed" Margin="0,0,6,0"
                                 ToolTip="Pausa las corridas en curso guardando el avance en disco, y detiene el inicio de las pendientes hasta reanudar."/>
                         <Button x:Name="BenchmarkStopButton" Content="Detener al terminar" Click="StopBenchmarkSuite"
-                                Padding="10,4" FontSize="11.5" Visibility="Collapsed" Margin="0,0,12,0"/>
+                                Padding="10,4" FontSize="11.5" Visibility="Collapsed" Margin="0,0,10,0"/>
                         <Button x:Name="BenchmarkCancelButton" Content="Cancelar" Click="CancelBenchmarkAttempt"
                                 Style="{StaticResource DangerButton}" Padding="10,4" FontSize="11.5" Visibility="Collapsed"/>
                     </StackPanel>
-                    <TextBlock x:Name="BenchmarkLiveHeadline" Text="Preparando prueba…" FontSize="13" FontWeight="SemiBold"
-                               Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Viewbox Width="14" Height="14" Margin="0,0,7,0" VerticalAlignment="Center">
+                            <Path Width="16" Height="16" Stroke="{DynamicResource AccentPrimary}" StrokeThickness="1.65"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconPulseGeo}"/>
+                        </Viewbox>
+                        <TextBlock x:Name="BenchmarkLiveHeadline" Text="Preparando prueba…" FontSize="13" FontWeight="SemiBold"
+                                   Foreground="{DynamicResource TextPrimary}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                    </StackPanel>
                 </DockPanel>
                 <ProgressBar x:Name="BenchmarkRunProgress" Height="6" Minimum="0" Maximum="100" Value="0"/>
                 <TextBlock x:Name="BenchmarkRunStatus" Style="{StaticResource Meta}" FontSize="11.5" TextWrapping="Wrap" Margin="0,7,0,0"/>
                 <WrapPanel x:Name="BenchmarkLiveTrialsPanel" Margin="0,8,0,0"/>
-                <Expander Header="Registro en vivo" Margin="0,10,0,0">
+                <Expander Margin="0,10,0,0">
+                    <Expander.Header>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Viewbox Width="12.5" Height="12.5" Margin="0,0,7,0" VerticalAlignment="Center">
+                                <Path Width="16" Height="16" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.6"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconPromptGeo}"/>
+                            </Viewbox>
+                            <TextBlock Text="Registro en vivo" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Expander.Header>
                     <Border Background="{DynamicResource LogBg}" BorderBrush="{DynamicResource BorderSubtle}"
                             BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,6,0,0">
                         <TextBox x:Name="BenchmarkLogBox" IsReadOnly="True" TextWrapping="NoWrap" AcceptsReturn="True"
@@ -415,32 +520,46 @@
                         <TextBlock x:Name="VersusBestLegend" Text="● Mejor" Foreground="{DynamicResource AccentSuccess}" FontSize="11" FontWeight="SemiBold"
                                    Margin="0,0,10,0" VerticalAlignment="Center"
                                    ToolTip="La celda resaltada en verde marca el mejor valor en cada métrica."/>
-                        <Button x:Name="JumpToBenchmarkResultsBtn" Content="Ver análisis en Resultados →" Click="JumpToBenchmarkResultsTab"
+                        <Button x:Name="JumpToBenchmarkResultsBtn" Click="JumpToBenchmarkResultsTab"
                                 Style="{StaticResource SubtleAccentButton}" Padding="10,4" FontSize="11.5" Visibility="Collapsed"
-                                ToolTip="Abrir el Leaderboard, gráfico de eficiencia y mapa de calor filtrados a esta tarea"/>
+                                ToolTip="Abrir el Leaderboard, gráfico de eficiencia y mapa de calor filtrados a esta tarea">
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Viewbox Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                                    <Path Width="16" Height="16" Stroke="{DynamicResource AccentPrimary}" StrokeThickness="1.6"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconTrophyGeo}"/>
+                                </Viewbox>
+                                <TextBlock Text="Ver en Resultados →" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Button>
                     </StackPanel>
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Viewbox Width="14.5" Height="14.5" Margin="0,0,7,0" VerticalAlignment="Center">
                             <Path Width="16" Height="16" Stroke="{DynamicResource AccentSecondary}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconLayersGeo}"/>
                         </Viewbox>
                         <TextBlock Text="Resumen del lote" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="VersusMatrixScopeBadge" Style="{StaticResource Meta}" FontSize="11.5" Margin="8,1,0,0" VerticalAlignment="Center"/>
+                        <ComboBox x:Name="VersusRacePicker" MinWidth="260" MaxWidth="440" MinHeight="28" Padding="8,3" FontSize="11.8"
+                                  Margin="12,0,0,0" DisplayMemberPath="DisplayLabel" SelectionChanged="SelectVersusRace"/>
                     </StackPanel>
                 </DockPanel>
 
-                <!-- Compact Batch Selector (only shown when batches exist) -->
-                <StackPanel x:Name="VersusRaceScopeBar" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,0,10">
-                    <ComboBox x:Name="VersusRacePicker" MinWidth="320" MaxWidth="540" DisplayMemberPath="DisplayLabel" SelectionChanged="SelectVersusRace"/>
-                    <TextBlock x:Name="VersusRaceEmptyHint" Text="Todavía no hay pruebas ejecutadas. Configurá una arriba y tocá Ejecutar."
-                               Style="{StaticResource Meta}" FontSize="12" VerticalAlignment="Center" Visibility="Collapsed"/>
-                </StackPanel>
+                <TextBlock x:Name="VersusRaceEmptyHint" Text="Todavía no hay pruebas ejecutadas. Configurá una arriba y tocá Ejecutar."
+                           Style="{StaticResource Meta}" FontSize="12" Margin="2,2,0,2" Visibility="Collapsed"/>
 
                 <StackPanel x:Name="VersusResultsBody" Visibility="Collapsed">
                     <Border Style="{StaticResource TableFrame}">
                         <DataGrid x:Name="VersusMatrixGrid" Style="{StaticResource ChatQuotaGrid}"
                                   RowHeight="36" ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Auto"/>
                     </Border>
-                    <Expander x:Name="VersusDetails" Header="Logs, código y fallos del lote" Margin="0,10,0,0" Visibility="Collapsed">
+                    <Expander x:Name="VersusDetails" Margin="0,10,0,0" Visibility="Collapsed">
+                        <Expander.Header>
+                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                <Viewbox Width="12.5" Height="12.5" Margin="0,0,7,0" VerticalAlignment="Center">
+                                    <Path Width="16" Height="16" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.6"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconPromptGeo}"/>
+                                </Viewbox>
+                                <TextBlock x:Name="VersusDetailsHeaderText" Text="Logs, código y fallos del lote" VerticalAlignment="Center"/>
+                            </StackPanel>
+                        </Expander.Header>
                         <StackPanel x:Name="VersusRunsDetailList" Margin="0,8,0,0"/>
                     </Expander>
                 </StackPanel>

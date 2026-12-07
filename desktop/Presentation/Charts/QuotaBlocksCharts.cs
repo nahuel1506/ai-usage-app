@@ -53,7 +53,7 @@ internal static partial class ChartRenderer
         if (plotW < 84 || canvas.ActualHeight < 80)
         {
             legendHost.Visibility = Visibility.Visible;
-            Ui.RenderTimelineViewportHeader(legendHost, 0, orderedAll.Length, orderedAll.Length, "Clic en una barra para inspeccionar", null);
+            Ui.RenderTimelineViewportHeader(legendHost, 0, orderedAll.Length, orderedAll.Length, "", null);
             return viewportStart;
         }
 
@@ -64,13 +64,13 @@ internal static partial class ChartRenderer
         var resolvedStart = ResolveSlidingViewportStart(orderedAll.Length, capacity, selectedIdx, viewportStart, followSelection);
         var visible = orderedAll.Skip(resolvedStart).Take(capacity).ToArray();
 
-        legendHost.Visibility = Visibility.Visible;
+        legendHost.Visibility = orderedAll.Length > visible.Length ? Visibility.Visible : Visibility.Collapsed;
         Ui.RenderTimelineViewportHeader(
             legendHost,
             resolvedStart,
             visible.Length,
             orderedAll.Length,
-            "Clic en una barra para inspeccionar",
+            "",
             onPanViewport);
 
         var weekly = minutes == 10080;
@@ -174,7 +174,7 @@ internal static partial class ChartRenderer
         if (plotW < 84 || canvas.ActualHeight < 80)
         {
             legendHost.Visibility = Visibility.Visible;
-            Ui.RenderTimelineViewportHeader(legendHost, 0, orderedAll.Length, orderedAll.Length, "Clic en una barra para filtrar", null);
+            Ui.RenderTimelineViewportHeader(legendHost, 0, orderedAll.Length, orderedAll.Length, "", null);
             return viewportStart;
         }
 
@@ -185,13 +185,13 @@ internal static partial class ChartRenderer
         var resolvedStart = ResolveSlidingViewportStart(orderedAll.Length, capacity, selectedIdx, viewportStart, followSelection);
         var visible = orderedAll.Skip(resolvedStart).Take(capacity).ToArray();
 
-        legendHost.Visibility = Visibility.Visible;
+        legendHost.Visibility = orderedAll.Length > visible.Length ? Visibility.Visible : Visibility.Collapsed;
         Ui.RenderTimelineViewportHeader(
             legendHost,
             resolvedStart,
             visible.Length,
             orderedAll.Length,
-            "Clic en una barra para filtrar",
+            "",
             onPanViewport);
 
         var specs = visible.Select(bar =>

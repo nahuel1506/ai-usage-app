@@ -217,14 +217,18 @@ public partial class MainWindow
 
     private void UseBenchmarkPrompt(object sender, RoutedEventArgs e)
     {
-        if (ChatUi.InteractionsGrid.SelectedItem is InteractionRow row && row.Raw.Text("kind") == "question")
-            CaptureBenchmark([row.Raw], "Prompt");
+        if (ActiveModalTurnForBenchmark() is { } turn && turn.Text("kind") == "question")
+        {
+            CloseInteractionDetail(sender, e);
+            CaptureBenchmark([turn], "Prompt");
+        }
     }
 
     private void UseBenchmarkChat(object sender, RoutedEventArgs e)
     {
+        CloseInteractionDetail(sender, e);
         var detail = Current.CurrentInteractions;
-        if (ActivityUi.SessionPicker.SelectedItem is not SessionOption session || Current.PendingSession is not null ||
+        if (ActiveSessionOption(Current) is not { } session || Current.PendingSession is not null ||
             session.Reference != detail.Text("selectedSession")) return;
         CaptureBenchmark(detail.Rows("turns").ToArray(), "Chat");
     }

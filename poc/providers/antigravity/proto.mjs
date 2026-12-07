@@ -265,7 +265,7 @@ export function parseStepMetadata(blob) {
   };
 }
 
-export function parseUserPreview(stepPayloadBlob) {
+export function parseUserText(stepPayloadBlob, maxBytes = 12000) {
   const top = decodeFields(stepPayloadBlob);
   if (!top) return undefined;
   const f19 = top.find(item => item.field === 19 && item.wire === 2);
@@ -274,7 +274,15 @@ export function parseUserPreview(stepPayloadBlob) {
   if (!inner) return undefined;
   const textBuf = inner.find(item => item.field === 2 && item.wire === 2)?.buf;
   if (!textBuf) return undefined;
-  const raw = decodeUtf8(textBuf, 360);
+  const raw = decodeUtf8(textBuf, maxBytes);
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  return trimmed.length > 8000 ? trimmed.slice(0, 8000).trimEnd() + '…' : trimmed;
+}
+
+export function parseUserPreview(stepPayloadBlob) {
+  const raw = parseUserText(stepPayloadBlob, 360);
   if (!raw) return undefined;
   const normalized = raw.replace(/\s+/g, ' ').trim();
   if (!normalized) return undefined;

@@ -98,4 +98,10 @@ public partial class BenchmarkRunTabView : UserControl
     private void SelectCustomEvalMode(object sender, SelectionChangedEventArgs e) => SelectCustomEvalModeRequested?.Invoke(sender, e);
     private void SelectManualBenchmarkTask(object sender, SelectionChangedEventArgs e) => SelectManualBenchmarkTaskRequested?.Invoke(sender, e);
     private void SelectVersusRace(object sender, SelectionChangedEventArgs e) => SelectVersusRaceRequested?.Invoke(sender, e);
+
+    private void ClearSkillSearch(object sender, RoutedEventArgs e)
+    {
+        BenchmarkSkillSearchBox.Clear();
+        BenchmarkSkillSearchBox.Focus();
+    }
 }

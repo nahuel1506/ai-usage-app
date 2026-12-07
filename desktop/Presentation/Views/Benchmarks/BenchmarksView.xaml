@@ -4,13 +4,40 @@
              xmlns:bm="clr-namespace:QuotaLab.Presentation.Views.Benchmarks">
     <StackPanel>
         <TabControl x:Name="BenchmarksTabControl" Style="{StaticResource ChatTabs}" SelectionChanged="SelectBenchmarkTab">
-            <TabItem x:Name="BmRunTab" Header="Pruebas">
+            <TabItem x:Name="BmRunTab">
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Viewbox Width="13" Height="13" Margin="0,0,7,0" VerticalAlignment="Center">
+                            <Path Width="16" Height="16" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=TabItem}}"
+                                  StrokeThickness="1.55" StrokeLineJoin="Round" Data="{StaticResource IconPlayGeo}"/>
+                        </Viewbox>
+                        <TextBlock Text="Pruebas" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </TabItem.Header>
                 <bm:BenchmarkRunTabView x:Name="RunTab"/>
             </TabItem>
-            <TabItem x:Name="BmResultsTab" Header="Resultados">
+            <TabItem x:Name="BmResultsTab">
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Viewbox Width="13" Height="13" Margin="0,0,7,0" VerticalAlignment="Center">
+                            <Path Width="16" Height="16" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=TabItem}}"
+                                  StrokeThickness="1.55" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconTrophyGeo}"/>
+                        </Viewbox>
+                        <TextBlock Text="Resultados" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </TabItem.Header>
                 <bm:BenchmarkResultsTabView x:Name="ResultsTab"/>
             </TabItem>
-            <TabItem x:Name="BmValueTab" Header="Equivalencia del plan">
+            <TabItem x:Name="BmValueTab">
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Viewbox Width="13" Height="13" Margin="0,0,7,0" VerticalAlignment="Center">
+                            <Path Width="16" Height="16" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=TabItem}}"
+                                  StrokeThickness="1.55" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="{StaticResource IconDollarGeo}"/>
+                        </Viewbox>
+                        <TextBlock Text="Equivalencia del plan" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </TabItem.Header>
                 <bm:BenchmarkValueTabView x:Name="ValueTab"/>
             </TabItem>
         </TabControl>

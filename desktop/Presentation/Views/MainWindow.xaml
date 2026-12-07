@@ -107,19 +107,31 @@
                     </Grid>
                 </Border>
 
-                <!-- Main Workspace (Zero redundant top double-header) -->
-                <ScrollViewer x:Name="MainScroll" Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Margin="24,18,24,26">
-                        <col:UpdateBannerView x:Name="UpdateBanner"/>
+                <!-- Main Workspace -->
+                <Grid x:Name="WorkspaceHost" Grid.Column="1">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="*"/>
+                    </Grid.RowDefinitions>
 
-                        <!-- Modular Views -->
-                        <ov:OverviewView x:Name="OverviewPanel"/>
-                        <act:ActivityView x:Name="ActivityPanel" Visibility="Collapsed"/>
-                        <bm:BenchmarksView x:Name="BenchmarksPanel" Visibility="Collapsed"/>
-                        <cfg:SettingsView x:Name="SettingsPanel" Visibility="Collapsed"/>
-                    </StackPanel>
-                </ScrollViewer>
+                    <col:UpdateBannerView x:Name="UpdateBanner" Grid.Row="0" Margin="24,14,24,0"/>
+
+                    <ScrollViewer x:Name="MainScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel Margin="24,18,24,26">
+                            <!-- Modular Views -->
+                            <ov:OverviewView x:Name="OverviewPanel"/>
+                            <bm:BenchmarksView x:Name="BenchmarksPanel" Visibility="Collapsed"/>
+                            <cfg:SettingsView x:Name="SettingsPanel" Visibility="Collapsed"/>
+                        </StackPanel>
+                    </ScrollViewer>
+
+                    <!-- Full-height split workspace for Activity (pinned collapsible explorer + independent scroll) -->
+                    <act:ActivityView x:Name="ActivityPanel" Grid.Row="1" Visibility="Collapsed"/>
+                </Grid>
             </Grid>
+
+            <!-- Reusable Prompt Detail Modal Overlay -->
+            <act:PromptDetailModalView x:Name="PromptDetailModal" Grid.Row="1" Visibility="Collapsed"/>
         </Grid>
     </Border>
 </Window>

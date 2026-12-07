@@ -115,6 +115,11 @@ test('el stream entrega cuota, índice liviano y detalle paginado en eventos ind
   assert.equal(frames.at(-2).type, 'interaction-index');
   assert.equal(frames.at(-1).type, 'turn-detail');
   assert.equal(frames.at(-1).payload.turn.requests.length, 1);
+  assert.equal(frames.at(-1).payload.turn.session, 'chat');
+  const unscopedHistory = { ...history, selectedSession: undefined };
+  stream.publishChats(details, { prepared, history: unscopedHistory, provider: 'codex' });
+  assert.equal(stream.handle('turn a 3 1'), true);
+  assert.equal(JSON.parse(lines.at(-1)).payload.turn.requests.length, 1);
   stream.begin({ type: 'collection-error', reason: 'quota-unavailable', accountScope: 'another' });
   stream.handle('turn a 2 1');
   assert.equal(JSON.parse(lines.at(-1)).payload.turn, null);

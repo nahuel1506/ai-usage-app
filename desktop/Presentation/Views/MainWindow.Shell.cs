@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
@@ -133,6 +134,57 @@ public partial class MainWindow : Window
         Loaded += LoadDashboard;
         Closing += CloseDashboard;
         Closed += (_, _) => lifetime.Cancel();
+        PreviewKeyDown += HandleWindowKeyDown;
+        PreviewMouseDown += HandleWindowMouseDown;
+    }
+
+    private void HandleWindowKeyDown(object sender, KeyEventArgs e)
+    {
+        if (PromptDetailModal?.Visibility == Visibility.Visible)
+        {
+            if (e.Key == Key.Escape)
+            {
+                CloseInteractionDetail(sender, new RoutedEventArgs());
+                e.Handled = true;
+                return;
+            }
+            if (Keyboard.FocusedElement is not TextBox)
+            {
+                if (e.Key == Key.Left && PromptDetailModal.PrevPromptBtn.IsEnabled && PromptDetailModal.PromptNavGroup.Visibility == Visibility.Visible)
+                {
+                    NavigatePrevPrompt(sender, new RoutedEventArgs());
+                    e.Handled = true;
+                    return;
+                }
+                if (e.Key == Key.Right && PromptDetailModal.NextPromptBtn.IsEnabled && PromptDetailModal.PromptNavGroup.Visibility == Visibility.Visible)
+                {
+                    NavigateNextPrompt(sender, new RoutedEventArgs());
+                    e.Handled = true;
+                    return;
+                }
+            }
+        }
+        else if (e.Key == Key.Left && (Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt &&
+            activePage == "activity" && IsSingleChatSelected())
+        {
+            BackToAllChats(sender, new RoutedEventArgs());
+            e.Handled = true;
+        }
+    }
+
+    private void HandleWindowMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        if (e.ChangedButton != MouseButton.XButton1) return;
+        if (PromptDetailModal?.Visibility == Visibility.Visible)
+        {
+            CloseInteractionDetail(sender, new RoutedEventArgs());
+            e.Handled = true;
+        }
+        else if (activePage == "activity" && IsSingleChatSelected())
+        {
+            BackToAllChats(sender, new RoutedEventArgs());
+            e.Handled = true;
+        }
     }
 
     private void WireChildViews()
@@ -179,21 +231,21 @@ public partial class MainWindow : Window
         OverviewUi.ChartSizeChangedRequested += ChartSizeChanged;
 
         ActivityUi.SwitchProviderRequested += SwitchProvider;
-        ActivityUi.SelectProjectRequested += SelectProject;
-        ActivityUi.SelectSessionRequested += SelectSession;
-        ActivityUi.SelectPeriodRequested += SelectPeriod;
-        ActivityUi.ResetActivityFiltersRequested += ResetActivityFilters;
+        ActivityUi.ToggleExplorerPaneRequested += ToggleExplorerPane;
+        ActivityUi.SearchExplorerRequested += SearchExplorer;
 
+        AggregateUi.SelectPeriodRequested += SelectPeriod;
+        AggregateUi.ClearProjectScopeRequested += ClearProjectScope;
         AggregateUi.SelectAnalyticsUnitRequested += SelectAnalyticsUnit;
         AggregateUi.SelectAnalyticsWindowRequested += SelectAnalyticsWindow;
         AggregateUi.ChartSizeChangedRequested += ChartSizeChanged;
 
+        ChatUi.BackToAllChatsRequested += BackToAllChats;
+        ChatUi.OpenChatParentProjectRequested += OpenChatParentProject;
         ChatUi.ClearChatBlockFilterRequested += ClearChatBlockFilter;
-        ChatUi.CloseInteractionDetailRequested += CloseInteractionDetail;
         ChatUi.ResetInteractionSortRequested += ResetInteractionSort;
         ChatUi.SelectChatBlockGranularityRequested += SelectChatBlockGranularity;
         ChatUi.UseBenchmarkChatRequested += UseBenchmarkChat;
-        ChatUi.UseBenchmarkPromptRequested += UseBenchmarkPrompt;
         ChatUi.ExpandAnalyticsSectionRequested += ExpandAnalyticsSection;
         ChatUi.ClickInteractionRowRequested += ClickInteractionRow;
         ChatUi.ChangeChatQuotaPoolRequested += ChangeChatQuotaPool;
@@ -202,6 +254,12 @@ public partial class MainWindow : Window
         ChatUi.ChartSizeChangedRequested += ChartSizeChanged;
         ChatUi.SortInteractionsRequested += SortInteractions;
         ChatUi.SearchInteractionsRequested += SearchInteractions;
+
+        PromptDetailModal.CloseInteractionDetailRequested += CloseInteractionDetail;
+        PromptDetailModal.UseBenchmarkPromptRequested += UseBenchmarkPrompt;
+        PromptDetailModal.OpenParentChatRequested += OpenParentChatFromModal;
+        PromptDetailModal.NavigatePrevPromptRequested += NavigatePrevPrompt;
+        PromptDetailModal.NavigateNextPromptRequested += NavigateNextPrompt;
 
         BenchmarksUi.SelectBenchmarkTabRequested += SelectBenchmarkTab;
 
@@ -377,7 +435,7 @@ public partial class MainWindow : Window
         grad.Freeze();
         TitleBarUi.BrandBadge.Background = grad;
 
-        if (animate) Motion.CrossfadeTheme(MainScroll);
+        if (animate) Motion.CrossfadeTheme(WorkspaceHost);
     }
 
     private void RefreshAfterThemeChange()
@@ -390,6 +448,7 @@ public partial class MainWindow : Window
                 DrawVisibleCharts();
                 break;
             case "activity":
+                RenderActivityScopeTree(Current);
                 if (IsSingleChatSelected())
                 {
                     RenderInteractions();
@@ -438,6 +497,7 @@ public partial class MainWindow : Window
 
     private void SelectProvider(ProviderKind kind, bool refreshView)
     {
+        CloseInteractionDetail(this, new RoutedEventArgs());
         activeProvider = kind;
         userPickedAnalyticsMode = false;
         UpdateProviderLabels();
@@ -485,10 +545,20 @@ public partial class MainWindow : Window
         SyncWindowMode(Current);
     }
 
-    private void Navigate(object sender, RoutedEventArgs e) => SelectPage((string)((Button)sender).Tag);
+    private void Navigate(object sender, RoutedEventArgs e)
+    {
+        var target = (string)((Button)sender).Tag;
+        if (target == "activity" && activePage == "activity" && IsSingleChatSelected())
+        {
+            BackToAllChats(sender, e);
+            return;
+        }
+        SelectPage(target);
+    }
 
     private void SelectPage(string mode, bool animate = true)
     {
+        CloseInteractionDetail(this, new RoutedEventArgs());
         var changed = !string.Equals(activePage, mode, StringComparison.Ordinal);
         activePage = mode;
         TitleBarUi.PageTitle.Text = mode switch
@@ -503,13 +573,15 @@ public partial class MainWindow : Window
         ActivityPanel.Visibility = mode == "activity" ? Visibility.Visible : Visibility.Collapsed;
         BenchmarksPanel.Visibility = mode == "benchmarks" ? Visibility.Visible : Visibility.Collapsed;
         SettingsPanel.Visibility = mode == "settings" ? Visibility.Visible : Visibility.Collapsed;
+        MainScroll.Visibility = mode == "activity" ? Visibility.Collapsed : Visibility.Visible;
 
         Ui.ApplySegmentedSelection(mode, OverviewNav, ActivityNav, BenchmarksNav, SettingsNav);
         Ui.SetButtonSelection(TitleBarUi.SettingsButton, mode == "settings");
         UpdateActivityChrome();
         UpdateButtons();
         RefreshTopStatus();
-        MainScroll.ScrollToTop();
+        if (mode == "activity") ActivityUi.ActivityScroll.ScrollToTop();
+        else MainScroll.ScrollToTop();
 
         FrameworkElement activePanel = mode switch
         {
@@ -530,6 +602,7 @@ public partial class MainWindow : Window
         else if (mode == "activity")
         {
             SyncWindowMode(Current);
+            RenderActivityScopeTree(Current);
             if (IsSingleChatSelected())
             {
                 RenderInteractions();
@@ -592,9 +665,6 @@ public partial class MainWindow : Window
                 if (AggregateUi.ContextImpactChart.IsVisible)
                     ChartRenderer.DrawContextImpactChart(AggregateUi.ContextImpactChart, AggregateUi.ContextImpactEmpty,
                         AggregateUi.ContextImpactInsight, period.Rows("contextBuckets"), chartMode);
-                if (AggregateUi.EffortImpactChart.IsVisible)
-                    ChartRenderer.DrawEffortComparisonChart(AggregateUi.EffortImpactChart, AggregateUi.EffortImpactEmpty,
-                        AggregateUi.EffortImpactInsight, period.Rows("byEffort"), Current.QuotaFor(), chartMode);
                 if (AggregateUi.ModelComparisonChart.IsVisible)
                     ChartRenderer.DrawModelComparisonChart(AggregateUi.ModelComparisonChart, AggregateUi.ModelComparisonEmpty,
                         SelectedModelEffortScope(period).Rows("byModelEffort"), ActiveComparisonMetric, Current.QuotaFor());

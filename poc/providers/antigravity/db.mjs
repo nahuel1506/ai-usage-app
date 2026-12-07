@@ -12,7 +12,7 @@ import {
   normalizeTranscriptModelName,
   parseStepMetadata,
   parseTrajectoryMeta,
-  parseUserPreview,
+  parseUserText,
   splitModelAndEffort,
   workspaceDisplayName,
 } from './proto.mjs';
@@ -270,7 +270,13 @@ export function readConversationDb(dbPath, salt, includePreviews = false, home =
         const rawTurnId = parsed.turnId || `user-${row.idx}`;
         const turnKey = reference(salt, `${cascadeId}/${rawTurnId}`);
         const sentAt = stepTime ?? meta.startedAtMs ?? (Number.isFinite(lastTs) ? lastTs : 0);
-        const preview = includePreviews && row.payload ? parseUserPreview(row.payload) : undefined;
+        const fullText = includePreviews && row.payload ? parseUserText(row.payload) : undefined;
+        const preview = fullText
+          ? (() => {
+            const norm = fullText.slice(0, 240).replace(/\s+/g, ' ').trim();
+            return norm.length > 96 ? norm.slice(0, 96).trimEnd() + '…' : norm;
+          })()
+          : undefined;
         if (preview) latestTitle = preview;
 
         const turn = turns.get(turnKey) ?? {
@@ -290,7 +296,7 @@ export function readConversationDb(dbPath, salt, includePreviews = false, home =
         turn.composer = true;
         turn.messages ??= new Map();
         const msgKey = reference(salt, `ag-msg/${cascadeId}/${row.idx}`);
-        turn.messages.set(msgKey, { time: sentAt, preview });
+        turn.messages.set(msgKey, { time: sentAt, preview, ...(fullText ? { fullText } : {}) });
         turns.set(turnKey, turn);
         turnRawIds.set(turnKey, rawTurnId);
         lastUserTurnKey = turnKey;

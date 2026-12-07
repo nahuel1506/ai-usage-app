@@ -30,7 +30,16 @@ public partial class MainWindow
             : benchmarkAllPaused
                 ? $"En pausa · {done} de {total} completadas"
                 : $"En ejecución · corrida {Math.Min(done + 1, total)} de {total}";
-        RunUi.BenchmarkLiveCounters.Text = $"✓ {passed} aprob. · ✗ {failed} fall.";
+        if (RunUi.BenchmarkLivePassed is not null)
+        {
+            RunUi.BenchmarkLivePassed.Text = $"✓ {passed} aprob.";
+            RunUi.BenchmarkLivePassed.SetResourceReference(TextBlock.ForegroundProperty, passed > 0 ? "AccentSuccess" : "TextMuted");
+        }
+        if (RunUi.BenchmarkLiveFailed is not null)
+        {
+            RunUi.BenchmarkLiveFailed.Text = $"✗ {failed} fall.";
+            RunUi.BenchmarkLiveFailed.SetResourceReference(TextBlock.ForegroundProperty, failed > 0 ? "AccentDanger" : "TextMuted");
+        }
 
         if (RunUi.BenchmarkPauseAllButton is not null)
         {
@@ -76,9 +85,8 @@ public partial class MainWindow
                 var captured = t;
                 var pauseBtn = new Button
                 {
-                    Content = isPaused ? "▶" : "⏸",
-                    FontSize = 10,
-                    Padding = new Thickness(5, 0, 5, 0),
+                    Content = Ui.Icon(isPaused ? "IconPlayGeo" : "IconPauseGeo", Ui.Theme(fgKey), size: 9, margin: new Thickness(0), thickness: 1.9),
+                    Padding = new Thickness(5, 2, 5, 2),
                     MinHeight = 18,
                     Margin = new Thickness(6, 0, 0, 0),
                     VerticalAlignment = VerticalAlignment.Center,

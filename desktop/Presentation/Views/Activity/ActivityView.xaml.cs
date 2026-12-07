@@ -8,14 +8,16 @@ public partial class ActivityView : UserControl
     public ActivityView() => InitializeComponent();
 
     internal event RoutedEventHandler? SwitchProviderRequested;
-    internal event SelectionChangedEventHandler? SelectProjectRequested;
-    internal event SelectionChangedEventHandler? SelectSessionRequested;
-    internal event RoutedEventHandler? SelectPeriodRequested;
-    internal event RoutedEventHandler? ResetActivityFiltersRequested;
+    internal event RoutedEventHandler? ToggleExplorerPaneRequested;
+    internal event TextChangedEventHandler? SearchExplorerRequested;
 
     private void SwitchProvider(object sender, RoutedEventArgs e) => SwitchProviderRequested?.Invoke(sender, e);
-    private void SelectProject(object sender, SelectionChangedEventArgs e) => SelectProjectRequested?.Invoke(sender, e);
-    private void SelectSession(object sender, SelectionChangedEventArgs e) => SelectSessionRequested?.Invoke(sender, e);
-    private void SelectPeriod(object sender, RoutedEventArgs e) => SelectPeriodRequested?.Invoke(sender, e);
-    private void ResetActivityFilters(object sender, RoutedEventArgs e) => ResetActivityFiltersRequested?.Invoke(sender, e);
+    private void ToggleExplorerPane(object sender, RoutedEventArgs e) => ToggleExplorerPaneRequested?.Invoke(sender, e);
+    private void SearchExplorer(object sender, TextChangedEventArgs e) => SearchExplorerRequested?.Invoke(sender, e);
+
+    private void ClearExplorerSearch(object sender, RoutedEventArgs e)
+    {
+        ExplorerSearchBox.Clear();
+        ExplorerSearchBox.Focus();
+    }
 }

@@ -144,52 +144,6 @@ internal static partial class ChartRenderer
         canvas.Children.Add(popover);
     }
 
-    internal static void DrawEffortComparisonChart(Canvas canvas, TextBlock emptyLabel, TextBlock insightLabel, IEnumerable<JsonElement> rows,
-        QuotaAvailability quota = default, string mode = "api")
-    {
-        canvas.Children.Clear();
-        double MetricVal(JsonElement r) => mode switch
-        {
-            "5h" => quota.HasFiveHours ? (r.Number("avg5hDropPp") ?? 0) : 0,
-            "week" => quota.HasWeekly ? (r.Number("avgWeekDropPp") ?? 0) : 0,
-            _ => r.Number("avgCostPerPromptUsd") ?? 0,
-        };
-        string FormatVal(double v) => mode == "api" ? Formatters.Money(v) : Formatters.Percent(v);
-
-        var list = rows.Where(r => MetricVal(r) > 0).ToArray();
-        emptyLabel.Visibility = list.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        emptyLabel.Text = mode == "5h" ? "Sin prompts con esfuerzo medidos en 5 h."
-            : mode == "week" ? "Sin prompts con esfuerzo medidos en cuota semanal."
-            : "Sin prompts con esfuerzo y tarifa disponibles.";
-        insightLabel.Text = "";
-        insightLabel.Visibility = Visibility.Collapsed;
-
-        if (list.Length == 0) return;
-        var maxVal = Math.Max(0.0001, list.Max(MetricVal));
-        var barBrush = Ui.Theme(mode == "week" ? "AccentSecondary" : "AccentPrimary");
-        var barRows = list.Select(r =>
-        {
-            var effRaw = r.Text("effort");
-            var label = Formatters.EffortLabel(effRaw);
-            var val = MetricVal(r);
-            var avgUsd = r.Number("avgCostPerPromptUsd");
-            var steps = r.Number("avgStepsPerPrompt");
-            var mult = mode == "api" ? r.Number("multiplier") : null;
-            var drop5h = r.Number("avg5hDropPp");
-            var dropWeek = r.Number("avgWeekDropPp");
-            var tip = $"Esfuerzo: {label}"
-                + (avgUsd.HasValue ? $"\nEquivalente API: {Formatters.Money(avgUsd)} por prompt" : "")
-                + $"\nPrompts: {Formatters.Number(r.Count("prompts"))} · Pasos prom.: {steps?.ToString("0.#", Formatters.Locale) ?? "—"}/prompt"
-                + (quota.HasFiveHours && drop5h.HasValue ? $"\nCuota 5 h prom.: {Formatters.Percent(drop5h)}/prompt" : "")
-                + (quota.HasWeekly && dropWeek.HasValue ? $"\nCuota semanal prom.: {Formatters.Percent(dropWeek)}/prompt" : "");
-            var valText = FormatVal(val)
-                + (mult is > 1.1 ? $" ({mult.Value.ToString("0.#", Formatters.Locale)}×)" : "");
-            return new HorizontalBarRow(label, val / maxVal, valText, tip, barBrush);
-        }).ToArray();
-
-        DrawHorizontalComparisonBars(canvas, barRows, labelW: 112, valueW: 110, maxRowH: 36, labelFontSize: 12, FontWeights.Medium, 8, 8);
-    }
-
     internal static void DrawModelComparisonChart(Canvas canvas, TextBlock emptyLabel, IEnumerable<JsonElement> rows, string metric,
         QuotaAvailability quota = default)
     {
@@ -217,7 +171,7 @@ internal static partial class ChartRenderer
             .Take(8)
             .ToArray();
 
-        const double rowHeight = 27, padding = 5;
+        const double rowHeight = 29, padding = 6;
         var height = Math.Max(34, items.Length * rowHeight + padding * 2);
         if (canvas.Height != height) canvas.Height = height;
         emptyLabel.Visibility = items.Length == 0 ? Visibility.Visible : Visibility.Collapsed;

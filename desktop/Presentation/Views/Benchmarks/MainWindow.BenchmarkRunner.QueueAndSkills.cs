@@ -110,9 +110,9 @@ public partial class MainWindow
 
     private void UpdateQueueExpanderHeader()
     {
-        if (RunUi.BenchmarkQueueExpander is null) return;
+        if (RunUi.BenchmarkQueueHeaderText is null) return;
         var count = benchmarkQueueItems.Count(i => i.IsSelected);
-        RunUi.BenchmarkQueueExpander.Header = count switch
+        RunUi.BenchmarkQueueHeaderText.Text = count switch
         {
             0 => "Cola multi-tarea · Solo tarea seleccionada",
             1 => $"Cola multi-tarea · 1 tarea en cola ({VersusEngine.ShortTaskName(benchmarkQueueItems.First(i => i.IsSelected).Task.Id)})",

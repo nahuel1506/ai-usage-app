@@ -3,134 +3,173 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:QuotaLab.Presentation.Shared"
              xmlns:act="clr-namespace:QuotaLab.Presentation.Views.Activity">
-    <StackPanel>
-        <!-- Row 0: Prominent Provider Switcher with Official Brand Logos & Live Availability -->
-        <UniformGrid x:Name="ActivityProvidersGrid" Rows="1" Margin="-6,0,-6,12">
-            <Button x:Name="ActProvCodexBtn" Style="{StaticResource ProviderCardTab}" Tag="codex" Click="SwitchProvider" Margin="6,0" Padding="13,9">
-                <DockPanel LastChildFill="True">
-                    <Border DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="8"
-                            Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
-                            Margin="0,0,10,0" VerticalAlignment="Center">
-                        <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <Path Width="24" Height="24" Fill="{DynamicResource TextPrimary}" Data="{StaticResource OpenAiBrandGeo}"/>
-                        </Viewbox>
-                    </Border>
-                    <StackPanel VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="Codex" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="ActCodexPlanText" Text="ChatGPT" Style="{StaticResource Meta}" FontSize="11" Margin="7,1,0,0" VerticalAlignment="Center"/>
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,2,0,0" VerticalAlignment="Center">
-                            <Ellipse x:Name="ActProvCodexDot" Width="6.5" Height="6.5" Fill="{DynamicResource TextMuted}" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="ActProvCodexSub" Text="Conectando…" Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </DockPanel>
-            </Button>
+    <Grid>
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition x:Name="ExplorerColumn" Width="262"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
 
-            <Button x:Name="ActProvAgBtn" Style="{StaticResource ProviderCardTab}" Tag="antigravity" Click="SwitchProvider" Margin="6,0" Padding="13,9">
-                <DockPanel LastChildFill="True">
-                    <Border DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="8"
-                            Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
-                            Margin="0,0,10,0" VerticalAlignment="Center">
-                        <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <Path Width="24" Height="24" Fill="{StaticResource AntigravityBrandBrush}" Data="{StaticResource AntigravityBrandGeo}"/>
-                        </Viewbox>
-                    </Border>
-                    <StackPanel VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="Antigravity" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="ActAgPlanText" Text="Cuota" Style="{StaticResource Meta}" FontSize="11" Margin="7,1,0,0" VerticalAlignment="Center"/>
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,2,0,0" VerticalAlignment="Center">
-                            <Ellipse x:Name="ActProvAgDot" Width="6.5" Height="6.5" Fill="{DynamicResource TextMuted}" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="ActProvAgSub" Text="Conectando…" Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
-                </DockPanel>
-            </Button>
+        <!-- Pinned Collapsible Projects -> Chats Sidebar (Antigravity / ChatGPT style) -->
+        <Border x:Name="ExplorerPane" Grid.Column="0"
+                Background="{DynamicResource BgSurface}"
+                BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,1,0">
+            <Grid>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
 
-            <Button x:Name="ActProvClaudeBtn" Style="{StaticResource ProviderCardTab}" Tag="claude" Click="SwitchProvider" Margin="6,0" Padding="13,9" Visibility="Collapsed">
-                <DockPanel LastChildFill="True">
-                    <Border DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="8"
-                            Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
-                            Margin="0,0,10,0" VerticalAlignment="Center">
-                        <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
-                            <Path Width="24" Height="24" Fill="{StaticResource ClaudeBrandBrush}" Data="{StaticResource ClaudeBrandGeo}"/>
+                <!-- Explorer Header -->
+                <DockPanel Grid.Row="0" Margin="14,14,10,8">
+                    <Button x:Name="CollapseExplorerBtn" DockPanel.Dock="Right" Style="{StaticResource TitleIconButton}"
+                            Click="ToggleExplorerPane" ToolTip="Ocultar panel de proyectos">
+                        <Viewbox Width="13.5" Height="13.5" HorizontalAlignment="Center" VerticalAlignment="Center">
+                            <Path Width="16" Height="16" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                                  StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                  Data="{StaticResource IconSidebarGeo}"/>
                         </Viewbox>
-                    </Border>
-                    <StackPanel VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                            <TextBlock Text="Claude Code" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="ActClaudePlanText" Text="Claude" Style="{StaticResource Meta}" FontSize="11" Margin="7,1,0,0" VerticalAlignment="Center"/>
-                        </StackPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,2,0,0" VerticalAlignment="Center">
-                            <Ellipse x:Name="ActProvClaudeDot" Width="6.5" Height="6.5" Fill="{DynamicResource TextMuted}" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="ActProvClaudeSub" Text="Conectando…" Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center"/>
-                        </StackPanel>
-                    </StackPanel>
+                    </Button>
+                    <TextBlock Text="Proyectos" FontSize="13" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center"/>
                 </DockPanel>
-            </Button>
-        </UniformGrid>
 
-        <!-- Row 1: Progressive Granularity Scope Bar (Project -> Chat + Period) -->
-        <Border Style="{StaticResource Card}" Padding="14,12" Margin="0,0,0,14">
-            <StackPanel>
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="1.1*"/>
-                        <ColumnDefinition Width="1.65*"/>
-                        <ColumnDefinition Width="Auto"/>
-                    </Grid.ColumnDefinitions>
-                    <StackPanel Margin="0,0,10,0">
-                        <StackPanel Orientation="Horizontal" Margin="2,0,0,4">
-                            <Viewbox Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center">
-                                <Path Width="16" Height="16" Stroke="{DynamicResource AccentPrimary}" StrokeThickness="1.6" StrokeLineJoin="Round"
-                                      Data="{StaticResource IconFolderGeo}"/>
-                            </Viewbox>
-                            <TextBlock Text="Proyecto" Style="{StaticResource Meta}" FontSize="11" FontWeight="SemiBold"/>
-                        </StackPanel>
-                        <ComboBox x:Name="ProjectPicker" DisplayMemberPath="Label" SelectionChanged="SelectProject"
-                                  ToolTip="{Binding SelectedItem.Label, RelativeSource={RelativeSource Self}}"/>
-                    </StackPanel>
-                    <StackPanel Grid.Column="1">
-                        <StackPanel Orientation="Horizontal" Margin="2,0,0,4">
-                            <Viewbox Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center">
-                                <Path Width="16" Height="16" Stroke="{DynamicResource AccentSecondary}" StrokeThickness="1.6" StrokeLineJoin="Round"
-                                      Data="{StaticResource IconChatGeo}"/>
-                            </Viewbox>
-                            <TextBlock Text="Chat" Style="{StaticResource Meta}" FontSize="11" FontWeight="SemiBold"/>
-                        </StackPanel>
-                        <ComboBox x:Name="SessionPicker" DisplayMemberPath="Label" SelectionChanged="SelectSession"
-                                  ToolTip="{Binding SelectedItem.Label, RelativeSource={RelativeSource Self}}"/>
-                    </StackPanel>
-                    <StackPanel Grid.Column="2" Margin="10,0,0,0" VerticalAlignment="Bottom" Orientation="Horizontal">
-                        <Border x:Name="ActivityPeriodBox" Style="{StaticResource SegmentedGroupBorder}">
-                            <StackPanel Orientation="Horizontal">
-                                <Button x:Name="AnPeriod24hBtn" Style="{StaticResource SegmentButton}" Content="24 h" Tag="24h" Click="SelectPeriod" Padding="10,5"/>
-                                <Button x:Name="AnPeriod7dBtn" Style="{StaticResource SegmentButton}" Content="7 días" Tag="7d" Click="SelectPeriod" Padding="10,5"/>
-                                <Button x:Name="AnPeriod30dBtn" Style="{StaticResource SegmentButton}" Content="30 días" Tag="30d" Click="SelectPeriod" Padding="10,5"/>
-                            </StackPanel>
-                        </Border>
-                        <Button x:Name="ResetActivityFiltersBtn" Click="ResetActivityFilters"
-                                Visibility="Collapsed" Padding="11,6" FontSize="12" Margin="8,0,0,0"
-                                ToolTip="Mostrar todos los proyectos y todos los chats">
-                            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Viewbox Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
-                                    <Path Width="16" Height="16" Stroke="{DynamicResource AccentPrimary}" StrokeThickness="1.7"
-                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
-                                          Data="{StaticResource IconResetGeo}"/>
-                                </Viewbox>
-                                <TextBlock Text="Restablecer filtros" VerticalAlignment="Center"/>
-                            </StackPanel>
-                        </Button>
-                    </StackPanel>
+                <!-- Quick Filter Input -->
+                <Grid Grid.Row="1" Margin="10,0,10,10">
+                    <TextBox x:Name="ExplorerSearchBox" TextChanged="SearchExplorer" Padding="28,6,26,6" FontSize="12"
+                             ToolTip="Filtrar proyectos o chats por nombre"/>
+                    <Viewbox Width="12" Height="12" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="10,0,0,0" IsHitTestVisible="False">
+                        <Path Width="16" Height="16" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.6" StrokeStartLineCap="Round"
+                              Data="{StaticResource IconSearchGeo}"/>
+                    </Viewbox>
+                    <TextBlock Text="Buscar proyecto o chat…" FontSize="11.5" Foreground="{DynamicResource TextMuted}" Opacity="0.7"
+                               HorizontalAlignment="Left" VerticalAlignment="Center" Margin="28,0,0,0" IsHitTestVisible="False">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Setter Property="Visibility" Value="Collapsed"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Text, ElementName=ExplorerSearchBox}" Value="">
+                                        <Setter Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <Button Click="ClearExplorerSearch" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,4,0"
+                            Width="20" Height="20" Padding="0" Background="Transparent" BorderThickness="0"
+                            Foreground="{DynamicResource TextMuted}" FontSize="10.5" Content="✕" ToolTip="Limpiar búsqueda">
+                        <Button.Style>
+                            <Style TargetType="Button" BasedOn="{StaticResource TitleIconButton}">
+                                <Setter Property="Visibility" Value="Visible"/>
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding Text, ElementName=ExplorerSearchBox}" Value="">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </Button.Style>
+                    </Button>
                 </Grid>
-                <TextBlock x:Name="ChatState" Text="" Style="{StaticResource Meta}" FontSize="11.5" Margin="2,6,0,0" Visibility="Collapsed"/>
-            </StackPanel>
+
+                <!-- Independently Scrollable Collapsible Tree -->
+                <ScrollViewer x:Name="ExplorerScroll" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel x:Name="ExplorerTreePanel" Margin="0,0,0,18"/>
+                </ScrollViewer>
+            </Grid>
         </Border>
 
-        <act:ActivityAggregateView x:Name="AggregateView"/>
-        <act:ActivitySingleChatView x:Name="SingleChatView" Visibility="Collapsed"/>
-    </StackPanel>
+        <!-- Independently Scrollable Right Analytics & Chat Workspace -->
+        <ScrollViewer x:Name="ActivityScroll" Grid.Column="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="22,16,22,26">
+                <!-- Row 0: Optional Expand-Explorer Button + Provider Switcher -->
+                <DockPanel Margin="0,0,0,12">
+                    <Button x:Name="ExpandExplorerBtn" DockPanel.Dock="Left" Style="{StaticResource SubtleAccentButton}"
+                            Click="ToggleExplorerPane" Visibility="Collapsed" Padding="11,8" Margin="0,0,10,0"
+                            VerticalAlignment="Stretch" ToolTip="Mostrar panel de proyectos y chats">
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                            <Viewbox Width="13.5" Height="13.5" Margin="0,0,7,0" VerticalAlignment="Center">
+                                <Path Width="16" Height="16" Stroke="{DynamicResource AccentPrimary}" StrokeThickness="1.55"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                      Data="{StaticResource IconSidebarGeo}"/>
+                            </Viewbox>
+                            <TextBlock Text="Proyectos" FontSize="12" VerticalAlignment="Center"/>
+                        </StackPanel>
+                    </Button>
+
+                    <UniformGrid x:Name="ActivityProvidersGrid" Rows="1" Margin="-6,0,-6,0">
+                        <Button x:Name="ActProvCodexBtn" Style="{StaticResource ProviderCardTab}" Tag="codex" Click="SwitchProvider" Margin="6,0" Padding="13,9">
+                            <DockPanel LastChildFill="True">
+                                <Border DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="8"
+                                        Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
+                                        Margin="0,0,10,0" VerticalAlignment="Center">
+                                    <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Path Width="24" Height="24" Fill="{DynamicResource TextPrimary}" Data="{StaticResource OpenAiBrandGeo}"/>
+                                    </Viewbox>
+                                </Border>
+                                <StackPanel VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="Codex" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ActCodexPlanText" Text="ChatGPT" Style="{StaticResource Meta}" FontSize="11" Margin="7,1,0,0" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,2,0,0" VerticalAlignment="Center">
+                                        <Ellipse x:Name="ActProvCodexDot" Width="6.5" Height="6.5" Fill="{DynamicResource TextMuted}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ActProvCodexSub" Text="Conectando…" Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </DockPanel>
+                        </Button>
+
+                        <Button x:Name="ActProvAgBtn" Style="{StaticResource ProviderCardTab}" Tag="antigravity" Click="SwitchProvider" Margin="6,0" Padding="13,9">
+                            <DockPanel LastChildFill="True">
+                                <Border DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="8"
+                                        Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
+                                        Margin="0,0,10,0" VerticalAlignment="Center">
+                                    <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Path Width="24" Height="24" Fill="{StaticResource AntigravityBrandBrush}" Data="{StaticResource AntigravityBrandGeo}"/>
+                                    </Viewbox>
+                                </Border>
+                                <StackPanel VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="Antigravity" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ActAgPlanText" Text="Cuota" Style="{StaticResource Meta}" FontSize="11" Margin="7,1,0,0" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,2,0,0" VerticalAlignment="Center">
+                                        <Ellipse x:Name="ActProvAgDot" Width="6.5" Height="6.5" Fill="{DynamicResource TextMuted}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ActProvAgSub" Text="Conectando…" Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </DockPanel>
+                        </Button>
+
+                        <Button x:Name="ActProvClaudeBtn" Style="{StaticResource ProviderCardTab}" Tag="claude" Click="SwitchProvider" Margin="6,0" Padding="13,9" Visibility="Collapsed">
+                            <DockPanel LastChildFill="True">
+                                <Border DockPanel.Dock="Left" Width="32" Height="32" CornerRadius="8"
+                                        Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
+                                        Margin="0,0,10,0" VerticalAlignment="Center">
+                                    <Viewbox Width="18" Height="18" HorizontalAlignment="Center" VerticalAlignment="Center">
+                                        <Path Width="24" Height="24" Fill="{StaticResource ClaudeBrandBrush}" Data="{StaticResource ClaudeBrandGeo}"/>
+                                    </Viewbox>
+                                </Border>
+                                <StackPanel VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <TextBlock Text="Claude Code" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ActClaudePlanText" Text="Claude" Style="{StaticResource Meta}" FontSize="11" Margin="7,1,0,0" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                    <StackPanel Orientation="Horizontal" Margin="0,2,0,0" VerticalAlignment="Center">
+                                        <Ellipse x:Name="ActProvClaudeDot" Width="6.5" Height="6.5" Fill="{DynamicResource TextMuted}" Margin="0,0,6,0" VerticalAlignment="Center"/>
+                                        <TextBlock x:Name="ActProvClaudeSub" Text="Conectando…" Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </StackPanel>
+                            </DockPanel>
+                        </Button>
+                    </UniformGrid>
+                </DockPanel>
+
+                <!-- Compact transient status notice -->
+                <TextBlock x:Name="ChatState" Text="" Style="{StaticResource Meta}" FontSize="11.5" Margin="2,0,2,10" Visibility="Collapsed"/>
+
+                <act:ActivityAggregateView x:Name="AggregateView"/>
+                <act:ActivitySingleChatView x:Name="SingleChatView" Visibility="Collapsed"/>
+            </StackPanel>
+        </ScrollViewer>
+    </Grid>
 </UserControl>

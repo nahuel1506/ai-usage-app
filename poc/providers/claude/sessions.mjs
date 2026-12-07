@@ -169,7 +169,10 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
       state.activeTurnKey = turnKey;
 
       let preview;
+      let fullText;
       if (includePreviews) {
+        const trimmed = text.trim();
+        if (trimmed) fullText = trimmed.length > 8000 ? trimmed.slice(0, 8000).trimEnd() + '…' : trimmed;
         const compact = text.slice(0, 180).replace(/\s+/g, ' ').trim();
         preview = compact.length > 96 ? compact.slice(0, 96).trimEnd() + '…' : compact || undefined;
         if (preview && !state.latestTitle) state.latestTitle = preview;
@@ -192,7 +195,7 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
       turn.first = Math.min(turn.first, time);
       turn.last = Math.max(turn.last, time);
       const msgKey = reference(salt, `msg/${state.sessionId}/${turnId}`);
-      turn.messages.set(msgKey, { time, preview });
+      turn.messages.set(msgKey, { time, preview, ...(fullText ? { fullText } : {}) });
       state.turns.set(turnKey, turn);
       return;
     }

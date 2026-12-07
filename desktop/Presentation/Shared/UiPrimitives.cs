@@ -335,24 +335,20 @@ internal static class Ui
             host.Children.Add(prevBtn);
             host.Children.Add(rangeLabel);
             host.Children.Add(nextBtn);
-            host.Children.Add(new TextBlock
-            {
-                Text = $"· {actionHint}",
-                Foreground = muted,
-                FontSize = 11.5,
-                Margin = new Thickness(9, 0, 0, 0),
-                VerticalAlignment = VerticalAlignment.Center,
-            });
             return;
         }
 
-        host.Children.Add(new TextBlock
+        if (!string.IsNullOrWhiteSpace(actionHint))
         {
-            Text = actionHint,
-            Foreground = muted,
-            FontSize = 11.5,
-            VerticalAlignment = VerticalAlignment.Center,
-        });
+            host.Children.Add(new TextBlock
+            {
+                Text = actionHint,
+                Foreground = muted,
+                FontSize = 11.2,
+                Opacity = 0.8,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
     }
 
     internal static string FormatReading(BenchmarkReading? reading) => reading switch

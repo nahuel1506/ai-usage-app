@@ -274,7 +274,6 @@ public partial class MainWindow
         var showResults = currentVersusSnapshots.Length > 0;
         var hasCompleted = currentVersusSnapshots.Any(s => s.LatestRun is { RunStatus: not BenchmarkRun.Running });
         RunUi.VersusResultsBody.Visibility = VisibleWhen(showResults);
-        RunUi.VersusMatrixScopeBadge.Visibility = VisibleWhen(showResults);
         RunUi.VersusBestLegend.Visibility = VisibleWhen(showResults && currentVersusSnapshots.Length > 1);
         RunUi.JumpToBenchmarkResultsBtn.Visibility = VisibleWhen(runs.Count > 0);
         RunUi.VersusDetails.Visibility = VisibleWhen(hasCompleted);

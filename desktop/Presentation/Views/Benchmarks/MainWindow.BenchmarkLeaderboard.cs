@@ -291,8 +291,8 @@ public partial class MainWindow
             ? data.Rows.Count(r => r.HasDisagreement)
             : data.Rows.Length;
 
-        if (ResultsUi.BenchmarkHeatmapExpander is not null)
-            ResultsUi.BenchmarkHeatmapExpander.Header = $"Mapa de calor · {data.Rows.Length} tests × {data.Columns.Length} configs"
+        if (ResultsUi.BenchmarkHeatmapHeaderText is not null)
+            ResultsUi.BenchmarkHeatmapHeaderText.Text = $"Mapa de calor · {data.Rows.Length} tests × {data.Columns.Length} configs"
                 + (data.DisagreementCount > 0 ? $" ({data.DisagreementCount} con diferencias)" : "");
         if (ResultsUi.BenchmarkHeatmapSummary is not null)
             ResultsUi.BenchmarkHeatmapSummary.Text = heatmapFilterMode == "diff"
@@ -728,7 +728,7 @@ public partial class MainWindow
         var seriesKey = lastScatterColorByEffort ? entry.Effort : entry.Model;
         var dotBrush = lastScatterColors.TryGetValue(seriesKey, out var c) ? c : ChartRenderer.SeriesBrush(0);
 
-        var skillsBadge = entry.HasSkills ? "Con skills" : "Sin skills";
+        var skillsBadge = entry.HasSkills ? "Con skills" : "—";
         var skillsBg = entry.HasSkills ? tint : Brushes.Transparent;
         var skillsBorder = entry.HasSkills ? borderTint : Brushes.Transparent;
         var skillsFg = entry.HasSkills ? accent : muted;
@@ -744,8 +744,8 @@ public partial class MainWindow
                 : entry.DistinctTaskCount > 1
                     ? $"{entry.DistinctTaskCount} tareas"
                     : entry.ScoreStdDev is >= 0.05
-                        ? $"1 tarea · ±{Percent(entry.ScoreStdDev)}"
-                        : "1 tarea";
+                        ? $"±{Percent(entry.ScoreStdDev)}"
+                        : (isSingleTask ? "" : "1 tarea");
         var scoreBarVal = hasEval ? Math.Clamp(entry.ScorePct, 0, 100) : 0;
         var scoreBarBrush = !hasEval ? muted : entry.ScorePct switch
         {

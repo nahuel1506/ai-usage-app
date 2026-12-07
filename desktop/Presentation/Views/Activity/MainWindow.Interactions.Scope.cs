@@ -8,20 +8,83 @@ using QuotaLab.Core.Json;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Collection;
 using QuotaLab.Presentation.Shared;
+using QuotaLab.Presentation.Views.Activity;
 using static QuotaLab.Core.Formatting.Formatters;
 
 namespace QuotaLab;
 
 public partial class MainWindow
 {
-    private string? SelectedProjectFilter()
+    private string? projectBeforeSingleChat;
+    private double scrollOffsetBeforeSingleChat;
+    private bool explorerPaneCollapsed;
+    private Dictionary<string, Action<bool>> explorerChatHighlighters = new(StringComparer.Ordinal);
+
+    private void ToggleExplorerPane(object sender, RoutedEventArgs e)
     {
-        if (ActivityUi.ProjectPicker?.SelectedItem is not ProjectOption proj || proj.Reference == "*") return null;
-        return proj.Reference == "" ? "Sin proyecto" : (proj.RawName ?? proj.Label);
+        explorerPaneCollapsed = !explorerPaneCollapsed;
+        ActivityUi.ExplorerPane.Visibility = VisibleWhen(!explorerPaneCollapsed);
+        ActivityUi.ExplorerColumn.Width = explorerPaneCollapsed ? new GridLength(0) : new GridLength(262);
+        ActivityUi.ExpandExplorerBtn.Visibility = VisibleWhen(explorerPaneCollapsed);
+        _ = Dispatcher.InvokeAsync(RedrawActiveCharts, DispatcherPriority.Loaded);
     }
 
-    private bool IsSingleChatSelected() =>
-        ActivityUi.SessionPicker?.SelectedItem is SessionOption s && s.Reference != "*";
+    private void SearchExplorer(object sender, TextChangedEventArgs e)
+    {
+        Current.ExplorerSearch = ActivityUi.ExplorerSearchBox.Text ?? "";
+        RenderActivityScopeTree(Current);
+    }
+
+    private void RenderActivityScopeTree(ProviderState state)
+    {
+        if (ActivityUi?.ExplorerTreePanel is null || state.Kind != activeProvider) return;
+        explorerChatHighlighters = ActivityScopeTreeRenderer.Render(
+            ActivityUi.ExplorerTreePanel,
+            state.AvailableProjects,
+            state.AvailableSessions,
+            state.SelectedProject,
+            state.SelectedChatFilter,
+            state.ExpandedProjects,
+            state.ExplorerSearch,
+            onSelectProject: SelectProjectFromExplorer,
+            onToggleProjectExpand: projRef =>
+            {
+                if (!state.ExpandedProjects.Add(projRef))
+                    state.ExpandedProjects.Remove(projRef);
+                RenderActivityScopeTree(state);
+            },
+            onSelectChat: OpenChatFromExplorer);
+    }
+
+    private void HighlightExplorerChat(string? sessionRef, bool on)
+    {
+        if (sessionRef is not null && explorerChatHighlighters.TryGetValue(sessionRef, out var setHighlight))
+            setHighlight(on);
+    }
+
+    private ProjectOption? ActiveProjectOption(ProviderState? state = null)
+    {
+        var s = state ?? Current;
+        return s.AvailableProjects.FirstOrDefault(p => p.Reference == s.SelectedProject);
+    }
+
+    private SessionOption? ActiveSessionOption(ProviderState? state = null)
+    {
+        var s = state ?? Current;
+        if (string.IsNullOrEmpty(s.SelectedChatFilter) || s.SelectedChatFilter == "*") return null;
+        return s.AvailableSessions.FirstOrDefault(item => item.Reference == s.SelectedChatFilter);
+    }
+
+    private string? SelectedProjectFilter()
+    {
+        var state = Current;
+        if (string.IsNullOrEmpty(state.SelectedProject) || state.SelectedProject == "*") return null;
+        if (state.SelectedProject == "") return "Sin proyecto";
+        var proj = ActiveProjectOption(state);
+        return proj?.RawName ?? proj?.Label ?? state.SelectedProject;
+    }
+
+    private bool IsSingleChatSelected() => ActiveSessionOption(Current) is not null;
 
     private void UpdateActivityChrome()
     {
@@ -82,41 +145,60 @@ public partial class MainWindow
         AggregateUi.CacheSavingsCard.Bar.Value = 0;
         ChatUi.InteractionsGrid.ItemsSource = null;
         ChatUi.InteractionCoverage.Text = "";
-        ChatUi.InteractionDetail.Visibility = Visibility.Collapsed;
+        CloseInteractionDetail(this, new RoutedEventArgs());
         ChatUi.SessionQuotaCard.Visibility = Visibility.Collapsed;
         ChatUi.SessionComparisonCard.Visibility = Visibility.Collapsed;
         ChatUi.SessionComparisonEmpty.Visibility = Visibility.Collapsed;
+        RenderActivityScopeTree(Current);
         SetChatStatus("Buscando chats…");
     }
 
-    private void ResetActivityFilters(object sender, RoutedEventArgs e)
+    private void ClearProjectScope(object sender, RoutedEventArgs e) => SelectProjectFromExplorer("*");
+
+    private void SelectProjectFromExplorer(string projectRef)
     {
         var state = Current;
-        state.SelectedProject = "*";
+        var normalized = string.IsNullOrEmpty(projectRef) ? "" : projectRef;
+        if (state.SelectedProject == normalized && state.SelectedChatFilter == "*") return;
+        CloseInteractionDetail(this, new RoutedEventArgs());
+        state.SelectedProject = normalized;
         state.SelectedChatFilter = "*";
         state.SelectedChatBlock = null;
         state.PendingSession = null;
-        state.PromptDetailOpen = false;
         state.ModelEffortPager.Reset();
+        if (normalized != "*")
+            state.ExpandedProjects.Add(normalized);
+        var sel = hierarchySelections[activeProvider];
+        sel.PromptPager.Reset();
+        SetChatStatus(null);
+        RenderActivityScopeTree(state);
+        ShowAggregateSelection(AggregateUi.IsVisible);
+        ActivityUi.ActivityScroll.ScrollToTop();
+    }
+
+    private void BackToAllChats(object sender, RoutedEventArgs e)
+    {
+        CloseInteractionDetail(sender, e);
+        var state = Current;
+        var restoreProject = projectBeforeSingleChat ?? state.SelectedProject;
+        var restoreScroll = scrollOffsetBeforeSingleChat;
+        projectBeforeSingleChat = null;
+        scrollOffsetBeforeSingleChat = 0;
+
+        state.SelectedProject = restoreProject;
+        state.SelectedChatFilter = "*";
+        state.SelectedChatBlock = null;
+        state.PendingSession = null;
         state.PromptsPager.Reset();
         state.ToolsPager.Reset();
         state.RequestsPager.Reset();
         state.SessionCompPager.Reset();
-        hierarchySelections[activeProvider].ResetAll();
-
-        updatingSessionPicker = true;
-        try
-        {
-            if (ActivityUi.ProjectPicker.ItemsSource is ProjectOption[] projs && projs.Length > 0)
-                ActivityUi.ProjectPicker.SelectedItem = projs.FirstOrDefault(p => p.Reference == "*") ?? projs[0];
-            UpdateSessionPicker(state);
-            if (ActivityUi.SessionPicker.ItemsSource is SessionOption[] items && items.Length > 0)
-                ActivityUi.SessionPicker.SelectedItem = items.FirstOrDefault(s => s.Reference == "*") ?? items[0];
-        }
-        finally { updatingSessionPicker = false; }
 
         SetChatStatus(null);
+        RenderActivityScopeTree(state);
         ShowAggregateSelection(AggregateUi.IsVisible);
+        if (restoreScroll > 0)
+            _ = Dispatcher.InvokeAsync(() => ActivityUi.ActivityScroll.ScrollToVerticalOffset(restoreScroll), DispatcherPriority.Loaded);
     }
 
     private void ShowAggregateSelection(bool wasVisible)
@@ -131,37 +213,32 @@ public partial class MainWindow
     {
         try
         {
+            CloseInteractionDetail(this, new RoutedEventArgs());
             var state = Current;
             var target = state.AvailableSessions.FirstOrDefault(s => s.Reference == sessionRef);
             if (target is null) return;
+            if (!IsSingleChatSelected())
+            {
+                projectBeforeSingleChat = state.SelectedProject;
+                scrollOffsetBeforeSingleChat = ActivityUi.ActivityScroll.VerticalOffset;
+            }
             state.SelectedChatFilter = sessionRef;
+            if (!string.IsNullOrEmpty(target.ProjectReference) && state.AvailableProjects.Any(p => p.Reference == target.ProjectReference))
+            {
+                state.SelectedProject = target.ProjectReference;
+                state.ExpandedProjects.Add(target.ProjectReference);
+            }
             state.SelectedChatBlock = null;
             state.PromptsPager.Reset();
             state.ToolsPager.Reset();
             state.RequestsPager.Reset();
             state.PromptDetailOpen = false;
 
-            updatingSessionPicker = true;
-            try
-            {
-                if (ActivityUi.ProjectPicker.ItemsSource is ProjectOption[] projs && !string.IsNullOrEmpty(target.ProjectReference))
-                {
-                    var projMatch = projs.FirstOrDefault(p => p.Reference == target.ProjectReference);
-                    if (projMatch is not null) ActivityUi.ProjectPicker.SelectedItem = projMatch;
-                }
-                UpdateSessionPicker(state);
-                if (ActivityUi.SessionPicker.ItemsSource is SessionOption[] sess)
-                {
-                    var sMatch = sess.FirstOrDefault(s => s.Reference == sessionRef);
-                    if (sMatch is not null) ActivityUi.SessionPicker.SelectedItem = sMatch;
-                }
-            }
-            finally { updatingSessionPicker = false; }
-
             SyncActivityScopeVisibility();
-            MainScroll.ScrollToTop();
-            if (ActivityUi.SessionPicker.SelectedItem is SessionOption chosen && chosen.Reference != "*" && NeedsSession(state, chosen))
-                await RequestSession(state, chosen);
+            RenderActivityScopeTree(state);
+            ActivityUi.ActivityScroll.ScrollToTop();
+            if (NeedsSession(state, target))
+                await RequestSession(state, target);
             else
                 RenderInteractions();
         }
@@ -175,7 +252,7 @@ public partial class MainWindow
     private void SyncActivityScopeVisibility()
     {
         var singleChat = IsSingleChatSelected();
-        var hasFilter = SelectedProjectFilter() is not null || singleChat;
+        var projLabel = SelectedProjectFilter();
         var wasSingleChat = ChatUi?.Visibility == Visibility.Visible;
         if (AggregateUi is not null)
             AggregateUi.Visibility = singleChat ? Visibility.Collapsed : Visibility.Visible;
@@ -186,12 +263,20 @@ public partial class MainWindow
             FrameworkElement? revealed = singleChat ? ChatUi : AggregateUi;
             if (revealed is not null) Motion.RevealView(revealed, offsetY: 4, durationMs: 145);
         }
-        if (ActivityUi.ActivityPeriodBox is not null)
-            ActivityUi.ActivityPeriodBox.Visibility = singleChat ? Visibility.Collapsed : Visibility.Visible;
-        if (ActivityUi.ResetActivityFiltersBtn is not null)
+        if (AggregateUi?.ProjectScopeBreadcrumb is not null)
         {
-            ActivityUi.ResetActivityFiltersBtn.Visibility = hasFilter ? Visibility.Visible : Visibility.Collapsed;
-            ActivityUi.ResetActivityFiltersBtn.Margin = !singleChat ? new Thickness(8, 0, 0, 0) : new Thickness(0);
+            var hasProj = !string.IsNullOrWhiteSpace(projLabel);
+            AggregateUi.GeneralScopeHeader.Visibility = VisibleWhen(!hasProj);
+            AggregateUi.ProjectScopeBreadcrumb.Visibility = VisibleWhen(hasProj);
+            AggregateUi.ActiveProjectScopeLabel.Text = projLabel ?? "";
+        }
+        if (singleChat && ChatUi?.ChatBreadcrumbTitle is not null && ActiveSessionOption(Current) is { } activeSession)
+        {
+            ChatUi.ChatBreadcrumbTitle.Text = activeSession.Label;
+            var hasProj = !string.IsNullOrWhiteSpace(projLabel);
+            ChatUi.ChatBreadcrumbProject.Text = projLabel ?? "";
+            ChatUi.ChatBreadcrumbProjectBtn.Visibility = VisibleWhen(hasProj);
+            ChatUi.ChatBreadcrumbSep.Visibility = VisibleWhen(hasProj);
         }
     }
 
@@ -239,7 +324,6 @@ public partial class MainWindow
         var details = state.CurrentInteractions;
         if (details.ValueKind != JsonValueKind.Object) return;
         var actual = details.Text("selectedSession");
-        var preferredProject = state.SelectedProject;
 
         var countsByProject = new Dictionary<string, int>(StringComparer.Ordinal);
         foreach (var s in state.AvailableSessions)
@@ -254,122 +338,29 @@ public partial class MainWindow
         }
         var ungrouped = countsByProject.GetValueOrDefault("");
         var staleCatalog = details.Get("projectCatalogStale").ValueKind == JsonValueKind.True;
-        ActivityUi.ProjectPicker.ToolTip = staleCatalog
-            ? details.Date("projectCatalogAt") is { } catalogAt
-                ? $"Catálogo sin actualizar · última lectura {LocalTime(catalogAt)}"
-                : "Esperando catálogo de proyectos de Codex"
-            : null;
         if (ungrouped > 0)
             projects.Add(new ProjectOption("", staleCatalog ? $"Proyecto pendiente ({ungrouped})" : $"Sin proyecto ({ungrouped})", "Sin proyecto"));
 
-        updatingSessionPicker = true;
-        try
-        {
-            var previous = ActivityUi.ProjectPicker.ItemsSource as ProjectOption[];
-            if (previous is null || !previous.SequenceEqual(projects)) ActivityUi.ProjectPicker.ItemsSource = projects.ToArray();
-            var items = (ProjectOption[])ActivityUi.ProjectPicker.ItemsSource;
-            ActivityUi.ProjectPicker.SelectedItem = items.FirstOrDefault(p => p.Reference == preferredProject) ?? items[0];
-            UpdateSessionPicker(state);
-        }
-        finally { updatingSessionPicker = false; }
+        state.AvailableProjects = projects.ToArray();
+        if (!state.AvailableProjects.Any(p => p.Reference == state.SelectedProject))
+            state.SelectedProject = "*";
+        if (state.SelectedChatFilter != "*" && !state.AvailableSessions.Any(s => s.Reference == state.SelectedChatFilter))
+            state.SelectedChatFilter = "*";
 
         SyncActivityScopeVisibility();
-        if (ActivityUi.SessionPicker.SelectedItem is SessionOption session && session.Reference != "*" && session.Reference != actual &&
+        if (state.Kind == activeProvider)
+        {
+            if (ActivityUi.ExplorerSearchBox is not null && ActivityUi.ExplorerSearchBox.Text != state.ExplorerSearch)
+                ActivityUi.ExplorerSearchBox.Text = state.ExplorerSearch;
+            RenderActivityScopeTree(state);
+        }
+        if (ActiveSessionOption(state) is { } session && session.Reference != actual &&
             state.WatchProcess && state.Active is not null && !state.Stopping && !closing)
             _ = RequestSession(state, session);
         else if (renderContent && IsSingleChatSelected())
             RenderInteractions();
-    }
-
-    private void UpdateSessionPicker(ProviderState state)
-    {
-        var projItem = ActivityUi.ProjectPicker.SelectedItem as ProjectOption;
-        var project = projItem?.Reference ?? "*";
-        state.SelectedProject = project;
-        var scoped = project == "*" ? state.AvailableSessions :
-            state.AvailableSessions.Where(s => s.ProjectReference == project).ToArray();
-        var allLabel = project == "*"
-            ? $"Todos los chats ({scoped.Length})"
-            : $"Todos los chats de «{projItem?.RawName ?? "este proyecto"}» ({scoped.Length})";
-        var options = new SessionOption[scoped.Length + 1];
-        options[0] = new SessionOption("*", allLabel, null, false, project);
-        Array.Copy(scoped, 0, options, 1, scoped.Length);
-
-        var previous = ActivityUi.SessionPicker.ItemsSource as SessionOption[];
-        if (previous is null || !previous.SequenceEqual(options)) ActivityUi.SessionPicker.ItemsSource = options;
-        var visible = (SessionOption[])ActivityUi.SessionPicker.ItemsSource;
-        var preferred = state.SelectedChatFilter;
-        ActivityUi.SessionPicker.SelectedItem = visible.FirstOrDefault(s => s.Reference == preferred) ?? visible[0];
-        state.SelectedChatFilter = (ActivityUi.SessionPicker.SelectedItem as SessionOption)?.Reference ?? "*";
-    }
-
-    private async void SelectProject(object sender, SelectionChangedEventArgs e)
-    {
-        try
-        {
-            if (updatingSessionPicker || ActivityUi.SessionPicker is null) return;
-            var state = Current;
-            state.ModelEffortPager.Reset();
-            hierarchySelections[activeProvider].ResetAll();
-
-            updatingSessionPicker = true;
-            try { UpdateSessionPicker(state); }
-            finally { updatingSessionPicker = false; }
-
-            if (ActivityUi.SessionPicker.SelectedItem is not SessionOption session || session.Reference == "*")
-            {
-                state.PendingSession = null;
-                ShowAggregateSelection(AggregateUi.IsVisible);
-                return;
-            }
-
-            SyncActivityScopeVisibility();
-            if (NeedsSession(state, session))
-                await RequestSession(state, session);
-            else
-            {
-                state.PendingSession = null;
-                RenderInteractions();
-            }
-        }
-        catch (Exception error)
-        {
-            App.LogCrash("SelectProject", error);
-            NotifyRecoverableError(error);
-        }
-    }
-
-    private async void SelectSession(object sender, SelectionChangedEventArgs e)
-    {
-        try
-        {
-            var state = Current;
-            if (updatingSessionPicker || ActivityUi.SessionPicker.SelectedItem is not SessionOption session) return;
-            state.SelectedChatFilter = session.Reference;
-            state.PromptsPager.Reset();
-            state.ToolsPager.Reset();
-            state.RequestsPager.Reset();
-            state.SessionCompPager.Reset();
-            state.PromptDetailOpen = false;
-            if (session.Reference == "*")
-            {
-                state.PendingSession = null;
-                SetChatStatus(null);
-                ShowAggregateSelection(AggregateUi.IsVisible);
-                return;
-            }
-
-            SyncActivityScopeVisibility();
-            if (NeedsSession(state, session))
-                await RequestSession(state, session);
-            else
-                RenderInteractions();
-        }
-        catch (Exception error)
-        {
-            App.LogCrash("SelectSession", error);
-            NotifyRecoverableError(error);
-        }
+        else if (renderContent && ActivityPanel.IsVisible && AggregateUi.IsVisible && state.CurrentAnalytics.ValueKind == JsonValueKind.Object)
+            RenderUsageRanking();
     }
 
     private static bool NeedsSession(ProviderState state, SessionOption session) =>
@@ -412,11 +403,19 @@ public partial class MainWindow
         ActivityUi.ChatState.Visibility = string.IsNullOrEmpty(message) ? Visibility.Collapsed : Visibility.Visible;
     }
 
+    private void OpenChatParentProject(object sender, RoutedEventArgs e)
+    {
+        var projRef = Current.SelectedProject;
+        projectBeforeSingleChat = null;
+        scrollOffsetBeforeSingleChat = 0;
+        SelectProjectFromExplorer(string.IsNullOrEmpty(projRef) ? "" : projRef);
+    }
+
     private string? SelectedChatQuotaPool()
     {
         if (Current.Kind == ProviderKind.Codex) return null;
         if (Current.Kind == ProviderKind.ClaudeCode) return "claude";
-        var selected = ChatUi.ChatQuotaPoolPicker.SelectedIndex == 1 ? "claude_gpt" : "gemini";
+        var selected = ChatUi.ChatQuotaPoolBox.SelectedIndex == 1 ? "claude_gpt" : "gemini";
         return Current.QuotaFor(selected).Any ? selected : Current.PrimaryQuotaPool;
     }
 

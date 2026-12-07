@@ -292,9 +292,14 @@ function interactionRow(group, history, provider, until, bySession, quota, summa
     sentAt: sent === null ? null : new Date(sent).toISOString(),
     messageCount: confirmedMessages,
     messages: bySession && question ? messages.map(message => ({
-      sentAt: new Date(message.time).toISOString(), preview: message.preview,
+      sentAt: new Date(message.time).toISOString(),
+      preview: message.preview,
+      ...(!summariesOnly && message.fullText ? { fullText: message.fullText } : {}),
     })) : undefined,
     promptPreview: question ? messages[0]?.preview : undefined,
+    ...(!summariesOnly && question && (messages[0]?.fullText ?? messages[0]?.preview)
+      ? { promptFullText: messages[0]?.fullText ?? messages[0]?.preview }
+      : {}),
     firstRequestAt: requests.length ? new Date(firstActivity).toISOString() : null,
     lastRequestAt: new Date(lastActivity).toISOString(),
     startedAt: started !== null && started <= until ? new Date(started).toISOString() : null,
@@ -335,10 +340,12 @@ function interactionRow(group, history, provider, until, bySession, quota, summa
 }
 
 export function interactionDetail(history, prepared, provider, reference) {
-  const group = prepared.groups.find(entry => entry.quotaTurn.reference === reference
-    && entry.quotaTurn.session === history.selectedSession);
+  const group = prepared.groups.find(entry => entry.quotaTurn.reference === reference);
   if (!group) return null;
-  return interactionRow(group, history, provider, group.quotaTurn.until, true, prepared.impacts.get(reference) ?? [], false);
+  return {
+    ...interactionRow(group, history, provider, group.quotaTurn.until, true, prepared.impacts.get(reference) ?? [], false),
+    session: group.quotaTurn.session ?? undefined,
+  };
 }
 
 export function interactionSummary(history, since, until, live = [], bySession = false, quotaOptions = undefined,

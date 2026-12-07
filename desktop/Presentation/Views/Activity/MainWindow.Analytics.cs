@@ -30,7 +30,7 @@ public partial class MainWindow
     }
 
     private void UpdatePeriodButtons() =>
-        Ui.ApplySegmentedSelection(activePeriod, ActivityUi.AnPeriod24hBtn, ActivityUi.AnPeriod7dBtn, ActivityUi.AnPeriod30dBtn);
+        Ui.ApplySegmentedSelection(activePeriod, AggregateUi.AnPeriod24hBtn, AggregateUi.AnPeriod7dBtn, AggregateUi.AnPeriod30dBtn);
 
     private void SelectAnalyticsUnit(object sender, RoutedEventArgs e)
     {
@@ -102,18 +102,13 @@ public partial class MainWindow
         AggregateUi.ModelEffortColApi.Visibility = VisibleWhen(isApi);
         AggregateUi.ModelEffortColApiTotal.Visibility = VisibleWhen(isApi);
 
-        AggregateUi.AnalyticsModeSubtitle.Text = isApi
-            ? "Mostrando equivalente API en dólares (tarifas públicas)"
-            : isWeek
-                ? "Mostrando consumo en cuota semanal (%)"
-                : "Mostrando consumo en cuota de 5 horas (%)";
-
         var unit = isApi ? "API ($) / prompt" : isWeek ? "Semanal / prompt" : "Cuota 5 h / prompt";
         AggregateUi.ContextImpactUnit.Text = unit;
-        AggregateUi.EffortImpactUnit.Text = unit;
         AggregateUi.ModelComparisonUnit.Text = isApi
             ? "Equivalente API / prompt"
             : isWeek ? "Promedio / prompt (semanal)" : "Promedio / prompt (5 h)";
+        if (AggregateUi.ModelTableUnit is not null)
+            AggregateUi.ModelTableUnit.Text = isApi ? "Tarifas públicas de referencia" : "";
 
         if (animate)
         {
@@ -199,8 +194,7 @@ public partial class MainWindow
         var period = Current.CurrentAnalytics.Get("periods").Get(activePeriod);
         var projectFilter = SelectedProjectFilter();
 
-        var titleBase = weekly ? "Consumo semanal" : "Consumo por ventanas de 5 h";
-        AggregateUi.UsageRankingTitle.Text = projectFilter is not null ? $"{titleBase} · {projectFilter}" : titleBase;
+        AggregateUi.UsageRankingTitle.Text = weekly ? "Semanas de cuota" : "Ventanas de 5 h";
 
         var weeks = HierarchyRenderer.VisibleWeeks(period.Rows("quotaHierarchy"), projectFilter, weekly);
         var sel = hierarchySelections[activeProvider];
@@ -215,6 +209,8 @@ public partial class MainWindow
             weekly: weekly,
             projectFilter: projectFilter,
             onOpenChat: OpenChatFromExplorer,
+            onOpenPrompt: OpenPromptFromExplorer,
+            onHoverChat: HighlightExplorerChat,
             benchmarkRuns: benchmarkRuns,
             onOpenBenchmarks: () => SelectPage("benchmarks"));
         var blocks = precomputedBlocks ?? GetScopedQuotaBlocks(period, minutes, projectFilter, weeks);
@@ -276,8 +272,8 @@ public partial class MainWindow
     }
 
     private JsonElement SelectedModelEffortScope(JsonElement period) =>
-        ActivityUi.ProjectPicker?.SelectedItem is ProjectOption { Reference: not "*" } project
-            ? period.Get("byProjectModelEffort").Get(project.Reference)
+        Current.SelectedProject is { } projRef && projRef != "*"
+            ? period.Get("byProjectModelEffort").Get(projRef)
             : period;
 
     private static void RenderWindowAverage(TextBlock title, TextBlock value, TextBlock subtitle, bool weekly,
@@ -329,7 +325,6 @@ public partial class MainWindow
             AggregateUi.QuotaBlocksEmpty.Visibility = Visibility.Visible;
             ChartRenderer.DrawModelComparisonChart(AggregateUi.ModelComparisonChart, AggregateUi.ModelComparisonEmpty, [], ActiveComparisonMetric);
             ChartRenderer.DrawContextImpactChart(AggregateUi.ContextImpactChart, AggregateUi.ContextImpactEmpty, AggregateUi.ContextImpactInsight, [], chartMode);
-            ChartRenderer.DrawEffortComparisonChart(AggregateUi.EffortImpactChart, AggregateUi.EffortImpactEmpty, AggregateUi.EffortImpactInsight, [], Current.QuotaFor(), chartMode);
             return;
         }
 
@@ -419,9 +414,6 @@ public partial class MainWindow
         if (AggregateUi.ContextImpactChart.IsVisible)
             ChartRenderer.DrawContextImpactChart(AggregateUi.ContextImpactChart, AggregateUi.ContextImpactEmpty,
                 AggregateUi.ContextImpactInsight, period.Rows("contextBuckets"), chartMode);
-        if (AggregateUi.EffortImpactChart.IsVisible)
-            ChartRenderer.DrawEffortComparisonChart(AggregateUi.EffortImpactChart, AggregateUi.EffortImpactEmpty,
-                AggregateUi.EffortImpactInsight, period.Rows("byEffort"), Current.QuotaFor(), chartMode);
         if (AggregateUi.ModelComparisonChart.IsVisible)
             ChartRenderer.DrawModelComparisonChart(AggregateUi.ModelComparisonChart, AggregateUi.ModelComparisonEmpty, rows,
                 ActiveComparisonMetric, Current.QuotaFor());
@@ -457,84 +449,120 @@ public partial class MainWindow
 
         AggregateUi.WasteAlertsCard.Visibility = Visibility.Visible;
         var thresholdK = (waste.Count("longContextThreshold") ?? 200_000) / 1000;
-        var summaryParts = new List<string>(3);
-        if (cCount > 0) summaryParts.Add($"{cCount} caché roto");
-        if (lCount > 0) summaryParts.Add($"{lCount} contexto >{thresholdK}k");
-        if (tCount > 0) summaryParts.Add($"{tCount} bucles >15 pasos");
-        if (AggregateUi.WasteAlertsExpander is not null)
-            AggregateUi.WasteAlertsExpander.Header = $"Alertas de desperdicio · {string.Join(" · ", summaryParts)}";
+
+        if (AggregateUi.WasteAlertHeaderBadges is not null)
+        {
+            AggregateUi.WasteAlertHeaderBadges.Children.Clear();
+            void AddHeaderBadge(long count, string text, string bgKey, string fgKey)
+            {
+                if (count <= 0) return;
+                var pill = Ui.BuildBadge(text, bgKey, fgKey);
+                pill.Margin = new Thickness(6, 0, 0, 0);
+                AggregateUi.WasteAlertHeaderBadges.Children.Add(pill);
+            }
+            AddHeaderBadge(cCount, $"{Number(cCount)} caché roto", "BgDangerTint", "AccentDanger");
+            AddHeaderBadge(lCount, $"{Number(lCount)} ctx >{thresholdK}k", "BgWarningTint", "AccentAmber");
+            AddHeaderBadge(tCount, $"{Number(tCount)} {(tCount == 1 ? "bucle" : "bucles")}", "BgWarningTint", "AccentAmber");
+        }
 
         AggregateUi.WasteAlertTiles.Children.Clear();
         AggregateUi.WasteAlertExamplesPanel.Children.Clear();
 
         var surfaceAlt = Ui.Theme("BgSurfaceAlt");
+        var surfaceBg = Ui.Theme("BgSurface");
+        var hoverBg = Ui.Theme("BgHover");
         var borderSubtle = Ui.Theme("BorderSubtle");
-        var warnBg = Ui.Theme("BgWarningTint");
+        var accentFg = Ui.Theme("AccentPrimary");
         var warnFg = Ui.Theme("AccentAmber");
-        var dangerBg = Ui.Theme("BgDangerTint");
-        var dangerBorder = Ui.Theme("BorderDanger");
         var dangerFg = Ui.Theme("AccentDanger");
         var muted = Ui.Theme("TextMuted");
         var primary = Ui.Theme("TextPrimary");
 
-        void AddWasteTile(string title, long count, JsonElement bucket, string hint, bool isDanger)
+        void AddWasteTile(string title, string iconKey, long count, JsonElement bucket, string fallbackSub, string hint, bool isDanger)
         {
             var hasHits = count > 0;
+            var accentBrush = hasHits ? (isDanger ? dangerFg : warnFg) : muted;
             var metric = !hasHits
-                ? "Sin casos"
+                ? "Sin casos detectados"
                 : isApi
                     ? $"{Money(bucket.Number("totalUsd"))} equiv. API"
                     : bucket.Number("avg5hDropPp") is { } d5 && !isWeek
                         ? $"Prom. {Percent(d5)} / prompt (5 h)"
-                        : $"{Number(count)} {(count == 1 ? "prompt afectado" : "prompts afectados")}";
+                        : fallbackSub;
+
+            var stripe = new Border
+            {
+                Width = 3.5, CornerRadius = new CornerRadius(2),
+                Background = hasHits ? accentBrush : borderSubtle,
+                Margin = new Thickness(0, 1, 10, 1), VerticalAlignment = VerticalAlignment.Stretch,
+            };
+            var sp = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            var headRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            headRow.Children.Add(Ui.Icon(iconKey, accentBrush, size: 12, margin: new Thickness(0, 0, 6, 0)));
+            headRow.Children.Add(new TextBlock { Text = title, FontSize = 11.5, Foreground = accentBrush, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center });
+            sp.Children.Add(headRow);
+            sp.Children.Add(new TextBlock { Text = hasHits ? $"{Number(count)} {(count == 1 ? "prompt" : "prompts")}" : "0", FontSize = 19, FontWeight = FontWeights.SemiBold, Foreground = hasHits ? primary : muted, Margin = new Thickness(0, 3, 0, 1) });
+            sp.Children.Add(new TextBlock { Text = metric, FontSize = 11, Foreground = muted });
+
+            var dock = new DockPanel();
+            DockPanel.SetDock(stripe, Dock.Left);
+            dock.Children.Add(stripe);
+            dock.Children.Add(sp);
+
             var tile = new Border
             {
-                Background = hasHits ? (isDanger ? dangerBg : warnBg) : surfaceAlt,
-                BorderBrush = hasHits ? (isDanger ? dangerBorder : warnFg) : borderSubtle,
+                Background = surfaceAlt,
+                BorderBrush = borderSubtle,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(9),
-                Padding = new Thickness(11, 8, 11, 8),
+                Padding = new Thickness(10, 9, 12, 9),
                 Margin = new Thickness(5, 0, 5, 0),
                 ToolTip = hint,
+                Child = dock,
             };
-            var sp = new StackPanel();
-            sp.Children.Add(new TextBlock { Text = title, FontSize = 11, Foreground = hasHits ? (isDanger ? dangerFg : warnFg) : muted, FontWeight = FontWeights.SemiBold });
-            sp.Children.Add(new TextBlock { Text = hasHits ? $"{Number(count)} {(count == 1 ? "prompt" : "prompts")}" : "0", FontSize = 18, FontWeight = FontWeights.SemiBold, Foreground = hasHits ? primary : muted, Margin = new Thickness(0, 2, 0, 1) });
-            sp.Children.Add(new TextBlock { Text = metric, FontSize = 11, Foreground = muted });
-            tile.Child = sp;
             AggregateUi.WasteAlertTiles.Children.Add(tile);
         }
 
-        AddWasteTile("Caché roto (<50 % hit)", cCount, cacheBust,
+        AddWasteTile("Caché roto (<50 % hit)", "IconBoltGeo", cCount, cacheBust,
+            "Menos de la mitad del caché reutilizado",
             "Prompts con ≥3 pasos y ≥40k tokens de entrada donde se perdió más de la mitad del caché.", isDanger: true);
-        AddWasteTile($"Contexto largo (>{thresholdK}k)", lCount, longCtx,
+        AddWasteTile($"Contexto largo (>{thresholdK}k)", "IconLayersGeo", lCount, longCtx,
+            "Tramo de contexto más costoso",
             $"Prompts que superaron {thresholdK}k tokens de contexto (tramo más costoso en cuota y API).", isDanger: false);
-        AddWasteTile("Bucles largos (>15 pasos)", tCount, toolLoop,
+        AddWasteTile("Bucles largos (>15 pasos)", "IconRefreshGeo", tCount, toolLoop,
+            "Turnos con más de 15 llamadas seguidas",
             "Prompts que encadenaron más de 15 llamadas/herramientas en un solo turno.", isDanger: false);
 
-        var examples = new List<(string Tag, JsonElement Ex)>();
-        foreach (var ex in cacheBust.Rows("topExamples").Take(2)) examples.Add(("Caché roto", ex));
-        foreach (var ex in longCtx.Rows("topExamples").Take(2)) examples.Add(($"Contexto >{thresholdK}k", ex));
-        foreach (var ex in toolLoop.Rows("topExamples").Take(2)) examples.Add(("Bucle largo", ex));
+        var examples = new List<(string Tag, bool Danger, JsonElement Ex)>();
+        foreach (var ex in cacheBust.Rows("topExamples").Take(2)) examples.Add(("Caché roto", true, ex));
+        foreach (var ex in longCtx.Rows("topExamples").Take(2)) examples.Add(($"Contexto >{thresholdK}k", false, ex));
+        foreach (var ex in toolLoop.Rows("topExamples").Take(2)) examples.Add(("Bucle largo", false, ex));
 
-        foreach (var (tag, ex) in examples.Take(5))
+        var shownExamples = examples.Take(5).ToArray();
+        if (AggregateUi.WasteAlertExamplesFrame is not null)
+            AggregateUi.WasteAlertExamplesFrame.Visibility = VisibleWhen(shownExamples.Length > 0);
+
+        for (var i = 0; i < shownExamples.Length; i++)
         {
+            var (tag, isDanger, ex) = shownExamples[i];
             var sessionRef = ex.Text("session");
-            var row = new DockPanel();
-            if (!string.IsNullOrEmpty(sessionRef))
+            var grid = new Grid();
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+            var head = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var pill = Ui.BuildBadge(tag, isDanger ? "BgDangerTint" : "BgWarningTint", isDanger ? "AccentDanger" : "AccentAmber");
+            pill.Margin = new Thickness(0, 0, 8, 0);
+            head.Children.Add(pill);
+            head.Children.Add(new TextBlock
             {
-                var openBtn = new Button
-                {
-                    Content = "Abrir chat →",
-                    Style = Ui.FindStyle("SubtleAccentButton"),
-                    Padding = new Thickness(8, 2.5, 8, 2.5),
-                    FontSize = 11,
-                    Margin = new Thickness(10, 0, 0, 0),
-                };
-                openBtn.Click += (_, _) => OpenChatFromExplorer(sessionRef);
-                DockPanel.SetDock(openBtn, Dock.Right);
-                row.Children.Add(openBtn);
-            }
+                Text = ex.Text("title") ?? "Chat local",
+                FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = primary,
+                TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
+            });
+            Grid.SetColumn(head, 0);
+            grid.Children.Add(head);
 
             var detailParts = new List<string>();
             if (ex.Text("project") is { Length: > 0 } proj) detailParts.Add(proj);
@@ -545,35 +573,50 @@ public partial class MainWindow
             else if (!isApi && !isWeek && ex.Number("drop5hPp") is { } d5) detailParts.Add($"{Ui.FormatDropText(d5)} (5 h)");
             else if (!isApi && isWeek && ex.Number("dropWeekPp") is { } dw) detailParts.Add($"{Ui.FormatDropText(dw)} (sem.)");
 
-            var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            var head = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var pill = Ui.BuildBadge(tag, "BgWarningTint", "AccentAmber");
-            pill.Margin = new Thickness(0, 0, 8, 0);
-            head.Children.Add(pill);
-            head.Children.Add(new TextBlock
-            {
-                Text = ex.Text("title") ?? "Chat local",
-                FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = primary,
-                TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
-            });
-            info.Children.Add(head);
-            info.Children.Add(new TextBlock
+            var metaLabel = new TextBlock
             {
                 Text = string.Join(" · ", detailParts),
-                FontSize = 11, Foreground = muted, Margin = new Thickness(0, 2, 0, 0),
-            });
-            row.Children.Add(info);
+                FontSize = 11, Foreground = muted, Margin = new Thickness(12, 0, 12, 0),
+                TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
+            };
+            Grid.SetColumn(metaLabel, 1);
+            grid.Children.Add(metaLabel);
 
-            AggregateUi.WasteAlertExamplesPanel.Children.Add(new Border
+            var arrow = !string.IsNullOrEmpty(sessionRef)
+                ? new TextBlock
+                {
+                    Text = "↗", FontSize = 12, Foreground = muted, VerticalAlignment = VerticalAlignment.Center,
+                }
+                : null;
+            if (arrow is not null)
             {
-                Background = surfaceAlt,
-                BorderBrush = borderSubtle,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8),
-                Padding = new Thickness(10, 7, 10, 7),
-                Margin = new Thickness(0, 0, 0, 6),
-                Child = row,
-            });
+                Grid.SetColumn(arrow, 2);
+                grid.Children.Add(arrow);
+            }
+
+            var rowBorder = new Border
+            {
+                Background = surfaceBg,
+                BorderBrush = i < shownExamples.Length - 1 ? borderSubtle : System.Windows.Media.Brushes.Transparent,
+                BorderThickness = new Thickness(0, 0, 0, i < shownExamples.Length - 1 ? 1 : 0),
+                Padding = new Thickness(10, 7.5, 12, 7.5),
+                Child = grid,
+                Cursor = !string.IsNullOrEmpty(sessionRef) ? System.Windows.Input.Cursors.Hand : System.Windows.Input.Cursors.Arrow,
+                ToolTip = !string.IsNullOrEmpty(sessionRef) ? "Clic para abrir este chat" : null,
+            };
+            rowBorder.MouseEnter += (_, _) =>
+            {
+                rowBorder.Background = hoverBg;
+                if (arrow is not null) arrow.Foreground = accentFg;
+            };
+            rowBorder.MouseLeave += (_, _) =>
+            {
+                rowBorder.Background = surfaceBg;
+                if (arrow is not null) arrow.Foreground = muted;
+            };
+            if (!string.IsNullOrEmpty(sessionRef))
+                rowBorder.MouseLeftButtonUp += (_, _) => OpenChatFromExplorer(sessionRef);
+            AggregateUi.WasteAlertExamplesPanel.Children.Add(rowBorder);
         }
     }
 
@@ -636,7 +679,6 @@ public partial class MainWindow
         {
             selection.BlockKey = key;
         }
-        selection.ChatFilterKey = null;
         selection.FollowSelection = true;
         selection.PromptPager.Reset();
         RenderUsageRanking();
@@ -646,7 +688,7 @@ public partial class MainWindow
         rows.Select(r =>
         {
             var effRaw = r.Text("effort");
-            var eff = effRaw == "unspecified" || string.IsNullOrEmpty(effRaw) ? "Sin especificar" : EffortLabel(effRaw);
+            var eff = effRaw == "unspecified" || string.IsNullOrEmpty(effRaw) ? "—" : EffortLabel(effRaw);
             var d5 = r.Number("avg5hDropPp");
             var m5 = r.Count("measured5hTurns") ?? 0;
             var dw = r.Number("avgWeekDropPp");

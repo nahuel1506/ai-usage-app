@@ -229,11 +229,14 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
         const msgKey = reference('message/' + (payload.id ?? turnId + '/' + time));
         turn.messages ??= new Map();
         let preview;
+        let fullText;
         if (includePreviews && scope === 'same') {
+          const rawFull = nonAmbient.join('\n\n').trim();
+          if (rawFull) fullText = rawFull.length > 8000 ? rawFull.slice(0, 8000).trimEnd() + '…' : rawFull;
           const text = nonAmbient.map(t => t.slice(0, 180)).join(' ').replace(/\s+/g, ' ').trim();
           preview = text.length > 96 ? text.slice(0, 96).trimEnd() + '…' : text || undefined;
         }
-        if (!turn.messages.has(msgKey) || preview) turn.messages.set(msgKey, { time, preview });
+        if (!turn.messages.has(msgKey) || preview) turn.messages.set(msgKey, { time, preview, ...(fullText ? { fullText } : {}) });
       }
     }
     if (isEnd && (turn.ended === null || time >= turn.ended)) {

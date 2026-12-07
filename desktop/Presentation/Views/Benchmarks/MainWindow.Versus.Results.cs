@@ -33,9 +33,10 @@ public partial class MainWindow
         var accent = Ui.Theme("AccentPrimary");
 
         var totalFailures = completed.Sum(s => BenchmarkStore.ExtractFailedTests(s.LatestRun!.Evaluation).Length);
-        RunUi.VersusDetails.Header = totalFailures > 0
-            ? $"Logs, código y fallos del lote ({completed.Length} corridas · {totalFailures} {(totalFailures == 1 ? "fallo" : "fallos")})"
-            : $"Logs, código y skills del lote ({completed.Length} {(completed.Length == 1 ? "corrida" : "corridas")})";
+        if (RunUi.VersusDetailsHeaderText is not null)
+            RunUi.VersusDetailsHeaderText.Text = totalFailures > 0
+                ? $"Logs, código y fallos del lote ({completed.Length} corridas · {totalFailures} {(totalFailures == 1 ? "fallo" : "fallos")})"
+                : $"Logs, código y skills del lote ({completed.Length} {(completed.Length == 1 ? "corrida" : "corridas")})";
 
         foreach (var snap in completed)
         {
@@ -141,9 +142,6 @@ public partial class MainWindow
 
     private void RenderVersusMatrices(VersusContenderSnapshot[] snapshots, VersusRaceSummary? selectedRace)
     {
-        RunUi.VersusMatrixScopeBadge.Text = selectedRace is not null
-            ? $"· {selectedRace.ShortTask} · {selectedRace.SkillsSummary}"
-            : "· Preparando prueba";
         PopulateComparisonGrid(RunUi.VersusMatrixGrid, snapshots, VersusEngine.BuildBenchmarkMatrix(snapshots, isConcreteRace: true, VersusWindows));
     }
 
@@ -166,6 +164,7 @@ public partial class MainWindow
         if (snapshots.Length == 0) return;
 
         var primary = Ui.Theme("TextPrimary");
+        var muted = Ui.Theme("TextMuted");
         var success = Ui.Theme("AccentSuccess");
         var successBg = Ui.Theme("BgSuccessTint");
         var successBorder = Ui.Theme("BorderSuccess");
@@ -203,9 +202,10 @@ public partial class MainWindow
                 var tip = isWinner && !string.IsNullOrWhiteSpace(row.Summary)
                     ? (string.IsNullOrWhiteSpace(baseTip) ? row.Summary : $"{row.Summary}\n{baseTip}")
                     : baseTip;
+                var isPlaceholder = val is "—" or "Sin corrida" or "Sin lectura" or "En ejecución" or "En pausa";
                 cells[i] = isWinner
                     ? new ComparisonCellVm(val, row.BestDelta, tip, successBg, successBorder, success, FontWeights.Bold, new Thickness(8, 2.5, 8, 2.5))
-                    : new ComparisonCellVm(val, null, tip, Brushes.Transparent, Brushes.Transparent, primary, FontWeights.Normal, new Thickness(2, 2, 2, 2));
+                    : new ComparisonCellVm(val, null, tip, Brushes.Transparent, Brushes.Transparent, isPlaceholder ? muted : primary, FontWeights.Normal, new Thickness(2, 2, 2, 2));
             }
             return new ComparisonRowVm(row.Metric, cells);
         }).ToArray();

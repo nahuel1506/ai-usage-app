@@ -307,16 +307,16 @@ public partial class MainWindow
 
         var deltas = BenchmarkLeaderboardEngine.ComputeSkillDeltas(allRows, benchmarkApiCosts, lastWeeklyCalibration);
         ResultsUi.BenchmarkSkillDeltaHistory.Visibility = deltas.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (ResultsUi.BenchmarkSkillDeltaExpander is not null)
-            ResultsUi.BenchmarkSkillDeltaExpander.Header = $"Impacto de skills · {deltas.Length} {(deltas.Length == 1 ? "par A/B" : "pares A/B")}";
+        if (ResultsUi.BenchmarkSkillDeltaHeaderText is not null)
+            ResultsUi.BenchmarkSkillDeltaHeaderText.Text = $"Impacto de skills · {deltas.Length} {(deltas.Length == 1 ? "par A/B" : "pares A/B")}";
         var (deltaPage, _) = bmDeltaPager.Slice(deltas);
         ResultsUi.BenchmarkSkillDeltaGrid.ItemsSource = deltaPage;
         Paginator.RenderBar(ResultsUi.BmDeltaPagerBar, ResultsUi.BmDeltaPager, ResultsUi.BmDeltaPageInfo, deltas.Length, bmDeltaPager, Paginator.CompactTableSizes, RenderBenchmarks);
 
         var driftRows = BenchmarkLeaderboardEngine.ComputeVersionDrift(allRows, benchmarkApiCosts, lastWeeklyCalibration);
         ResultsUi.BenchmarkDriftCard.Visibility = driftRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (ResultsUi.BenchmarkDriftExpander is not null)
-            ResultsUi.BenchmarkDriftExpander.Header = $"Evolución por fecha y versión · {driftRows.Length} {(driftRows.Length == 1 ? "serie" : "series")}";
+        if (ResultsUi.BenchmarkDriftHeaderText is not null)
+            ResultsUi.BenchmarkDriftHeaderText.Text = $"Evolución por fecha y versión · {driftRows.Length} {(driftRows.Length == 1 ? "serie" : "series")}";
         ResultsUi.BenchmarkDriftGrid.ItemsSource = driftRows;
 
         ResultsUi.BenchmarkStatus.Text = benchmarkCandidate?.Provider != providerName
@@ -328,8 +328,8 @@ public partial class MainWindow
         var recentSource = recentRunsScope == "task" && !string.IsNullOrWhiteSpace(activeRunnerTaskId)
             ? allRows.Where(r => string.Equals(r.Task, activeRunnerTaskId, StringComparison.OrdinalIgnoreCase)).OrderByDescending(r => r.Attempt.Sent).ToArray()
             : allRows.OrderByDescending(r => r.Attempt.Sent).ToArray();
-        if (ResultsUi.BenchmarkRunsExpander is not null)
-            ResultsUi.BenchmarkRunsExpander.Header = recentSource.Length > 0
+        if (ResultsUi.BenchmarkRunsHeaderText is not null)
+            ResultsUi.BenchmarkRunsHeaderText.Text = recentSource.Length > 0
                 ? $"Historial completo de corridas · {recentSource.Length}"
                 : "Historial completo de corridas";
 
@@ -338,7 +338,7 @@ public partial class MainWindow
         var runsPage = runsSlice.Select(row =>
         {
             var skillsShort = !row.Attempt.HasSkills
-                ? "Sin skills"
+                ? "—"
                 : row.Attempt.SkillsActivated is { Length: > 0 } actShort
                     ? $"{actShort.Length} usadas"
                     : row.Attempt.NormalizedSkills.Length > 22

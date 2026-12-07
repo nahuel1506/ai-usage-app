@@ -15,10 +15,20 @@ namespace QuotaLab;
 
 public partial class MainWindow
 {
+    private sealed record ModalPromptContext(
+        string Key,
+        string? SessionRef,
+        string? ChatTitle,
+        string? Pool,
+        InteractionRow? ChatRow,
+        JsonElement? ExplorerItem);
+
+    private ModalPromptContext? activeModalPrompt;
+
     private void RenderSessionComparison()
     {
         var hasChat = Current.PendingSession is null &&
-            ActivityUi.SessionPicker.SelectedItem is SessionOption session && session.Reference != "*" &&
+            ActiveSessionOption(Current) is { } session &&
             session.Reference == Current.CurrentInteractions.Text("selectedSession");
         var compRows = hasChat ? Current.CurrentInteractions.Rows("sessionModelComparison").ToArray() : [];
         ChatUi.SessionComparisonCard.Visibility = compRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -45,25 +55,71 @@ public partial class MainWindow
         if (suppressPromptSelection) return;
         if (ChatUi.InteractionsGrid.SelectedItem is InteractionRow row)
         {
-            Current.PromptDetailOpen = true;
-            if (lastOpenedPromptKey != row.Key)
-            {
-                Current.ToolsPager.Reset();
-                Current.RequestsPager.Reset();
-                Current.TurnDetailError = null;
-            }
-            lastOpenedPromptKey = row.Key;
+            OpenPromptModalFromChatRow(row);
         }
+    }
+
+    private void OpenPromptModalFromChatRow(InteractionRow row)
+    {
+        Current.PromptDetailOpen = true;
+        if (lastOpenedPromptKey != row.Key)
+        {
+            Current.ToolsPager.Reset();
+            Current.RequestsPager.Reset();
+            Current.TurnDetailError = null;
+        }
+        lastOpenedPromptKey = row.Key;
+        activeModalPrompt = new ModalPromptContext(
+            row.Key,
+            Current.SelectedChatFilter is { Length: > 0 } s && s != "*" ? s : null,
+            ActiveSessionOption(Current)?.Label,
+            SelectedChatQuotaPool(),
+            row,
+            null);
+        UpdateSelectedInteractionDetail();
+    }
+
+    private void OpenPromptFromExplorer(string? turnReference, string? sessionRef, string? chatTitle, JsonElement item, string? pool)
+    {
+        if (string.IsNullOrWhiteSpace(turnReference))
+        {
+            if (!string.IsNullOrWhiteSpace(sessionRef))
+                OpenChatFromExplorer(sessionRef);
+            return;
+        }
+
+        Current.PromptDetailOpen = true;
+        if (lastOpenedPromptKey != turnReference)
+        {
+            Current.ToolsPager.Reset();
+            Current.RequestsPager.Reset();
+            Current.TurnDetailError = null;
+        }
+        lastOpenedPromptKey = turnReference;
+        activeModalPrompt = new ModalPromptContext(
+            turnReference,
+            sessionRef,
+            chatTitle,
+            pool ?? (activeProvider == ProviderKind.Antigravity ? Current.PrimaryQuotaPool : activeProvider == ProviderKind.ClaudeCode ? "claude" : null),
+            null,
+            item);
         UpdateSelectedInteractionDetail();
     }
 
     private void ClickInteractionRow(object sender, MouseButtonEventArgs e)
     {
-        if (Ui.FindClickedRowItem<InteractionRow>(e.OriginalSource as DependencyObject) is { } clicked &&
-            Current.PromptDetailOpen && clicked.Key == lastOpenedPromptKey)
+        if (Ui.FindClickedRowItem<InteractionRow>(e.OriginalSource as DependencyObject) is { } clicked)
         {
-            CloseInteractionDetail(sender, new RoutedEventArgs());
-            e.Handled = true;
+            if (Current.PromptDetailOpen && clicked.Key == lastOpenedPromptKey)
+            {
+                CloseInteractionDetail(sender, new RoutedEventArgs());
+                e.Handled = true;
+            }
+            else if (ReferenceEquals(ChatUi.InteractionsGrid.SelectedItem, clicked))
+            {
+                OpenPromptModalFromChatRow(clicked);
+                e.Handled = true;
+            }
         }
     }
 
@@ -71,179 +127,346 @@ public partial class MainWindow
     {
         Current.PromptDetailOpen = false;
         Current.TurnDetailRequest = null;
+        activeModalPrompt = null;
         lastOpenedPromptKey = null;
         suppressPromptSelection = true;
-        try { ChatUi.InteractionsGrid.SelectedItem = null; }
+        try { if (ChatUi?.InteractionsGrid is not null) ChatUi.InteractionsGrid.SelectedItem = null; }
         finally { suppressPromptSelection = false; }
-        if (ChatUi.InteractionDetail is not null) ChatUi.InteractionDetail.Visibility = Visibility.Collapsed;
+        if (PromptDetailModal is not null) PromptDetailModal.Visibility = Visibility.Collapsed;
+    }
+
+    private void OpenParentChatFromModal(object sender, RoutedEventArgs e)
+    {
+        var sessionRef = activeModalPrompt?.SessionRef
+            ?? (Current.TurnDetail.ValueKind == JsonValueKind.Object ? Current.TurnDetail.Text("session") : null);
+        CloseInteractionDetail(sender, e);
+        if (!string.IsNullOrWhiteSpace(sessionRef))
+            OpenChatFromExplorer(sessionRef);
+    }
+
+    private void NavigatePrevPrompt(object sender, RoutedEventArgs e) => NavigateModalPrompt(-1);
+    private void NavigateNextPrompt(object sender, RoutedEventArgs e) => NavigateModalPrompt(1);
+
+    private void NavigateModalPrompt(int delta)
+    {
+        if (activeModalPrompt?.ChatRow is null || ChatUi.InteractionsGrid.ItemsSource is not IList<InteractionRow> rows || rows.Count == 0)
+            return;
+        var idx = -1;
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (rows[i].Key == activeModalPrompt.Key) { idx = i; break; }
+        }
+        var next = idx + delta;
+        if (idx < 0 || next < 0 || next >= rows.Count) return;
+        suppressPromptSelection = true;
+        try { ChatUi.InteractionsGrid.SelectedItem = rows[next]; }
+        finally { suppressPromptSelection = false; }
+        OpenPromptModalFromChatRow(rows[next]);
+    }
+
+    private JsonElement? ActiveModalTurnForBenchmark()
+    {
+        if (activeModalPrompt is not { } ctx) return null;
+        if (Current.TurnDetail.ValueKind == JsonValueKind.Object && Current.TurnDetail.Text("reference") == ctx.Key)
+            return Current.TurnDetail;
+        return ctx.ChatRow?.Raw;
     }
 
     private void UpdateSelectedInteractionDetail()
     {
-        if (ChatUi.InteractionDetail is null) return;
-        if (!Current.PromptDetailOpen || ChatUi.InteractionsGrid.SelectedItem is not InteractionRow row)
+        if (PromptDetailModal is null) return;
+        if (!Current.PromptDetailOpen || activeModalPrompt is not { } ctx)
         {
-            ChatUi.InteractionDetail.Visibility = Visibility.Collapsed;
+            PromptDetailModal.Visibility = Visibility.Collapsed;
             return;
+        }
+
+        // Keep ChatRow synchronized if single-chat grid refreshed in place
+        if (ctx.ChatRow is not null && ChatUi.InteractionsGrid.SelectedItem is InteractionRow gridRow && gridRow.Key == ctx.Key)
+        {
+            ctx = ctx with { ChatRow = gridRow };
+            activeModalPrompt = ctx;
         }
 
         var state = Current;
         var detail = state.TurnDetail;
-        var matchesRow = detail.Text("reference") == row.Key &&
-            detail.Text("lastRequestAt") == row.Raw.Text("lastRequestAt") &&
-            detail.Text("endedAt") == row.Raw.Text("endedAt") &&
-            detail.Count("observedRequests") == row.Count;
-        var turn = matchesRow ? detail : row.Raw;
-        var hasDetails = turn.Get("requests").ValueKind == JsonValueKind.Array;
-        ChatUi.TurnDetailStatus.Visibility = hasDetails ? Visibility.Collapsed : Visibility.Visible;
-        ChatUi.CallsExpander.Visibility = hasDetails ? Visibility.Visible : Visibility.Collapsed;
+        var matchesRow = detail.ValueKind == JsonValueKind.Object && detail.Text("reference") == ctx.Key &&
+            (ctx.ChatRow is null || (
+                detail.Text("lastRequestAt") == ctx.ChatRow.Raw.Text("lastRequestAt") &&
+                detail.Text("endedAt") == ctx.ChatRow.Raw.Text("endedAt") &&
+                detail.Count("observedRequests") == ctx.ChatRow.Count));
+
+        var turn = matchesRow ? detail : (ctx.ChatRow?.Raw ?? default);
+        var hasTurnObject = turn.ValueKind == JsonValueKind.Object;
+        var hasDetails = hasTurnObject && turn.Get("requests").ValueKind == JsonValueKind.Array;
+
+        var modal = PromptDetailModal;
+        var fromExplorer = ctx.ChatRow is null;
+        var sessionTarget = ctx.SessionRef ?? (hasTurnObject ? turn.Text("session") : null);
+        modal.OpenChatBtn.Visibility = VisibleWhen(fromExplorer && !string.IsNullOrWhiteSpace(sessionTarget));
+        modal.ModalChatEyebrowRow.Visibility = VisibleWhen(fromExplorer && !string.IsNullOrWhiteSpace(ctx.ChatTitle));
+        modal.ModalChatEyebrow.Text = ctx.ChatTitle ?? "";
+
+        // Prev / Next buttons inside single-chat view
+        if (!fromExplorer && ChatUi.InteractionsGrid.ItemsSource is IList<InteractionRow> rows && rows.Count > 1)
+        {
+            var idx = -1;
+            for (var i = 0; i < rows.Count; i++)
+            {
+                if (rows[i].Key == ctx.Key) { idx = i; break; }
+            }
+            modal.PromptNavGroup.Visibility = VisibleWhen(idx >= 0);
+            modal.PrevPromptBtn.IsEnabled = idx > 0;
+            modal.NextPromptBtn.IsEnabled = idx >= 0 && idx < rows.Count - 1;
+        }
+        else
+        {
+            modal.PromptNavGroup.Visibility = Visibility.Collapsed;
+        }
+
+        modal.TurnDetailStatus.Visibility = hasDetails ? Visibility.Collapsed : Visibility.Visible;
+        modal.CallsExpanderCard.Visibility = hasDetails ? Visibility.Visible : Visibility.Collapsed;
         if (!hasDetails)
         {
-            ChatUi.TurnDetailStatus.Text = state.TurnDetailError == row.Key ? "No se pudo cargar el detalle de llamadas."
+            modal.TurnDetailStatus.Text = state.TurnDetailError == ctx.Key ? "No se pudo cargar el detalle de llamadas."
                 : state.Active is null || state.Stopping ? "Reanudá el monitor para consultar las llamadas."
-                : "Cargando llamadas y herramientas…";
-            if (state.TurnDetailError != row.Key) _ = RequestTurnDetailAsync(state, row.Key);
+                : "Cargando prompt completo, llamadas y herramientas…";
+            if (state.TurnDetailError != ctx.Key) _ = RequestTurnDetailAsync(state, ctx.Key);
         }
-        else if (matchesRow && state.TurnDetailRevision != state.ChatRevision && state.TurnDetailError != row.Key)
-            _ = RequestTurnDetailAsync(state, row.Key);
+        else if (matchesRow && state.TurnDetailRevision != state.ChatRevision && state.TurnDetailError != ctx.Key)
+            _ = RequestTurnDetailAsync(state, ctx.Key);
 
-        var duration = turn.Count("durationMs");
+        var wasHidden = modal.Visibility != Visibility.Visible;
+        modal.Visibility = Visibility.Visible;
+        if (wasHidden)
+        {
+            modal.ModalScroll.ScrollToTop();
+            Motion.RevealView(modal.ModalCard, offsetY: 8, durationMs: 140);
+        }
+
+        var explorerItem = ctx.ExplorerItem ?? default;
+        var hasExplorer = ctx.ExplorerItem.HasValue && explorerItem.ValueKind == JsonValueKind.Object;
+
+        var duration = hasTurnObject ? turn.Count("durationMs") : null;
         var elapsed = duration is { } ms && ms >= 0 && ms <= TimeSpan.MaxValue.TotalMilliseconds
             ? TimeSpan.FromMilliseconds(ms).ToString(@"mm\:ss") : "—";
 
-        var question = turn.Text("kind") == "question";
-        ChatUi.BenchmarkUsePrompt.IsEnabled = question && turn.Date("sentAt").HasValue && turn.Date("endedAt").HasValue;
-        var sent = turn.Date("sentAt");
-        var finished = turn.Date("endedAt");
-        var steps = turn.Count("observedRequests") ?? 0;
-        var turnTotalTokens = turn.Count("tokensObserved") ?? 0;
-        var messages = turn.Rows("messages").ToArray();
+        var question = hasTurnObject ? turn.Text("kind") == "question" : true;
+        modal.BenchmarkUsePrompt.IsEnabled = hasTurnObject && question && turn.Date("sentAt").HasValue && turn.Date("endedAt").HasValue;
+        var sent = hasTurnObject ? turn.Date("sentAt") : (hasExplorer ? explorerItem.Date("at") : null);
+        var finished = hasTurnObject ? turn.Date("endedAt") : null;
+        var steps = hasTurnObject ? (turn.Count("observedRequests") ?? 0) : (hasExplorer ? (explorerItem.Count("steps") ?? 0) : 0);
+        var turnTotalTokens = hasTurnObject ? (turn.Count("tokensObserved") ?? 0) : (hasExplorer ? (explorerItem.Count("tokens") ?? 0) : 0);
+        var messages = hasTurnObject ? turn.Rows("messages").ToArray() : [];
 
-        var wasHidden = ChatUi.InteractionDetail.Visibility != Visibility.Visible;
-        ChatUi.InteractionDetail.Visibility = Visibility.Visible;
-        if (wasHidden) Motion.RevealDrawer(ChatUi.InteractionDetail, bringIntoView: true);
-        ChatUi.InteractionTitle.Text = question ? row.Label : $"Ejecución automática · {row.Time}";
+        var fullPromptText = hasTurnObject && question
+            ? CleanPromptPreview(turn.Text("promptFullText") ?? turn.Text("promptPreview") ?? (hasExplorer ? explorerItem.Text("preview") : null))
+            : ctx.ChatRow is not null
+                ? (question ? ctx.ChatRow.Label : "")
+                : hasExplorer
+                    ? CleanPromptPreview(explorerItem.Text("preview"))
+                    : "";
 
-        ChatUi.InteractionChips.Children.Clear();
-        AddModelMeta(row.Model, row.Effort);
-        AddCompactMeta(elapsed, sent is { } sTime ? $"Horario: {ClockTime(sTime)}" + (finished is { } eTime ? $" → {ClockTime(eTime)}" : " → en curso") : null);
-        var apiCost = turn.Get("apiCost");
-        var maxCtxTok = apiCost.Count("maxContextTokens") ?? 0;
-        if (maxCtxTok > 0) AddCompactMeta($"{ShortNumber(maxCtxTok)} ctx", "Contexto máximo observado en una llamada");
-        AddCompactMeta($"{Number(steps)} {(steps == 1 ? "paso" : "pasos")}", "Llamadas registradas al modelo");
+        modal.InteractionTitle.Text = question
+            ? (sent is { } st ? $"Prompt · {LocalTime(st)}" : "Prompt")
+            : $"Ejecución automática · {(sent is { } ast ? LocalTime(ast) : ctx.ChatRow?.Time ?? "—")}";
+        modal.PromptTextCard.Visibility = VisibleWhen(question && !string.IsNullOrWhiteSpace(fullPromptText));
+        modal.PromptFullTextBox.Text = fullPromptText;
+        modal.CopyPromptLabel.Text = "Copiar";
 
-        ChatUi.TurnMessagesPanel.Children.Clear();
+        var modelText = ctx.ChatRow?.Model
+            ?? (hasTurnObject ? Labels(turn, "configuredModels") : null)
+            ?? (hasExplorer ? explorerItem.Text("model") : null)
+            ?? "—";
+        var effortText = ctx.ChatRow?.Effort
+            ?? (hasTurnObject
+                ? string.Join(", ", turn.Rows("reasoningEfforts").Where(v => v.ValueKind == JsonValueKind.String).Select(v => EffortLabel(v.GetString())))
+                : hasExplorer && explorerItem.Text("effort") is { } ef && ef != "unspecified"
+                    ? EffortLabel(ef)
+                    : "—");
+        if (string.IsNullOrWhiteSpace(effortText)) effortText = "—";
+
+        modal.InteractionChips.Children.Clear();
+        AddModelMeta(modelText, effortText);
+        if (elapsed != "—")
+        {
+            var timeTip = sent is { } sTime
+                ? $"Horario: {LocalTime(sTime)}" + (finished is { } eTime ? $" → {ClockTime(eTime)}" : "")
+                : "Duración del turno";
+            AddIconMetaPill("IconTimerGeo", elapsed, timeTip);
+        }
+        var apiCost = hasTurnObject ? turn.Get("apiCost") : default;
+        var maxCtxTok = hasTurnObject ? (apiCost.Count("maxContextTokens") ?? 0) : 0;
+        if (maxCtxTok > 0) AddIconMetaPill("IconLayersGeo", $"{ShortNumber(maxCtxTok)} ctx", "Contexto máximo observado en una llamada");
+        AddIconMetaPill("IconPulseGeo", $"{Number(steps)} {(steps == 1 ? "paso" : "pasos")}", "Llamadas registradas al modelo");
+
+        modal.TurnMessagesPanel.Children.Clear();
         if (messages.Length > 1)
         {
-            ChatUi.TurnMessagesExpander.Header = $"{messages.Length} mensajes enviados en este turno";
-            ChatUi.TurnMessagesExpander.IsExpanded = false;
+            modal.TurnMessagesExpander.Header = $"{messages.Length} mensajes enviados en este turno";
+            modal.TurnMessagesExpander.IsExpanded = false;
             for (var i = 0; i < messages.Length; i++)
             {
                 var msgTime = messages[i].Date("sentAt") is { } mt ? ClockTime(mt) : "—";
-                var msgText = messages[i].Text("preview") ?? "Sin vista previa";
-                ChatUi.TurnMessagesPanel.Children.Add(new TextBlock
+                var msgText = messages[i].Text("fullText") ?? messages[i].Text("preview") ?? "Sin vista previa";
+                modal.TurnMessagesPanel.Children.Add(new Border
                 {
-                    Text = $"{i + 1}. [{msgTime}]  {msgText}",
-                    FontSize = 11.3, Foreground = Ui.Theme("TextPrimary"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 2),
+                    Background = Ui.Theme("BgSurface"),
+                    BorderBrush = Ui.Theme("BorderSubtle"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(7),
+                    Padding = new Thickness(10, 6, 10, 6),
+                    Margin = new Thickness(0, 0, 0, 5),
+                    Child = new TextBlock
+                    {
+                        Text = $"{i + 1}. [{msgTime}]  {msgText}",
+                        FontSize = 11.5, Foreground = Ui.Theme("TextPrimary"), TextWrapping = TextWrapping.Wrap,
+                    },
                 });
             }
-            ChatUi.TurnMessagesBox.Visibility = Visibility.Visible;
+            modal.TurnMessagesBox.Visibility = Visibility.Visible;
         }
         else
         {
-            ChatUi.TurnMessagesBox.Visibility = Visibility.Collapsed;
+            modal.TurnMessagesBox.Visibility = Visibility.Collapsed;
         }
 
-        var counts = turn.Get("observedCounts");
-        var counted = turn.Count("tokenSamples") ?? 0;
-        ChatUi.InteractionTokens.Text = counted == 0 ? "Sin total de tokens" :
-            $"{ShortNumber(turnTotalTokens)} tokens" + (counted < steps ? " · parcial" : "");
-        ChatUi.InteractionTokens.ToolTip = $"{Number(counted)} de {Number(steps)} pasos con total"
-            + $"\nEntrada {Number(counts.Count("input_tokens"))} · Caché {Number(counts.Count("cached_input_tokens"))}"
-            + $"\nSalida {Number(counts.Count("output_tokens"))} · Razonamiento {Number(counts.Count("reasoning_output_tokens"))}";
+        if (hasTurnObject)
+        {
+            var counts = turn.Get("observedCounts");
+            var counted = turn.Count("tokenSamples") ?? 0;
+            modal.InteractionTokens.Text = counted == 0 ? "Sin total de tokens" :
+                $"{ShortNumber(turnTotalTokens)} tokens" + (counted < steps ? " · parcial" : "");
+            modal.InteractionTokens.ToolTip = $"{Number(counted)} de {Number(steps)} pasos con total"
+                + $"\nEntrada {Number(counts.Count("input_tokens"))} · Caché {Number(counts.Count("cached_input_tokens"))}"
+                + $"\nSalida {Number(counts.Count("output_tokens"))} · Razonamiento {Number(counts.Count("reasoning_output_tokens"))}";
 
-        var vCache = Math.Max(0, counts.Count("cached_input_tokens") ?? 0);
-        var vIn = Math.Max(0, (counts.Count("input_tokens") ?? 0) - (activeProvider == ProviderKind.Codex ? vCache : 0));
-        var vReason = Math.Max(0, counts.Count("reasoning_output_tokens") ?? 0);
-        var vOut = Math.Max(0, (counts.Count("output_tokens") ?? 0) - vReason);
-        if (vIn + vCache + vOut + vReason > 0)
-        {
-            ChatUi.BarInputCol.Width = new GridLength(vIn, GridUnitType.Star);
-            ChatUi.BarCacheCol.Width = new GridLength(vCache, GridUnitType.Star);
-            ChatUi.BarOutputCol.Width = new GridLength(vOut, GridUnitType.Star);
-            ChatUi.BarReasonCol.Width = new GridLength(vReason, GridUnitType.Star);
-        }
-        else
-        {
-            ChatUi.BarInputCol.Width = ChatUi.BarCacheCol.Width = ChatUi.BarOutputCol.Width = ChatUi.BarReasonCol.Width = new GridLength(0);
-        }
-
-        var turnUsd = apiCost.Number("usd");
-        var longCtxReqs = apiCost.Count("longContextRequests") ?? 0;
-        var savedUsd = apiCost.Number("cacheSavingsUsd");
-        if (turnUsd.HasValue)
-        {
-            var bd = apiCost.Get("breakdown");
-            ChatUi.InteractionApiCost.Text = $"Equivalente API: {Money(turnUsd)} · {Number(apiCost.Count("pricedRequests"))}/{Number(apiCost.Count("totalRequests"))} llamadas"
-                + (savedUsd is > 0 ? $"  (ahorro caché: {Money(savedUsd)})" : "");
-            var parts = new List<string>
+            var vCache = Math.Max(0, counts.Count("cached_input_tokens") ?? 0);
+            var vIn = Math.Max(0, (counts.Count("input_tokens") ?? 0) - (activeProvider == ProviderKind.Codex ? vCache : 0));
+            var vReason = Math.Max(0, counts.Count("reasoning_output_tokens") ?? 0);
+            var vOut = Math.Max(0, (counts.Count("output_tokens") ?? 0) - vReason);
+            if (vIn + vCache + vOut + vReason > 0)
             {
-                $"Entrada {Money(bd.Number("inputUsd"))}",
-                $"Caché {Money(bd.Number("cacheReadUsd"))}",
-                $"Salida {Money(bd.Number("outputUsd"))}",
-            };
-            if (bd.Number("cacheWriteUsd") is > 0) parts.Insert(2, $"Esc. caché {Money(bd.Number("cacheWriteUsd"))}");
-            if (longCtxReqs > 0) parts.Add($"{longCtxReqs} pasos en tarifa contexto largo");
-            ChatUi.InteractionCostBreakdown.Text = string.Join("  ·  ", parts);
+                modal.BarInputCol.Width = new GridLength(vIn, GridUnitType.Star);
+                modal.BarCacheCol.Width = new GridLength(vCache, GridUnitType.Star);
+                modal.BarOutputCol.Width = new GridLength(vOut, GridUnitType.Star);
+                modal.BarReasonCol.Width = new GridLength(vReason, GridUnitType.Star);
+            }
+            else
+            {
+                modal.BarInputCol.Width = modal.BarCacheCol.Width = modal.BarOutputCol.Width = modal.BarReasonCol.Width = new GridLength(0);
+            }
+
+            modal.TokenBarLegend.Children.Clear();
+            void AddLegendDot(string brushKey, string label, long countVal)
+            {
+                if (countVal <= 0) return;
+                var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 12, 0), VerticalAlignment = VerticalAlignment.Center };
+                sp.Children.Add(new Border
+                {
+                    Width = 7.5, Height = 7.5, CornerRadius = new CornerRadius(2),
+                    Background = Ui.Theme(brushKey), Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center,
+                });
+                sp.Children.Add(new TextBlock
+                {
+                    Text = $"{label} {ShortNumber(countVal)}", FontSize = 11, Foreground = Ui.Theme("TextMuted"), VerticalAlignment = VerticalAlignment.Center,
+                });
+                modal.TokenBarLegend.Children.Add(sp);
+            }
+            AddLegendDot("AccentPrimary", "Entrada", vIn);
+            AddLegendDot("AccentSecondary", "Caché", vCache);
+            AddLegendDot("AccentAmber", "Salida", vOut);
+            AddLegendDot("AccentPurple", "Razonam.", vReason);
+
+            var turnUsd = apiCost.Number("usd");
+            var longCtxReqs = apiCost.Count("longContextRequests") ?? 0;
+            var savedUsd = apiCost.Number("cacheSavingsUsd");
+            if (turnUsd.HasValue)
+            {
+                var bd = apiCost.Get("breakdown");
+                modal.InteractionApiCost.Text = $"API {Money(turnUsd)}"
+                    + (savedUsd is > 0 ? $" · ahorro caché {Money(savedUsd)}" : "");
+                var parts = new List<string>
+                {
+                    $"Entrada {Money(bd.Number("inputUsd"))}",
+                    $"Caché {Money(bd.Number("cacheReadUsd"))}",
+                    $"Salida {Money(bd.Number("outputUsd"))}",
+                };
+                if (bd.Number("cacheWriteUsd") is > 0) parts.Insert(2, $"Esc. caché {Money(bd.Number("cacheWriteUsd"))}");
+                if (longCtxReqs > 0) parts.Add($"{longCtxReqs} contexto largo");
+                modal.InteractionCostBreakdown.Text = string.Join(" · ", parts);
+            }
+            else
+            {
+                modal.InteractionApiCost.Text = "Sin tarifa API";
+                modal.InteractionCostBreakdown.Text = "";
+            }
         }
         else
         {
-            ChatUi.InteractionApiCost.Text = "Equivalente API: Sin tarifa publicada";
-            ChatUi.InteractionCostBreakdown.Text = "";
+            modal.TokenBarLegend.Children.Clear();
+            modal.InteractionTokens.Text = turnTotalTokens > 0 ? $"{ShortNumber(turnTotalTokens)} tokens" : "Cargando tokens…";
+            modal.InteractionTokens.ToolTip = null;
+            modal.BarInputCol.Width = modal.BarCacheCol.Width = modal.BarOutputCol.Width = modal.BarReasonCol.Width = new GridLength(0);
+            modal.InteractionApiCost.Text = "Cargando desglose API…";
+            modal.InteractionCostBreakdown.Text = "";
         }
 
-        var activePool = SelectedChatQuotaPool();
+        var activePool = ctx.Pool;
+        if (activeProvider == ProviderKind.Antigravity && string.IsNullOrWhiteSpace(activePool) && hasTurnObject)
+            activePool = ChatTurnPools(turn).FirstOrDefault() ?? Current.PrimaryQuotaPool;
         var poolTitle = activePool == "claude_gpt" ? "Claude / GPT" : activeProvider == ProviderKind.Antigravity ? "Gemini" : null;
-        ChatUi.ShortImpactTitle.Text = poolTitle is null ? "Ventana de 5 horas" : $"{poolTitle} · 5 horas";
-        ChatUi.WeekImpactTitle.Text = poolTitle is null ? "Ventana semanal" : $"{poolTitle} · Semanal";
+        modal.ShortImpactTitle.Text = poolTitle is null ? "Ventana de 5 horas" : $"{poolTitle} · 5 horas";
+        modal.WeekImpactTitle.Text = poolTitle is null ? "Ventana semanal" : $"{poolTitle} · Semanal";
 
         var quota = Current.QuotaFor(activePool);
-        ChatUi.ShortImpactCard.Visibility = VisibleWhen(quota.HasFiveHours);
-        ChatUi.WeekImpactCard.Visibility = VisibleWhen(quota.HasWeekly);
-        ChatUi.ShortImpactCol.Width = new GridLength(quota.HasFiveHours ? 1 : 0, GridUnitType.Star);
-        ChatUi.WeekImpactCol.Width = new GridLength(quota.HasWeekly ? 1 : 0, GridUnitType.Star);
-        ChatUi.ImpactSpacerCol.Width = new GridLength(quota.Both ? 12 : 0);
+        modal.ShortImpactCard.Visibility = VisibleWhen(quota.HasFiveHours);
+        modal.WeekImpactCard.Visibility = VisibleWhen(quota.HasWeekly);
+        modal.ShortImpactCol.Width = new GridLength(quota.HasFiveHours ? 1 : 0, GridUnitType.Star);
+        modal.WeekImpactCol.Width = new GridLength(quota.HasWeekly ? 1 : 0, GridUnitType.Star);
+        modal.ImpactSpacerCol.Width = new GridLength(quota.Both ? 12 : 0);
 
-        SetImpact(Impact(row.Raw, 300, activePool), row.Raw.Text("status") == "end-unobserved", ChatUi.ShortImpactCard, ChatUi.ShortImpact, ChatUi.ShortReadings, ChatUi.ShortExplanation);
-        SetImpact(Impact(row.Raw, 10080, activePool), row.Raw.Text("status") == "end-unobserved", ChatUi.WeekImpactCard, ChatUi.WeekImpact, ChatUi.WeekReadings, ChatUi.WeekExplanation);
+        if (hasTurnObject)
+        {
+            SetImpact(Impact(turn, 300, activePool), turn.Text("status") == "end-unobserved", modal.ShortImpactCard, modal.ShortImpact, modal.ShortReadings, modal.ShortExplanation);
+            SetImpact(Impact(turn, 10080, activePool), turn.Text("status") == "end-unobserved", modal.WeekImpactCard, modal.WeekImpact, modal.WeekReadings, modal.WeekExplanation);
+        }
+        else if (hasExplorer)
+        {
+            SetExplorerFallbackImpact(explorerItem.Number("drop5h"), explorerItem.Text("status5h"), modal.ShortImpactCard, modal.ShortImpact, modal.ShortReadings, modal.ShortExplanation);
+            SetExplorerFallbackImpact(explorerItem.Number("dropWeek"), explorerItem.Text("statusWeek"), modal.WeekImpactCard, modal.WeekImpact, modal.WeekReadings, modal.WeekExplanation);
+        }
 
-        var requests = turn.Rows("requests").ToArray();
-        var actors = turn.Rows("activity").ToArray();
-        var tools = turn.Rows("toolCalls").ToArray();
-        var toolCount = turn.Count("observedTools") ?? 0;
-        ChatUi.InteractionTools.Visibility = tools.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        ChatUi.InteractionTools.Header = toolCount > tools.Length
-            ? $"Últimas {Number(tools.Length)} de {Number(toolCount)} herramientas registradas"
-            : $"Herramientas registradas · {Number(toolCount)}";
+        var requests = hasTurnObject ? turn.Rows("requests").ToArray() : [];
+        var actors = hasTurnObject ? turn.Rows("activity").ToArray() : [];
+        var tools = hasTurnObject ? turn.Rows("toolCalls").ToArray() : [];
+        var toolCount = hasTurnObject ? (turn.Count("observedTools") ?? 0) : 0;
+        modal.InteractionToolsCard.Visibility = tools.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        modal.InteractionToolsLabel.Text = toolCount > tools.Length
+            ? $"Herramientas registradas (últimas {Number(tools.Length)} de {Number(toolCount)})"
+            : $"Herramientas registradas ({Number(toolCount)})";
 
         var (toolsPageRaw, _) = Current.ToolsPager.Slice(tools);
-        ChatUi.InteractionToolGrid.ItemsSource = toolsPageRaw.Select(tool => (object)new
+        modal.InteractionToolGrid.ItemsSource = toolsPageRaw.Select(tool => (object)new
         {
             Time = tool.Date("at") is { } at ? ClockTime(at) : "—",
             Actor = tool.Text("actor"),
             Name = tool.Text("name"),
         }).ToArray();
-        Paginator.RenderBar(ChatUi.ToolsPagerBar, ChatUi.ToolsPager, ChatUi.ToolsPageInfo,
+        Paginator.RenderBar(modal.ToolsPagerBar, modal.ToolsPager, modal.ToolsPageInfo,
             tools.Length, Current.ToolsPager, Paginator.TableSizes, UpdateSelectedInteractionDetail);
 
-        var calls = turn.Count("observedRequests") ?? requests.Length;
+        var calls = hasTurnObject ? (turn.Count("observedRequests") ?? requests.Length) : steps;
         var subagents = actors.Count(actor => actor.Text("kind") == "subagent");
-        var delegated = turn.Count("childRequests") ?? 0;
-        ChatUi.InteractionActivity.Text = $"{Number(calls)} llamadas ({Number(calls - delegated)} propias · {Number(delegated)} vinculadas)"
-            + (subagents > 0 ? $" · {Number(subagents)} subagentes" : "");
-        ChatUi.InteractionActivity.ToolTip = "Las lecturas de cuota corresponden a la cuenta; puede existir uso simultáneo en otro dispositivo.";
-        ChatUi.InteractionActors.Visibility = actors.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        ChatUi.InteractionActors.ItemsSource = actors.Select(actor =>
+        var delegated = hasTurnObject ? (turn.Count("childRequests") ?? 0) : 0;
+        var hasPerActorQuota = actors.Any(actor => actor.Rows("quota").Any());
+        var showActorsSection = actors.Length > 1 || subagents > 0 || delegated > 0 || hasPerActorQuota;
+        modal.InteractionActivity.Text = hasTurnObject && (delegated > 0 || subagents > 0)
+            ? $"{Number(calls)} llamadas ({Number(calls - delegated)} propias · {Number(delegated)} delegadas)" + (subagents > 0 ? $" · {Number(subagents)} subagentes" : "")
+            : $"{Number(calls)} {(calls == 1 ? "llamada" : "llamadas")}";
+        modal.InteractionActivity.ToolTip = "Las lecturas de cuota corresponden a la cuenta; puede existir uso simultáneo en otro dispositivo.";
+        modal.InteractionActorsSection.Visibility = VisibleWhen(showActorsSection);
+        modal.InteractionActors.ItemsSource = actors.Select(actor =>
         {
             var first = actor.Date("firstAt");
             var last = actor.Date("lastAt");
@@ -262,14 +485,14 @@ public partial class MainWindow
             };
         }).ToArray();
 
-        ChatUi.CallsExpander.Header = calls > requests.Length
-            ? $"Últimas {Number(requests.Length)} de {Number(calls)} llamadas"
-            : "Ver llamadas al modelo";
+        modal.CallsExpanderLabel.Text = calls > requests.Length
+            ? $"Llamadas al modelo (últimas {Number(requests.Length)} de {Number(calls)})"
+            : $"Llamadas al modelo ({Number(requests.Length)})";
         var (reqsPageRaw, _) = Current.RequestsPager.Slice(requests);
-        ChatUi.RequestsGrid.ItemsSource = reqsPageRaw.Select(request =>
+        modal.RequestsGrid.ItemsSource = reqsPageRaw.Select(request =>
         {
             var usage = request.Get("usage");
-            var ctx = request.Count("contextTokens");
+            var ctxTok = request.Count("contextTokens");
             var isLong = request.Text("tier") == "long-context";
             var rawKind = request.Text("kind");
             return (object)new
@@ -290,47 +513,76 @@ public partial class MainWindow
                     "related" => "Llamada vinculada a este mensaje por los registros locales.",
                     _ => "Ida al modelo registrada para este prompt.",
                 },
-                Context = ctx is > 0 ? ShortNumber(ctx) + (isLong ? " (largo)" : "") : "—",
+                Context = ctxTok is > 0 ? ShortNumber(ctxTok) + (isLong ? " (largo)" : "") : "—",
                 Input = Number(usage.Count("input_tokens")),
                 Cache = Number(usage.Count("cached_input_tokens")),
                 Output = Number(usage.Count("output_tokens")),
                 Reasoning = Number(usage.Count("reasoning_output_tokens")),
             };
         }).ToArray();
-        Paginator.RenderBar(ChatUi.RequestsPagerBar, ChatUi.RequestsPager, ChatUi.RequestsPageInfo,
+        Paginator.RenderBar(modal.RequestsPagerBar, modal.RequestsPager, modal.RequestsPageInfo,
             requests.Length, Current.RequestsPager, Paginator.TableSizes, UpdateSelectedInteractionDetail);
+    }
+
+    private static void SetExplorerFallbackImpact(double? delta, string? status, Border card, TextBlock amount, TextBlock readings, TextBlock explanation)
+    {
+        var isShared = status == "shared";
+        card.Opacity = delta.HasValue ? 1.0 : 0.72;
+        amount.Text = delta switch
+        {
+            null => "Sin medición",
+            0 => "0 %",
+            double change => $"↓ {Percent(change)}",
+        };
+        amount.SetResourceReference(TextBlock.ForegroundProperty,
+            delta is null or 0 ? "TextMuted" : isShared ? "AccentAmber" : "AccentPrimary");
+        readings.Text = "";
+        readings.Visibility = Visibility.Collapsed;
+        explanation.Text = status switch
+        {
+            "shared" => "Compartida en la cuenta",
+            "partial" => "Parcial",
+            "observed" => "Exacta",
+            _ => "Cargando lecturas…",
+        };
     }
 
     private void AddModelMeta(string model, string effort)
     {
-        var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 2), VerticalAlignment = VerticalAlignment.Center };
+        var sp = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 14, 2),
+        };
         if (Ui.ModelFamilyBadge(model, 13.5, new Thickness(0, 0, 6, 0)) is { } badge)
             sp.Children.Add(badge);
+        else
+            sp.Children.Add(Ui.Icon("IconModelGeo", Ui.Theme("AccentPrimary"), 12.5, new Thickness(0, 0, 6, 0)));
         sp.Children.Add(new TextBlock { Text = model, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Ui.Theme("TextPrimary"), VerticalAlignment = VerticalAlignment.Center });
         if (!string.IsNullOrWhiteSpace(effort) && effort != "—")
-            sp.Children.Add(new TextBlock { Text = $" · {effort}", FontSize = 11.5, Foreground = Ui.Theme("TextMuted"), VerticalAlignment = VerticalAlignment.Center });
-        ChatUi.InteractionChips.Children.Add(sp);
+            sp.Children.Add(new TextBlock { Text = $" · {effort}", FontSize = 11.8, Foreground = Ui.Theme("TextMuted"), VerticalAlignment = VerticalAlignment.Center });
+        PromptDetailModal.InteractionChips.Children.Add(sp);
     }
 
-    private void AddCompactMeta(string value, string? tooltip = null)
+    private void AddIconMetaPill(string iconKey, string value, string? tooltip = null)
     {
-        if (ChatUi.InteractionChips.Children.Count > 0)
+        var sp = new StackPanel
         {
-            ChatUi.InteractionChips.Children.Add(new TextBlock
-            {
-                Text = "·", FontSize = 11.5, Foreground = Ui.Theme("TextMuted"),
-                Margin = new Thickness(7, 0, 7, 2), VerticalAlignment = VerticalAlignment.Center,
-            });
-        }
-        ChatUi.InteractionChips.Children.Add(new TextBlock
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 14, 2),
+            ToolTip = tooltip,
+        };
+        sp.Children.Add(Ui.Icon(iconKey, Ui.Theme("TextMuted"), 12, new Thickness(0, 0, 5, 0)));
+        sp.Children.Add(new TextBlock
         {
             Text = value,
-            FontSize = 11.5,
+            FontSize = 11.8,
             Foreground = Ui.Theme("TextMuted"),
-            Margin = new Thickness(0, 0, 0, 2),
             VerticalAlignment = VerticalAlignment.Center,
-            ToolTip = tooltip,
         });
+        PromptDetailModal.InteractionChips.Children.Add(sp);
     }
 
     private async Task RequestTurnDetailAsync(ProviderState state, string key)
@@ -367,6 +619,7 @@ public partial class MainWindow
         var isShared = status == "shared" || others > 0;
         var fluctuated = impact.Get("fluctuated").ValueKind == JsonValueKind.True;
 
+        card.Opacity = delta.HasValue ? 1.0 : 0.72;
         amount.Text = delta switch
         {
             null => "Sin medición",

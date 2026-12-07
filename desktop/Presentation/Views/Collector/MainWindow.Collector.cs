@@ -390,7 +390,10 @@ public partial class MainWindow
         state.CurrentAnalytics = default;
         state.AnalyticsRevision = 0;
         state.SourceEvidence = default;
+        state.AvailableProjects = [];
         state.AvailableSessions = [];
+        state.ExpandedProjects.Clear();
+        state.ExplorerSearch = "";
         state.PendingSession = null;
         state.SelectedProject = "*";
         state.SelectedChatFilter = "*";
@@ -403,13 +406,7 @@ public partial class MainWindow
         hierarchySelections[state.Kind].ResetAll();
         if (state.Kind == activeProvider)
         {
-            updatingSessionPicker = true;
-            try
-            {
-                ActivityUi.ProjectPicker.ItemsSource = null;
-                ActivityUi.SessionPicker.ItemsSource = null;
-            }
-            finally { updatingSessionPicker = false; }
+            CloseInteractionDetail(this, new RoutedEventArgs());
             SyncActivityScopeVisibility();
             RenderInteractions();
             RenderAnalyticsPage();
@@ -547,7 +544,6 @@ public partial class MainWindow
     private void UpdateButtons()
     {
         var state = Current;
-        ActivityUi.ProjectPicker.IsEnabled = ActivityUi.SessionPicker.IsEnabled = state.WatchProcess && state.Active is not null && !state.Stopping && !closing;
         if (activePage == "overview")
         {
             var all = DetectedProviders();

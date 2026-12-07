@@ -6,14 +6,46 @@
         <!-- Top Header + Global Actions -->
         <DockPanel Margin="0,0,0,10">
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                <Button Content="Importar JSON" Click="ImportBenchmarksJson" Padding="10,5" FontSize="12" Margin="0,0,6,0"
-                        ToolTip="Combiná corridas anonimizadas compartidas por otros usuarios (deduplicadas por ID)"/>
-                <Button Content="Exportar JSON" Click="ExportBenchmarksJson" Padding="10,5" FontSize="12" Margin="0,0,6,0"
-                        ToolTip="Exportá corridas anonimizadas (sin cuentas ni rutas locales) para compartir con amigos"/>
-                <Button Content="Exportar CSV" Click="ExportBenchmarksCsv" Padding="10,5" FontSize="12"/>
-                <Border Width="1" Height="18" Background="{DynamicResource BorderSubtle}" Margin="12,0,12,0" VerticalAlignment="Center"/>
-                <Button Content="Limpiar todo" Click="ClearAllBenchmarks" Style="{StaticResource DangerButton}" Padding="10,5" FontSize="12"
-                        ToolTip="Borra todas las corridas guardadas para empezar de cero"/>
+                <Button Click="ImportBenchmarksJson" Padding="10,5" FontSize="12" Margin="0,0,6,0"
+                        ToolTip="Combiná corridas anonimizadas compartidas por otros usuarios (deduplicadas por ID)">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Viewbox Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                            <Path Width="16" Height="16" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.6"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconUploadGeo}"/>
+                        </Viewbox>
+                        <TextBlock Text="Importar JSON" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button Click="ExportBenchmarksJson" Padding="10,5" FontSize="12" Margin="0,0,6,0"
+                        ToolTip="Exportá corridas anonimizadas (sin cuentas ni rutas locales) para compartir con amigos">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Viewbox Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                            <Path Width="16" Height="16" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.6"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconDownloadGeo}"/>
+                        </Viewbox>
+                        <TextBlock Text="Exportar JSON" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Button Click="ExportBenchmarksCsv" Padding="10,5" FontSize="12" ToolTip="Exportar corridas visibles a CSV">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Viewbox Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                            <Path Width="16" Height="16" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.6"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconDownloadGeo}"/>
+                        </Viewbox>
+                        <TextBlock Text="CSV" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
+                <Border Width="1" Height="18" Background="{DynamicResource BorderSubtle}" Margin="10,0,10,0" VerticalAlignment="Center"/>
+                <Button Click="ClearAllBenchmarks" Style="{StaticResource DangerButton}" Padding="10,5" FontSize="12"
+                        ToolTip="Borra todas las corridas guardadas para empezar de cero">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Viewbox Width="12" Height="12" Margin="0,0,6,0" VerticalAlignment="Center">
+                            <Path Width="16" Height="16" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconTrashGeo}"/>
+                        </Viewbox>
+                        <TextBlock Text="Limpiar todo" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
             </StackPanel>
             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                 <Viewbox Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
@@ -214,20 +246,18 @@
                             <DataGridTemplateColumn Header="Modelo" local:Ui.HeaderIcon="{StaticResource IconModelGeo}" Width="2.0*">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ToolTip="{Binding Provider}">
+                                            <Ellipse Width="7" Height="7" Fill="{Binding ModelDotBrush}" VerticalAlignment="Center" Margin="0,0,7,0"
+                                                     ToolTip="Color de serie en el gráfico"/>
                                             <Viewbox Width="13.5" Height="13.5" Margin="0,0,7,0" VerticalAlignment="Center"
                                                      Visibility="{Binding Model, Converter={x:Static local:ModelFamilyIcon.Visibility}}">
                                                 <Path Width="24" Height="24" Stretch="Uniform"
                                                       Data="{Binding Model, Converter={x:Static local:ModelFamilyIcon.Geo}}"
                                                       Fill="{Binding Model, Converter={x:Static local:ModelFamilyIcon.Brush}}"/>
                                             </Viewbox>
-                                            <Ellipse Width="7" Height="7" Fill="{Binding ModelDotBrush}" VerticalAlignment="Center" Margin="0,0,6,0"
-                                                     ToolTip="Color de serie en el gráfico"/>
                                             <TextBlock Text="{Binding Model}" FontWeight="SemiBold" FontSize="12.5"
                                                        Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridRow}}"
                                                        TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                            <TextBlock Text="{Binding Provider}" Foreground="{DynamicResource TextMuted}" FontSize="11"
-                                                       Margin="7,0,0,0" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
@@ -350,7 +380,16 @@
 
         <!-- Feature 1: Test x Model Failure Heatmap (collapsible, visible when test breakdowns exist) -->
         <Border x:Name="BenchmarkHeatmapCard" Style="{StaticResource CompactCard}" Margin="0,0,0,14" Visibility="Collapsed">
-            <Expander x:Name="BenchmarkHeatmapExpander" Header="Mapa de calor · Tests × Modelos" IsExpanded="False" Expanded="ExpandTestHeatmap">
+            <Expander x:Name="BenchmarkHeatmapExpander" IsExpanded="False" Expanded="ExpandTestHeatmap">
+                <Expander.Header>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Viewbox Width="13" Height="13" Margin="0,0,7,0" VerticalAlignment="Center">
+                            <Path Width="16" Height="16" Stroke="{DynamicResource AccentSecondary}" StrokeThickness="1.6"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconLayersGeo}"/>
+                        </Viewbox>
+                        <TextBlock x:Name="BenchmarkHeatmapHeaderText" Text="Mapa de calor · Tests × Modelos" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Expander.Header>
                 <StackPanel Margin="0,10,0,0">
                     <DockPanel Margin="0,0,0,8">
                         <Border DockPanel.Dock="Right" Style="{StaticResource SegmentedGroupBorder}" VerticalAlignment="Center">
@@ -373,7 +412,16 @@
 
         <!-- Optional Skills A/B Delta (visible only when A/B pairs exist, collapsed by default) -->
         <Border x:Name="BenchmarkSkillDeltaHistory" Style="{StaticResource CompactCard}" Margin="0,0,0,14" Visibility="Collapsed">
-            <Expander x:Name="BenchmarkSkillDeltaExpander" Header="Impacto de skills (A/B)" IsExpanded="False">
+            <Expander x:Name="BenchmarkSkillDeltaExpander" IsExpanded="False">
+                <Expander.Header>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Viewbox Width="13" Height="13" Margin="0,0,7,0" VerticalAlignment="Center">
+                            <Path Width="16" Height="16" Stroke="{DynamicResource AccentAmber}" StrokeThickness="1.6"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconBoltGeo}"/>
+                        </Viewbox>
+                        <TextBlock x:Name="BenchmarkSkillDeltaHeaderText" Text="Impacto de skills (A/B)" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Expander.Header>
                 <StackPanel Margin="0,10,0,0">
                     <Border Style="{StaticResource TableFrame}">
                         <DataGrid x:Name="BenchmarkSkillDeltaGrid" Style="{StaticResource ChatQuotaGrid}" ScrollViewer.VerticalScrollBarVisibility="Disabled">
@@ -409,7 +457,16 @@
 
         <!-- Feature 5: Version / Date Drift Tracking (visible when repeated runs span dates or CLI versions) -->
         <Border x:Name="BenchmarkDriftCard" Style="{StaticResource CompactCard}" Margin="0,0,0,14" Visibility="Collapsed">
-            <Expander x:Name="BenchmarkDriftExpander" Header="Evolución por fecha y versión" IsExpanded="False">
+            <Expander x:Name="BenchmarkDriftExpander" IsExpanded="False">
+                <Expander.Header>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Viewbox Width="13" Height="13" Margin="0,0,7,0" VerticalAlignment="Center">
+                            <Path Width="16" Height="16" Stroke="{DynamicResource AccentPurple}" StrokeThickness="1.6"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconTrendGeo}"/>
+                        </Viewbox>
+                        <TextBlock x:Name="BenchmarkDriftHeaderText" Text="Evolución por fecha y versión" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Expander.Header>
                 <StackPanel Margin="0,10,0,0">
                     <Border Style="{StaticResource TableFrame}">
                         <DataGrid x:Name="BenchmarkDriftGrid" Style="{StaticResource ChatQuotaGrid}" ScrollViewer.VerticalScrollBarVisibility="Disabled">
@@ -439,7 +496,16 @@
 
         <!-- Unified Chronological Runs History (single home, collapsed by default) -->
         <Border Style="{StaticResource CompactCard}" Margin="0,0,0,14">
-            <Expander x:Name="BenchmarkRunsExpander" Header="Historial completo de corridas" IsExpanded="False">
+            <Expander x:Name="BenchmarkRunsExpander" IsExpanded="False">
+                <Expander.Header>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Viewbox Width="13" Height="13" Margin="0,0,7,0" VerticalAlignment="Center">
+                            <Path Width="16" Height="16" Stroke="{DynamicResource AccentPrimary}" StrokeThickness="1.6"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="{StaticResource IconListGeo}"/>
+                        </Viewbox>
+                        <TextBlock x:Name="BenchmarkRunsHeaderText" Text="Historial completo de corridas" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Expander.Header>
                 <StackPanel Margin="0,10,0,0">
                     <DockPanel Margin="0,0,0,8">
                         <Border DockPanel.Dock="Right" Style="{StaticResource SegmentedGroupBorder}" VerticalAlignment="Center">

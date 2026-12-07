@@ -59,6 +59,13 @@
     <Geometry x:Key="IconSunGeo" po:Freeze="True">M8,4.9 A3.1,3.1 0 1 0 8,11.1 A3.1,3.1 0 1 0 8,4.9 M8,1.5 V2.9 M8,13.1 V14.5 M1.5,8 H2.9 M13.1,8 H14.5 M3.4,3.4 L4.4,4.4 M11.6,11.6 L12.6,12.6 M12.6,3.4 L11.6,4.4 M4.4,11.6 L3.4,12.6</Geometry>
     <Geometry x:Key="IconMoonGeo" po:Freeze="True">M13.6,9.7 A5.6,5.6 0 1 1 6.3,2.4 A4.4,4.4 0 0 0 13.6,9.7 Z</Geometry>
     <Geometry x:Key="IconPaletteGeo" po:Freeze="True">M8,1.8 A6.2,6.2 0 1 0 11.4,13.2 C12.4,12.5 11.8,11.1 10.8,11.1 H9.9 A1.4,1.4 0 0 1 9.9,8.3 H12.4 A1.8,1.8 0 0 0 14.2,6.5 A6.2,6.2 0 0 0 8,1.8 Z M5.2,6.4 A0.6,0.6 0 1 0 5.2,7.6 M7.4,4.3 A0.6,0.6 0 1 0 7.4,5.5 M10.6,5.1 A0.6,0.6 0 1 0 10.6,6.3 M4.7,9.6 A0.6,0.6 0 1 0 4.7,10.8</Geometry>
+    <Geometry x:Key="IconSidebarGeo" po:Freeze="True">M2.5,2.5 H13.5 A1,1 0 0 1 14.5,3.5 V12.5 A1,1 0 0 1 13.5,13.5 H2.5 A1,1 0 0 1 1.5,12.5 V3.5 A1,1 0 0 1 2.5,2.5 Z M6,2.5 V13.5</Geometry>
+    <Geometry x:Key="IconCopyGeo" po:Freeze="True">M5.5,5.5 H13 A1,1 0 0 1 14,6.5 V13.5 A1,1 0 0 1 13,14.5 H5.5 A1,1 0 0 1 4.5,13.5 V6.5 A1,1 0 0 1 5.5,5.5 Z M3,10.5 H2.5 A1,1 0 0 1 1.5,9.5 V2.5 A1,1 0 0 1 2.5,1.5 H9.5 A1,1 0 0 1 10.5,2.5 V3</Geometry>
+    <Geometry x:Key="IconChevronRightGeo" po:Freeze="True">M6,3.5 L10.5,8 L6,12.5</Geometry>
+    <Geometry x:Key="IconChevronDownGeo" po:Freeze="True">M3.5,6 L8,10.5 L12.5,6</Geometry>
+    <Geometry x:Key="IconArrowLeftGeo" po:Freeze="True">M13,8 H3 M7.2,3.8 L3,8 L7.2,12.2</Geometry>
+    <Geometry x:Key="IconUploadGeo" po:Freeze="True">M8,10 V1.5 M4.5,5 L8,1.5 L11.5,5 M2,10.5 V13.5 A1,1 0 0 0 3,14.5 H13 A1,1 0 0 0 14,13.5 V10.5</Geometry>
+    <Geometry x:Key="IconTrashGeo" po:Freeze="True">M2.5,4.2 H13.5 M6,4.2 V2.5 A0.8,0.8 0 0 1 6.8,1.7 H9.2 A0.8,0.8 0 0 1 10,2.5 V4.2 M4.2,4.2 L4.8,13.3 A1,1 0 0 0 5.8,14.2 H10.2 A1,1 0 0 0 11.2,13.3 L11.8,4.2 M6.8,7 V11.5 M9.2,7 V11.5</Geometry>
     <!-- Custom Window Caption Glyphs (10x10 space) -->
     <Geometry x:Key="IconWinMinGeo" po:Freeze="True">M1,5 H9</Geometry>
     <Geometry x:Key="IconWinMaxGeo" po:Freeze="True">M1.5,1.5 H8.5 V8.5 H1.5 Z</Geometry>

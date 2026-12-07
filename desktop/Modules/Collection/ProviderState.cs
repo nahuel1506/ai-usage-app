@@ -38,7 +38,10 @@ internal sealed class ProviderState(ProviderKind kind)
     public JsonElement CurrentInteractions { get; set; }
     public JsonElement CurrentAnalytics { get; set; }
     public JsonElement SourceEvidence { get; set; }
+    public ProjectOption[] AvailableProjects { get; set; } = [];
     public SessionOption[] AvailableSessions { get; set; } = [];
+    public HashSet<string> ExpandedProjects { get; } = new(StringComparer.Ordinal);
+    public string ExplorerSearch { get; set; } = "";
     public string? PendingSession { get; set; }
     public string? SessionSelectionId { get; set; }
     public long QuotaRevision { get; set; }

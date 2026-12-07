@@ -36,14 +36,15 @@ public partial class MainWindow
     private void RenderInteractions()
     {
         var state = Current;
-        if (ActivityUi.SessionPicker.SelectedItem is not SessionOption session || session.Reference == "*" || session.Reference != state.CurrentInteractions.Text("selectedSession"))
+        if (ActiveSessionOption(state) is not { } session || session.Reference != state.CurrentInteractions.Text("selectedSession"))
         {
             ChatUi.InteractionsGrid.ItemsSource = null;
             if (ChatUi.SessionQuotaCard is null || ActivityUi.ChatState is null) return;
             ChatUi.SessionQuotaCard.Visibility = Visibility.Collapsed;
-            ChatUi.InteractionDetail.Visibility = Visibility.Collapsed;
+            if (activeModalPrompt?.ChatRow is not null)
+                CloseInteractionDetail(this, new RoutedEventArgs());
             ChatUi.InteractionCoverage.Text = "";
-            if (ActivityUi.SessionPicker.SelectedItem is SessionOption { Reference: not "*" })
+            if (ActiveSessionOption(state) is not null)
                 SetChatStatus(state.CurrentInteractions.ValueKind == JsonValueKind.Undefined ? "Buscando chats…" : "Cargando chat…");
             else
                 SetChatStatus(null);
@@ -73,7 +74,7 @@ public partial class MainWindow
                 var preferredPool = allTurns.SelectMany(ChatTurnPools).FirstOrDefault();
                 var wasUpdating = updatingSessionPicker;
                 updatingSessionPicker = true;
-                try { ChatUi.ChatQuotaPoolPicker.SelectedIndex = preferredPool == "claude_gpt" ? 1 : 0; }
+                try { ChatUi.ChatQuotaPoolBox.SelectedIndex = preferredPool == "claude_gpt" ? 1 : 0; }
                 finally { updatingSessionPicker = wasUpdating; }
             }
         }
@@ -139,13 +140,16 @@ public partial class MainWindow
         try
         {
             ChatUi.InteractionsGrid.ItemsSource = pageRows;
-            if (state.PromptDetailOpen && selected is not null && pageRows.Find(r => r.Key == selected) is { } match)
+            if (state.PromptDetailOpen && activeModalPrompt?.ChatRow is not null && selected is not null && pageRows.Find(r => r.Key == selected) is { } match)
                 ChatUi.InteractionsGrid.SelectedItem = match;
             else
             {
                 ChatUi.InteractionsGrid.SelectedItem = null;
-                if (state.PromptDetailOpen && selected is not null && !pageRows.Any(r => r.Key == selected))
+                if (state.PromptDetailOpen && activeModalPrompt?.ChatRow is not null && selected is not null && !pageRows.Any(r => r.Key == selected))
+                {
                     state.PromptDetailOpen = false;
+                    activeModalPrompt = null;
+                }
             }
         }
         finally { suppressPromptSelection = false; }
@@ -172,10 +176,8 @@ public partial class MainWindow
         var chatCost = allRows.Where(r => r.CostUsd.HasValue).Sum(r => r.CostUsd!.Value);
         if (ChatUi.ChatPromptsHeading is not null)
             ChatUi.ChatPromptsHeading.Text = activeBlock is null
-                ? (questions ? "Prompts del chat" : "Actividad automática del chat")
+                ? (questions ? "Prompts del chat" : "Actividad automática")
                 : (questions ? "Prompts de la ventana" : "Actividad automática de la ventana");
-        if (ChatUi.ClearBlockFilterBtn is not null)
-            ChatUi.ClearBlockFilterBtn.Visibility = activeBlock is not null ? Visibility.Visible : Visibility.Collapsed;
         ChatUi.InteractionCoverage.Text = $"{Number(count)} {(questions ? count == 1 ? "prompt" : "prompts" : count == 1 ? "ejecución automática" : "ejecuciones automáticas")}"
             + (activeBlock is not null ? $" · {activeBlock.Label}" : "")
             + (session.Partial ? " · Parcial" : "");
@@ -193,8 +195,8 @@ public partial class MainWindow
         if (summary.FocusWindow is { } focusWin)
         {
             ChatUi.ChatKpiLiveTitle.Text = focusWin.Active
-                ? (useWeekly ? "Semana en curso · este chat" : "Ventana en curso · este chat")
-                : (useWeekly ? "Última semana · este chat" : "Última ventana · este chat");
+                ? (useWeekly ? "Semana en curso" : "Ventana en curso")
+                : (useWeekly ? "Última semana" : "Última ventana");
             ChatUi.ChatKpiLiveVal.Text = focusWin.Drop.HasValue ? Ui.FormatDropText(focusWin.Drop) : "Sin baja medida";
             var barVal = focusWin.Drop ?? focusWin.AccountUsed;
             if (barVal.HasValue)
@@ -220,7 +222,7 @@ public partial class MainWindow
         }
         else
         {
-            ChatUi.ChatKpiLiveTitle.Text = useWeekly ? "Semana en curso · este chat" : "Ventana en curso · este chat";
+            ChatUi.ChatKpiLiveTitle.Text = useWeekly ? "Semana en curso" : "Ventana en curso";
             ChatUi.ChatKpiLiveVal.Text = "—";
             ChatUi.ChatKpiLiveVal.SetResourceReference(TextBlock.ForegroundProperty, defaultBrushKey);
             ChatUi.ChatKpiLiveBar.Visibility = Visibility.Collapsed;
@@ -281,7 +283,7 @@ public partial class MainWindow
 
         Ui.ApplySegmentedSelection(useWeekly ? "10080" : "300", ChatUi.ChatBlocks5hBtn, ChatUi.ChatBlocksWeekBtn);
 
-        ChatUi.SessionBlocksTitle.Text = (useWeekly ? "Consumo semanal de este chat" : "Consumo de este chat por ventanas de 5 h")
+        ChatUi.SessionBlocksTitle.Text = (useWeekly ? "Semanas de cuota" : "Ventanas de 5 h")
             + (pool is null ? "" : $" · {Ui.PoolLabel(pool)}");
 
         var windows = useWeekly ? summary.Rows("weeks") : summary.Rows("blocks").Concat(summary.Rows("current"));
