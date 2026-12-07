@@ -103,6 +103,28 @@ internal static class AntigravityLocator
             if (File.Exists(c)) return c;
         }
 
+        // Probe additional fixed drives (D:\, E:\, …) and custom Scoop/Chocolatey/Tools roots
+        foreach (var c in WindowsDiscovery.ExpandAcrossDrives(
+            @"Program Files\Antigravity\resources\bin\agy.exe",
+            @"Program Files\Antigravity\bin\agy.exe",
+            @"Tools\agy\agy.exe",
+            @"Tools\agy\bin\agy.exe",
+            @"Dev\agy\agy.exe",
+            @"scoop\shims\agy.exe",
+            @"ProgramData\scoop\shims\agy.exe",
+            @"ProgramData\chocolatey\bin\agy.exe"))
+        {
+            if (File.Exists(c)) return c;
+        }
+        foreach (var pmRoot in WindowsDiscovery.GetPackageManagerRoots())
+        {
+            foreach (var rel in new[] { @"shims\agy.exe", @"bin\agy.exe", "agy.exe" })
+            {
+                var probe = Path.Combine(pmRoot, rel);
+                if (File.Exists(probe)) return probe;
+            }
+        }
+
         if (WindowsDiscovery.FindFromRegistry("agy.exe", "Antigravity", ResolveAgyCliFromCandidate) is { } fromReg)
             return fromReg;
 

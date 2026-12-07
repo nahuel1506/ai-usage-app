@@ -57,7 +57,6 @@ public partial class MainWindow : Window
 
     private ProviderKind activeProvider = ProviderKind.Codex;
     private ProviderKind? overviewChartProvider = null; // null = "Todos" (all detected providers)
-    private string overviewAgPool = "gemini";
     private int overviewAllWindowMinutes = 300;
     private string activePage = "overview";
     private int chatBlocksGranularity = 300;
@@ -95,6 +94,7 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        ClampWindowToWorkArea();
         WireChildViews();
 
         SidebarVersionText.Text = $"v{AppUpdates.CurrentVersion}";
@@ -150,6 +150,7 @@ public partial class MainWindow : Window
         SettingsUi.PreferenceChangedRequested += OnSettingsPreferenceChanged;
         SettingsUi.TestNotificationRequested += OnTestNotificationClicked;
         SettingsUi.RescanProvidersRequested += OnRescanProvidersClicked;
+        SettingsUi.RescanRuntimesRequested += OnRescanRuntimesClicked;
         SettingsUi.OpenRecordingsRequested += OpenRecordings;
         SettingsUi.UpdateApplicationRequested += UpdateApplication;
         SettingsUi.ExportDataBackupRequested += OnExportDataBackupClicked;
@@ -175,7 +176,6 @@ public partial class MainWindow : Window
         OverviewUi.JumpToProviderActivityRequested += JumpToProviderActivity;
         OverviewUi.SelectOverviewChartProviderRequested += SelectOverviewChartProvider;
         OverviewUi.SelectOverviewChartWindowRequested += SelectOverviewChartWindow;
-        OverviewUi.SelectOverviewAgPoolRequested += SelectOverviewAgPool;
         OverviewUi.ChartSizeChangedRequested += ChartSizeChanged;
 
         ActivityUi.SwitchProviderRequested += SwitchProvider;
@@ -234,16 +234,16 @@ public partial class MainWindow : Window
         RunUi.RunBenchmarkSuiteRequested += RunBenchmarkSuite;
         RunUi.ResumePendingQueueRequested += ResumePendingQueue;
         RunUi.DiscardPendingQueueRequested += DiscardPendingQueue;
+        RunUi.InstallMissingDepRequested += OnInstallMissingBenchmarkDepClicked;
+        RunUi.LocateMissingDepRequested += OnLocateMissingBenchmarkDepClicked;
         RunUi.SaveBenchmarkRequested += SaveBenchmark;
         RunUi.SelectAllBenchmarkSkillsRequested += SelectAllBenchmarkSkills;
         RunUi.SelectBenchmarkSkillsFolderRequested += SelectBenchmarkSkillsFolder;
-        RunUi.SelectVersusPeriodRequested += SelectVersusPeriod;
-        RunUi.SelectVersusScopeModeRequested += SelectVersusScopeMode;
+        RunUi.JumpToBenchmarkResultsTabRequested += JumpToBenchmarkResultsTab;
         RunUi.TogglePauseAllBenchmarksRequested += TogglePauseAllBenchmarks;
         RunUi.StopBenchmarkSuiteRequested += StopBenchmarkSuite;
         RunUi.ToggleBenchmarkQuotaPauseRequested += ToggleBenchmarkQuotaPause;
         RunUi.ToggleBenchmarkSkillCheckRequested += ToggleBenchmarkSkillCheck;
-        RunUi.FilterVersusTaskRequested += FilterVersusTask;
         RunUi.SelectBenchmarkQuotaPausePctRequested += SelectBenchmarkQuotaPausePct;
         RunUi.SelectBenchmarkSkillGroupRequested += SelectBenchmarkSkillGroup;
         RunUi.SelectBenchmarkTaskRequested += SelectBenchmarkTask;
@@ -268,6 +268,7 @@ public partial class MainWindow : Window
         ResultsUi.SelectCodexLeaderboardModelsRequested += SelectCodexLeaderboardModels;
         ResultsUi.SelectRecentRunsScopeRequested += SelectRecentRunsScope;
         ResultsUi.SelectHeatmapFilterRequested += SelectHeatmapFilter;
+        ResultsUi.ExpandTestHeatmapRequested += ExpandTestHeatmap;
         ResultsUi.ClickBenchmarkRunRowRequested += ClickBenchmarkRunRow;
         ResultsUi.ClickLeaderboardRowRequested += ClickLeaderboardRow;
         ResultsUi.FilterBenchmarksRequested += FilterBenchmarks;
@@ -282,10 +283,34 @@ public partial class MainWindow : Window
         ValueUi.EditValueTranslateUsdRequested += EditValueTranslateUsd;
     }
 
+    private void ClampWindowToWorkArea()
+    {
+        var wa = SystemParameters.WorkArea;
+        if (wa.Width > 0 && wa.Height > 0)
+        {
+            var maxW = Math.Max(640, wa.Width - 20);
+            var maxH = Math.Max(460, wa.Height - 20);
+            if (MinWidth > maxW) MinWidth = maxW;
+            if (MinHeight > maxH) MinHeight = maxH;
+            if (Width > maxW) Width = maxW;
+            if (Height > maxH) Height = maxH;
+        }
+    }
+
     private void SyncWindowChromeState()
     {
         var maximized = WindowState == WindowState.Maximized;
-        WindowChromeBorder.Padding = maximized ? new Thickness(7) : new Thickness(0);
+        if (maximized)
+        {
+            var frame = SystemParameters.WindowResizeBorderThickness;
+            var padX = Math.Clamp(Math.Round(frame.Left + SystemParameters.BorderWidth), 6, 12);
+            var padY = Math.Clamp(Math.Round(frame.Top + SystemParameters.BorderWidth), 6, 12);
+            WindowChromeBorder.Padding = new Thickness(padX, padY, padX, padY);
+        }
+        else
+        {
+            WindowChromeBorder.Padding = new Thickness(0);
+        }
         WindowChromeBorder.BorderThickness = maximized ? new Thickness(0) : new Thickness(1);
         TitleBarUi.MaximizeIcon.SetResourceReference(System.Windows.Shapes.Path.DataProperty,
             maximized ? "IconWinRestoreGeo" : "IconWinMaxGeo");
@@ -358,12 +383,10 @@ public partial class MainWindow : Window
     private void RefreshAfterThemeChange()
     {
         InvalidateLeaderboardFilterMenus();
-        foreach (var state in providers.Values) state.HistoryDirty = true;
 
         switch (activePage)
         {
             case "overview":
-                RefreshHistoryIfVisible();
                 DrawVisibleCharts();
                 break;
             case "activity":
@@ -424,7 +447,6 @@ public partial class MainWindow : Window
         if (!refreshView) return;
 
         var state = Current;
-        state.HistoryDirty = true;
         RefreshTopStatus();
         if (state.LatestSample is { } latest)
         {
@@ -436,7 +458,6 @@ public partial class MainWindow : Window
             ClearProviderView();
         }
         RenderInteractionIndex(state, renderContent: false);
-        RefreshHistoryIfVisible();
         if (activePage == "activity")
         {
             if (IsSingleChatSelected())
@@ -502,8 +523,8 @@ public partial class MainWindow : Window
         if (mode == "overview")
         {
             foreach (var p in providers.Values)
-                if (p.LatestSample is { } s) RenderOverviewProvider(p, s);
-            RefreshHistoryIfVisible();
+                if (p.LatestSample is { } s) RenderOverviewProvider(p, s, refreshRollup: false);
+            RenderUnifiedOverviewRollup();
             DrawVisibleCharts();
         }
         else if (mode == "activity")
@@ -600,8 +621,8 @@ public partial class MainWindow : Window
         if (OverviewPanel.Visibility != Visibility.Visible) return;
         if (overviewChartProvider is { } single)
         {
-            var poolOverride = single == ProviderKind.Antigravity ? overviewAgPool : null;
-            ChartRenderer.DrawQuotaChart(OverviewUi.OverviewChart, OverviewUi.OverviewEmpty, providers[single], poolOverride);
+            ChartRenderer.DrawQuotaChart(OverviewUi.OverviewChart, OverviewUi.OverviewEmpty,
+                OverviewUi.OverviewMultiLegend, providers[single]);
         }
         else
         {

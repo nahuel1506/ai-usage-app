@@ -20,9 +20,10 @@ internal static partial class BenchmarkStore
     private static readonly Regex SemverPattern = new(@"(\d+)\.(\d+)\.(\d+)", RegexOptions.Compiled);
     private static readonly Regex SafeSkillDirPattern = new(@"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$", RegexOptions.Compiled);
     private static readonly object StoreSync = new();
-    private static List<BenchmarkRun>? cachedRuns;
+    private static BenchmarkRun[]? cachedRuns;
     private static DateTime cachedWriteUtc;
     private static long cachedLength = -1;
+    private static long revision;
 
     private static FileStream AcquireFileLock()
     {
@@ -55,25 +56,32 @@ internal static partial class BenchmarkStore
         return new Version(major, minor, patch) >= minVersion;
     }
 
-    internal static List<BenchmarkRun> Read()
+    internal static List<BenchmarkRun> Read() => [.. ReadSnapshot().Runs];
+
+    internal static (BenchmarkRun[] Runs, long Revision) ReadSnapshot()
     {
         lock (StoreSync)
         {
             var info = new FileInfo(BenchmarkFile);
             if (!info.Exists)
             {
-                cachedRuns = [];
-                cachedWriteUtc = DateTime.MinValue;
-                cachedLength = 0;
-                return [];
+                if (cachedRuns is null || cachedRuns.Length > 0 || cachedLength != 0)
+                {
+                    cachedRuns = [];
+                    cachedWriteUtc = DateTime.MinValue;
+                    cachedLength = 0;
+                    revision++;
+                }
+                return (cachedRuns, revision);
             }
             if (cachedRuns is not null && info.LastWriteTimeUtc == cachedWriteUtc && info.Length == cachedLength)
-                return [.. cachedRuns];
-            var rows = ReadUnlocked();
-            cachedRuns = [.. rows];
+                return (cachedRuns, revision);
+            var rows = ReadUnlocked().ToArray();
+            cachedRuns = rows;
             cachedWriteUtc = info.LastWriteTimeUtc;
             cachedLength = info.Length;
-            return rows;
+            revision++;
+            return (rows, revision);
         }
     }
 
@@ -87,6 +95,7 @@ internal static partial class BenchmarkStore
         cachedRuns = [.. rows];
         cachedWriteUtc = info.Exists ? info.LastWriteTimeUtc : DateTime.MinValue;
         cachedLength = info.Exists ? info.Length : 0;
+        revision++;
     }
 
     internal static void Store(BenchmarkRun run)
@@ -119,6 +128,7 @@ internal static partial class BenchmarkStore
             if (removed == 0) return false;
             WriteLocked(rows);
             DeleteAttemptFiles(target.RunId);
+            DeleteArtifactDirectorySafe(target.Evaluation?.ArtifactsDir, target.Task, target.BatchId);
             return true;
         }
     }
@@ -317,7 +327,7 @@ internal static partial class BenchmarkStore
             .ToArray();
         var envelope = new AnonymizedBenchmarkExport(ExportSchemaVersion, DateTimeOffset.UtcNow, sanitized);
         var json = JsonSerializer.Serialize(envelope, new JsonSerializerOptions { WriteIndented = true });
-        File.WriteAllText(outputPath, json, Encoding.UTF8);
+        File.WriteAllText(outputPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
 
     internal static BenchmarkImportSummary ImportAnonymizedJson(string inputPath)

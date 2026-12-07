@@ -37,8 +37,6 @@ public partial class MainWindow
     private bool pickersWereLoading;
     private VersusRaceSummary[] versusRaces = [];
     private VersusContenderSnapshot[] currentVersusSnapshots = [];
-    private string versusPeriod = "30d";
-    private string versusScopeMode = "race";
     private string globalSkillsMode = "off"; // "off" | "on" | "ab" | "per_model"
     private string? selectedVersusBatchId;
     private string? plannedBatchId;
@@ -84,40 +82,16 @@ public partial class MainWindow
         _ = Dispatcher.InvokeAsync(RedrawActiveCharts, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
-    private void SelectVersusScopeMode(object sender, RoutedEventArgs e)
+    private void JumpToBenchmarkResultsTab(object sender, RoutedEventArgs e)
     {
-        var mode = (string)((Button)sender).Tag;
-        if (benchmarkSuiteRunning || mode == versusScopeMode) return;
-        versusScopeMode = mode;
-        RenderVersus();
-    }
-
-    private void UpdateVersusScopeButtons()
-    {
-        if (RunUi.VersusModeRaceBtn is null) return;
-        Ui.ApplySegmentedSelection(versusScopeMode, RunUi.VersusModeRaceBtn, RunUi.VersusModeHistoryBtn);
-        RunUi.VersusRaceScopeBar.Visibility = versusScopeMode == "race" ? Visibility.Visible : Visibility.Collapsed;
-        RunUi.VersusHistoryScopeBar.Visibility = versusScopeMode == "history" ? Visibility.Visible : Visibility.Collapsed;
-        RunUi.VersusModeRaceBtn.IsEnabled = RunUi.VersusModeHistoryBtn.IsEnabled = !benchmarkSuiteRunning;
-    }
-
-    private void SelectVersusPeriod(object sender, RoutedEventArgs e)
-    {
-        var period = (string)((Button)sender).Tag;
-        if (period == versusPeriod) return;
-        versusPeriod = period;
-        UpdateVersusPeriodButtons();
-        var analyticsMap = AnalyticsByProvider();
-        var refreshed = currentVersusSnapshots.DistinctBy(s => s.Option.Key, StringComparer.OrdinalIgnoreCase)
-            .Select(s => VersusEngine.BuildSnapshot(s.ColorIndex, s.Option, analyticsMap, versusPeriod, [], null, "Todas"))
-            .ToArray();
-        PopulateComparisonGrid(RunUi.VersusUsageGrid, refreshed, VersusEngine.BuildUsageMatrix(refreshed, VersusWindows));
-    }
-
-    private void UpdateVersusPeriodButtons()
-    {
-        if (RunUi.VersusPeriod24hBtn is null) return;
-        Ui.ApplySegmentedSelection(versusPeriod, RunUi.VersusPeriod24hBtn, RunUi.VersusPeriod7dBtn, RunUi.VersusPeriod30dBtn);
+        var batchTask = versusRaces.FirstOrDefault(r => r.BatchId == selectedVersusBatchId)?.Task;
+        BenchmarksUi.BenchmarksTabControl.SelectedItem = BenchmarksUi.BmResultsTab;
+        if (!string.IsNullOrWhiteSpace(batchTask)
+            && ResultsUi.BenchmarkFilterTask?.ItemsSource is string[] options
+            && options.Contains(batchTask))
+        {
+            ResultsUi.BenchmarkFilterTask.SelectedItem = batchTask;
+        }
     }
 
     private void SelectVersusRace(object sender, SelectionChangedEventArgs e)
@@ -202,11 +176,6 @@ public partial class MainWindow
         _ => false,
     };
 
-    private void FilterVersusTask(object sender, SelectionChangedEventArgs e)
-    {
-        if (!updatingVersusFilters && IsVersusVisible) RenderVersus();
-    }
-
     private async Task EnsureVersusCatalogsAsync(bool reload = false)
     {
         if (benchmarkSuiteRunning || loadingVersusCatalogs || (requestedVersusCatalogs && !reload)) return;
@@ -232,8 +201,6 @@ public partial class MainWindow
     {
         if (RunUi.VersusPickersGrid is null || !IsVersusVisible) return;
         _ = EnsureVersusCatalogsAsync();
-        UpdateVersusScopeButtons();
-        UpdateVersusPeriodButtons();
 
         List<BenchmarkRun> runs;
         try { runs = BenchmarkStore.Read(); }
@@ -241,17 +208,15 @@ public partial class MainWindow
         {
             RunUi.VersusRaceEmptyHint.Visibility = Visibility.Visible;
             RunUi.VersusRaceEmptyHint.Text = "No se pudo leer el registro de pruebas.";
-            RunUi.VersusResultsBody.Visibility = RunUi.VersusUsageCard.Visibility = Visibility.Collapsed;
+            RunUi.VersusResultsBody.Visibility = Visibility.Collapsed;
             return;
         }
         _ = EnsureBenchmarkApiCostsAsync(runs);
-
         var analyticsMap = AnalyticsByProvider();
+        var weeklyCal = BenchmarkWeeklyCalibration.BuildMap(runs, analyticsMap);
+
         versusOptions = VersusEngine.CollectOptions(analyticsMap, runs, versusLiveCatalogs);
-        var available = versusScopeMode == "history"
-            ? versusOptions.Where(option => providers[option.Provider].Detected ||
-                runs.Any(run => run.Attempt.Provider.Equals(option.Provider.ToString(), StringComparison.OrdinalIgnoreCase))).ToArray()
-            : versusOptions.Where(option => option.VariantId is not null && CanRunProvider(option.Provider)).ToArray();
+        var available = versusOptions.Where(option => option.VariantId is not null && CanRunProvider(option.Provider)).ToArray();
         if (available.Length > 0)
         {
             TryRestoreSavedVersusSlots(available);
@@ -292,39 +257,31 @@ public partial class MainWindow
             RunUi.VersusRacePicker.IsEnabled = !benchmarkSuiteRunning;
             RunUi.VersusRacePicker.Visibility = selectedRace is not null ? Visibility.Visible : Visibility.Collapsed;
             RunUi.VersusRaceEmptyHint.Visibility = selectedRace is null ? Visibility.Visible : Visibility.Collapsed;
-            RunUi.VersusRaceEmptyHint.Text = preparingBatch ? "Preparando la prueba…" : "Todavía no hay pruebas guardadas.";
-
-            var previousTask = RunUi.VersusTaskFilter.SelectedItem as string;
-            var tasks = runs.OrderByDescending(run => run.Attempt.Sent).Select(run => run.Task)
-                .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-            if (RunUi.VersusTaskFilter.ItemsSource is not string[] existing || !existing.SequenceEqual(tasks))
-                RunUi.VersusTaskFilter.ItemsSource = tasks;
-            var currentTask = (RunUi.BenchmarkTaskPicker.SelectedItem as TaskTemplate)?.Id;
-            RunUi.VersusTaskFilter.SelectedItem = tasks.Contains(previousTask) ? previousTask
-                : tasks.Contains(currentTask) ? currentTask : tasks.FirstOrDefault();
+            RunUi.VersusRaceEmptyHint.Text = preparingBatch
+                ? "Preparando la prueba…"
+                : "Todavía no hay pruebas ejecutadas. Configurá una arriba y tocá Ejecutar.";
         }
         finally { updatingVersusFilters = false; }
 
-        var isRaceMode = versusScopeMode == "race";
-        var taskFilter = isRaceMode ? null : RunUi.VersusTaskFilter.SelectedItem as string;
-        var skillsFilter = (RunUi.VersusHistorySkillFilter.SelectedItem as ComboBoxItem)?.Content?.ToString() ?? "Todas";
-        var cases = isRaceMode ? GetRaceCases(selectedRace)
-            : ConfiguredVersusOptions(includeHistory: true).Select((option, slot) => new VersusResultCase(slot, option, null)).ToArray();
-        IReadOnlyList<BenchmarkRun> scopeRuns = isRaceMode ? selectedRace?.Runs ?? [] : runs;
+        var cases = GetRaceCases(selectedRace);
+        IReadOnlyList<BenchmarkRun> scopeRuns = selectedRace?.Runs ?? [];
         currentVersusSnapshots = cases.Select(entry => VersusEngine.BuildSnapshot(
-            entry.Slot, entry.Option, analyticsMap, versusPeriod, scopeRuns, taskFilter,
-            entry.WithSkills.HasValue ? (entry.WithSkills.Value ? "Con skills" : "Sin skills") : isRaceMode ? "Todas" : skillsFilter,
+            entry.Slot, entry.Option, scopeRuns, null,
+            entry.WithSkills.HasValue ? (entry.WithSkills.Value ? "Con skills" : "Sin skills") : "Todas",
             showSkillCondition: entry.WithSkills.HasValue, plannedRuns: entry.PlannedRuns,
-            apiCosts: benchmarkApiCosts)).ToArray();
+            apiCosts: benchmarkApiCosts, weeklyCalibration: weeklyCal)).ToArray();
 
-        var showResults = currentVersusSnapshots.Length > 0 && (isRaceMode || taskFilter is not null);
-        RunUi.VersusResultsBody.Visibility = RunUi.VersusUsageCard.Visibility = showResults ? Visibility.Visible : Visibility.Collapsed;
-        RunUi.VersusMatrixScopePill.Visibility = showResults ? Visibility.Visible : Visibility.Collapsed;
-        RunUi.VersusDetails.Visibility = currentVersusSnapshots.Any(s => s.LatestRun is not null) ? Visibility.Visible : Visibility.Collapsed;
+        var showResults = currentVersusSnapshots.Length > 0;
+        var hasCompleted = currentVersusSnapshots.Any(s => s.LatestRun is { RunStatus: not BenchmarkRun.Running });
+        RunUi.VersusResultsBody.Visibility = VisibleWhen(showResults);
+        RunUi.VersusMatrixScopeBadge.Visibility = VisibleWhen(showResults);
+        RunUi.VersusBestLegend.Visibility = VisibleWhen(showResults && currentVersusSnapshots.Length > 1);
+        RunUi.JumpToBenchmarkResultsBtn.Visibility = VisibleWhen(runs.Count > 0);
+        RunUi.VersusDetails.Visibility = VisibleWhen(hasCompleted);
         if (showResults)
         {
-            RenderVersusCards(currentVersusSnapshots);
-            RenderVersusMatrices(currentVersusSnapshots, isRaceMode, selectedRace, taskFilter, skillsFilter);
+            RenderVersusMatrices(currentVersusSnapshots, selectedRace);
+            RenderVersusRunDetails(currentVersusSnapshots);
         }
         UpdateBenchmarkControls();
     }

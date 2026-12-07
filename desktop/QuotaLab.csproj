@@ -7,6 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>QuotaLab</AssemblyName>
     <ApplicationIcon>Assets\App.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
     <RootNamespace>QuotaLab</RootNamespace>
   </PropertyGroup>
   <ItemGroup>

@@ -209,6 +209,15 @@ internal static class HierarchyRenderer
         topBar.Children.Add(leftTitle);
         body.Children.Add(topBar);
 
+        if (used is > 0 && projectFilter is null)
+        {
+            var breakdown = QuotaBreakdown(window,
+                "Consumo de la cuenta en esta ventana que no se pudo aislar a un solo prompt (prompts simultáneos u otro dispositivo).",
+                scopedToSubset: false);
+            breakdown.Margin = new Thickness(0, 0, 0, 9);
+            body.Children.Add(breakdown);
+        }
+
         if (projectFilter is not null)
         {
             var key = weekly ? "dropWeek" : "drop5h";
@@ -216,7 +225,7 @@ internal static class HierarchyRenderer
             if (parts.Length > 0)
                 body.Children.Add(new TextBlock
                 {
-                    Text = $"Baja medida de «{projectFilter}»: {Percent(parts.Sum())}",
+                    Text = $"Consumo medido de «{projectFilter}»: {Ui.FormatDropText(parts.Sum())}",
                     Foreground = Ui.Theme("TextMuted"), FontSize = 11.5, Margin = new Thickness(0, 0, 0, 6),
                 });
         }
@@ -237,15 +246,17 @@ internal static class HierarchyRenderer
         const string partialHint = "Bajas medidas en un tramo del turno con lecturas comparables.";
         var muted = Ui.Theme("TextMuted");
         var border = Ui.Theme("BorderSubtle");
+        var unassigned = Ui.Theme("QuotaUnassigned");
         var segments = new[]
         {
             (Label: "Exactos medidos", Value: exact, Color: Ui.Theme("AccentPrimary"), Opacity: 1.0, Hint: exactHint, Outline: false),
             (Label: "Parciales", Value: partial, Color: Ui.Theme("AccentAmber"), Opacity: 1.0, Hint: partialHint, Outline: false),
-            (Label: scopedToSubset ? "Resto de la cuenta" : "Sin aislar / otros", Value: rest, Color: muted, Opacity: 0.36, Hint: remainderHint, Outline: true),
+            (Label: scopedToSubset ? "Resto de la cuenta" : "Sin aislar / otros", Value: rest, Color: unassigned, Opacity: scopedToSubset ? 0.58 : 0.72, Hint: remainderHint, Outline: true),
         };
         var host = new StackPanel { Margin = new Thickness(0, 5, 0, 0) };
-        var bar = new Grid { Height = 7, Background = Ui.Theme("TrackBg") };
-        var legend = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+        var barHost = new Border { Height = 7, Background = Ui.Theme("TrackBg"), CornerRadius = new CornerRadius(3.5), ClipToBounds = true };
+        var bar = new Grid();
+        var legend = new WrapPanel { Margin = new Thickness(0, 5, 0, 0) };
         foreach (var segment in segments)
         {
             if (segment.Value > 0)
@@ -262,7 +273,7 @@ internal static class HierarchyRenderer
             key.Children.Add(new Border
             {
                 Width = 8, Height = 8, Background = segment.Color, Opacity = segment.Opacity,
-                BorderBrush = segment.Outline ? border : Brushes.Transparent,
+                BorderBrush = segment.Outline ? segment.Color : Brushes.Transparent,
                 BorderThickness = new Thickness(segment.Outline ? 1 : 0),
                 CornerRadius = new CornerRadius(2),
                 VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 5, 0),
@@ -274,7 +285,8 @@ internal static class HierarchyRenderer
             legend.Children.Add(key);
         }
         bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0, 100 - exact - partial - rest), GridUnitType.Star) });
-        host.Children.Add(bar);
+        barHost.Child = bar;
+        host.Children.Add(barHost);
         host.Children.Add(legend);
         return host;
     }
@@ -321,7 +333,8 @@ internal static class HierarchyRenderer
             var count = slice.Chat.Count("prompts");
             var isSelected = slice.Key == selection.ChatFilterKey;
 
-            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 340 };
+            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, MaxWidth = 360 };
+            row.Children.Add(Ui.Icon("IconChatGeo", Ui.Theme(isSelected ? "AccentPrimary" : "TextMuted"), size: 12, margin: new Thickness(0, 0, 6, 0)));
             row.Children.Add(new TextBlock
             {
                 Text = slice.Chat.Text("title") ?? "Chat local",
@@ -330,12 +343,9 @@ internal static class HierarchyRenderer
             });
             if (amount is > 0)
             {
-                row.Children.Add(new TextBlock
-                {
-                    Text = $"· -{Percent(amount)}",
-                    Foreground = Ui.Theme("AccentPrimary"), FontSize = 11, FontWeight = FontWeights.SemiBold,
-                    Margin = new Thickness(5, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center,
-                });
+                var dropEl = Ui.BuildDropIndicator(amount.Value, fontSize: 11, isWeekly: weekly);
+                dropEl.Margin = new Thickness(7, 0, 0, 0);
+                row.Children.Add(dropEl);
             }
             if (session is not null)
             {
@@ -349,15 +359,27 @@ internal static class HierarchyRenderer
                 row.Children.Add(open);
             }
 
+            var defaultBg = Ui.Theme(isSelected ? "BgSurfaceTint" : "BgSurface");
+            var defaultBorder = Ui.Theme(isSelected ? "AccentPrimary" : "BorderSubtle");
             var chip = new Border
             {
-                Background = Ui.Theme(isSelected ? "BgSurfaceTint" : "BgSurface"),
-                BorderBrush = Ui.Theme(isSelected ? "AccentPrimary" : "BorderSubtle"),
+                Background = defaultBg,
+                BorderBrush = defaultBorder,
                 BorderThickness = new Thickness(1), Child = row, Padding = new Thickness(9, 5, 9, 5),
                 CornerRadius = new CornerRadius(7), Margin = new Thickness(0, 0, 6, 5),
-                Cursor = slices.Length > 1 ? Cursors.Hand : Cursors.Arrow,
-                ToolTip = $"{slice.Chat.Text("title") ?? "Chat local"}\n{slice.Project} · {Number(count)} {(count == 1 ? "prompt" : "prompts")}"
-                    + (amount is > 0 ? $"\nBajó {Percent(amount)}" : ""),
+                Cursor = slices.Length > 1 || session is not null ? Cursors.Hand : Cursors.Arrow,
+                ToolTip = $"Chat: {slice.Chat.Text("title") ?? "Chat local"}\n{slice.Project} · {Number(count)} {(count == 1 ? "prompt" : "prompts")}"
+                    + (amount is > 0 ? $"\nConsumo medido: {Ui.FormatDropText(amount)}" : ""),
+            };
+            chip.MouseEnter += (_, _) =>
+            {
+                chip.BorderBrush = Ui.Theme("AccentPrimary");
+                chip.Effect = Ui.HoverGlow();
+            };
+            chip.MouseLeave += (_, _) =>
+            {
+                chip.BorderBrush = defaultBorder;
+                chip.Effect = null;
             };
             if (slices.Length > 1)
                 chip.MouseLeftButtonUp += (_, _) =>
@@ -366,6 +388,8 @@ internal static class HierarchyRenderer
                     selection.PromptPager.Reset();
                     redraw();
                 };
+            else if (session is not null)
+                chip.MouseLeftButtonUp += (_, _) => onOpenChat(session);
             chats.Children.Add(chip);
         }
         body.Children.Add(chats);
@@ -375,25 +399,31 @@ internal static class HierarchyRenderer
             .OrderByDescending(row => row.Item.Number(metric) ?? -1)
             .ThenByDescending(row => row.Item.Date("at")).ToArray();
         var (page, _) = selection.PromptPager.Slice(prompts);
+        var surfaceBg = Ui.Theme("BgSurface");
+        var hoverBg = Ui.Theme("BgHover");
+        var borderSubtle = Ui.Theme("BorderSubtle");
+        var accentBrush = Ui.Theme("AccentPrimary");
+        var mutedBrush = Ui.Theme("TextMuted");
+
         foreach (var (chat, item) in page)
         {
             var preview = CleanPromptPreview(item.Text("preview"));
-            var drop = item.Number(metric);
             var dropInfo = FormatPromptDrop(item, weekly);
             var top = new DockPanel();
-            var amount = new TextBlock
-            {
-                Text = dropInfo, FontSize = 11.5, FontWeight = FontWeights.SemiBold,
-                Foreground = drop.HasValue ? Ui.Theme("AccentPrimary") : Ui.Theme("TextMuted"),
-                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(8, 0, 0, 0),
-            };
-            DockPanel.SetDock(amount, Dock.Right);
-            top.Children.Add(amount);
-            top.Children.Add(new TextBlock
+            var dropPanel = BuildPromptDropPanel(item, weekly);
+            dropPanel.Margin = new Thickness(12, 0, 0, 0);
+            DockPanel.SetDock(dropPanel, Dock.Right);
+            top.Children.Add(dropPanel);
+
+            var titleRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            titleRow.Children.Add(Ui.Icon("IconPromptGeo", mutedBrush, size: 12.5, margin: new Thickness(0, 0, 7, 0)));
+            titleRow.Children.Add(new TextBlock
             {
                 Text = preview, Foreground = Ui.Theme("TextPrimary"), FontSize = 12, FontWeight = FontWeights.SemiBold,
                 TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
             });
+            top.Children.Add(titleRow);
+
             var steps = item.Count("steps") ?? 0;
             var tokens = item.Count("tokens") ?? 0;
             var meta = new List<string>
@@ -409,19 +439,29 @@ internal static class HierarchyRenderer
             content.Children.Add(top);
             content.Children.Add(new TextBlock
             {
-                Text = string.Join(" · ", meta), Foreground = Ui.Theme("TextMuted"), FontSize = 11.5,
-                Margin = new Thickness(0, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis,
+                Text = string.Join(" · ", meta), Foreground = mutedBrush, FontSize = 11.2,
+                Margin = new Thickness(19.5, 2, 0, 0), TextTrimming = TextTrimming.CharacterEllipsis,
             });
             var card = new Border
             {
-                Background = Ui.Theme("BgSurface"), BorderBrush = Ui.Theme("BorderSubtle"), BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(8), Padding = new Thickness(9, 6, 9, 6),
-                Margin = new Thickness(0, 0, 0, 4), Child = content,
-                ToolTip = $"{preview}\n{dropInfo}",
+                Background = surfaceBg, BorderBrush = borderSubtle, BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 7, 10, 7),
+                Margin = new Thickness(0, 0, 0, 5), Child = content,
+                ToolTip = $"Prompt: {preview}\n{dropInfo}",
             };
             if (chat.Text("session") is { } session)
             {
                 card.Cursor = Cursors.Hand;
+                card.MouseEnter += (_, _) =>
+                {
+                    card.Background = hoverBg;
+                    card.BorderBrush = accentBrush;
+                };
+                card.MouseLeave += (_, _) =>
+                {
+                    card.Background = surfaceBg;
+                    card.BorderBrush = borderSubtle;
+                };
                 card.MouseLeftButtonUp += (_, _) => onOpenChat(session);
             }
             body.Children.Add(card);
@@ -448,14 +488,80 @@ internal static class HierarchyRenderer
     internal static string Format5hRange(DateTimeOffset? start, DateTimeOffset? end) =>
         QuotaHierarchyService.Format5hRange(start, end);
 
+    private static StackPanel BuildPromptDropPanel(JsonElement item, bool weekly)
+    {
+        var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        var muted = Ui.Theme("TextMuted");
+
+        void AddSep()
+        {
+            if (panel.Children.Count > 0)
+                panel.Children.Add(new TextBlock
+                {
+                    Text = "·", Foreground = muted, FontSize = 11,
+                    Margin = new Thickness(7, 0, 7, 0), VerticalAlignment = VerticalAlignment.Center,
+                });
+        }
+
+        if (!weekly && item.Number("drop5h") is { } d5)
+        {
+            AddSep();
+            panel.Children.Add(Ui.BuildDropIndicator(d5, "5 h", fontSize: 11.5, isWeekly: false));
+        }
+
+        var weeks = item.Rows("weekDrops").Select(p => p.Number("deltaPp")).OfType<double>().ToArray();
+        if (item.Number("dropWeek") is { } dw)
+        {
+            AddSep();
+            panel.Children.Add(Ui.BuildDropIndicator(dw, "sem.", fontSize: 11.5, isWeekly: true));
+        }
+        else if (weeks.Length > 1)
+        {
+            AddSep();
+            panel.Children.Add(new TextBlock
+            {
+                Text = $"{string.Join(" / ", weeks.Select(w => Ui.FormatDropText(w)))} sem.",
+                Foreground = muted, FontSize = 11.2, FontWeight = FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+
+        var status = item.Text(weekly ? "statusWeek" : "status5h");
+        if (status == "shared")
+        {
+            AddSep();
+            panel.Children.Add(new TextBlock
+            {
+                Text = weekly || panel.Children.Count == 0 ? "Compartida" : "5 h compartida",
+                Foreground = Ui.Theme("MeasurementSharedFg"), FontSize = 11, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+        else if (status == "partial")
+        {
+            AddSep();
+            panel.Children.Add(new TextBlock
+            {
+                Text = "Parcial",
+                Foreground = Ui.Theme("MeasurementPartialFg"), FontSize = 11, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+
+        if (panel.Children.Count == 0)
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Text = "Sin lectura", Foreground = muted, FontSize = 11, VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+        return panel;
+    }
+
     private static string FormatPromptDrop(JsonElement item, bool weekly)
     {
-        static string Drop(double value) => (value > 0 ? "-" : "") + Percent(value);
         var parts = new List<string>();
-        if (!weekly && item.Number("drop5h") is { } d5) parts.Add($"{Drop(d5)} (5 h)");
-        if (item.Number("dropWeek") is { } dw) parts.Add($"{Drop(dw)} sem.");
+        if (!weekly && item.Number("drop5h") is { } d5) parts.Add($"{Ui.FormatDropText(d5)} (5 h)");
+        if (item.Number("dropWeek") is { } dw) parts.Add($"{Ui.FormatDropText(dw)} sem.");
         var weeks = item.Rows("weekDrops").Select(p => p.Number("deltaPp")).OfType<double>().ToArray();
-        if (weeks.Length > 1) parts.Add($"{string.Join(" / ", weeks.Select(Drop))} sem.");
+        if (weeks.Length > 1) parts.Add($"{string.Join(" / ", weeks.Select(w => Ui.FormatDropText(w)))} sem.");
         var status = item.Text(weekly ? "statusWeek" : "status5h");
         if (status == "shared") parts.Add(weekly || parts.Count == 0 ? "Compartida" : "5 h compartida");
         if (status == "partial") parts.Add("Parcial");

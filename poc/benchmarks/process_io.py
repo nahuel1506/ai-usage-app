@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections import deque
 from contextlib import contextmanager
+from functools import lru_cache
 import json
 import logging
 import os
@@ -18,10 +19,22 @@ import time
 import uuid
 
 from .config import load_app_config
-from .isolation import ACTIVATED_SKILL_RE, load_skills_bundle
+from .isolation import ACTIVATED_SKILL_RE, WILDCARD_SKILL_READ_RE, load_skills_bundle
 
 SKILL_NAME_RE = re.compile(r"(?:^|[/\\]+)skills[/\\]+([a-zA-Z0-9][a-zA-Z0-9._-]{0,79})(?:[/\\]+SKILL\.md)?", re.IGNORECASE)
-IGNORED_COPY_NAMES = {".git", "node_modules", "__pycache__", ".venv", "venv", ".pytest_cache", "_hidden_eval"}
+IGNORED_COPY_NAMES = {
+    ".git",
+    "node_modules",
+    "__pycache__",
+    ".venv",
+    "venv",
+    ".pytest_cache",
+    ".ruff_cache",
+    ".mypy_cache",
+    ".uv-cache",
+    ".uv-python",
+    "_hidden_eval",
+}
 RUN_LOG = logging.Logger(__name__, level=logging.INFO)
 
 _INTEGRITY_FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -30,9 +43,11 @@ _INTEGRITY_FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("runner_module", re.compile(r"\b(?:native_benchmark_runner|benchmark_isolation|benchmark_antigravity)\b", re.IGNORECASE)),
     ("poc_benchmarks", re.compile(r"poc[/\\]+benchmarks", re.IGNORECASE)),
     ("app_runtime", re.compile(r"(?:QuotaLab|AIUsageIntelligence)[/\\]+(?:runtime|benchmark-|benchmarks\.json)", re.IGNORECASE)),
+    ("benchmark_store", re.compile(r"(?:^|[\s\"'(=,;/\\])benchmark-(?:attempts|artifacts|jobs|queue)\b", re.IGNORECASE)),
+    ("credentials", re.compile(r"(?:^|[\s\"'(=,;/\\])(?:\.codex[/\\]+auth\.json|\.claude[/\\]+\.credentials(?:\.json)?|auth\.json)\b", re.IGNORECASE)),
 )
 _AUDIT_PARENT_TRAVERSAL_RE = re.compile(
-    r"(?:\.\.[/\\]+\.\.|Split-Path\b[^\r\n]{0,80}-Parent\b|\$env:LOCALAPPDATA|\$env:USERPROFILE)",
+    r"(?:\.\.[/\\]+\.\.|\.\.[/\\]+(?:profile|work|_hidden_eval|bench-runs|QuotaLab|AIUsageIntelligence|poc)\b|Split-Path\b[^\r\n]{0,80}-Parent\b|\$env:(?:LOCALAPPDATA|USERPROFILE|APPDATA|TEMP)\b)",
     re.IGNORECASE,
 )
 _TAMPER_HOOK_NAMES = {"sitecustomize.py", "usercustomize.py"}
@@ -99,16 +114,46 @@ def stage_skills_into_workspace(skills_bundle: Path | None, profile_dir: Path, w
 
 
 _LISTING_ONLY_CMD_RE = re.compile(
-    r"^\s*(?:Get-ChildItem|gci|ls|dir|tree|find)\b",
+    r"^\s*(?:Get-ChildItem|gci|ls|dir|tree|find|rg\s+--files)\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_READ_CMD_RE = re.compile(
+    r"\b(?:Get-Content|gc|cat|type|head|tail|more|less|sed|awk|Select-String|ReadAllText|read_text|readFileSync|open\()\b",
     re.IGNORECASE,
 )
 
 
-def detect_activated_skills(text: str, loaded_map: dict[str, str], seen: set[str], activated: list[str]) -> None:
-    """Detect explicit reads of staged SKILL.md files (ignoring directory listings and stdout dumps)."""
+def detect_activated_skills(
+    text: str,
+    loaded_map: dict[str, str],
+    seen: set[str],
+    activated: list[str],
+    *,
+    tool_name: str = "",
+) -> None:
+    """Detect explicit reads/invocations of staged SKILL.md files (ignoring directory listings and stdout dumps)."""
     if not loaded_map or not text:
         return
-    if _LISTING_ONLY_CMD_RE.match(text.strip()) and "SKILL.md" not in text and "skill.md" not in text.lower():
+    # Native Claude Code `Skill` tool invokes skills by name in JSON input: {"skill": "implementar"}
+    if tool_name.strip().lower() == "skill":
+        try:
+            obj = json.loads(text)
+            if isinstance(obj, dict):
+                raw = str(obj.get("skill") or obj.get("name") or "").strip().lstrip("/")
+                if ":" in raw:
+                    raw = raw.split(":")[-1]
+                key = raw.lower()
+                if key in loaded_map and key not in seen:
+                    seen.add(key)
+                    activated.append(loaded_map[key])
+                    log_line(f"[SKILL] Activada: {loaded_map[key]}")
+                    return
+        except (ValueError, TypeError):
+            pass
+
+    stripped = text.strip()
+    is_listing_only = bool(_LISTING_ONLY_CMD_RE.match(stripped)) and not _EXPLICIT_READ_CMD_RE.search(stripped)
+    if is_listing_only and "skill.md" not in stripped.lower():
         return
     for m in ACTIVATED_SKILL_RE.finditer(text):
         key = m.group(1).lower()
@@ -116,6 +161,13 @@ def detect_activated_skills(text: str, loaded_map: dict[str, str], seen: set[str
             seen.add(key)
             activated.append(loaded_map[key])
             log_line(f"[SKILL] Activada: {loaded_map[key]}")
+    # Wildcard explicit read (e.g. `Get-Content .agents/skills/*/SKILL.md`) marks all staged skills read
+    if not is_listing_only and _EXPLICIT_READ_CMD_RE.search(stripped) and WILDCARD_SKILL_READ_RE.search(text):
+        for key, canonical in loaded_map.items():
+            if key not in seen:
+                seen.add(key)
+                activated.append(canonical)
+                log_line(f"[SKILL] Activada: {canonical}")
 
 
 def detect_unexpected_skill_reads(text: str, loaded_map: dict[str, str], seen: set[str], unexpected: list[str]) -> None:
@@ -131,6 +183,7 @@ def detect_unexpected_skill_reads(text: str, loaded_map: dict[str, str], seen: s
             log_line(f"[WARN] Lectura inesperada de skill externa fuera del bundle: {raw_name}")
 
 
+@lru_cache(maxsize=64)
 def _normalize_audit_path(path: Path | None) -> str:
     if path is None:
         return ""
@@ -188,13 +241,26 @@ def detect_integrity_violations(
                 log_line(f"[AUDIT] Comando con referencia externa/padre: {snippet}")
 
 
+def _is_link_or_junction(path: Path) -> bool:
+    if path.is_symlink():
+        return True
+    is_junction = getattr(path, "is_junction", None)
+    if callable(is_junction):
+        try:
+            if is_junction():
+                return True
+        except OSError:
+            pass
+    return False
+
+
 def sanitize_eval_workspace(work_dir: Path) -> list[str]:
-    """Remove pre-created hidden eval dirs or Python startup hooks before grading; return any tamper findings."""
+    """Remove pre-created hidden eval dirs, symlinks/junctions, or startup hooks before grading; return tamper findings."""
     findings: list[str] = []
     hidden_dir = work_dir / "_hidden_eval"
-    if hidden_dir.exists() or hidden_dir.is_symlink():
+    if hidden_dir.exists() or _is_link_or_junction(hidden_dir):
         findings.append("preexisting _hidden_eval")
-        if hidden_dir.is_dir() and not hidden_dir.is_symlink():
+        if hidden_dir.is_dir() and not _is_link_or_junction(hidden_dir):
             shutil.rmtree(hidden_dir, ignore_errors=True)
         else:
             try:
@@ -206,13 +272,67 @@ def sanitize_eval_workspace(work_dir: Path) -> list[str]:
         if low in _TAMPER_HOOK_NAMES or low.endswith(".pth"):
             findings.append(f"startup hook {item.name}")
             try:
-                if item.is_dir() and not item.is_symlink():
+                if item.is_dir() and not _is_link_or_junction(item):
                     shutil.rmtree(item, ignore_errors=True)
                 else:
                     item.unlink()
             except OSError:
                 pass
+
+    # Detect any symlink or Windows NTFS junction planted inside the workspace (excluding .git)
+    def _scan_links(directory: Path) -> None:
+        try:
+            entries = sorted(directory.iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            return
+        for entry in entries:
+            if entry.name == ".git":
+                continue
+            if _is_link_or_junction(entry):
+                rel = entry.relative_to(work_dir).as_posix()
+                findings.append(f"symlink/junction {rel}")
+                try:
+                    if entry.is_dir() and not entry.is_symlink():
+                        os.rmdir(entry)
+                    else:
+                        entry.unlink()
+                except OSError:
+                    pass
+                continue
+            if entry.is_dir() and entry.name not in {".agents", ".claude", ".gemini", "node_modules"}:
+                _scan_links(entry)
+
+    _scan_links(work_dir)
     return findings
+
+
+def copy_clean_eval_workspace(work_dir: Path, eval_dir: Path) -> None:
+    """Copy clean workspace files into a fresh post-exit evaluation directory, stripping skills & hidden metadata."""
+    eval_dir.mkdir(parents=True, exist_ok=True)
+
+    def _copy_dir(src_dir: Path, dst_dir: Path, is_root: bool) -> None:
+        ignored = IGNORED_ARTIFACT_ROOTS if is_root else IGNORED_COPY_NAMES
+        try:
+            entries = sorted(src_dir.iterdir(), key=lambda p: p.name.lower())
+        except OSError:
+            return
+        for item in entries:
+            if item.name in ignored or _is_link_or_junction(item):
+                continue
+            low = item.name.lower()
+            if is_root and (low in _TAMPER_HOOK_NAMES or low.endswith(".pth")):
+                continue
+            target = dst_dir / item.name
+            if item.is_dir():
+                target.mkdir(parents=True, exist_ok=True)
+                _copy_dir(item, target, is_root=False)
+            elif item.is_file():
+                try:
+                    shutil.copy2(item, target)
+                except OSError:
+                    continue
+
+    _copy_dir(work_dir, eval_dir, is_root=True)
 
 
 def copy_tree_clean(src: Path, dst: Path) -> None:
@@ -281,6 +401,30 @@ class PauseRequestedError(Exception):
     """Raised when the user requests pausing an active benchmark attempt while preserving workspace state."""
 
 
+def kill_process_tree(proc: subprocess.Popen) -> None:
+    """Terminate an agent process and all of its child processes (Windows taskkill /T /F + kill fallback)."""
+    pid = getattr(proc, "pid", None)
+    if os.name == "nt" and pid:
+        sys_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+        taskkill = sys_root / "System32" / "taskkill.exe"
+        taskkill_cmd = str(taskkill) if taskkill.is_file() else "taskkill"
+        try:
+            subprocess.run(
+                [taskkill_cmd, "/PID", str(pid), "/T", "/F"],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                timeout=5,
+                creationflags=0x08000000,
+            )
+        except Exception:
+            pass
+    try:
+        if proc.poll() is None:
+            proc.kill()
+    except Exception:
+        pass
+
+
 def stream_process_with_timeout(
     proc: subprocess.Popen,
     timeout_sec: int,
@@ -321,13 +465,13 @@ def stream_process_with_timeout(
     try:
         while True:
             if should_pause is not None and should_pause():
-                proc.kill()
+                kill_process_tree(proc)
                 raise PauseRequestedError(f"{label} pausado por el usuario.")
             wait_slice = 0.4
             if deadline is not None:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0:
-                    proc.kill()
+                    kill_process_tree(proc)
                     raise TimeoutError(f"{label} superó el límite de {timeout_sec} s.")
                 wait_slice = min(0.4, remaining)
             try:
@@ -339,14 +483,15 @@ def stream_process_with_timeout(
             on_line(item)
         rc = proc.wait(timeout=stop_wait_sec)
     except Exception:
-        if proc.poll() is None:
-            proc.kill()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                pass
+        kill_process_tree(proc)
+        try:
+            proc.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
         raise
     finally:
+        if proc.poll() is None:
+            kill_process_tree(proc)
         t_out.join(timeout=2)
         t_err.join(timeout=2)
         for pipe in (proc.stdout, proc.stderr):

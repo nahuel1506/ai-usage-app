@@ -4,7 +4,7 @@
              xmlns:local="clr-namespace:QuotaLab.Presentation.Shared">
     <StackPanel>
         <!-- Compact Provider + Auto-Detected Plan + Monthly Fee Bar -->
-        <Border Style="{StaticResource Card}" Padding="14,11" Margin="0,0,0,12">
+        <Border Style="{StaticResource CompactCard}" Margin="0,0,0,14">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock Text="Abono ($)" Style="{StaticResource Meta}" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,7,0"/>
@@ -35,66 +35,28 @@
         </Border>
 
         <!-- 4 Clear Human-First KPI Cards -->
-        <UniformGrid Rows="1" Margin="-6,0,-6,12">
-            <Border x:Name="ValKpiRealizedCard" Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceMint}" BorderBrush="{DynamicResource BorderSuccess}" Padding="15" Margin="6,0">
-                <StackPanel>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Viewbox Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center">
-                            <Path Width="16" Height="16" Stroke="{DynamicResource AccentSuccess}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="{StaticResource IconDollarGeo}"/>
-                        </Viewbox>
-                        <TextBlock Text="Aprovechado (30 días)" Style="{StaticResource Meta}" FontSize="11.5"/>
-                    </StackPanel>
-                    <TextBlock x:Name="ValKpiRealizedValue" Text="—" Style="{StaticResource KpiValue}" FontSize="24" Foreground="{DynamicResource AccentSuccess}" Margin="0,6,0,2"/>
-                    <TextBlock x:Name="ValKpiRealizedSub" Text="—" Style="{StaticResource Meta}" FontSize="11"/>
-                </StackPanel>
-            </Border>
-
-            <Border x:Name="ValKpiCeilingCard" Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}" Padding="15" Margin="6,0">
-                <StackPanel>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Viewbox Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center">
-                            <Path Width="16" Height="16" Stroke="{DynamicResource AccentPrimary}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="{StaticResource IconTrendGeo}"/>
-                        </Viewbox>
-                        <TextBlock Text="Capacidad mensual del plan" Style="{StaticResource Meta}" FontSize="11.5"/>
-                    </StackPanel>
-                    <TextBlock x:Name="ValKpiCeilingValue" Text="—" Style="{StaticResource KpiValue}" FontSize="24" Foreground="{DynamicResource AccentPrimary}" Margin="0,6,0,2"/>
-                    <TextBlock x:Name="ValKpiCeilingSub" Text="—" Style="{StaticResource Meta}" FontSize="11"/>
-                </StackPanel>
-            </Border>
-
-            <Border x:Name="ValKpi5hCard" Style="{StaticResource Card}" Padding="15" Margin="6,0">
-                <StackPanel>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Viewbox Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center">
-                            <Path Width="16" Height="16" Stroke="{DynamicResource AccentPurple}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="{StaticResource IconClockGeo}"/>
-                        </Viewbox>
-                        <TextBlock Text="Valor de ventana 5 h" Style="{StaticResource Meta}" FontSize="11.5"/>
-                    </StackPanel>
-                    <TextBlock x:Name="ValKpi5hValue" Text="—" Style="{StaticResource KpiValue}" FontSize="24" Margin="0,6,0,2"/>
-                    <TextBlock x:Name="ValKpi5hSub" Text="—" Style="{StaticResource Meta}" FontSize="11"/>
-                </StackPanel>
-            </Border>
-
-            <Border x:Name="ValKpiWeekCard" Style="{StaticResource Card}" Padding="15" Margin="6,0">
-                <StackPanel>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Viewbox Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center">
-                            <Path Width="16" Height="16" Stroke="{DynamicResource AccentSecondary}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="{StaticResource IconCalendarGeo}"/>
-                        </Viewbox>
-                        <TextBlock Text="Valor de cuota semanal" Style="{StaticResource Meta}" FontSize="11.5"/>
-                    </StackPanel>
-                    <TextBlock x:Name="ValKpiWeekValue" Text="—" Style="{StaticResource KpiValue}" FontSize="24" Margin="0,6,0,2"/>
-                    <TextBlock x:Name="ValKpiWeekSub" Text="—" Style="{StaticResource Meta}" FontSize="11"/>
-                </StackPanel>
-            </Border>
+        <UniformGrid Rows="1" Margin="-6,0,-6,14">
+            <local:KpiStatCard x:Name="ValKpiRealizedCard" CardTint="Success" Title="Aprovechado (30 días)" Subtitle="—"
+                               IconData="{StaticResource IconDollarGeo}" IconBrushKey="AccentSuccess" ValueBrushKey="AccentSuccess"/>
+            <local:KpiStatCard x:Name="ValKpiCeilingCard" CardTint="Tint" Title="Capacidad mensual del plan" Subtitle="—"
+                               IconData="{StaticResource IconTrendGeo}" IconBrushKey="AccentPrimary" ValueBrushKey="AccentPrimary"/>
+            <local:KpiStatCard x:Name="ValKpi5hCard" Title="Valor de ventana 5 h" Subtitle="—"
+                               IconData="{StaticResource IconClockGeo}" IconBrushKey="AccentPurple"/>
+            <local:KpiStatCard x:Name="ValKpiWeekCard" Title="Valor de cuota semanal" Subtitle="—"
+                               IconData="{StaticResource IconCalendarGeo}" IconBrushKey="AccentSecondary"/>
         </UniformGrid>
 
         <!-- Plan Break-Even Visual Bar (1.0x reference marker) -->
-        <Border x:Name="ValBreakEvenCard" Style="{StaticResource Card}" Padding="16,13" Margin="0,0,0,12" Visibility="Collapsed">
+        <Border x:Name="ValBreakEvenCard" Style="{StaticResource CompactCard}" Margin="0,0,0,14" Visibility="Collapsed">
             <StackPanel>
                 <DockPanel Margin="0,0,0,8">
                     <TextBlock x:Name="ValBreakEvenSummary" DockPanel.Dock="Right" FontSize="12" FontWeight="SemiBold" Foreground="{DynamicResource AccentSuccess}" VerticalAlignment="Center"/>
-                    <TextBlock Text="Retorno del plan (30 días)" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Viewbox Width="14" Height="14" Margin="0,0,7,0" VerticalAlignment="Center">
+                            <Path Width="16" Height="16" Stroke="{DynamicResource AccentSuccess}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="{StaticResource IconTrendGeo}"/>
+                        </Viewbox>
+                        <TextBlock Text="Retorno del plan (30 días)" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
+                    </StackPanel>
                 </DockPanel>
                 <Grid Height="14">
                     <ProgressBar x:Name="ValBreakEvenBar" Height="9" VerticalAlignment="Center" Foreground="{DynamicResource AccentSecondary}"/>
@@ -115,7 +77,7 @@
         </Border>
 
         <!-- Clean Interactive API -> Plan Cost Translator -->
-        <Border Style="{StaticResource Card}" Padding="18" Margin="0,0,0,12">
+        <Border Style="{StaticResource Card}" Margin="0,0,0,14">
             <StackPanel>
                 <DockPanel Margin="0,0,0,10">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
@@ -137,7 +99,7 @@
 
                 <WrapPanel Margin="0,0,0,12" VerticalAlignment="Center">
                     <TextBlock Text="Costo API (USD):" VerticalAlignment="Center" FontSize="12" FontWeight="Medium" Margin="0,0,8,0"/>
-                    <TextBox x:Name="ValTranslateUsdBox" Width="82" MaxLength="10" Text="2.00" TextChanged="EditValueTranslateUsd"
+                    <TextBox x:Name="ValTranslateUsdBox" Width="82" MaxLength="10" Text="2,00" TextChanged="EditValueTranslateUsd"
                              FontWeight="SemiBold" Margin="0,0,10,0" AutomationProperties.Name="Costo de tarea en USD API"/>
                     <Button Content="$0,50" Tag="0.50" Click="ClickTranslatePreset" Padding="9,4" FontSize="11.5" Margin="0,0,5,0"/>
                     <Button Content="$1" Tag="1" Click="ClickTranslatePreset" Padding="9,4" FontSize="11.5" Margin="0,0,5,0"/>
@@ -148,11 +110,10 @@
                 </WrapPanel>
 
                 <UniformGrid Rows="1" Margin="-5,0,-5,8">
-                    <Border x:Name="ValTrans5hCard" Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}"
-                            BorderThickness="1" CornerRadius="10" Padding="14,11" Margin="5,0">
+                    <Border x:Name="ValTrans5hCard" Style="{StaticResource SubCard}" Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}" Padding="14,11" Margin="5,0">
                         <StackPanel>
                             <TextBlock Text="Cuota de 5 h" Style="{StaticResource Meta}" FontSize="11"/>
-                            <TextBlock x:Name="ValTrans5hPct" Text="—" FontSize="23" FontWeight="Bold" Foreground="{DynamicResource AccentPrimary}" Margin="0,4,0,2"/>
+                            <TextBlock x:Name="ValTrans5hPct" Text="—" Style="{StaticResource KpiValue}" FontSize="22" Foreground="{DynamicResource AccentPrimary}" Margin="0,4,0,2"/>
                             <TextBlock x:Name="ValTrans5hSub" Text="—" Style="{StaticResource Meta}" FontSize="11"/>
                         </StackPanel>
                     </Border>
@@ -160,16 +121,15 @@
                     <Border x:Name="ValTransWeekCard" Style="{StaticResource SubCard}" Padding="14,11" Margin="5,0">
                         <StackPanel>
                             <TextBlock Text="Cuota semanal" Style="{StaticResource Meta}" FontSize="11"/>
-                            <TextBlock x:Name="ValTransWeekPct" Text="—" FontSize="23" FontWeight="Bold" Foreground="{DynamicResource AccentSecondary}" Margin="0,4,0,2"/>
+                            <TextBlock x:Name="ValTransWeekPct" Text="—" Style="{StaticResource KpiValue}" FontSize="22" Foreground="{DynamicResource AccentPrimary}" Margin="0,4,0,2"/>
                             <TextBlock x:Name="ValTransWeekSub" Text="—" Style="{StaticResource Meta}" FontSize="11"/>
                         </StackPanel>
                     </Border>
 
-                    <Border x:Name="ValTransEffCard" Background="{DynamicResource BgSurfaceMint}" BorderBrush="{DynamicResource BorderSuccess}"
-                            BorderThickness="1" CornerRadius="10" Padding="14,11" Margin="5,0">
+                    <Border x:Name="ValTransEffCard" Style="{StaticResource SubCard}" Background="{DynamicResource BgSurfaceMint}" BorderBrush="{DynamicResource BorderSuccess}" Padding="14,11" Margin="5,0">
                         <StackPanel>
                             <TextBlock Text="Tu costo real" Style="{StaticResource Meta}" FontSize="11"/>
-                            <TextBlock x:Name="ValTransEffUsd" Text="—" FontSize="23" FontWeight="Bold" Foreground="{DynamicResource AccentSuccess}" Margin="0,4,0,2"/>
+                            <TextBlock x:Name="ValTransEffUsd" Text="—" Style="{StaticResource KpiValue}" FontSize="22" Foreground="{DynamicResource AccentSuccess}" Margin="0,4,0,2"/>
                             <TextBlock x:Name="ValTransEffSub" Text="—" Style="{StaticResource Meta}" FontSize="11"/>
                         </StackPanel>
                     </Border>
@@ -182,7 +142,7 @@
         </Border>
 
         <!-- Per-Benchmark Clean Table (Strictly Scoped to Selected Provider) -->
-        <Border Style="{StaticResource Card}" Padding="16" Margin="0,0,0,12">
+        <Border Style="{StaticResource Card}" Margin="0,0,0,14">
             <StackPanel>
                 <DockPanel Margin="0,0,0,10">
                     <TextBlock x:Name="BenchmarkValueStatus" DockPanel.Dock="Right" Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center"/>
@@ -201,7 +161,7 @@
                               RowHeight="36" ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Disabled">
                         <DataGrid.Columns>
                             <DataGridTextColumn Header="Tarea" local:Ui.HeaderIcon="{StaticResource IconTaskGeo}" Binding="{Binding Task}" Width="1.2*" MinWidth="105"/>
-                            <DataGridTextColumn Header="Modelo" local:Ui.HeaderIcon="{StaticResource IconModelGeo}" Binding="{Binding ModelEffort}" Width="1.3*" MinWidth="115"/>
+                            <DataGridTemplateColumn Header="Modelo" local:Ui.HeaderIcon="{StaticResource IconModelGeo}" Width="1.3*" MinWidth="115" CellTemplate="{StaticResource ModelEffortFamilyCellTemplate}"/>
                             <DataGridTextColumn Header="Skills" local:Ui.HeaderIcon="{StaticResource IconBoltGeo}" Binding="{Binding Skills}" Width="0.75*" MinWidth="68">
                                 <DataGridTextColumn.ElementStyle>
                                     <Style TargetType="TextBlock">
@@ -230,7 +190,7 @@
                             <DataGridTextColumn x:Name="ValueWeekCol" Header="Semanal" local:Ui.HeaderIcon="{StaticResource IconCalendarGeo}" Binding="{Binding RealWeek}" Width="0.78*" MinWidth="72"/>
                             <DataGridTextColumn x:Name="ValueRunsWeekCol" Header="Corr./sem." Binding="{Binding RunsPerWeek}" Width="0.82*" MinWidth="76">
                                 <DataGridTextColumn.ElementStyle>
-                                    <Style TargetType="TextBlock" BasedOn="{StaticResource QuotaWeekValueCell}">
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource QuotaValueCell}">
                                         <Setter Property="ToolTip" Value="{Binding WindowHint}"/>
                                     </Style>
                                 </DataGridTextColumn.ElementStyle>

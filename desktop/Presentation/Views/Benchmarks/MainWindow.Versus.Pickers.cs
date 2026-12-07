@@ -216,6 +216,7 @@ public partial class MainWindow
             var modelPicker = new ComboBox
             {
                 ItemsSource = familyModels,
+                ItemTemplate = ModelFamilyIcon.BuildComboItemTemplate(),
                 SelectedItem = currentOpt is not null && familyModels.Contains(currentOpt.Model, StringComparer.OrdinalIgnoreCase)
                     ? familyModels.First(m => m.Equals(currentOpt.Model, StringComparison.OrdinalIgnoreCase))
                     : familyModels.FirstOrDefault(),

@@ -18,10 +18,7 @@
                     <StackPanel VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock Text="Codex" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                            <Border Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}"
-                                    BorderThickness="1" CornerRadius="5" Padding="7,1" Margin="8,0,0,0" VerticalAlignment="Center">
-                                <TextBlock x:Name="ActCodexPlanText" Text="ChatGPT" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimary}"/>
-                            </Border>
+                            <TextBlock x:Name="ActCodexPlanText" Text="ChatGPT" Style="{StaticResource Meta}" FontSize="11" Margin="7,1,0,0" VerticalAlignment="Center"/>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,2,0,0" VerticalAlignment="Center">
                             <Ellipse x:Name="ActProvCodexDot" Width="6.5" Height="6.5" Fill="{DynamicResource TextMuted}" Margin="0,0,6,0" VerticalAlignment="Center"/>
@@ -43,10 +40,7 @@
                     <StackPanel VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock Text="Antigravity" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                            <Border Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}"
-                                    BorderThickness="1" CornerRadius="5" Padding="7,1" Margin="8,0,0,0" VerticalAlignment="Center">
-                                <TextBlock x:Name="ActAgPlanText" Text="Cuota" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimary}"/>
-                            </Border>
+                            <TextBlock x:Name="ActAgPlanText" Text="Cuota" Style="{StaticResource Meta}" FontSize="11" Margin="7,1,0,0" VerticalAlignment="Center"/>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,2,0,0" VerticalAlignment="Center">
                             <Ellipse x:Name="ActProvAgDot" Width="6.5" Height="6.5" Fill="{DynamicResource TextMuted}" Margin="0,0,6,0" VerticalAlignment="Center"/>
@@ -68,10 +62,7 @@
                     <StackPanel VerticalAlignment="Center">
                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                             <TextBlock Text="Claude Code" FontSize="14.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                            <Border Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}"
-                                    BorderThickness="1" CornerRadius="5" Padding="7,1" Margin="8,0,0,0" VerticalAlignment="Center">
-                                <TextBlock x:Name="ActClaudePlanText" Text="Claude" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimary}"/>
-                            </Border>
+                            <TextBlock x:Name="ActClaudePlanText" Text="Claude" Style="{StaticResource Meta}" FontSize="11" Margin="7,1,0,0" VerticalAlignment="Center"/>
                         </StackPanel>
                         <StackPanel Orientation="Horizontal" Margin="0,2,0,0" VerticalAlignment="Center">
                             <Ellipse x:Name="ActProvClaudeDot" Width="6.5" Height="6.5" Fill="{DynamicResource TextMuted}" Margin="0,0,6,0" VerticalAlignment="Center"/>

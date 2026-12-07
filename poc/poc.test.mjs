@@ -695,7 +695,7 @@ function impactFixture(options = {}) {
     ],
     turns: new Map((options.others ?? []).map(other => [other.key, other])),
   };
-  const series = quotaObservations(history, options.live ?? [], Date.parse(at(30)));
+  const series = quotaObservations(history, options.live ?? [], options.until ?? Date.parse(at(30)));
   return interactionQuota(series, turn, history);
 }
 
@@ -1281,4 +1281,158 @@ test('quotaRankings incluye session y project en chats y prompts para drill-down
   assert.ok(rank5h.prompts.every(p => p.session && p.project), 'every prompt ranking row must include session and project');
   assert.equal(rank5h.chats.filter(c => c.project === 'Proyecto Alpha').length, 8);
   assert.equal(rank5h.chats.filter(c => c.project === 'Proyecto Beta').length, 7);
+});
+
+test('primer prompt tras reinicio (0 % ocioso con reset deslizante) mide la baja completa', () => {
+  const [impact] = impactFixture({
+    until: Date.parse(at(200)),
+    turn: { startedAt: at(100), endedAt: at(120), firstRequest: Date.parse(at(102)), lastRequest: Date.parse(at(118)) },
+    snapshots: add => [
+      add(95, 0, { resetsAt: at(18095), source: 'agy-cli' }),
+      add(125, 3.45, { resetsAt: at(18102), source: 'agy-cli' }),
+    ],
+  });
+  assert.equal(impact.status, 'observed');
+  assert.equal(impact.deltaPp, 3.45);
+  assert.equal(impact.resetsAt, at(18102));
+});
+
+test('turno que cruza un reinicio programado suma tramo previo y posterior si hay muestreo cercano, y rechaza brecha ciega', () => {
+  // Tight pre-reset sampling: reset at 18000, last pre-reset reading at 17970 (30s gap <= 95s)
+  const [tight] = impactFixture({
+    until: Date.parse(at(18200)),
+    turn: { startedAt: at(17900), endedAt: at(18050), firstRequest: Date.parse(at(17905)), lastRequest: Date.parse(at(18045)) },
+    snapshots: add => [
+      add(17890, 80, { resetsAt: at(18000) }),
+      add(17970, 83, { resetsAt: at(18000) }),
+      add(18020, 2, { resetsAt: at(36000) }),
+      add(18060, 4, { resetsAt: at(36000) }),
+    ],
+  });
+  assert.equal(tight.status, 'observed');
+  assert.equal(tight.crossedReset, true);
+  assert.equal(tight.deltaPp, 7);
+
+  // Blind gap > 120s before reset: must reject as discontinuity instead of undercounting
+  const [blind] = impactFixture({
+    until: Date.parse(at(18200)),
+    turn: { startedAt: at(17800), endedAt: at(18050), firstRequest: Date.parse(at(17805)), lastRequest: Date.parse(at(18045)) },
+    snapshots: add => [
+      add(17790, 80, { resetsAt: at(18000) }),
+      add(18060, 4, { resetsAt: at(36000) }),
+    ],
+  });
+  assert.equal(blind.status, 'discontinuity');
+  assert.equal(blind.deltaPp, null);
+});
+
+test('cambio de cuenta (salto prematuro de reset) separa regímenes y no ensucia turnos que lo cruzan', () => {
+  const time = seconds => Date.parse(at(seconds));
+  const turn = (key, s, e) => ({
+    key, session: 'chat-a', composer: true, scope: 'same',
+    started: time(s), ended: time(e), first: time(s + 1), last: time(e - 1),
+  });
+  const turns = [
+    turn('acct-a-1', 100, 120),
+    turn('switch-straddle', 200, 260),
+    turn('acct-b-1', 320, 340),
+    turn('acct-a-return', 500, 520),
+  ];
+  const resetA = at(500000); // ~5.8 days ahead (within 7d window)
+  const resetB = at(580000); // Different account's weekly reset (~6.7 days ahead, within 7d window)
+  const snapshots = [
+    [95, 40, resetA], [125, 42, resetA],
+    [195, 42, resetA], [265, 25, resetB], // Account switch A -> B mid-turn!
+    [315, 25, resetB], [345, 27, resetB],
+    [495, 42, resetA], [525, 45, resetA], // Switched back B -> A
+  ].map(([t, used, r]) => ({
+    pool: 'gemini', minutes: 10080, usedPercent: used, resetsAt: r,
+    time: time(t), scope: 'same', source: 'agy-cli', plan: 'Antigravity',
+  }));
+  const history = {
+    selectedSession: 'chat-a', sessionCatalog: [{ reference: 'chat-a' }],
+    snapshots,
+    turns: new Map(turns.map(t => [t.key, t])),
+    requests: new Map(turns.map(t => [t.key, { turn: t.key, time: t.last, scope: 'same', model: 'gemini-4', usage: { input_tokens: 1 } }])),
+  };
+  const buckets = [{ pool: 'gemini', minutes: 10080 }];
+  const res = interactionSummary(history, 0, time(600), [], true, { buckets });
+  const byRef = new Map(res.turns.map(t => [t.reference, t.quota[0]]));
+  assert.equal(byRef.get('acct-a-1').deltaPp, 2);
+  assert.equal(byRef.get('switch-straddle').status, 'discontinuity');
+  assert.equal(byRef.get('switch-straddle').deltaPp, null);
+  assert.equal(byRef.get('acct-b-1').deltaPp, 2);
+  assert.equal(byRef.get('acct-a-return').deltaPp, 3);
+  // A -> B -> A must produce 3 separate chronological weekly episodes (never merging A before and after B)
+  assert.equal(res.sessionQuotaHistory.weeks.length, 3);
+});
+
+test('jitter de réplicas en Antigravity (<= 1 pp) no produce discontinuidad falsa pero caídas reales sí', () => {
+  const agy = { source: 'agy-cli' };
+  const [jitterSmall] = impactFixture({ snapshots: add => [
+    add(8, 36.079, agy), add(21, 35.8665, agy),
+  ] });
+  assert.equal(jitterSmall.status, 'observed');
+  assert.equal(jitterSmall.deltaPp, 0);
+  assert.equal(jitterSmall.fluctuated, true);
+
+  // Real observed Antigravity replica desync reaches ~0.92 pp between Replica A & Replica B on same resetsAt
+  const [jitterReplica] = impactFixture({ snapshots: add => [
+    add(8, 45.2976, agy), add(21, 44.7004, agy),
+  ] });
+  assert.equal(jitterReplica.status, 'observed');
+  assert.equal(jitterReplica.deltaPp, 0);
+  assert.equal(jitterReplica.fluctuated, true);
+
+  const [realDrop] = impactFixture({ snapshots: add => [
+    add(8, 36.0, agy), add(21, 30.0, agy),
+  ] });
+  assert.equal(realDrop.status, 'discontinuity');
+});
+
+test('empiricalWeeklyCalibration calibra con precisión tick-a-tick en Codex y rechaza muestras chicas', async () => {
+  const { empiricalWeeklyCalibration } = await import('./analytics/interaction-quota.mjs');
+  const base = Date.parse('2026-12-06T20:00:00Z');
+  const r5 = new Date(base + 300 * 60_000).toISOString();
+  const rw = new Date(base + 10080 * 60_000).toISOString();
+  const mk = (mins, pts) => pts.map(([sec, used]) => ({
+    pool: 'codex', minutes: mins, plan: 'plus', time: base + sec * 1000,
+    usedPercent: used, resetsAt: mins === 300 ? r5 : rw,
+  }));
+
+  // Small sample (< 5% weekly) must refuse to calibrate rather than fabricate a noisy ratio.
+  const weakSeries = new Map([
+    [300, mk(300, [[0, 6], [60, 18]])],
+    [10080, mk(10080, [[0, 88], [60, 90]])],
+  ]);
+  assert.deepEqual(empiricalWeeklyCalibration(weakSeries), []);
+
+  // Real Codex Plus tick sequence: wk 89->95 (+6%) over 5h 11->50 (+39%) => 1 wk% = 6.50 5h%.
+  const strongSeries = new Map([
+    [300, mk(300, [[0, 6], [10, 11], [20, 18], [30, 25], [40, 31], [50, 37], [60, 44], [70, 50], [80, 51]])],
+    [10080, mk(10080, [[0, 88], [10, 89], [20, 90], [30, 91], [40, 92], [50, 93], [60, 94], [70, 95], [80, 95]])],
+  ]);
+  const [cal] = empiricalWeeklyCalibration(strongSeries);
+  assert.ok(cal);
+  assert.equal(cal.pool, 'codex');
+  assert.equal(cal.plan, 'plus');
+  assert.equal(cal.isIntegerMeter, true);
+  assert.equal(cal.sum5h, 39);
+  assert.equal(cal.sumWeek, 6);
+  assert.equal(cal.ratio5hPer1PctWeek, 6.5);
+  assert.ok(cal.maxRelativeErrorPct <= 20);
+});
+
+test('estimateBenchmarkValue incluye corridas observadas con 0 % semanal para evitar sesgo en medidores enteros', async () => {
+  const { estimateBenchmarkValue } = await import('./analytics/benchmark-value.mjs');
+  // 4 Codex runs at $0.50 each: drops [0, 1, 0, 1] -> total $2.00 / 2% = $1.00 per 1% ($100/week), NOT $0.50 per 1% ($50/week)
+  const summary = estimateBenchmarkValue([
+    { usd: { low: 0.5, high: 0.5 }, hours: { Status: 'observed', Drop: 4 }, week: { Status: 'observed', Drop: 0 }, durationMs: 300_000 },
+    { usd: { low: 0.5, high: 0.5 }, hours: { Status: 'observed', Drop: 4 }, week: { Status: 'observed', Drop: 1 }, durationMs: 300_000 },
+    { usd: { low: 0.5, high: 0.5 }, hours: { Status: 'observed', Drop: 4 }, week: { Status: 'observed', Drop: 0 }, durationMs: 300_000 },
+    { usd: { low: 0.5, high: 0.5 }, hours: { Status: 'observed', Drop: 4 }, week: { Status: 'observed', Drop: 1 }, durationMs: 300_000 },
+  ]);
+  assert.equal(summary.week.samples, 4);
+  assert.equal(summary.week.low, 100);
+  assert.equal(summary.week.attempts, 200);
 });

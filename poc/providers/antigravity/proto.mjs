@@ -1,6 +1,8 @@
 // Zero-dependency Protobuf wire decoder for Antigravity local SQLite conversation blobs.
 // Pure, read-only parser independent of UI and attribution rules.
 
+import { loadAppConfig } from '../../shared/config.mjs';
+
 function readVarint(buf, pos) {
   let value = 0n;
   let shift = 0n;
@@ -73,18 +75,34 @@ function decodeUtf8(buf, maxBytes = 512) {
   return slice.toString('utf8');
 }
 
-// Locally verified Antigravity model_enum -> display label table (correlated via transcript metadata).
-const KNOWN_MODELS = new Map([
-  [1401, 'Claude Opus 5.5 (Medium)'],
-  [1417, 'Gemini 4 Argon (High)'],
-  [1418, 'Gemini 4 Argon (Medium)'],
-  [1526, 'Gemini 4 Hydrogen (Medium)'],
-  [1530, 'Gemini 4 Hydrogen (High)'],
-  [1532, 'Gemini 4 Neon (High)'],
-  [1533, 'Gemini 4 Neon (Medium)'],
-  [1534, 'Gemini 4 Neon (Low)'],
-  [1535, 'Gemini 4 Neon (XHigh)'],
-]);
+// Antigravity model_enum -> display label table loaded from config/app-config.json (with built-in defaults).
+const DEFAULT_KNOWN_MODELS = {
+  1401: 'Claude Opus 5.5 (Medium)',
+  1417: 'Gemini 4 Argon (High)',
+  1418: 'Gemini 4 Argon (Medium)',
+  1526: 'Gemini 4 Hydrogen (Medium)',
+  1530: 'Gemini 4 Hydrogen (High)',
+  1532: 'Gemini 4 Neon (High)',
+  1533: 'Gemini 4 Neon (Medium)',
+  1534: 'Gemini 4 Neon (Low)',
+  1535: 'Gemini 4 Neon (XHigh)',
+};
+
+function buildKnownModelsMap() {
+  const map = new Map(Object.entries(DEFAULT_KNOWN_MODELS).map(([k, v]) => [Number(k), v]));
+  const configured = loadAppConfig().tools?.antigravityModelEnums;
+  if (configured && typeof configured === 'object') {
+    for (const [k, v] of Object.entries(configured)) {
+      const id = Number(k);
+      if (Number.isSafeInteger(id) && id > 0 && typeof v === 'string' && v.trim()) {
+        map.set(id, v.trim());
+      }
+    }
+  }
+  return map;
+}
+
+const KNOWN_MODELS = buildKnownModelsMap();
 
 const EFFORT_TITLE = new Map([
   ['none', 'None'], ['minimal', 'Minimal'], ['low', 'Low'],

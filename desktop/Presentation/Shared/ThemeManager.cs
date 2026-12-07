@@ -48,20 +48,6 @@ internal static class ThemeManager
             "Presentation/Themes/Palettes/PlumMagenta.Dark.xaml",
             "Presentation/Themes/Palettes/PlumMagenta.Light.xaml",
             "#181122", "#DB2777", "#06B6D4"),
-        new(
-            "noir-champagne",
-            "Noir & Champagne",
-            "Negro OLED · dorado · pizarra",
-            "Presentation/Themes/Palettes/NoirChampagne.Dark.xaml",
-            "Presentation/Themes/Palettes/NoirChampagne.Light.xaml",
-            "#08080A", "#D4A23E", "#94A3B8"),
-        new(
-            "nordic-frost",
-            "Nordic Frost",
-            "Noche ártica · glaciar · coral",
-            "Presentation/Themes/Palettes/NordicFrost.Dark.xaml",
-            "Presentation/Themes/Palettes/NordicFrost.Light.xaml",
-            "#131E2D", "#0EA5E9", "#F97362"),
     ];
 
     private static readonly HashSet<string> AllPalettePaths = new(

@@ -590,6 +590,26 @@ internal static class CodexLocator
             if (ResolveCodexCliFromCandidate(candidate) is { } found) return found;
         }
 
+        // Probe additional fixed drives (D:\, E:\, …) and custom package manager roots
+        foreach (var candidate in WindowsDiscovery.ExpandAcrossDrives(
+            @"Program Files\OpenAI\Codex\app\resources\codex.exe",
+            @"Program Files\OpenAI\Codex\resources\codex.exe",
+            @"Program Files\Codex\resources\codex.exe",
+            @"Tools\codex\codex.exe",
+            @"scoop\shims\codex.exe",
+            @"ProgramData\scoop\shims\codex.exe",
+            @"ProgramData\chocolatey\bin\codex.exe"))
+        {
+            if (ResolveCodexCliFromCandidate(candidate) is { } found) return found;
+        }
+        foreach (var pmRoot in WindowsDiscovery.GetPackageManagerRoots())
+        {
+            foreach (var rel in new[] { @"shims\codex.exe", @"shims\codex.cmd", @"bin\codex.exe", @"bin\codex.cmd", "codex.exe", "codex.cmd" })
+            {
+                if (ResolveCodexCliFromCandidate(Path.Combine(pmRoot, rel)) is { } found) return found;
+            }
+        }
+
         // WinGet packages and Squirrel-style %LOCALAPPDATA%\Codex\app-*
         foreach (var (rootDir, pattern, depth) in new[]
         {

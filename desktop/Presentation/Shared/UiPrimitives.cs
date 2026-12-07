@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using QuotaLab.Core.Json;
 using QuotaLab.Modules.Benchmarks.Domain;
@@ -28,7 +29,76 @@ internal static class Ui
 
     internal static Brush Theme(string key) => (Brush)Application.Current.Resources[key];
     internal static SolidColorBrush ThemeSolid(string key) => (SolidColorBrush)Application.Current.Resources[key];
+    internal static Effect? HoverGlow() => Application.Current.TryFindResource("AccentHoverGlow") as Effect;
+    internal static Effect? PopupShadow() => Application.Current.TryFindResource("PopupElevationShadow") as Effect;
     internal static Style FindStyle(string key) => (Style)Application.Current.FindResource(key);
+
+    /// <summary>
+    /// Renders a clean visual consumption indicator ("↓ 17,86 %") with subtle danger-tinted down arrow
+    /// and crisp value typography (no confusing minus signs or heavy chips).
+    /// </summary>
+    internal static StackPanel BuildDropIndicator(
+        double value,
+        string? unitSuffix = null,
+        double fontSize = 11.5,
+        bool isWeekly = false)
+    {
+        var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+        if (value > 0)
+        {
+            row.Children.Add(new TextBlock
+            {
+                Text = "↓",
+                Foreground = Theme("AccentDanger"),
+                FontSize = fontSize,
+                FontWeight = FontWeights.Bold,
+                Margin = new Thickness(0, 0, 2.5, 0),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+            var heavy = isWeekly ? value >= 5.0 : value >= 15.0;
+            var medium = isWeekly ? value >= 2.0 : value >= 5.0;
+            var valBrush = heavy ? Theme("AccentDanger")
+                : medium ? Theme("AccentAmber")
+                : Theme("TextPrimary");
+            row.Children.Add(new TextBlock
+            {
+                Text = Percent(value),
+                Foreground = valBrush,
+                FontSize = fontSize,
+                FontWeight = FontWeights.SemiBold,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+        else
+        {
+            row.Children.Add(new TextBlock
+            {
+                Text = Percent(value),
+                Foreground = Theme("TextMuted"),
+                FontSize = fontSize,
+                FontWeight = FontWeights.Medium,
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+        if (!string.IsNullOrEmpty(unitSuffix))
+        {
+            row.Children.Add(new TextBlock
+            {
+                Text = " " + unitSuffix,
+                Foreground = Theme("TextMuted"),
+                FontSize = Math.Max(10, fontSize - 1),
+                VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+        return row;
+    }
+
+    internal static string FormatDropText(double? value) => value switch
+    {
+        null => "—",
+        > 0 => "↓ " + Percent(value),
+        _ => Percent(value),
+    };
 
     internal static Brush PctBrush(double? pct, Brush normal, Brush warn, Brush danger) => pct switch
     {
@@ -50,6 +120,53 @@ internal static class Ui
             Width = 16,
             Height = 16,
         };
+        return new Viewbox
+        {
+            Width = size,
+            Height = size,
+            Margin = margin ?? new Thickness(0, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+            Child = path,
+            IsHitTestVisible = false,
+        };
+    }
+
+    internal static string? ResolveModelFamily(string? modelName) =>
+        QuotaLab.Core.Formatting.Formatters.ResolveModelFamily(modelName);
+
+    internal static Viewbox? ModelFamilyBadge(string? modelName, double size = 13.5, Thickness? margin = null)
+    {
+        var family = ResolveModelFamily(modelName);
+        if (family is null) return null;
+        var geoKey = family switch
+        {
+            "gemini" => "GeminiBrandGeo",
+            "claude" => "ClaudeBrandGeo",
+            "openai" => "OpenAiBrandGeo",
+            _ => "AntigravityBrandGeo",
+        };
+        var path = new System.Windows.Shapes.Path
+        {
+            Data = (Geometry)Application.Current.FindResource(geoKey),
+            Stretch = Stretch.Uniform,
+            Width = 24,
+            Height = 24,
+        };
+        switch (family)
+        {
+            case "gemini":
+                path.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "GeminiBrandBrush");
+                break;
+            case "claude":
+                path.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "ClaudeBrandBrush");
+                break;
+            case "openai":
+                path.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "TextPrimary");
+                break;
+            default:
+                path.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "AntigravityBrandBrush");
+                break;
+        }
         return new Viewbox
         {
             Width = size,
@@ -171,8 +288,8 @@ internal static class Ui
         host.Children.Clear();
         var accent = Theme("AccentPrimary");
         var amber = Theme("AccentAmber");
+        var unassigned = Theme("QuotaUnassigned");
         var muted = Theme("TextMuted");
-        var border = Theme("BorderSubtle");
 
         void AddSwatch(Brush fill, double opacity, string label, bool outline = false)
         {
@@ -189,7 +306,7 @@ internal static class Ui
                 CornerRadius = new CornerRadius(2),
                 Background = fill,
                 Opacity = opacity,
-                BorderBrush = outline ? border : Brushes.Transparent,
+                BorderBrush = outline ? fill : Brushes.Transparent,
                 BorderThickness = new Thickness(outline ? 1 : 0),
                 VerticalAlignment = VerticalAlignment.Center,
                 Margin = new Thickness(0, 0, 5, 0),
@@ -206,7 +323,7 @@ internal static class Ui
 
         AddSwatch(accent, 1.0, "Exactos medidos");
         AddSwatch(amber, 1.0, "Parciales");
-        AddSwatch(muted, 0.30, scopedToSubset ? "Resto de la cuenta" : "Sin aislar / otros", outline: true);
+        AddSwatch(unassigned, scopedToSubset ? 0.58 : 0.72, scopedToSubset ? "Resto de la cuenta" : "Sin aislar / otros", outline: true);
 
         host.Children.Add(new TextBlock
         {
@@ -336,7 +453,63 @@ internal static class Ui
     }
 
     /// <summary>
-    /// Shared collapsible test breakdown list (failed in danger + passed in muted).
+    /// Positions a 2-column Star-width proportional reference marker (weekly pace / break-even)
+    /// cleanly across Overview, Activity KPIs, and Plan Value bars.
+    /// </summary>
+    internal static void SetProportionalMarker(Grid? track, double? pct, string? tooltip = null)
+    {
+        if (track is null) return;
+        if (pct is not { } value || !double.IsFinite(value))
+        {
+            track.Visibility = Visibility.Collapsed;
+            track.ToolTip = null;
+            return;
+        }
+        var clamped = Math.Clamp(value, 2.0, 98.0);
+        track.ColumnDefinitions[0].Width = new GridLength(clamped, GridUnitType.Star);
+        track.ColumnDefinitions[1].Width = new GridLength(100.0 - clamped, GridUnitType.Star);
+        track.ToolTip = tooltip;
+        track.Visibility = Visibility.Visible;
+    }
+
+    /// <summary>
+    /// Renders a compact preview (up to 4 items) of failed test names with overflow hint.
+    /// Shared by Leaderboard Group Detail and Versus Batch Detail cards.
+    /// </summary>
+    internal static StackPanel? BuildFailedTestsSummary(BenchmarkEvaluation? evaluation, double leftMargin = 2, string overflowSuffix = "")
+    {
+        var failed = BenchmarkStore.ExtractFailedTests(evaluation);
+        if (failed.Length == 0) return null;
+        var danger = Theme("AccentDanger");
+        var muted = Theme("TextMuted");
+        var panel = new StackPanel { Margin = new Thickness(leftMargin, 6, 0, 0) };
+        foreach (var t in failed.Take(4))
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Text = "✗  " + BenchmarkStore.HumanizeTestName(t),
+                Foreground = danger,
+                FontSize = 11.2,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                Margin = new Thickness(0, 0, 0, 1.5),
+                ToolTip = t,
+            });
+        }
+        if (failed.Length > 4)
+        {
+            panel.Children.Add(new TextBlock
+            {
+                Text = $"+{failed.Length - 4} fallos más{overflowSuffix}",
+                Foreground = muted,
+                FontSize = 10.5,
+            });
+        }
+        return panel;
+    }
+
+    /// <summary>
+    /// Shared collapsible test breakdown list (failed in danger + passed in muted) inside a bounded scroll area
+    /// so expanding 20–40 tests never overflows the screen vertically.
     /// </summary>
     internal static UIElement? BuildTestBreakdownExpander(BenchmarkEvaluation? evaluation, bool expandFailures = false)
     {
@@ -356,12 +529,18 @@ internal static class Ui
             IsExpanded = expandFailures && failed.Length > 0,
             Margin = new Thickness(0, 5, 0, 0),
         };
-        var sp = new StackPanel { Margin = new Thickness(8, 4, 0, 0) };
+        var sp = new StackPanel { Margin = new Thickness(6, 4, 4, 2) };
         foreach (var t in failed)
-            sp.Children.Add(new TextBlock { Text = "✗  " + BenchmarkStore.HumanizeTestName(t), Foreground = danger, FontSize = 11.5, Margin = new Thickness(0, 0, 0, 2), ToolTip = t });
+            sp.Children.Add(new TextBlock { Text = "✗  " + BenchmarkStore.HumanizeTestName(t), Foreground = danger, FontSize = 11.2, Margin = new Thickness(0, 0, 0, 2), TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = t });
         foreach (var t in passed)
-            sp.Children.Add(new TextBlock { Text = "✓  " + BenchmarkStore.HumanizeTestName(t), Foreground = muted, FontSize = 11, Margin = new Thickness(0, 0, 0, 2), ToolTip = t });
-        exp.Content = sp;
+            sp.Children.Add(new TextBlock { Text = "✓  " + BenchmarkStore.HumanizeTestName(t), Foreground = muted, FontSize = 10.8, Margin = new Thickness(0, 0, 0, 2), TextTrimming = TextTrimming.CharacterEllipsis, ToolTip = t });
+        exp.Content = new ScrollViewer
+        {
+            MaxHeight = 148,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Content = sp,
+        };
         return exp;
     }
 
@@ -424,5 +603,130 @@ internal static class Ui
         foreach (var border in menuList.Children.OfType<Border>())
             if (border.Tag is CheckBox { Tag: string key } cb)
                 cb.IsChecked = isChecked(key);
+    }
+}
+
+public static class ModelFamilyIcon
+{
+    public static readonly System.Windows.Data.IValueConverter Geo = new FamilyGeoConverter();
+    public static readonly System.Windows.Data.IValueConverter Brush = new FamilyBrushConverter();
+    public static readonly System.Windows.Data.IValueConverter Visibility = new FamilyVisibilityConverter();
+
+    internal static DataTemplate BuildComboItemTemplate()
+    {
+        var panel = new FrameworkElementFactory(typeof(StackPanel));
+        panel.SetValue(StackPanel.OrientationProperty, Orientation.Horizontal);
+        panel.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+
+        var path = new FrameworkElementFactory(typeof(System.Windows.Shapes.Path));
+        path.SetValue(FrameworkElement.WidthProperty, 24.0);
+        path.SetValue(FrameworkElement.HeightProperty, 24.0);
+        path.SetValue(System.Windows.Shapes.Shape.StretchProperty, Stretch.Uniform);
+        path.SetBinding(System.Windows.Shapes.Path.DataProperty, new System.Windows.Data.Binding(".") { Converter = Geo });
+        path.SetBinding(System.Windows.Shapes.Shape.FillProperty, new System.Windows.Data.Binding(".") { Converter = Brush });
+
+        var vb = new FrameworkElementFactory(typeof(Viewbox));
+        vb.SetValue(FrameworkElement.WidthProperty, 13.0);
+        vb.SetValue(FrameworkElement.HeightProperty, 13.0);
+        vb.SetValue(FrameworkElement.MarginProperty, new Thickness(0, 0, 6, 0));
+        vb.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+        vb.SetBinding(UIElement.VisibilityProperty, new System.Windows.Data.Binding(".") { Converter = Visibility });
+        vb.AppendChild(path);
+
+        var tb = new FrameworkElementFactory(typeof(TextBlock));
+        tb.SetBinding(TextBlock.TextProperty, new System.Windows.Data.Binding("."));
+        tb.SetValue(TextBlock.TextTrimmingProperty, TextTrimming.CharacterEllipsis);
+        tb.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
+
+        panel.AppendChild(vb);
+        panel.AppendChild(tb);
+        return new DataTemplate { VisualTree = panel };
+    }
+
+    private sealed class FamilyGeoConverter : System.Windows.Data.IValueConverter
+    {
+        public object? Convert(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture)
+        {
+            var key = Ui.ResolveModelFamily(value as string) switch
+            {
+                "gemini" => "GeminiBrandGeo",
+                "claude" => "ClaudeBrandGeo",
+                "openai" => "OpenAiBrandGeo",
+                "orchestrator" => "AntigravityBrandGeo",
+                _ => null,
+            };
+            return key is null ? null : Application.Current.TryFindResource(key);
+        }
+
+        public object ConvertBack(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture) =>
+            System.Windows.Data.Binding.DoNothing;
+    }
+
+    private sealed class FamilyBrushConverter : System.Windows.Data.IValueConverter
+    {
+        public object? Convert(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture)
+        {
+            var key = Ui.ResolveModelFamily(value as string) switch
+            {
+                "gemini" => "GeminiBrandBrush",
+                "claude" => "ClaudeBrandBrush",
+                "openai" => "TextPrimary",
+                "orchestrator" => "AntigravityBrandBrush",
+                _ => "TextMuted",
+            };
+            return Application.Current.TryFindResource(key) ?? Brushes.Gray;
+        }
+
+        public object ConvertBack(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture) =>
+            System.Windows.Data.Binding.DoNothing;
+    }
+
+    private sealed class FamilyVisibilityConverter : System.Windows.Data.IValueConverter
+    {
+        public object Convert(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture) =>
+            Ui.ResolveModelFamily(value as string) is not null ? System.Windows.Visibility.Visible : System.Windows.Visibility.Collapsed;
+
+        public object ConvertBack(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture) =>
+            System.Windows.Data.Binding.DoNothing;
+    }
+}
+
+public static class SemanticCellBrush
+{
+    public static readonly System.Windows.Data.IValueConverter Delta = new DeltaBrushConverter();
+    public static readonly System.Windows.Data.IValueConverter Verdict = new VerdictBrushConverter();
+
+    private static Brush Lookup(string key) =>
+        Application.Current.TryFindResource(key) as Brush ?? Brushes.Gray;
+
+    private sealed class DeltaBrushConverter : System.Windows.Data.IValueConverter
+    {
+        public object Convert(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture)
+        {
+            var text = (value as string)?.Trim() ?? "";
+            if (text.Length == 0 || text == "—" || text == "0 pp" || text == "0 %") return Lookup("TextMuted");
+            if (text.StartsWith('+')) return Lookup("AccentSuccess");
+            if (text.StartsWith('-') || text.StartsWith('−')) return Lookup("AccentDanger");
+            return Lookup("AccentPrimary");
+        }
+
+        public object ConvertBack(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture) =>
+            System.Windows.Data.Binding.DoNothing;
+    }
+
+    private sealed class VerdictBrushConverter : System.Windows.Data.IValueConverter
+    {
+        public object Convert(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture)
+        {
+            var text = (value as string)?.Trim() ?? "";
+            if (text.StartsWith('✓')) return Lookup("AccentSuccess");
+            if (text.StartsWith('✗')) return Lookup("AccentDanger");
+            if (text.StartsWith('⏱') || text.Contains("Revisar", StringComparison.OrdinalIgnoreCase) || text.Contains("Tiempo", StringComparison.OrdinalIgnoreCase))
+                return Lookup("AccentAmber");
+            return Lookup("TextMuted");
+        }
+
+        public object ConvertBack(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture) =>
+            System.Windows.Data.Binding.DoNothing;
     }
 }

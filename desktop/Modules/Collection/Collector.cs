@@ -41,7 +41,8 @@ internal sealed class Collector
 
     internal async Task<Process> StartAsync(bool watch, bool quotaOnly = false, bool benchmarkModels = false)
     {
-        var start = new ProcessStartInfo(AppConfig.Current.ResolveNode())
+        var nodeBin = RuntimeManager.InspectById("node").ExecutablePath ?? AppConfig.Current.ResolveNode();
+        var start = new ProcessStartInfo(nodeBin)
         {
             UseShellExecute = false,
             CreateNoWindow = true,

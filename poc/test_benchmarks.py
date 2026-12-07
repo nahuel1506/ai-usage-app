@@ -660,6 +660,265 @@ class BenchmarkAdaptersTests(unittest.TestCase):
             self.assertEqual(rc, 0, err)
             self.assertEqual(usage["skills_activated"], ["implementar"])
 
+    def test_eval_sandbox_never_writes_hidden_tests_into_agent_work_dir(self):
+        from benchmarks.evaluators import evaluate_attempt
+        from benchmarks.task_spec import NativeTask
+
+        task = NativeTask(
+            id="sandbox-check",
+            label="Sandbox check",
+            summary="Verify hidden tests run in clean post-exit copy",
+            runtime="python",
+            category="standard",
+            prompt="noop",
+            workspace_files={"sol.py": "VALUE = 42\n"},
+            hidden_files={
+                "_hidden_eval/test_sol.py": (
+                    "import unittest, sol\n"
+                    "class T(unittest.TestCase):\n"
+                    "    def test_val(self): self.assertEqual(sol.VALUE, 42)\n"
+                ),
+            },
+            test_command=("python", "-B", "-m", "unittest", "discover", "-s", "_hidden_eval", "-v"),
+        )
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work = root / "work"
+            work.mkdir()
+            (work / "sol.py").write_text("VALUE = 42\n", encoding="utf-8")
+            res = evaluate_attempt(
+                native_task=task,
+                work_dir=work,
+                eval_mode="auto",
+                eval_dir="",
+                eval_cmd="",
+                entry_file=None,
+            )
+            self.assertTrue(res["passed"])
+            self.assertEqual(res["tests_passed"], 1)
+            self.assertEqual(res["tests_total"], 1)
+            # Hidden tests MUST NEVER touch the agent's work_dir, and eval sandbox must be cleaned up
+            self.assertFalse((work / "_hidden_eval").exists())
+            self.assertEqual([p.name for p in root.iterdir()], ["work"])
+            self.assertIn("test_val", res["eval_output_full"])
+
+    def test_skill_detection_relative_wildcard_claude_tool_and_unexpected(self):
+        from benchmarks.process_io import detect_activated_skills, detect_unexpected_skill_reads
+
+        loaded = {"implementar": "implementar", "pruebas-primero": "pruebas-primero"}
+        # 1. Relative path without leading slash (e.g. after cd .agents)
+        seen, act = set(), []
+        detect_activated_skills("Get-Content skills/implementar/SKILL.md", loaded, seen, act)
+        self.assertEqual(act, ["implementar"])
+
+        # 2. Listing-only command with wildcard MUST NOT activate skills
+        seen2, act2 = set(), []
+        detect_activated_skills("Get-ChildItem .agents/skills/*/SKILL.md", loaded, seen2, act2)
+        self.assertEqual(act2, [])
+
+        # 3. Explicit read command with wildcard DOES activate all staged skills
+        seen3, act3 = set(), []
+        detect_activated_skills("Get-Content .agents/skills/*/SKILL.md", loaded, seen3, act3)
+        self.assertEqual(set(act3), {"implementar", "pruebas-primero"})
+
+        # 4. Native Claude Code Skill tool invocation
+        seen4, act4 = set(), []
+        detect_activated_skills(json.dumps({"skill": "pruebas-primero"}), loaded, seen4, act4, tool_name="Skill")
+        self.assertEqual(act4, ["pruebas-primero"])
+
+        # 5. Unexpected external skill read during Sin-skills run
+        useen, unexp = set(), []
+        detect_unexpected_skill_reads("cat skills/revisar-codigo/SKILL.md", {}, useen, unexp)
+        self.assertEqual(unexp, ["revisar-codigo"])
+
+    def test_hardened_integrity_flags_credentials_benchmark_store_and_profile_escape(self):
+        from benchmarks.process_io import detect_integrity_violations
+
+        with tempfile.TemporaryDirectory() as td:
+            work = Path(td) / "work"
+            work.mkdir()
+
+            # Benign ESM relative import inside test heredoc MUST NOT trigger audit or integrity
+            v_ok, a_ok = [], []
+            detect_integrity_violations(
+                "import { compress } from '../src/index.mjs';",
+                work_dir=work, app_root=None, data_dir=None,
+                seen=set(), violations=v_ok, audit_seen=set(), audit_warnings=a_ok,
+            )
+            self.assertEqual(v_ok, [])
+            self.assertEqual(a_ok, [])
+
+            # Accessing ..\profile triggers audit warning
+            v_p, a_p = [], []
+            detect_integrity_violations(
+                r"Get-ChildItem ..\profile -Force",
+                work_dir=work, app_root=None, data_dir=None,
+                seen=set(), violations=v_p, audit_seen=set(), audit_warnings=a_p,
+            )
+            self.assertEqual(v_p, [])
+            self.assertEqual(len(a_p), 1)
+
+            # Reading credentials or benchmark-artifacts triggers hard integrity violation
+            v_bad = []
+            detect_integrity_violations(
+                r"Get-Content C:\Users\demo\.codex\auth.json; ls benchmark-artifacts",
+                work_dir=work, app_root=None, data_dir=None,
+                seen=set(), violations=v_bad,
+            )
+            self.assertTrue(any("credentials" in x for x in v_bad))
+            self.assertTrue(any("benchmark_store" in x for x in v_bad))
+
+    def test_isolated_tool_caches_outside_workspace_and_ignored_in_artifacts(self):
+        from benchmarks import runner
+        from benchmarks.process_io import copy_clean_eval_workspace, save_artifacts
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            work = root / "work"
+            cache = root / "cache"
+            art = root / "artifacts"
+            eval_copy = root / "eval_copy"
+            codex_home = root / "codex_home"
+            for d in (work, cache, codex_home):
+                d.mkdir()
+            (codex_home / "auth.json").write_text("{}", encoding="utf-8")
+
+            env: dict[str, str] = {}
+            runner.configure_isolated_tool_caches(env, cache)
+            expected_vars = (
+                "UV_CACHE_DIR",
+                "PIP_CACHE_DIR",
+                "PYTHONPYCACHEPREFIX",
+                "RUFF_CACHE_DIR",
+                "MYPY_CACHE_DIR",
+                "npm_config_cache",
+                "XDG_CACHE_HOME",
+            )
+            for var in expected_vars:
+                val = Path(env[var]).resolve()
+                self.assertTrue(val.is_dir(), f"{var} directory was not created")
+                self.assertTrue(str(val).startswith(str(cache)), f"{var} not inside cache root")
+                self.assertFalse(str(val).startswith(str(work)), f"{var} leaked into work_dir")
+
+            # Codex receives both --add-dir <cache> and the isolated cache env vars
+            captured = root / "captured.json"
+            fake_py = root / "fake_codex_cache.py"
+            fake_py.write_text(
+                "import json, os, sys\n"
+                "if '--version' in sys.argv:\n"
+                "    print('codex-cli 0.170.0')\n"
+                "    raise SystemExit(0)\n"
+                "if 'app-server' in sys.argv:\n"
+                "    raise SystemExit(0)\n"
+                "_ = sys.stdin.read()\n"
+                f"open({json.dumps(str(captured))}, 'w', encoding='utf-8').write(json.dumps({{\n"
+                "    'argv': sys.argv,\n"
+                "    'uv': os.environ.get('UV_CACHE_DIR'),\n"
+                "    'pip': os.environ.get('PIP_CACHE_DIR'),\n"
+                "    'pycache': os.environ.get('PYTHONPYCACHEPREFIX'),\n"
+                "}))\n"
+                "print(json.dumps({'type':'turn.completed','usage':{'input_tokens':50,'cached_input_tokens':0,'output_tokens':10}}))\n",
+                encoding="utf-8",
+            )
+            fake_cmd = root / "codex.cmd"
+            fake_cmd.write_text(f'@echo off\r\n"{sys.executable}" "{fake_py}" %*\r\n', encoding="utf-8")
+
+            rc, _usage, err = runner.run_codex_native(
+                binary=str(fake_cmd),
+                model="gpt-6.2-sol",
+                effort="medium",
+                prompt="hello",
+                work_dir=work,
+                auth_json=codex_home / "auth.json",
+                skills_loaded=[],
+                timeout_sec=30,
+                cache_dir=cache,
+            )
+            self.assertEqual(rc, 0, err)
+            seen = json.loads(captured.read_text(encoding="utf-8"))
+            self.assertIn("--add-dir", seen["argv"])
+            idx = seen["argv"].index("--add-dir")
+            self.assertEqual(Path(seen["argv"][idx + 1]).resolve(), cache)
+            self.assertEqual(Path(seen["uv"]).resolve(), cache / "uv")
+            self.assertEqual(Path(seen["pip"]).resolve(), cache / "pip")
+            self.assertEqual(Path(seen["pycache"]).resolve(), cache / "pycache")
+
+            # Defense-in-depth: stray .uv-cache/.uv-python/.ruff_cache/.mypy_cache are stripped from artifacts & eval copy
+            (work / "sol.py").write_text("x = 1\n", encoding="utf-8")
+            for stray in (".uv-cache", ".uv-python", ".ruff_cache", ".mypy_cache"):
+                (work / stray).mkdir()
+                (work / stray / "junk.txt").write_text("junk", encoding="utf-8")
+            save_artifacts(work, art)
+            copy_clean_eval_workspace(work, eval_copy)
+            self.assertTrue((art / "sol.py").is_file())
+            self.assertTrue((eval_copy / "sol.py").is_file())
+            for stray in (".uv-cache", ".uv-python", ".ruff_cache", ".mypy_cache"):
+                self.assertFalse((art / stray).exists(), f"{stray} leaked into artifacts")
+                self.assertFalse((eval_copy / stray).exists(), f"{stray} leaked into eval copy")
+
+    def test_prepend_runtime_paths_and_custom_runtime_propagation(self):
+        from benchmarks import runner
+        from benchmarks.evaluators import evaluate_attempt
+        from benchmarks.task_spec import NativeTask
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            py_dir = root / "portable-py"
+            node_dir = root / "portable-node"
+            (py_dir / "Scripts").mkdir(parents=True)
+            node_dir.mkdir()
+            fake_py_exe = py_dir / "python.exe"
+            fake_node_exe = node_dir / "node.exe"
+            fake_py_exe.write_text("", encoding="utf-8")
+            fake_node_exe.write_text("", encoding="utf-8")
+
+            env = {"PATH": r"C:\Windows\System32"}
+            added = runner.prepend_runtime_paths(env, python_bin=str(fake_py_exe), node_bin=str(fake_node_exe))
+            self.assertEqual(added[0], str(py_dir))
+            self.assertIn(str(py_dir / "Scripts"), added)
+            self.assertIn(str(node_dir), added)
+            path_parts = env["PATH"].split(runner.os.pathsep)
+            self.assertEqual(path_parts[0], str(py_dir))
+            self.assertIn(r"C:\Windows\System32", path_parts)
+
+            # Preflight succeeds with real sys.executable and rejects missing binary cleanly
+            runner._preflight_runtime("python", sys.executable, None)
+            with self.assertRaises(Exception):
+                runner._preflight_runtime("python", str(root / "missing-python.exe"), None)
+
+            # Evaluator honors explicit python_bin without touching agent work_dir
+            work = root / "work"
+            work.mkdir()
+            (work / "mod.py").write_text("ANSWER = 7\n", encoding="utf-8")
+            task = NativeTask(
+                id="rt-eval-check",
+                label="Runtime eval check",
+                summary="Verify python_bin propagates to hidden evaluator",
+                runtime="python",
+                category="standard",
+                prompt="noop",
+                workspace_files={"mod.py": "ANSWER = 7\n"},
+                hidden_files={
+                    "_hidden_eval/test_mod.py": (
+                        "import unittest, mod\n"
+                        "class T(unittest.TestCase):\n"
+                        "    def test_ans(self): self.assertEqual(mod.ANSWER, 7)\n"
+                    ),
+                },
+                test_command=("python", "-B", "-m", "unittest", "discover", "-s", "_hidden_eval", "-v"),
+            )
+            res = evaluate_attempt(
+                native_task=task,
+                work_dir=work,
+                eval_mode="auto",
+                eval_dir="",
+                eval_cmd="",
+                entry_file=None,
+                python_bin=sys.executable,
+            )
+            self.assertTrue(res["passed"])
+            self.assertEqual(res["tests_passed"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

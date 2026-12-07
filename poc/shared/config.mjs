@@ -110,24 +110,37 @@ function mergeSection(base, incoming) {
   return { ...base, ...incoming };
 }
 
+function resolveConfigFiles(fileName) {
+  const sharedDir = dirname(fileURLToPath(import.meta.url));
+  const bundledPath = join(sharedDir, '..', '..', 'config', fileName);
+  const userPath = join(resolveDataFolder(), 'config', fileName);
+  const envCfgDir = process.env.QUOTALAB_CONFIG_DIR?.trim() || process.env.AIUSAGE_CONFIG_DIR?.trim();
+  const envPath = envCfgDir ? join(expandEnvPath(envCfgDir), fileName) : null;
+  return [bundledPath, userPath, envPath].filter(Boolean);
+}
+
 let cachedConfig = null;
+let cachedPricingConfig = null;
+
+export function loadPricingConfig() {
+  if (cachedPricingConfig) return cachedPricingConfig;
+  let merged = null;
+  for (const filePath of resolveConfigFiles('pricing.json')) {
+    const raw = readJsonSafe(filePath);
+    if (!raw || !Array.isArray(raw.tariffs)) continue;
+    merged = raw;
+  }
+  cachedPricingConfig = merged;
+  return cachedPricingConfig;
+}
 
 export function loadAppConfig() {
   if (cachedConfig) return cachedConfig;
 
-  const sharedDir = dirname(fileURLToPath(import.meta.url));
-  const bundledPath = join(sharedDir, '..', '..', 'config', 'app-config.json');
-  const userPath = join(resolveDataFolder(), 'config', 'app-config.json');
-  const envCfgDir = process.env.QUOTALAB_CONFIG_DIR?.trim() || process.env.AIUSAGE_CONFIG_DIR?.trim();
-  const envPath = envCfgDir
-    ? join(expandEnvPath(envCfgDir), 'app-config.json')
-    : null;
-
   let pricing = { ...DEFAULTS.pricing };
   let tools = { ...DEFAULTS.tools };
 
-  for (const filePath of [bundledPath, userPath, envPath]) {
-    if (!filePath) continue;
+  for (const filePath of resolveConfigFiles('app-config.json')) {
     const raw = readJsonSafe(filePath);
     if (!raw) continue;
     pricing = mergeSection(pricing, raw.pricing);

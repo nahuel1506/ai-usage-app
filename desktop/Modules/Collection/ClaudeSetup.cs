@@ -12,6 +12,7 @@ namespace QuotaLab.Modules.Collection;
 /// </summary>
 internal static class ClaudeSetup
 {
+    private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
     private const string BridgeFileName = "claude-statusline-bridge.mjs";
     private const string ChainFileName = "claude-statusline-chain.json";
     private const string QuotaFileName = "claude-statusline-quota.json";
@@ -61,7 +62,7 @@ internal static class ClaudeSetup
             existing["command"]?.GetValue<string>() is { Length: > 0 } prevCmd &&
             !prevCmd.Contains(BridgeFileName, StringComparison.OrdinalIgnoreCase))
         {
-            File.WriteAllText(chainPath, JsonSerializer.Serialize(new { command = prevCmd }), Encoding.UTF8);
+            File.WriteAllText(chainPath, JsonSerializer.Serialize(new { command = prevCmd }), Utf8NoBom);
         }
 
         var bridgeScript = $$"""
@@ -99,7 +100,7 @@ internal static class ClaudeSetup
               } catch {}
             }
             """;
-        File.WriteAllText(bridgePath, bridgeScript, Encoding.UTF8);
+        File.WriteAllText(bridgePath, bridgeScript, Utf8NoBom);
 
         var nodeExe = AppConfig.Current.ResolveNode();
         var command = $"\"{nodeExe}\" \"{bridgePath}\"";
@@ -110,7 +111,7 @@ internal static class ClaudeSetup
         };
 
         var tmpSettings = settingsPath + ".tmp";
-        File.WriteAllText(tmpSettings, settingsObj.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), Encoding.UTF8);
+        File.WriteAllText(tmpSettings, settingsObj.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), Utf8NoBom);
         File.Move(tmpSettings, settingsPath, overwrite: true);
     }
 }

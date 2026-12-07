@@ -106,15 +106,14 @@ public partial class MainWindow
         if (!IsLoaded || updatingBenchmarkPrice || ValueUi.BenchmarkValueMonthly is null) return;
         var prices = EnsureMonthlyPricesLoaded();
         var (planKey, _) = DetectProviderPlanKeyAndLabel(valueProvider);
-        var amount = ValueUi.BenchmarkValueMonthly.Text.Trim().Replace(',', '.');
-        if (double.TryParse(amount, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var price)
-            && double.IsFinite(price) && price >= 0)
+        var raw = ValueUi.BenchmarkValueMonthly.Text.Trim();
+        if (TryParseUserDecimal(raw, out var price) && price >= 0)
         {
             prices[planKey] = price;
             prices[valueProvider.ToString()] = price;
             ScheduleMonthlyPriceSave(prices);
         }
-        else if (string.IsNullOrWhiteSpace(amount))
+        else if (string.IsNullOrWhiteSpace(raw))
         {
             prices.Remove(planKey);
             ScheduleMonthlyPriceSave(prices);
@@ -202,7 +201,7 @@ public partial class MainWindow
 
     private void RenderValueKpisAndTranslator()
     {
-        if (ValueUi.ValKpiRealizedValue is null) return;
+        if (ValueUi.ValKpiRealizedCard is null) return;
 
         List<BenchmarkRun> allRuns;
         try { allRuns = BenchmarkStore.Read(); }
@@ -228,16 +227,16 @@ public partial class MainWindow
         // Hero KPI 1: Realized API-equivalent usage (last 30d)
         if (cal.Realized30dUsd is > 0)
         {
-            ValueUi.ValKpiRealizedValue.Text = MoneyCompact(cal.Realized30dUsd);
-            ValueUi.ValKpiRealizedSub.Text = monthly > 0
+            ValueUi.ValKpiRealizedCard.Value = MoneyCompact(cal.Realized30dUsd);
+            ValueUi.ValKpiRealizedCard.Subtitle = monthly > 0
                 ? $"{(cal.Realized30dUsd.Value / monthly).ToString("0.0", Locale)}× tu abono de {MoneyCompact(monthly)}"
                 : "Consumo equivalente API (30 d)";
             ValueUi.ValKpiRealizedCard.ToolTip = $"Equivalente a precio de lista API de tu uso real en los últimos 30 días ({Money(cal.Realized30dUsd)}).";
         }
         else
         {
-            ValueUi.ValKpiRealizedValue.Text = "—";
-            ValueUi.ValKpiRealizedSub.Text = "Sin uso medido en 30 d";
+            ValueUi.ValKpiRealizedCard.Value = "—";
+            ValueUi.ValKpiRealizedCard.Subtitle = "Sin uso medido en 30 d";
             ValueUi.ValKpiRealizedCard.ToolTip = null;
         }
 
@@ -246,45 +245,45 @@ public partial class MainWindow
         {
             var monthLow = bandW.Low * 100.0 * PlanValueEngine.WeeksPerMonth;
             var monthHigh = bandW.High * 100.0 * PlanValueEngine.WeeksPerMonth;
-            ValueUi.ValKpiCeilingValue.Text = MoneyRange(monthLow, monthHigh);
-            ValueUi.ValKpiCeilingSub.Text = monthly > 0
+            ValueUi.ValKpiCeilingCard.Value = MoneyRange(monthLow, monthHigh);
+            ValueUi.ValKpiCeilingCard.Subtitle = monthly > 0
                 ? $"{PlanValueEngine.FormatMultipleRange(monthLow / monthly, monthHigh / monthly)} tu abono (al 100 % semanal)"
                 : "Al 100 % de cuota semanal";
-            ValueUi.ValKpiCeilingCard.ToolTip = $"Capacidad mensual teórica (metodología SemiAnalysis): valor de 100 % semanal × {PlanValueEngine.WeeksPerMonth:0.00} semanas/mes.\n"
+            ValueUi.ValKpiCeilingCard.ToolTip = $"Capacidad mensual teórica (metodología SemiAnalysis): valor de 100 % semanal × {Fixed(PlanValueEngine.WeeksPerMonth, "0.00")} semanas/mes.\n"
                 + $"Calibrado con {bandW.Samples} {(bandW.Samples == 1 ? "lectura" : "lecturas")} ({bandW.SourceLabel}).";
         }
         else
         {
-            ValueUi.ValKpiCeilingValue.Text = "—";
-            ValueUi.ValKpiCeilingSub.Text = "Requiere lecturas semanales";
+            ValueUi.ValKpiCeilingCard.Value = "—";
+            ValueUi.ValKpiCeilingCard.Subtitle = "Requiere lecturas semanales";
             ValueUi.ValKpiCeilingCard.ToolTip = "Se calcula automáticamente al registrar al menos una baja semanal aislada.";
         }
 
         // KPI 3: Full 5h window value
         if (cal.Short5h is { } band5h)
         {
-            ValueUi.ValKpi5hValue.Text = band5h.Format(100);
-            ValueUi.ValKpi5hSub.Text = $"{band5h.Format()} por cada 1 %";
+            ValueUi.ValKpi5hCard.Value = band5h.Format(100);
+            ValueUi.ValKpi5hCard.Subtitle = $"{band5h.Format()} por cada 1 %";
             ValueUi.ValKpi5hCard.ToolTip = $"Valor equivalente API de una ventana de 5 h completa.\nBase: {band5h.Samples} {(band5h.Samples == 1 ? "lectura aislada" : "lecturas aisladas")} ({band5h.SourceLabel}).";
         }
         else
         {
-            ValueUi.ValKpi5hValue.Text = "—";
-            ValueUi.ValKpi5hSub.Text = "Sin bajas de 5 h medidas";
+            ValueUi.ValKpi5hCard.Value = "—";
+            ValueUi.ValKpi5hCard.Subtitle = "Sin bajas de 5 h medidas";
             ValueUi.ValKpi5hCard.ToolTip = null;
         }
 
         // KPI 4: Full weekly quota value
         if (cal.Week is { } bandW2)
         {
-            ValueUi.ValKpiWeekValue.Text = bandW2.Format(100);
-            ValueUi.ValKpiWeekSub.Text = $"{bandW2.Format()} por cada 1 %";
+            ValueUi.ValKpiWeekCard.Value = bandW2.Format(100);
+            ValueUi.ValKpiWeekCard.Subtitle = $"{bandW2.Format()} por cada 1 %";
             ValueUi.ValKpiWeekCard.ToolTip = $"Valor equivalente API de tu cuota semanal completa.\nBase: {bandW2.Samples} {(bandW2.Samples == 1 ? "lectura aislada" : "lecturas aisladas")} ({bandW2.SourceLabel}).";
         }
         else
         {
-            ValueUi.ValKpiWeekValue.Text = "—";
-            ValueUi.ValKpiWeekSub.Text = "Sin bajas semanales medidas";
+            ValueUi.ValKpiWeekCard.Value = "—";
+            ValueUi.ValKpiWeekCard.Subtitle = "Sin bajas semanales medidas";
             ValueUi.ValKpiWeekCard.ToolTip = null;
         }
 
@@ -306,10 +305,8 @@ public partial class MainWindow
                 ValueUi.ValBreakEvenBar.SetResourceReference(ProgressBar.ForegroundProperty, barKey);
                 Motion.AnimateProgress(ValueUi.ValBreakEvenBar, fillPct);
 
-                ValueUi.ValBreakEvenMarkerTrack.ColumnDefinitions[0].Width = new GridLength(breakEvenPct, GridUnitType.Star);
-                ValueUi.ValBreakEvenMarkerTrack.ColumnDefinitions[1].Width = new GridLength(100.0 - breakEvenPct, GridUnitType.Star);
-                ValueUi.ValBreakEvenMarkerTrack.ToolTip = $"Punto de equilibrio (1,0× = {MoneyCompact(monthly)}/mes)";
-                ValueUi.ValBreakEvenMarkerTrack.Visibility = Visibility.Visible;
+                Ui.SetProportionalMarker(ValueUi.ValBreakEvenMarkerTrack, breakEvenPct,
+                    $"Punto de equilibrio (1,0× = {MoneyCompact(monthly)}/mes)");
 
                 ValueUi.ValBreakEvenLeftLabel.Text = $"Equilibrio (1,0×): {MoneyCompact(monthly)}";
                 ValueUi.ValBreakEvenRightLabel.Text = ceilingMid is > 0
@@ -323,9 +320,7 @@ public partial class MainWindow
         }
 
         // Interactive Artificial Analysis -> Plan Translator
-        var rawUsd = (ValueUi.ValTranslateUsdBox?.Text ?? "").Trim().Replace(',', '.');
-        var validUsd = double.TryParse(rawUsd, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var refUsd)
-            && double.IsFinite(refUsd) && refUsd > 0;
+        var validUsd = TryParseUserDecimal(ValueUi.ValTranslateUsdBox?.Text, out var refUsd) && refUsd > 0;
 
         if (!validUsd)
         {
@@ -397,7 +392,8 @@ public partial class MainWindow
     private async Task EnsureBenchmarkApiCostsAsync(IReadOnlyList<BenchmarkRun> runs)
     {
         var eligible = runs.Where(r => r.RunId is not null).ToArray();
-        var key = string.Join(';', eligible.OrderBy(r => r.RunId, StringComparer.Ordinal)
+        var pricingStamp = BenchmarkApiCostCache.ComputePricingFingerprint();
+        var key = pricingStamp + "|" + string.Join(';', eligible.OrderBy(r => r.RunId, StringComparer.Ordinal)
             .Select(r => $"{r.RunId}@{r.Attempt.Ended.UtcTicks}:{r.Attempt.TokensTotal}"));
         if (benchmarkApiCostsKey == key) return;
         benchmarkApiCostsKey = key;
@@ -485,7 +481,7 @@ public partial class MainWindow
                     arr);
             }).ToArray();
 
-        var key = valueProvider + "|" + string.Join(';', scopes.Select(scope =>
+        var key = BenchmarkApiCostCache.ComputePricingFingerprint() + "|" + valueProvider + "|" + string.Join(';', scopes.Select(scope =>
             $"{scope.Task}/{scope.ModelEffort}/{scope.SkillsShort}/{scope.PlanLabel}/"
             + string.Join(',', scope.Runs.Select(r => $"{r.RunId}@{r.Attempt.Ended.UtcTicks}"))));
         if (benchmarkValueKey == key)
@@ -598,7 +594,7 @@ public partial class MainWindow
                 : null;
             var blockPrelim = !summary.Block.Low.HasValue && blockSrc?.Low is not null;
             var runsPer5h = blockSrc?.Attempts is { } att
-                ? $"≈ {att:0}{(blockPrelim ? "*" : "")}"
+                ? $"≈ {Fixed(att, "0")}{(blockPrelim ? "*" : "")}"
                 : "—";
 
             var weekSrc = windows.HasWeekly
@@ -606,14 +602,14 @@ public partial class MainWindow
                 : null;
             var weekPrelim = !summary.Week.Low.HasValue && weekSrc?.Low is not null;
             var runsPerWeek = weekSrc?.Attempts is { } weekAttempts
-                ? $"≈ {weekAttempts:0}{(weekPrelim ? "*" : "")}"
+                ? $"≈ {Fixed(weekAttempts, "0")}{(weekPrelim ? "*" : "")}"
                 : "—";
 
             var winTipLines = new List<string>();
             if (blockSrc?.Low is not null)
-                winTipLines.Add($"100 % de ventana 5 h ≈ {MoneyRange(blockSrc.Low, blockSrc.High)} ({blockSrc.Attempts:0} corridas{(blockPrelim ? ", preliminar" : "")}).");
+                winTipLines.Add($"100 % de ventana 5 h ≈ {MoneyRange(blockSrc.Low, blockSrc.High)} ({Fixed(blockSrc.Attempts ?? 0, "0")} corridas{(blockPrelim ? ", preliminar" : "")}).");
             if (weekSrc?.Low is not null)
-                winTipLines.Add($"100 % semanal ≈ {MoneyRange(weekSrc.Low, weekSrc.High)} ({weekSrc.Attempts:0} corridas{(weekPrelim ? ", preliminar" : "")}).");
+                winTipLines.Add($"100 % semanal ≈ {MoneyRange(weekSrc.Low, weekSrc.High)} ({Fixed(weekSrc.Attempts ?? 0, "0")} corridas{(weekPrelim ? ", preliminar" : "")}).");
             if (winTipLines.Count == 0)
                 winTipLines.Add("Requiere al menos una lectura aislada con baja positiva.");
 

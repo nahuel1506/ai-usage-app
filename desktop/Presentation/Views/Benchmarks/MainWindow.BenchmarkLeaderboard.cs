@@ -17,7 +17,10 @@ public partial class MainWindow
 {
     private string benchmarkAxisMode = "5h"; // "5h" | "week" | "api"
     private string lastBenchmarkQuotaWindow = "5h";
-    private string heatmapFilterMode = "all"; // "all" | "diff"
+    private string heatmapFilterMode = "diff"; // "all" | "diff"
+    private bool heatmapFilterUserSet;
+    private TestHeatmapData? lastHeatmapData;
+    private bool heatmapGridDirty;
     private bool benchmarkShowPareto = true;
     private readonly ReentrancyGuard filterMenusGuard = new();
     private readonly HashSet<string> excludedLeaderboardModels = new(StringComparer.OrdinalIgnoreCase);
@@ -27,7 +30,10 @@ public partial class MainWindow
     private LeaderboardEntry[] lastLeaderboardEntries = [];
     private LeaderboardRowVm[] lastLeaderboardRowVms = [];
     private Dictionary<string, SolidColorBrush> lastLeaderboardColors = new(StringComparer.OrdinalIgnoreCase);
-    private string? highlightedLeaderboardModel;
+    private Dictionary<string, SolidColorBrush> lastScatterColors = new(StringComparer.OrdinalIgnoreCase);
+    private bool lastScatterColorByEffort;
+    private IReadOnlyDictionary<string, WeeklyCalibrationPool> lastWeeklyCalibration = new Dictionary<string, WeeklyCalibrationPool>();
+    private string? highlightedLeaderboardSeries;
     private string? selectedLeaderboardKey;
     private bool lbDetailOpen;
     private bool suppressLbSelection;
@@ -58,10 +64,12 @@ public partial class MainWindow
         string ShortHint,
         Brush ShortFg,
         FontWeight ShortWeight,
+        bool ShortHasDrop,
         string WeekText,
         string WeekHint,
         Brush WeekFg,
         FontWeight WeekWeight,
+        bool WeekHasDrop,
         string ApiText,
         string ApiHint,
         Brush ApiFg,
@@ -124,7 +132,7 @@ public partial class MainWindow
     private void SelectAllLeaderboardModels(object sender, RoutedEventArgs e)
     {
         excludedLeaderboardModels.Clear();
-        highlightedLeaderboardModel = null;
+        highlightedLeaderboardSeries = null;
         bmLeaderboardPager.Reset();
         RenderBenchmarks();
     }
@@ -139,7 +147,7 @@ public partial class MainWindow
         foreach (var item in availableLeaderboardModels)
             if (!string.Equals(item.Provider, providerName, StringComparison.OrdinalIgnoreCase))
                 excludedLeaderboardModels.Add(item.Model);
-        highlightedLeaderboardModel = null;
+        highlightedLeaderboardSeries = null;
         bmLeaderboardPager.Reset();
         RenderBenchmarks();
     }
@@ -148,7 +156,7 @@ public partial class MainWindow
     {
         excludedLeaderboardModels.Clear();
         foreach (var item in availableLeaderboardModels) excludedLeaderboardModels.Add(item.Model);
-        highlightedLeaderboardModel = null;
+        highlightedLeaderboardSeries = null;
         bmLeaderboardPager.Reset();
         lbDetailOpen = false;
         selectedLeaderboardKey = null;
@@ -180,8 +188,9 @@ public partial class MainWindow
             return !excludedLeaderboardModels.Contains(model) && !excludedLeaderboardEfforts.Contains(effort);
         }).ToArray();
 
-    private void RenderBenchmarkLeaderboard(List<BenchmarkRun> allRows)
+    private void RenderBenchmarkLeaderboard(IReadOnlyList<BenchmarkRun> allRows)
     {
+        lastWeeklyCalibration = BenchmarkWeeklyCalibration.BuildMap(allRows, AnalyticsByProvider());
         var scopedRuns = GetFilteredBenchmarkRuns(allRows);
         var quota = BenchmarkWindows(scopedRuns);
         if (!quota.Any) benchmarkAxisMode = "api";
@@ -197,11 +206,25 @@ public partial class MainWindow
 
         var filteredRuns = FilterLeaderboardModelEffort(scopedRuns);
         var minRuns = ResultsUi.BenchmarkFilterMinRuns?.SelectedIndex == 1 ? 3 : 1;
-        var entries = BenchmarkLeaderboardEngine.ComputeLeaderboard(filteredRuns, benchmarkAxisMode, minRuns, benchmarkApiCosts);
+        var entries = BenchmarkLeaderboardEngine.ComputeLeaderboard(filteredRuns, benchmarkAxisMode, minRuns, benchmarkApiCosts, lastWeeklyCalibration);
         lastLeaderboardEntries = entries;
 
         var selectedTaskFilter = ResultsUi.BenchmarkFilterTask?.SelectedItem as string;
         var isSingleTask = !string.IsNullOrWhiteSpace(selectedTaskFilter) && selectedTaskFilter != "Todas las tareas";
+        var distinctModels = entries.Select(e => e.Model).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        var distinctEfforts = entries.Select(e => e.Effort).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(EffortRank).ToArray();
+        lastScatterColorByEffort = distinctModels.Length == 1 && distinctEfforts.Length >= 2;
+        lastScatterColors = new Dictionary<string, SolidColorBrush>(StringComparer.OrdinalIgnoreCase);
+        if (lastScatterColorByEffort)
+        {
+            for (var i = 0; i < distinctEfforts.Length; i++)
+                lastScatterColors[distinctEfforts[i]] = ChartRenderer.SeriesBrush(i);
+        }
+        else
+        {
+            foreach (var kv in lastLeaderboardColors) lastScatterColors[kv.Key] = kv.Value;
+        }
+
         ResultsUi.BmScatterTitle.Text = benchmarkAxisMode switch
         {
             "week" => "Score vs cuota semanal",
@@ -210,7 +233,10 @@ public partial class MainWindow
             _ => "Puntaje de las pruebas",
         };
         if (ResultsUi.BmScatterScopeLabel is not null)
-            ResultsUi.BmScatterScopeLabel.Text = isSingleTask ? VersusEngine.ShortTaskName(selectedTaskFilter!) : "Promedio ponderado";
+        {
+            var scopeBase = isSingleTask ? VersusEngine.ShortTaskName(selectedTaskFilter!) : "Promedio ponderado";
+            ResultsUi.BmScatterScopeLabel.Text = distinctModels.Length == 1 ? $"· {distinctModels[0]} · {scopeBase}" : $"· {scopeBase}";
+        }
         ResultsUi.BmEmptyJumpRunBtn.Visibility = allRows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
 
         RenderScatterLegend(entries);
@@ -224,8 +250,15 @@ public partial class MainWindow
     {
         var next = (string)((Button)sender).Tag;
         if (next is not ("all" or "diff") || next == heatmapFilterMode) return;
+        heatmapFilterUserSet = true;
         heatmapFilterMode = next;
         RenderTestHeatmap(lastLeaderboardEntries);
+    }
+
+    private void ExpandTestHeatmap(object sender, RoutedEventArgs e)
+    {
+        if (heatmapGridDirty && lastHeatmapData is not null)
+            PopulateTestHeatmapGrid(lastHeatmapData);
     }
 
     private void RenderTestHeatmap(LeaderboardEntry[] entries)
@@ -238,38 +271,54 @@ public partial class MainWindow
 
         if (data.Columns.Length == 0 || data.Rows.Length == 0)
         {
+            lastHeatmapData = null;
+            heatmapGridDirty = false;
             ResultsUi.BenchmarkHeatmapCard.Visibility = Visibility.Collapsed;
             ResultsUi.BenchmarkHeatmapGrid.Children.Clear();
             return;
         }
 
+        lastHeatmapData = data;
         ResultsUi.BenchmarkHeatmapCard.Visibility = Visibility.Visible;
-        Ui.ApplySegmentedSelection(heatmapFilterMode, ResultsUi.BmHeatmapAllBtn, ResultsUi.BmHeatmapDiffBtn);
+        if (!heatmapFilterUserSet)
+            heatmapFilterMode = data.DisagreementCount > 0 ? "diff" : "all";
         ResultsUi.BmHeatmapDiffBtn.IsEnabled = data.DisagreementCount > 0;
         if (heatmapFilterMode == "diff" && data.DisagreementCount == 0)
-        {
             heatmapFilterMode = "all";
-            Ui.ApplySegmentedSelection("all", ResultsUi.BmHeatmapAllBtn, ResultsUi.BmHeatmapDiffBtn);
-        }
+        Ui.ApplySegmentedSelection(heatmapFilterMode, ResultsUi.BmHeatmapAllBtn, ResultsUi.BmHeatmapDiffBtn);
 
-        var visibleRows = heatmapFilterMode == "diff"
-            ? data.Rows.Where(r => r.HasDisagreement).ToArray()
-            : data.Rows;
+        var visibleCount = heatmapFilterMode == "diff"
+            ? data.Rows.Count(r => r.HasDisagreement)
+            : data.Rows.Length;
 
         if (ResultsUi.BenchmarkHeatmapExpander is not null)
             ResultsUi.BenchmarkHeatmapExpander.Header = $"Mapa de calor · {data.Rows.Length} tests × {data.Columns.Length} configs"
                 + (data.DisagreementCount > 0 ? $" ({data.DisagreementCount} con diferencias)" : "");
         if (ResultsUi.BenchmarkHeatmapSummary is not null)
             ResultsUi.BenchmarkHeatmapSummary.Text = heatmapFilterMode == "diff"
-                ? $"Mostrando los {visibleRows.Length} tests donde divergen los modelos"
-                : $"{visibleRows.Length} tests evaluados · verde = 100 %, ámbar = parcial, rojo = 0 %";
+                ? $"Mostrando los {visibleCount} tests donde divergen los modelos"
+                : $"{visibleCount} tests evaluados · verde = 100 %, ámbar = parcial, rojo = 0 %";
+
+        heatmapGridDirty = true;
+        if (ResultsUi.BenchmarkHeatmapExpander?.IsExpanded == true)
+            PopulateTestHeatmapGrid(data);
+        else if (ResultsUi.BenchmarkHeatmapGrid.Children.Count > 0)
+            ResultsUi.BenchmarkHeatmapGrid.Children.Clear();
+    }
+
+    private void PopulateTestHeatmapGrid(TestHeatmapData data)
+    {
+        heatmapGridDirty = false;
+        var visibleRows = heatmapFilterMode == "diff"
+            ? data.Rows.Where(r => r.HasDisagreement).ToArray()
+            : data.Rows;
 
         var grid = ResultsUi.BenchmarkHeatmapGrid;
         grid.Children.Clear();
         grid.RowDefinitions.Clear();
         grid.ColumnDefinitions.Clear();
 
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(250), MinWidth = 190 });
+        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(330), MinWidth = 220 });
         for (var ci = 0; ci < data.Columns.Length; ci++)
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(106), MinWidth = 94 });
 
@@ -529,8 +578,8 @@ public partial class MainWindow
         if (filterMenusGuard.IsActive) return;
         if (isOn) excludedLeaderboardModels.Remove(modelName);
         else excludedLeaderboardModels.Add(modelName);
-        if (!isOn && string.Equals(highlightedLeaderboardModel, modelName, StringComparison.OrdinalIgnoreCase))
-            highlightedLeaderboardModel = null;
+        if (!isOn && string.Equals(highlightedLeaderboardSeries, modelName, StringComparison.OrdinalIgnoreCase))
+            highlightedLeaderboardSeries = null;
         bmLeaderboardPager.Reset();
         RenderBenchmarks();
     }
@@ -581,25 +630,36 @@ public partial class MainWindow
     {
         if (ResultsUi.BmScatterLegend is null || ResultsUi.BmScatterLegendBar is null) return;
         ResultsUi.BmScatterLegend.Children.Clear();
-        var visibleModels = entries
-            .Select(e => e.Model)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToArray();
-        if (highlightedLeaderboardModel is not null && !visibleModels.Contains(highlightedLeaderboardModel, StringComparer.OrdinalIgnoreCase))
-            highlightedLeaderboardModel = null;
+        var seriesItems = lastScatterColorByEffort
+            ? entries.Select(e => e.Effort).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(EffortRank).ToArray()
+            : entries.Select(e => e.Model).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (highlightedLeaderboardSeries is not null && !seriesItems.Contains(highlightedLeaderboardSeries, StringComparer.OrdinalIgnoreCase))
+            highlightedLeaderboardSeries = null;
 
-        ResultsUi.BmScatterLegendBar.Visibility = visibleModels.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (visibleModels.Length == 0) return;
+        ResultsUi.BmScatterLegendBar.Visibility = seriesItems.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (seriesItems.Length == 0) return;
 
         var primary = Ui.Theme("TextPrimary");
         var muted = Ui.Theme("TextMuted");
         var tint = Ui.Theme("BgSurfaceTint");
 
-        foreach (var model in visibleModels)
+        if (lastScatterColorByEffort)
         {
-            var color = lastLeaderboardColors.TryGetValue(model, out var c) ? c : ChartRenderer.SeriesBrush(0);
-            var isFocused = string.Equals(highlightedLeaderboardModel, model, StringComparison.OrdinalIgnoreCase);
-            var isDimmed = highlightedLeaderboardModel is not null && !isFocused;
+            ResultsUi.BmScatterLegend.Children.Add(new TextBlock
+            {
+                Text = "Esfuerzo:",
+                Foreground = muted,
+                FontSize = 11,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 6, 2),
+            });
+        }
+
+        foreach (var label in seriesItems)
+        {
+            var color = lastScatterColors.TryGetValue(label, out var c) ? c : ChartRenderer.SeriesBrush(0);
+            var isFocused = string.Equals(highlightedLeaderboardSeries, label, StringComparison.OrdinalIgnoreCase);
+            var isDimmed = highlightedLeaderboardSeries is not null && !isFocused;
 
             var inner = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             inner.Children.Add(new Ellipse
@@ -609,9 +669,9 @@ public partial class MainWindow
             });
             inner.Children.Add(new TextBlock
             {
-                Text = model,
+                Text = label,
                 Foreground = isFocused ? primary : (isDimmed ? muted : primary),
-                FontSize = 12,
+                FontSize = 11.8,
                 FontWeight = isFocused ? FontWeights.SemiBold : FontWeights.Medium,
                 Opacity = isDimmed ? 0.45 : 1.0,
                 VerticalAlignment = VerticalAlignment.Center,
@@ -623,15 +683,15 @@ public partial class MainWindow
                 BorderBrush = isFocused ? color : Brushes.Transparent,
                 BorderThickness = new Thickness(1),
                 CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(7, 3, 8, 3),
+                Padding = new Thickness(7, 2.5, 8, 2.5),
                 Margin = new Thickness(0, 0, 6, 2),
                 Cursor = Cursors.Hand,
                 Child = inner,
-                ToolTip = isFocused ? "Clic para mostrar todos los modelos" : $"Clic para resaltar {model} en el gráfico",
+                ToolTip = isFocused ? "Clic para mostrar todos" : $"Clic para resaltar {label} en el gráfico",
             };
             item.MouseLeftButtonUp += (_, _) =>
             {
-                highlightedLeaderboardModel = isFocused ? null : model;
+                highlightedLeaderboardSeries = isFocused ? null : label;
                 RenderScatterLegend(lastLeaderboardEntries);
                 RedrawBenchmarkScatter();
             };
@@ -665,11 +725,12 @@ public partial class MainWindow
             _ => (Brushes.Transparent, Brushes.Transparent, muted),
         };
 
-        var dotBrush = lastLeaderboardColors.TryGetValue(entry.Model, out var c) ? c : ChartRenderer.SeriesBrush(0);
+        var seriesKey = lastScatterColorByEffort ? entry.Effort : entry.Model;
+        var dotBrush = lastScatterColors.TryGetValue(seriesKey, out var c) ? c : ChartRenderer.SeriesBrush(0);
 
         var skillsBadge = entry.HasSkills ? "Con skills" : "Sin skills";
-        var skillsBg = entry.HasSkills ? tint : surfaceAlt;
-        var skillsBorder = entry.HasSkills ? borderTint : borderSubtle;
+        var skillsBg = entry.HasSkills ? tint : Brushes.Transparent;
+        var skillsBorder = entry.HasSkills ? borderTint : Brushes.Transparent;
         var skillsFg = entry.HasSkills ? accent : muted;
 
         var hasEval = entry.EvaluatedCount > 0;
@@ -702,11 +763,17 @@ public partial class MainWindow
         var shortFg = axisMode == "5h" && entry.Median5h.HasValue ? accent : muted;
         var shortWeight = axisMode == "5h" && entry.Median5h.HasValue ? FontWeights.Bold : FontWeights.Normal;
 
-        var weekText = entry.MedianWeek.HasValue ? Percent(entry.MedianWeek) : "—";
-        var weekHint = entry.MedianWeek.HasValue
-            ? $"Mediana semanal: {Percent(entry.MedianWeek)} ({entry.ObsWeekCount} de {entry.TotalRuns} corridas con lectura)"
-            : "Sin lecturas semanales en estas corridas";
-        var weekFg = axisMode == "week" && entry.MedianWeek.HasValue ? teal : muted;
+        var weekText = !entry.MedianWeek.HasValue ? "—"
+            : entry.WeekIsSubOnePct ? "< 1 %"
+            : entry.WeekIsEstimated ? $"~{Percent(entry.MedianWeek)}"
+            : Percent(entry.MedianWeek);
+        var weekHint = !entry.MedianWeek.HasValue
+            ? "Sin lecturas semanales en estas corridas"
+            : entry.WeekIsEstimated
+                ? $"Mediana semanal estimada: ~{Percent(entry.MedianWeek)} ({entry.ObsWeekCount} de {entry.TotalRuns} corridas)\n{entry.WeekCalibrationNote}"
+                : $"Mediana semanal: {Percent(entry.MedianWeek)} ({entry.ObsWeekCount} de {entry.TotalRuns} corridas con lectura)"
+                    + (string.IsNullOrEmpty(entry.WeekCalibrationNote) ? "" : $"\n{entry.WeekCalibrationNote}");
+        var weekFg = axisMode == "week" && entry.MedianWeek.HasValue ? accent : muted;
         var weekWeight = axisMode == "week" && entry.MedianWeek.HasValue ? FontWeights.Bold : FontWeights.Normal;
 
         var apiCost = entry.MedianApiCost;
@@ -725,6 +792,8 @@ public partial class MainWindow
         var sampleHint = $"{entry.EvaluatedCount} {(entry.EvaluatedCount == 1 ? "corrida evaluada" : "corridas evaluadas")} ({entry.PassedRuns}/{entry.EvaluatedCount} aprobadas al 100 %)"
             + (reliable ? "\nMuestra estable (≥ 3 corridas)." : "\nCorré al menos 3 repeticiones para promedios más estables.");
 
+        var shortHasDrop = entry.Median5h is > 0;
+        var weekHasDrop = entry.MedianWeek is > 0 || entry.WeekIsSubOnePct;
         return new LeaderboardRowVm(
             entry,
             entry.Rank.ToString(CultureInfo.InvariantCulture),
@@ -733,8 +802,8 @@ public partial class MainWindow
             entry.Effort,
             skillsBadge, entry.SkillsHint, skillsBg, skillsBorder, skillsFg,
             scoreText, scoreSub, entry.ScoreHint, scoreBarVal, scoreBarBrush, scoreFg,
-            shortText, shortHint, shortFg, shortWeight,
-            weekText, weekHint, weekFg, weekWeight,
+            shortText, shortHint, shortFg, shortWeight, shortHasDrop,
+            weekText, weekHint, weekFg, weekWeight, weekHasDrop,
             apiText, apiHint, apiFg, apiWeight,
             entry.DurationDisplay,
             sampleText, sampleHint, sampleBg, sampleBorder, sampleFg);
@@ -752,11 +821,12 @@ public partial class MainWindow
             ResultsUi.BenchmarkScatterEmpty,
             ResultsUi.BmScatterMeta,
             lastLeaderboardEntries,
-            lastLeaderboardColors,
+            lastScatterColors,
+            colorByEffort: lastScatterColorByEffort,
             axisMode: benchmarkAxisMode,
             showPareto: benchmarkShowPareto,
             selectedKey: lbDetailOpen ? selectedLeaderboardKey : null,
-            highlightedModel: highlightedLeaderboardModel,
+            highlightedSeries: highlightedLeaderboardSeries,
             yAxisTitle: yTitle,
             onSelectEntry: entry =>
             {
@@ -821,13 +891,16 @@ public partial class MainWindow
         ResultsUi.BenchmarkGroupDetailCard.Visibility = Visibility.Visible;
         if (wasHidden) Motion.RevealDrawer(ResultsUi.BenchmarkGroupDetailCard, bringIntoView: true);
 
+        var surface = Ui.Theme("BgSurface");
         var surfaceAlt = Ui.Theme("BgSurfaceAlt");
         var border = Ui.Theme("BorderSubtle");
         var muted = Ui.Theme("TextMuted");
         var primary = Ui.Theme("TextPrimary");
+        var danger = Ui.Theme("AccentDanger");
+        var accent = Ui.Theme("AccentPrimary");
 
         var header = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-        var closeBtn = new Button { Content = "Ocultar corridas ✕", Padding = new Thickness(9, 4, 9, 4), FontSize = 11.5 };
+        var closeBtn = new Button { Content = "Cerrar ✕", Padding = new Thickness(9, 4, 9, 4), FontSize = 11.5 };
         closeBtn.Click += (_, _) => CloseLeaderboardDetail();
         DockPanel.SetDock(closeBtn, Dock.Right);
         header.Children.Add(closeBtn);
@@ -835,27 +908,68 @@ public partial class MainWindow
         var titleCol = new StackPanel();
         titleCol.Children.Add(new TextBlock
         {
-            Text = $"{entry.RankText}  ·  {entry.Model} ({entry.Effort})  ·  {entry.Provider}  ·  {entry.SkillsLabel}",
-            FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = primary,
+            Text = $"{entry.RankText} · {entry.Model} ({entry.Effort}) · {(entry.HasSkills ? "Con skills" : "Sin skills")}",
+            FontWeight = FontWeights.SemiBold, FontSize = 13.5, Foreground = primary,
         });
+        var summaryParts = new List<string>
+        {
+            entry.Provider,
+            $"{entry.TotalRuns} {(entry.TotalRuns == 1 ? "corrida" : "corridas")}",
+            $"Score {Percent(entry.ScorePct)}",
+        };
+        if (entry.Median5h.HasValue) summaryParts.Add($"5 h {Percent(entry.Median5h)}");
+        if (entry.MedianWeek.HasValue) summaryParts.Add($"Sem. {(entry.WeekIsSubOnePct ? "< 1 %" : entry.WeekIsEstimated ? "~" + Percent(entry.MedianWeek) : Percent(entry.MedianWeek))}");
+        if (entry.MedianApiCost is { } medCost) summaryParts.Add($"API {medCost.FormatCompact()}");
+        summaryParts.Add($"Tiempo {entry.DurationDisplay}");
         titleCol.Children.Add(new TextBlock
         {
-            Text = $"{entry.TotalRuns} {(entry.TotalRuns == 1 ? "corrida" : "corridas")} · Score {entry.ScoreDisplay}"
-                + (entry.ScoreStdDev.HasValue ? $" · ±{Percent(entry.ScoreStdDev)}" : "")
-                + $" · Caché prom. {entry.CacheDisplay}",
+            Text = string.Join(" · ", summaryParts),
             Foreground = muted, FontSize = 11.5, Margin = new Thickness(0, 2, 0, 0),
         });
         header.Children.Add(titleCol);
         ResultsUi.BenchmarkGroupDetailPanel.Children.Add(header);
 
+        void AddMetricItem(WrapPanel host, UIElement content, string? tooltip = null)
+        {
+            if (host.Children.Count > 0)
+            {
+                host.Children.Add(new TextBlock
+                {
+                    Text = "·", Foreground = muted, FontSize = 11,
+                    Margin = new Thickness(7, 4, 7, 0), VerticalAlignment = VerticalAlignment.Center,
+                });
+            }
+            if (content is FrameworkElement fe)
+            {
+                fe.Margin = new Thickness(0, 4, 0, 0);
+                if (!string.IsNullOrEmpty(tooltip)) fe.ToolTip = tooltip;
+            }
+            host.Children.Add(content);
+        }
+
+        TextBlock MakeMetricText(string text, Brush fg, FontWeight? weight = null) => new()
+        {
+            Text = text, Foreground = fg, FontSize = 11.2,
+            FontWeight = weight ?? FontWeights.Medium, VerticalAlignment = VerticalAlignment.Center,
+        };
+
         foreach (var run in entry.Runs)
         {
             var att = run.Attempt;
             var (verdictText, verdictBrush) = Ui.FormatVerdict(run);
+            var weekRes = BenchmarkWeeklyCalibration.ResolveRun(run, lastWeeklyCalibration);
 
             var cardBody = new StackPanel();
             var top = new DockPanel();
             var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (BuildAttemptLogButton(run) is { } logBtn)
+            {
+                logBtn.Content = "Log";
+                logBtn.Padding = new Thickness(8, 3, 8, 3);
+                logBtn.FontSize = 11;
+                logBtn.Margin = new Thickness(0, 0, 6, 0);
+                actions.Children.Add(logBtn);
+            }
             Ui.AddArtifactGradeButtons(actions, run, OpenBenchmarkArtifact, GradeBenchmarkRun, compact: true);
             var delBtn = new Button
             {
@@ -863,47 +977,60 @@ public partial class MainWindow
                 Style = Ui.FindStyle("DangerButton"),
                 Padding = new Thickness(8, 3, 8, 3),
                 FontSize = 11,
-                Margin = new Thickness(12, 0, 0, 0),
+                Margin = new Thickness(8, 0, 0, 0),
             };
             delBtn.Click += (_, _) => DeleteBenchmarkRun(run, VersusEngine.ShortTaskName(run.Task), $"{att.Model} · {att.Effort}", LocalTime(att.Sent));
             actions.Children.Add(delBtn);
             DockPanel.SetDock(actions, Dock.Right);
             top.Children.Add(actions);
 
-            var leftInfo = new StackPanel();
             var headline = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
             headline.Children.Add(new TextBlock { Text = verdictText, Foreground = verdictBrush, FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center });
             headline.Children.Add(new TextBlock { Text = VersusEngine.ShortTaskName(run.Task), Foreground = primary, FontWeight = FontWeights.SemiBold, FontSize = 12, Margin = new Thickness(0, 0, 8, 0), VerticalAlignment = VerticalAlignment.Center });
-            headline.Children.Add(Ui.Icon("IconCalendarGeo", muted, size: 11, margin: new Thickness(0, 0, 4, 0)));
-            headline.Children.Add(new TextBlock { Text = LocalTime(att.Sent), Foreground = muted, FontSize = 11.5, VerticalAlignment = VerticalAlignment.Center });
-            leftInfo.Children.Add(headline);
-
-            var metricParts = new List<string>();
-            if (benchmarkAxisMode == "api")
-            {
-                if (run.RunId is not null && benchmarkApiCosts.TryGetValue(run.RunId, out var rCost))
-                    metricParts.Add($"API {rCost.FormatCompact()}");
-            }
-            else if (benchmarkAxisMode == "week")
-            {
-                var w = Ui.FormatReading(att.Week);
-                if (w != "—") metricParts.Add($"Semanal {w}");
-            }
-            else
-            {
-                var s = Ui.FormatReading(att.Short);
-                if (s != "—") metricParts.Add($"5 h {s}");
-            }
-            metricParts.Add($"Tiempo {FormatDuration(att.DurationMs)}");
-            if (att.Calls.HasValue) metricParts.Add($"{Number(att.Calls)} p.");
-            if (att.TokensTotal.HasValue) metricParts.Add(CompactTokens(att.TokensTotal.Value));
-            if (att.CacheHitPct.HasValue) metricParts.Add($"Caché {Percent(att.CacheHitPct)}");
-            if (att.SkillsActivated is { Length: > 0 } act) metricParts.Add($"Skills usadas: {string.Join(", ", act)}");
-            leftInfo.Children.Add(new TextBlock { Text = string.Join(" · ", metricParts), Foreground = muted, FontSize = 11.5, Margin = new Thickness(0, 3, 0, 0), TextWrapping = TextWrapping.Wrap });
-            top.Children.Add(leftInfo);
+            headline.Children.Add(new TextBlock { Text = LocalTime(att.Sent), Foreground = muted, FontSize = 11.2, VerticalAlignment = VerticalAlignment.Center });
+            top.Children.Add(headline);
             cardBody.Children.Add(top);
 
-            if (Ui.BuildTestBreakdownExpander(run.Evaluation) is { } exp)
+            var metricsRow = new WrapPanel { Margin = new Thickness(0, 2, 0, 0) };
+            if (att.Short is { Status: "observed", Drop: { } d5 })
+                AddMetricItem(metricsRow, Ui.BuildDropIndicator(d5, "5 h", fontSize: 11.2));
+            else
+            {
+                var s5 = Ui.FormatReading(att.Short);
+                if (s5 != "—") AddMetricItem(metricsRow, MakeMetricText($"5 h: {s5}", muted));
+            }
+            if (weekRes.Display != "—")
+            {
+                if (weekRes.EffectiveDrop is > 0 || weekRes.IsSubOnePct)
+                {
+                    var wWrap = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+                    wWrap.Children.Add(new TextBlock { Text = "↓ ", Foreground = danger, FontSize = 11.2, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center });
+                    wWrap.Children.Add(MakeMetricText(weekRes.Display, benchmarkAxisMode == "week" ? accent : primary, FontWeights.SemiBold));
+                    wWrap.Children.Add(MakeMetricText(" sem.", muted, FontWeights.Normal));
+                    AddMetricItem(metricsRow, wWrap, weekRes.Tooltip);
+                }
+                else AddMetricItem(metricsRow, MakeMetricText($"Sem.: {weekRes.Display}", muted), weekRes.Tooltip);
+            }
+            if (run.RunId is not null && benchmarkApiCosts.TryGetValue(run.RunId, out var rCost))
+                AddMetricItem(metricsRow, MakeMetricText($"API {rCost.FormatCompact()}", benchmarkAxisMode == "api" ? accent : muted), rCost.FormatTooltip());
+            AddMetricItem(metricsRow, MakeMetricText(FormatDuration(att.DurationMs), muted));
+            if (att.Calls.HasValue || att.TokensTotal.HasValue)
+            {
+                var stepTok = (att.Calls.HasValue ? $"{Number(att.Calls)} p." : "")
+                    + (att.Calls.HasValue && att.TokensTotal.HasValue ? " · " : "")
+                    + (att.TokensTotal.HasValue ? CompactTokens(att.TokensTotal.Value) : "");
+                var cacheTip = att.CacheHitPct.HasValue ? $"Caché intra-corrida: {Percent(att.CacheHitPct)}" : null;
+                AddMetricItem(metricsRow, MakeMetricText(stepTok, muted), cacheTip);
+            }
+            if (att.SkillsActivated is { Length: > 0 } act)
+                AddMetricItem(metricsRow, MakeMetricText($"{act.Length} {(act.Length == 1 ? "skill usada" : "skills usadas")}", accent, FontWeights.SemiBold), $"Activadas: {string.Join(", ", act)}");
+            cardBody.Children.Add(metricsRow);
+
+            // Only show failed tests directly (compact); keep passing tests cleanly collapsed in a bounded scrollable list
+            if (Ui.BuildFailedTestsSummary(run.Evaluation, leftMargin: 2, overflowSuffix: " (expandí la lista abajo)") is { } failPanel)
+                cardBody.Children.Add(failPanel);
+
+            if (Ui.BuildTestBreakdownExpander(run.Evaluation, expandFailures: false) is { } exp)
                 cardBody.Children.Add(exp);
 
             ResultsUi.BenchmarkGroupDetailPanel.Children.Add(new Border

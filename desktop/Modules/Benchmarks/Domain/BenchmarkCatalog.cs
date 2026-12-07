@@ -80,6 +80,12 @@ internal static class BenchmarkCatalog
                 var supportsAgy = item.Get("supportsAntigravity").ValueKind != JsonValueKind.False;
                 var criteria = item.Count("criteria") is { } c ? (int?)c : null;
                 var customMethodology = item.Text("methodology");
+                var explicitRuntime = (item.Text("runtime") ?? "").Trim().ToLowerInvariant();
+                var inferredRuntime = !string.IsNullOrEmpty(explicitRuntime)
+                    ? explicitRuntime
+                    : label.Contains("(Node", StringComparison.OrdinalIgnoreCase) ? "node"
+                    : label.Contains("(Python", StringComparison.OrdinalIgnoreCase) ? "python"
+                    : "any";
 
                 switch (kind)
                 {
@@ -90,7 +96,8 @@ internal static class BenchmarkCatalog
                             DifficultyRank: rank,
                             DifficultyLabel: diffLabel,
                             Methodology: customMethodology ?? nativeMethod,
-                            SupportsAntigravity: supportsAgy));
+                            SupportsAntigravity: supportsAgy,
+                            RequiredRuntime: inferredRuntime));
                         break;
 
                     case "custom":
@@ -100,7 +107,8 @@ internal static class BenchmarkCatalog
                             DifficultyRank: rank,
                             DifficultyLabel: diffLabel,
                             Methodology: customMethodology ?? customMethod,
-                            SupportsAntigravity: supportsAgy));
+                            SupportsAntigravity: supportsAgy,
+                            RequiredRuntime: "any"));
                         break;
 
                     case "terminal":
@@ -113,7 +121,8 @@ internal static class BenchmarkCatalog
                             DifficultyRank: rank,
                             DifficultyLabel: diffLabel,
                             Methodology: customMethodology ?? (needsNet ? manualNetMethod : dockerMethod),
-                            SupportsAntigravity: supportsAgy));
+                            SupportsAntigravity: supportsAgy,
+                            RequiredRuntime: "docker"));
                         break;
 
                     case "atlas":

@@ -33,8 +33,7 @@ public partial class MainWindow
         string Name,
         bool Detected,
         string? CliPath,
-        string? HomePath,
-        string StatusDetail);
+        string? HomePath);
 
     private ProviderState[] DetectedProviders() => providers.Values.Where(state => state.Detected).ToArray();
 
@@ -50,11 +49,11 @@ public partial class MainWindow
     internal ProviderDiagnostic[] GetProviderDiagnostics() =>
     [
         new(ProviderKind.Codex, "Codex", providers[ProviderKind.Codex].Detected,
-            detectedCodexPath, CodexLocator.FindCodexHome(), providers[ProviderKind.Codex].StatusMessage),
+            detectedCodexPath, CodexLocator.FindCodexHome()),
         new(ProviderKind.Antigravity, "Antigravity", providers[ProviderKind.Antigravity].Detected,
-            detectedAgyPath, AntigravityLocator.FindAntigravityHome(), providers[ProviderKind.Antigravity].StatusMessage),
+            detectedAgyPath, AntigravityLocator.FindAntigravityHome()),
         new(ProviderKind.ClaudeCode, "Claude Code", providers[ProviderKind.ClaudeCode].Detected,
-            detectedClaudePath, ClaudeLocator.FindClaudeHome(), providers[ProviderKind.ClaudeCode].StatusMessage),
+            detectedClaudePath, ClaudeLocator.FindClaudeHome()),
     ];
 
     private async Task DetectProvidersAsync()
@@ -180,7 +179,6 @@ public partial class MainWindow
         if (any && !multi)
         {
             overviewChartProvider = fallback;
-            providers[fallback].HistoryDirty = true;
         }
         else if (any && overviewChartProvider is { } selProv && !providers[selProv].Detected)
         {
@@ -191,7 +189,6 @@ public partial class MainWindow
 
         UpdateOverviewChartButtons();
         UpdateValueProviderButtons();
-        RefreshHistoryIfVisible();
         DrawVisibleCharts();
         if (activePage == "benchmarks")
         {

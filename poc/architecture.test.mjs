@@ -124,7 +124,7 @@ test('todos los temas claro y oscuro comparten recursos y conservan el contraste
     join(themesDir, 'Dark.xaml'),
     ...listFiles(join(themesDir, 'Palettes'), '.xaml').sort(),
   ];
-  assert.ok(paletteFiles.length >= 12, `Se esperaban al menos 12 diccionarios de temas (6 paletas × claro/oscuro), encontrados: ${paletteFiles.length}`);
+  assert.ok(paletteFiles.length >= 8, `Se esperaban al menos 8 diccionarios de temas (4 paletas × claro/oscuro), encontrados: ${paletteFiles.length}`);
 
   const loaded = paletteFiles.map(loadPalette);
   const referenceKeys = [...loaded[0].palette.keys()].sort();
@@ -139,7 +139,7 @@ test('todos los temas claro y oscuro comparten recursos y conservan el contraste
     ['MeasurementExactFg', 'BgSuccessTint'], ['MeasurementPartialFg', 'BgWarningTint'], ['MeasurementSharedFg', 'BgSurfaceTint'],
     ['LogFg', 'LogBg'],
     ['TextPrimary', 'TitlebarBg'], ['TextMuted', 'TitlebarBg'],
-    ...['TextPrimary', 'TextMuted', 'AccentPrimary', 'AccentSecondary', 'AccentPurple'].flatMap(fg =>
+    ...['TextPrimary', 'TextMuted', 'AccentPrimary', 'AccentSecondary', 'AccentDanger', 'AccentPurple'].flatMap(fg =>
       ['BgSurface', 'BgSurfaceAlt', 'BgSelected', 'BgHover'].map(bg => [fg, bg])),
   ];
   for (const { name, palette } of loaded) {
@@ -204,13 +204,21 @@ test('los UserControls modulares (*View.xaml.cs) son vistas puras sin dependenci
   assert.deepEqual(violations, [], `Violación en UserControls:\n${violations.join('\n')}`);
 });
 
-test('config/app-config.json existe, es JSON válido y define secciones compartidas por C#, Node y Python', () => {
+test('config/app-config.json y config/pricing.json existen, son JSON válido y definen secciones compartidas', () => {
   const cfgPath = join(REPO_ROOT, 'config', 'app-config.json');
   const parsed = JSON.parse(readFileSync(cfgPath, 'utf8'));
-  for (const section of ['collector', 'pricing', 'plans', 'benchmarks', 'tools']) {
+  for (const section of ['collector', 'pricing', 'updates', 'runtimes', 'plans', 'benchmarks', 'tools']) {
     assert.ok(parsed[section] && typeof parsed[section] === 'object', `Falta la sección '${section}' en config/app-config.json`);
   }
   assert.ok(parsed.benchmarks.nativeEvalTimeoutSeconds > 0);
   assert.ok(parsed.benchmarks.harborTaskDigests && Object.keys(parsed.benchmarks.harborTaskDigests).length >= 7);
   assert.ok(parsed.tools.codexRpcTimeoutMs > 0);
+  assert.ok(Array.isArray(parsed.updates.repositories) && parsed.updates.repositories.length >= 1);
+  assert.ok(typeof parsed.updates.arm64PackageName === 'string' && parsed.updates.arm64PackageName.endsWith('.exe'));
+  assert.ok(typeof parsed.runtimes.pythonReleaseApi === 'string' && parsed.runtimes.pythonReleaseApi.startsWith('https://'));
+
+  const pricingPath = join(REPO_ROOT, 'config', 'pricing.json');
+  const pricing = JSON.parse(readFileSync(pricingPath, 'utf8'));
+  assert.ok(typeof pricing.version === 'string' && pricing.version.length > 0);
+  assert.ok(Array.isArray(pricing.tariffs) && pricing.tariffs.length >= 20, 'config/pricing.json debe definir las tarifas base');
 });

@@ -19,8 +19,8 @@
         </Border>
 
         <!-- Feature 4: Unified Multi-Provider Rollup + Best Available Model Advisor -->
-        <Border x:Name="UnifiedRollupCard" Style="{StaticResource Card}" Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}"
-                Padding="15,12" Margin="0,0,0,14" Visibility="Collapsed">
+        <Border x:Name="UnifiedRollupCard" Style="{StaticResource CompactCard}" Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}"
+                Margin="0,0,0,14" Visibility="Collapsed">
             <DockPanel LastChildFill="True">
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
                     <StackPanel HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,12,0">
@@ -33,7 +33,7 @@
                 <StackPanel VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Ellipse x:Name="BestModelDot" Width="8" Height="8" Fill="{DynamicResource AccentSuccess}" Margin="0,0,7,0" VerticalAlignment="Center"/>
-                        <TextBlock Text="MEJOR DISPONIBLE AHORA" Style="{StaticResource Meta}" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"/>
+                        <TextBlock Text="MEJOR DISPONIBLE AHORA" Style="{StaticResource SectionKicker}"/>
                     </StackPanel>
                     <TextBlock x:Name="BestModelHeadline" Text="—" FontSize="15.5" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}" Margin="0,2,0,1" TextTrimming="CharacterEllipsis"/>
                     <TextBlock x:Name="BestModelDetail" Text="—" Style="{StaticResource Meta}" FontSize="11.5" TextTrimming="CharacterEllipsis"/>
@@ -54,11 +54,8 @@
                             </Viewbox>
                         </Border>
                         <Ellipse x:Name="OvCodexDot" Width="7" Height="7" Fill="{DynamicResource TextMuted}" Margin="0,0,7,0" VerticalAlignment="Center"/>
-                        <TextBlock Text="Codex" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        <Border Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}"
-                                BorderThickness="1" CornerRadius="6" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
-                            <TextBlock x:Name="OvCodexPlanText" Text="ChatGPT" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimary}"/>
-                        </Border>
+                        <TextBlock Text="Codex" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="OvCodexPlanText" Text="ChatGPT" Style="{StaticResource Meta}" FontSize="11.5" Margin="8,1,0,0" VerticalAlignment="Center"/>
                         <TextBlock x:Name="OvCodexMeta" Text="" Style="{StaticResource Meta}" FontSize="11.5" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
                     </StackPanel>
                 </DockPanel>
@@ -68,51 +65,8 @@
                     <TextBlock x:Name="CodexSetupHint" Style="{StaticResource Meta}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                 </DockPanel>
                 <UniformGrid x:Name="OvCodexQuotaGrid" Rows="1" Columns="2" Margin="-6,0,-6,0" Visibility="Collapsed">
-                    <Border x:Name="OvCodexShortCard" Style="{StaticResource SubCard}" Padding="14" Margin="6,0">
-                        <StackPanel>
-                            <DockPanel>
-                                <TextBlock x:Name="OvCodexShortReset" DockPanel.Dock="Right" Text="—" Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center"/>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Viewbox Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center">
-                                        <Path Width="16" Height="16" Stroke="{DynamicResource AccentPrimary}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="{StaticResource IconClockGeo}"/>
-                                    </Viewbox>
-                                    <TextBlock Text="5 horas" Style="{StaticResource Meta}" FontSize="12" VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </DockPanel>
-                            <TextBlock x:Name="OvCodexShortQuota" Text="—" FontSize="29" FontWeight="SemiBold" Margin="0,5,0,9" Foreground="{DynamicResource AccentPrimary}"/>
-                            <ProgressBar x:Name="OvCodexShortBar"/>
-                            <TextBlock x:Name="OvCodexShortAutonomy" Text="" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimary}" Margin="0,6,0,0" Visibility="Collapsed"/>
-                        </StackPanel>
-                    </Border>
-                    <Border x:Name="OvCodexWeekCard" Style="{StaticResource SubCard}" Padding="14" Margin="6,0">
-                        <StackPanel>
-                            <DockPanel>
-                                <TextBlock x:Name="OvCodexWeekReset" DockPanel.Dock="Right" Text="—" Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center"/>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Viewbox Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center">
-                                        <Path Width="16" Height="16" Stroke="{DynamicResource AccentSecondary}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="{StaticResource IconCalendarGeo}"/>
-                                    </Viewbox>
-                                    <TextBlock Text="Semanal" Style="{StaticResource Meta}" FontSize="12" VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </DockPanel>
-                            <DockPanel Margin="0,5,0,9">
-                                <TextBlock x:Name="OvCodexWeekPace" DockPanel.Dock="Right" Text="" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Bottom" Margin="8,0,0,4" Visibility="Collapsed"/>
-                                <TextBlock x:Name="OvCodexWeekQuota" Text="—" FontSize="29" FontWeight="SemiBold" Foreground="{DynamicResource AccentSecondary}"/>
-                            </DockPanel>
-                            <Grid Height="11">
-                                <ProgressBar x:Name="OvCodexWeekBar" VerticalAlignment="Center" Foreground="{DynamicResource AccentSecondary}"/>
-                                <Grid x:Name="OvCodexWeekPaceTrack" Visibility="Collapsed">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="50*"/>
-                                        <ColumnDefinition Width="50*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Border Grid.Column="1" Width="2" Height="11" CornerRadius="1" Background="{DynamicResource PaceMarker}"
-                                            HorizontalAlignment="Left" VerticalAlignment="Center" Margin="-1,0,0,0"/>
-                                </Grid>
-                            </Grid>
-                            <TextBlock x:Name="OvCodexWeekAutonomy" Text="" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentSecondary}" Margin="0,5,0,0" Visibility="Collapsed"/>
-                        </StackPanel>
-                    </Border>
+                    <local:QuotaMeterCard x:Name="OvCodexShortCard" Title="5 horas" IconData="{StaticResource IconClockGeo}" AccentBrushKey="AccentPrimary"/>
+                    <local:QuotaMeterCard x:Name="OvCodexWeekCard" Title="Semanal" IconData="{StaticResource IconCalendarGeo}" AccentBrushKey="AccentSecondary"/>
                 </UniformGrid>
             </StackPanel>
         </Border>
@@ -130,11 +84,8 @@
                             </Viewbox>
                         </Border>
                         <Ellipse x:Name="OvAgDot" Width="7" Height="7" Fill="{DynamicResource TextMuted}" Margin="0,0,7,0" VerticalAlignment="Center"/>
-                        <TextBlock Text="Antigravity" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        <Border Background="{DynamicResource BgSurfaceMint}" BorderBrush="{DynamicResource BorderMint}"
-                                BorderThickness="1" CornerRadius="6" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
-                            <TextBlock x:Name="OvAgPlanText" Text="Cuota" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentSecondary}"/>
-                        </Border>
+                        <TextBlock Text="Antigravity" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="OvAgPlanText" Text="Cuota" Style="{StaticResource Meta}" FontSize="11.5" Margin="8,1,0,0" VerticalAlignment="Center"/>
                         <TextBlock x:Name="OvAgMeta" Text="" Style="{StaticResource Meta}" FontSize="11.5" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
                     </StackPanel>
                 </DockPanel>
@@ -152,99 +103,23 @@
                     </Grid.ColumnDefinitions>
 
                     <!-- Antigravity Pool 1: Gemini -->
-                    <Border x:Name="OvAgGemGroupBox" Grid.Column="0" Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
-                            BorderThickness="1" CornerRadius="10" Padding="11,9,11,11" Margin="6,0">
+                    <Border x:Name="OvAgGemGroupBox" Grid.Column="0" Style="{StaticResource SubCard}" Padding="11,9,11,11" Margin="6,0">
                         <StackPanel>
-                            <TextBlock Text="GEMINI" Style="{StaticResource Meta}" FontSize="10.5" FontWeight="Bold" Margin="2,0,0,7"/>
+                            <TextBlock Text="GEMINI" Style="{StaticResource SectionKicker}" Margin="2,0,0,7"/>
                             <UniformGrid x:Name="OvAgGemCardsGrid" Rows="1" Columns="2" Margin="-4,0,-4,0">
-                                <Border x:Name="OvAgGemShortCard" Style="{StaticResource Card}" Padding="11,10" Margin="4,0">
-                                    <StackPanel>
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Viewbox Width="11.5" Height="11.5" Margin="0,0,5,0" VerticalAlignment="Center">
-                                                <Path Width="16" Height="16" Stroke="{DynamicResource AccentPrimary}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="{StaticResource IconClockGeo}"/>
-                                            </Viewbox>
-                                            <TextBlock Text="5 horas" Style="{StaticResource Meta}" FontSize="11.5" VerticalAlignment="Center"/>
-                                        </StackPanel>
-                                        <TextBlock x:Name="OvAgGemShortQuota" Text="—" FontSize="24" FontWeight="SemiBold" Margin="0,4,0,7" Foreground="{DynamicResource AccentPrimary}"/>
-                                        <ProgressBar x:Name="OvAgGemShortBar"/>
-                                        <TextBlock x:Name="OvAgGemShortReset" Text="—" Style="{StaticResource Meta}" FontSize="10.5" Margin="0,5,0,0"/>
-                                        <TextBlock x:Name="OvAgGemShortAutonomy" Text="" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimary}" Margin="0,2,0,0" Visibility="Collapsed"/>
-                                    </StackPanel>
-                                </Border>
-                                <Border x:Name="OvAgGemWeekCard" Style="{StaticResource Card}" Padding="11,10" Margin="4,0">
-                                    <StackPanel>
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Viewbox Width="11.5" Height="11.5" Margin="0,0,5,0" VerticalAlignment="Center">
-                                                <Path Width="16" Height="16" Stroke="{DynamicResource AccentSecondary}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="{StaticResource IconCalendarGeo}"/>
-                                            </Viewbox>
-                                            <TextBlock Text="Semanal" Style="{StaticResource Meta}" FontSize="11.5" VerticalAlignment="Center"/>
-                                        </StackPanel>
-                                        <TextBlock x:Name="OvAgGemWeekQuota" Text="—" FontSize="24" FontWeight="SemiBold" Margin="0,4,0,7" Foreground="{DynamicResource AccentSecondary}"/>
-                                        <Grid Height="11">
-                                            <ProgressBar x:Name="OvAgGemWeekBar" VerticalAlignment="Center" Foreground="{DynamicResource AccentSecondary}"/>
-                                            <Grid x:Name="OvAgGemWeekPaceTrack" Visibility="Collapsed">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="50*"/>
-                                                    <ColumnDefinition Width="50*"/>
-                                                </Grid.ColumnDefinitions>
-                                                <Border Grid.Column="1" Width="2" Height="11" CornerRadius="1" Background="{DynamicResource PaceMarker}"
-                                                        HorizontalAlignment="Left" VerticalAlignment="Center" Margin="-1,0,0,0"/>
-                                            </Grid>
-                                        </Grid>
-                                        <TextBlock x:Name="OvAgGemWeekReset" Text="—" Style="{StaticResource Meta}" FontSize="10.5" Margin="0,4,0,0"/>
-                                        <TextBlock x:Name="OvAgGemWeekPace" Text="" FontSize="10.5" FontWeight="SemiBold" Margin="0,2,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
-                                        <TextBlock x:Name="OvAgGemWeekAutonomy" Text="" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentSecondary}" Margin="0,2,0,0" Visibility="Collapsed"/>
-                                    </StackPanel>
-                                </Border>
+                                <local:QuotaMeterCard x:Name="OvAgGemShortCard" Compact="True" Title="5 horas" IconData="{StaticResource IconClockGeo}" AccentBrushKey="AccentPrimary"/>
+                                <local:QuotaMeterCard x:Name="OvAgGemWeekCard" Compact="True" Title="Semanal" IconData="{StaticResource IconCalendarGeo}" AccentBrushKey="AccentSecondary"/>
                             </UniformGrid>
                         </StackPanel>
                     </Border>
 
                     <!-- Antigravity Pool 2: Claude / GPT -->
-                    <Border x:Name="OvAgAltGroupBox" Grid.Column="1" Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
-                            BorderThickness="1" CornerRadius="10" Padding="11,9,11,11" Margin="6,0">
+                    <Border x:Name="OvAgAltGroupBox" Grid.Column="1" Style="{StaticResource SubCard}" Padding="11,9,11,11" Margin="6,0">
                         <StackPanel>
-                            <TextBlock Text="CLAUDE / GPT" Style="{StaticResource Meta}" FontSize="10.5" FontWeight="Bold" Margin="2,0,0,7"/>
+                            <TextBlock Text="CLAUDE / GPT" Style="{StaticResource SectionKicker}" Margin="2,0,0,7"/>
                             <UniformGrid x:Name="OvAgAltCardsGrid" Rows="1" Columns="2" Margin="-4,0,-4,0">
-                                <Border x:Name="OvAgAltShortCard" Style="{StaticResource Card}" Padding="11,10" Margin="4,0">
-                                    <StackPanel>
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Viewbox Width="11.5" Height="11.5" Margin="0,0,5,0" VerticalAlignment="Center">
-                                                <Path Width="16" Height="16" Stroke="{DynamicResource AccentPrimary}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="{StaticResource IconClockGeo}"/>
-                                            </Viewbox>
-                                            <TextBlock Text="5 horas" Style="{StaticResource Meta}" FontSize="11.5" VerticalAlignment="Center"/>
-                                        </StackPanel>
-                                        <TextBlock x:Name="OvAgAltShortQuota" Text="—" FontSize="24" FontWeight="SemiBold" Margin="0,4,0,7" Foreground="{DynamicResource AccentPrimary}"/>
-                                        <ProgressBar x:Name="OvAgAltShortBar" Foreground="{DynamicResource AccentPrimary}"/>
-                                        <TextBlock x:Name="OvAgAltShortReset" Text="—" Style="{StaticResource Meta}" FontSize="10.5" Margin="0,5,0,0"/>
-                                        <TextBlock x:Name="OvAgAltShortAutonomy" Text="" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimary}" Margin="0,2,0,0" Visibility="Collapsed"/>
-                                    </StackPanel>
-                                </Border>
-                                <Border x:Name="OvAgAltWeekCard" Style="{StaticResource Card}" Padding="11,10" Margin="4,0">
-                                    <StackPanel>
-                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Viewbox Width="11.5" Height="11.5" Margin="0,0,5,0" VerticalAlignment="Center">
-                                                <Path Width="16" Height="16" Stroke="{DynamicResource AccentSecondary}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="{StaticResource IconCalendarGeo}"/>
-                                            </Viewbox>
-                                            <TextBlock Text="Semanal" Style="{StaticResource Meta}" FontSize="11.5" VerticalAlignment="Center"/>
-                                        </StackPanel>
-                                        <TextBlock x:Name="OvAgAltWeekQuota" Text="—" FontSize="24" FontWeight="SemiBold" Margin="0,4,0,7" Foreground="{DynamicResource AccentSecondary}"/>
-                                        <Grid Height="11">
-                                            <ProgressBar x:Name="OvAgAltWeekBar" VerticalAlignment="Center" Foreground="{DynamicResource AccentSecondary}"/>
-                                            <Grid x:Name="OvAgAltWeekPaceTrack" Visibility="Collapsed">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="50*"/>
-                                                    <ColumnDefinition Width="50*"/>
-                                                </Grid.ColumnDefinitions>
-                                                <Border Grid.Column="1" Width="2" Height="11" CornerRadius="1" Background="{DynamicResource PaceMarker}"
-                                                        HorizontalAlignment="Left" VerticalAlignment="Center" Margin="-1,0,0,0"/>
-                                            </Grid>
-                                        </Grid>
-                                        <TextBlock x:Name="OvAgAltWeekReset" Text="—" Style="{StaticResource Meta}" FontSize="10.5" Margin="0,4,0,0"/>
-                                        <TextBlock x:Name="OvAgAltWeekPace" Text="" FontSize="10.5" FontWeight="SemiBold" Margin="0,2,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
-                                        <TextBlock x:Name="OvAgAltWeekAutonomy" Text="" FontSize="10.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentSecondary}" Margin="0,2,0,0" Visibility="Collapsed"/>
-                                    </StackPanel>
-                                </Border>
+                                <local:QuotaMeterCard x:Name="OvAgAltShortCard" Compact="True" Title="5 horas" IconData="{StaticResource IconClockGeo}" AccentBrushKey="AccentPrimary"/>
+                                <local:QuotaMeterCard x:Name="OvAgAltWeekCard" Compact="True" Title="Semanal" IconData="{StaticResource IconCalendarGeo}" AccentBrushKey="AccentSecondary"/>
                             </UniformGrid>
                         </StackPanel>
                     </Border>
@@ -265,11 +140,8 @@
                             </Viewbox>
                         </Border>
                         <Ellipse x:Name="OvClaudeDot" Width="7" Height="7" Fill="{DynamicResource TextMuted}" Margin="0,0,7,0" VerticalAlignment="Center"/>
-                        <TextBlock Text="Claude Code" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                        <Border Background="{DynamicResource BgSurfaceTint}" BorderBrush="{DynamicResource BorderTint}"
-                                BorderThickness="1" CornerRadius="6" Padding="8,2" Margin="10,0,0,0" VerticalAlignment="Center">
-                            <TextBlock x:Name="OvClaudePlanText" Text="Claude" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimary}"/>
-                        </Border>
+                        <TextBlock Text="Claude Code" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
+                        <TextBlock x:Name="OvClaudePlanText" Text="Claude" Style="{StaticResource Meta}" FontSize="11.5" Margin="8,1,0,0" VerticalAlignment="Center"/>
                         <TextBlock x:Name="OvClaudeMeta" Text="" Style="{StaticResource Meta}" FontSize="11.5" Margin="10,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
                     </StackPanel>
                 </DockPanel>
@@ -281,51 +153,8 @@
                     <TextBlock x:Name="ClaudeSetupHint" Style="{StaticResource Meta}" VerticalAlignment="Center" TextWrapping="Wrap"/>
                 </DockPanel>
                 <UniformGrid x:Name="OvClaudeQuotaGrid" Rows="1" Columns="2" Margin="-6,0,-6,0" Visibility="Collapsed">
-                    <Border x:Name="OvClaudeShortCard" Style="{StaticResource SubCard}" Padding="14" Margin="6,0">
-                        <StackPanel>
-                            <DockPanel>
-                                <TextBlock x:Name="OvClaudeShortReset" DockPanel.Dock="Right" Text="—" Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center"/>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Viewbox Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center">
-                                        <Path Width="16" Height="16" Stroke="{DynamicResource AccentPrimary}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="{StaticResource IconClockGeo}"/>
-                                    </Viewbox>
-                                    <TextBlock Text="5 horas" Style="{StaticResource Meta}" FontSize="12" VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </DockPanel>
-                            <TextBlock x:Name="OvClaudeShortQuota" Text="—" FontSize="29" FontWeight="SemiBold" Margin="0,5,0,9" Foreground="{DynamicResource AccentPrimary}"/>
-                            <ProgressBar x:Name="OvClaudeShortBar" Foreground="{DynamicResource AccentPrimary}"/>
-                            <TextBlock x:Name="OvClaudeShortAutonomy" Text="" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimary}" Margin="0,6,0,0" Visibility="Collapsed"/>
-                        </StackPanel>
-                    </Border>
-                    <Border x:Name="OvClaudeWeekCard" Style="{StaticResource SubCard}" Padding="14" Margin="6,0">
-                        <StackPanel>
-                            <DockPanel>
-                                <TextBlock x:Name="OvClaudeWeekReset" DockPanel.Dock="Right" Text="—" Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center"/>
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Viewbox Width="12" Height="12" Margin="0,0,5,0" VerticalAlignment="Center">
-                                        <Path Width="16" Height="16" Stroke="{DynamicResource AccentSecondary}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="{StaticResource IconCalendarGeo}"/>
-                                    </Viewbox>
-                                    <TextBlock Text="Semanal" Style="{StaticResource Meta}" FontSize="12" VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </DockPanel>
-                            <DockPanel Margin="0,5,0,9">
-                                <TextBlock x:Name="OvClaudeWeekPace" DockPanel.Dock="Right" Text="" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Bottom" Margin="8,0,0,4" Visibility="Collapsed"/>
-                                <TextBlock x:Name="OvClaudeWeekQuota" Text="—" FontSize="29" FontWeight="SemiBold" Foreground="{DynamicResource AccentSecondary}"/>
-                            </DockPanel>
-                            <Grid Height="11">
-                                <ProgressBar x:Name="OvClaudeWeekBar" VerticalAlignment="Center" Foreground="{DynamicResource AccentSecondary}"/>
-                                <Grid x:Name="OvClaudeWeekPaceTrack" Visibility="Collapsed">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="50*"/>
-                                        <ColumnDefinition Width="50*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Border Grid.Column="1" Width="2" Height="11" CornerRadius="1" Background="{DynamicResource PaceMarker}"
-                                            HorizontalAlignment="Left" VerticalAlignment="Center" Margin="-1,0,0,0"/>
-                                </Grid>
-                            </Grid>
-                            <TextBlock x:Name="OvClaudeWeekAutonomy" Text="" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource AccentSecondary}" Margin="0,5,0,0" Visibility="Collapsed"/>
-                        </StackPanel>
-                    </Border>
+                    <local:QuotaMeterCard x:Name="OvClaudeShortCard" Title="5 horas" IconData="{StaticResource IconClockGeo}" AccentBrushKey="AccentPrimary"/>
+                    <local:QuotaMeterCard x:Name="OvClaudeWeekCard" Title="Semanal" IconData="{StaticResource IconCalendarGeo}" AccentBrushKey="AccentSecondary"/>
                 </UniformGrid>
             </StackPanel>
         </Border>
@@ -335,12 +164,6 @@
             <StackPanel>
                 <DockPanel Margin="0,0,0,10">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Border x:Name="OverviewAgPoolToggle" Style="{StaticResource SegmentedGroupBorder}" Margin="0,0,10,0" Visibility="Collapsed">
-                            <StackPanel Orientation="Horizontal">
-                                <Button x:Name="OvAgPoolGeminiBtn" Style="{StaticResource SegmentButton}" Content="Gemini" Tag="gemini" Click="SelectOverviewAgPool" Padding="9,4"/>
-                                <Button x:Name="OvAgPoolAltBtn" Style="{StaticResource SegmentButton}" Content="Claude/GPT" Tag="claude_gpt" Click="SelectOverviewAgPool" Padding="9,4"/>
-                            </StackPanel>
-                        </Border>
                         <Border x:Name="OverviewAllWindowToggle" Style="{StaticResource SegmentedGroupBorder}" Margin="0,0,10,0" Visibility="Collapsed">
                             <StackPanel Orientation="Horizontal">
                                 <Button x:Name="OvAll5hBtn" Style="{StaticResource SegmentButton}" Content="5 h" Tag="300" Click="SelectOverviewChartWindow" Padding="9,4"/>
@@ -382,11 +205,7 @@
                             <Path Width="16" Height="16" Stroke="{DynamicResource AccentPrimary}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="{StaticResource IconTrendGeo}"/>
                         </Viewbox>
                         <TextBlock Text="Evolución de cuota" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
-                        <StackPanel x:Name="OverviewSingleLegend" Orientation="Horizontal" Margin="14,0,0,0" VerticalAlignment="Center">
-                            <TextBlock x:Name="OverviewLegend1" Text="●  5 h" Foreground="{DynamicResource AccentPrimary}" FontWeight="SemiBold" FontSize="11.5" Margin="0,0,10,0" VerticalAlignment="Center"/>
-                            <TextBlock x:Name="OverviewLegend2" Text="●  Semanal" Foreground="{DynamicResource AccentSecondary}" FontWeight="SemiBold" FontSize="11.5" VerticalAlignment="Center"/>
-                        </StackPanel>
-                        <WrapPanel x:Name="OverviewMultiLegend" Margin="14,0,0,0" VerticalAlignment="Center" Visibility="Collapsed"/>
+                        <WrapPanel x:Name="OverviewMultiLegend" Margin="14,0,0,0" VerticalAlignment="Center"/>
                     </StackPanel>
                 </DockPanel>
                 <Grid Height="224">

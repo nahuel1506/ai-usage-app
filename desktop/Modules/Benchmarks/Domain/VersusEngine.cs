@@ -62,16 +62,6 @@ internal sealed record VersusContenderSnapshot(
     string SlotLabel,
     int ColorIndex,
     VersusOption Option,
-    // Live usage metrics (selected period, shown in optional collapsible section)
-    long UsageTurns,
-    double? UsageAvgSteps,
-    double? UsageAvg5hDrop,
-    long UsageMeasured5h,
-    double? UsageAvgWeekDrop,
-    long UsageMeasuredWeek,
-    double? UsageCacheHitPct,
-    double? UsageAvgCostUsd,
-    // Benchmark metrics (either for a concrete race or historical filter)
     int BmRuns,
     int BmEvaluated,
     int BmPassed,
@@ -91,7 +81,10 @@ internal sealed record VersusContenderSnapshot(
     int Observed5h = 0,
     int ObservedWeek = 0,
     BenchmarkRun[]? Runs = null,
-    BenchmarkApiCost? BmMedApiCost = null)
+    BenchmarkApiCost? BmMedApiCost = null,
+    bool BmWeekIsEstimated = false,
+    bool BmWeekIsSubOnePct = false,
+    string? BmWeekTooltip = null)
 {
     internal string ConditionLabel => SkillCondition is null ? SlotLabel : $"{SlotLabel} · {SkillCondition}";
 }
@@ -107,9 +100,6 @@ internal sealed record VersusMatrixRow(
 internal static class VersusEngine
 {
     internal static readonly string[] SlotLetters = ["A", "B", "C", "D", "E", "F"];
-
-    internal static PlannedTrial[] BuildSchedule(IReadOnlyList<VersusOption> options, BenchmarkSkillMode skills, int rounds) =>
-        BuildSchedule(options.Select(o => (o, skills)).ToArray(), rounds);
 
     internal static PlannedTrial[] BuildSchedule(IReadOnlyList<(VersusOption Option, BenchmarkSkillMode SkillMode)> slots, int rounds)
     {
@@ -165,16 +155,13 @@ internal static class VersusEngine
     private static string OptionKey(BenchmarkCandidate attempt) =>
         $"{attempt.Provider}|{attempt.Model}|{NormalizeEffortKey(attempt.Effort)}";
 
-    internal static string ModelFamily(string modelName)
+    internal static string ModelFamily(string modelName) => ResolveModelFamily(modelName) switch
     {
-        var lower = (modelName ?? "").Trim().ToLowerInvariant();
-        if (lower.Contains("gemini", StringComparison.Ordinal)) return "Gemini";
-        if (lower.Contains("claude", StringComparison.Ordinal)) return "Claude";
-        if (lower.Contains("gpt", StringComparison.Ordinal) || lower.StartsWith("o1", StringComparison.Ordinal)
-            || lower.StartsWith("o3", StringComparison.Ordinal) || lower.StartsWith("o4", StringComparison.Ordinal)
-            || lower.Contains("codex", StringComparison.Ordinal)) return "GPT";
-        return "Otros";
-    }
+        "gemini" or "orchestrator" => "Gemini",
+        "claude" => "Claude",
+        "openai" => "GPT",
+        _ => "Otros",
+    };
 
     internal static int ModelFamilyOrder(string modelName) => ModelFamily(modelName) switch
     {
@@ -311,39 +298,14 @@ internal static class VersusEngine
     internal static VersusContenderSnapshot BuildSnapshot(
         int slotIndex,
         VersusOption option,
-        IReadOnlyDictionary<ProviderKind, JsonElement> analyticsByProvider,
-        string periodKey,
         IReadOnlyList<BenchmarkRun> scopeBenchmarks,
         string? taskFilter,
         string skillsFilter,
         bool showSkillCondition = false,
         int? plannedRuns = null,
-        IReadOnlyDictionary<string, BenchmarkApiCost>? apiCosts = null)
+        IReadOnlyDictionary<string, BenchmarkApiCost>? apiCosts = null,
+        IReadOnlyDictionary<string, WeeklyCalibrationPool>? weeklyCalibration = null)
     {
-        // Live usage row in provider's period analytics (shown only in collapsible bottom section)
-        long turns = 0, m5 = 0, mw = 0;
-        double? avgSteps = null, d5 = null, dw = null, cache = null, avgUsd = null;
-
-        if (analyticsByProvider.TryGetValue(option.Provider, out var analytics))
-        {
-            var period = analytics.Get("periods").Get(periodKey);
-            foreach (var row in period.Rows("byModelEffort"))
-            {
-                if (!string.Equals(row.Text("model"), option.Model, StringComparison.OrdinalIgnoreCase)) continue;
-                var rowEffort = NormalizeEffortKey(row.Text("effort"));
-                if (!string.Equals(rowEffort, option.EffortRaw, StringComparison.OrdinalIgnoreCase)) continue;
-                turns = row.Count("turns") ?? 0;
-                avgSteps = row.Number("avgStepsPerTurn");
-                d5 = row.Number("avg5hDropPp");
-                m5 = row.Count("measured5hTurns") ?? 0;
-                dw = row.Number("avgWeekDropPp");
-                mw = row.Count("measuredWeekTurns") ?? 0;
-                cache = row.Number("cacheHitRatePct");
-                avgUsd = row.Number("avgCostPerTurnUsd");
-                break;
-            }
-        }
-
         // Match benchmarks inside the active scope (concrete race OR historical pool)
         var matchedBm = scopeBenchmarks.Where(run =>
             string.Equals(run.Attempt.Provider, option.Provider.ToString(), StringComparison.OrdinalIgnoreCase) &&
@@ -368,7 +330,13 @@ internal static class VersusEngine
         double? bmTestPct = sumTotal > 0 ? 100.0 * sumPassed / sumTotal : null;
 
         var bmMed5h = BenchmarkLeaderboardEngine.MedianObserved(matchedBm.Select(r => r.Attempt.Short));
-        var bmMedW = BenchmarkLeaderboardEngine.MedianObserved(matchedBm.Select(r => r.Attempt.Week));
+        var weekCal = BenchmarkWeeklyCalibration.ResolveGroup(matchedBm, weeklyCalibration);
+        var bmMedW = weekCal.MedianEffective;
+        string? weekTooltip = null;
+        if (matchedBm.Length == 1)
+            weekTooltip = BenchmarkWeeklyCalibration.ResolveRun(matchedBm[0], weeklyCalibration).Tooltip;
+        else if (!string.IsNullOrWhiteSpace(weekCal.CalibrationNote))
+            weekTooltip = weekCal.CalibrationNote;
         var finished = matchedBm.Where(r => r.RunStatus != BenchmarkRun.Running
             && r.RunStatus != BenchmarkRun.Interrupted && r.Attempt.DurationMs > 0).ToArray();
         double? bmMedSec = finished.Length > 0 ? BenchmarkLeaderboardEngine.Median(finished.Select(r => r.Attempt.DurationMs / 1000.0)) : null;
@@ -391,12 +359,12 @@ internal static class VersusEngine
         var letter = slotIndex < SlotLetters.Length ? SlotLetters[slotIndex] : $"#{slotIndex + 1}";
         return new VersusContenderSnapshot(
             letter, slotIndex, option,
-            turns, avgSteps, d5, m5, dw, mw, cache, avgUsd,
             matchedBm.Length, bmEval, bmPass, bmPassRate, sumPassed, sumTotal, bmTestPct,
             bmMed5h, bmMedW, bmMedSec, bmMedCalls, bmMedTokens, bmMedCache, latest,
             showSkillCondition ? skillsFilter : null, plannedRuns,
             matchedBm.Count(run => run.Attempt.Short is { Status: "observed", Drop: not null }),
-            matchedBm.Count(run => run.Attempt.Week is { Status: "observed", Drop: not null }), matchedBm, bmMedApi);
+            matchedBm.Count(run => run.Attempt.Week is { Status: "observed", Drop: not null }), matchedBm, bmMedApi,
+            weekCal.IsEstimated, weekCal.IsSubOnePct, weekTooltip);
     }
 
     internal static VersusMatrixRow[] BuildBenchmarkMatrix(IReadOnlyList<VersusContenderSnapshot> snapshots, bool isConcreteRace,
@@ -456,13 +424,23 @@ internal static class VersusEngine
                     (s.Observed5h == s.BmEvaluated || !isConcreteRace)));
 
         if (snapshots.Any(s => quotaFor(s).HasWeekly))
+        {
+            var anyUncalibratedQuantized = snapshots.Any(s =>
+                BenchmarkWeeklyCalibration.IsIntegerQuantizedProvider(s.Option.Provider.ToString())
+                && !s.BmWeekIsEstimated
+                && s.BmMedWeekDrop is <= 5.0);
+            var anyEstimatedWeek = snapshots.Any(s => s.BmWeekIsEstimated);
             AddComparisonRow(rows, snapshots,
-                medians ? "Cuota semanal (mediana)" : "Cuota semanal",
+                medians
+                    ? (anyEstimatedWeek ? "Cuota semanal (est. med.)" : "Cuota semanal (mediana)")
+                    : (anyEstimatedWeek ? "Cuota semanal (est.)" : "Cuota semanal"),
                 s => quotaFor(s).HasWeekly ? s.BmMedWeekDrop : null,
-                s => quotaFor(s).HasWeekly ? FormatQuota(s.BmMedWeekDrop, s.ObservedWeek, medians, s.LatestRun?.Attempt.Week) : "—",
+                s => quotaFor(s).HasWeekly ? FormatWeeklyQuota(s, medians) : "—",
                 lowerIsBetter: true, isPercentPoint: true,
-                compare: samePool && completeBatch && snapshots.All(s => quotaFor(s).HasWeekly &&
-                    (s.ObservedWeek == s.BmEvaluated || !isConcreteRace)));
+                compare: !anyUncalibratedQuantized && samePool && completeBatch && snapshots.All(s => quotaFor(s).HasWeekly &&
+                    (s.ObservedWeek == s.BmEvaluated || !isConcreteRace)),
+                tooltips: snapshots.Select(s => s.BmWeekTooltip).ToArray());
+        }
 
         if (snapshots.Any(s => s.BmMedApiCost is not null))
         {
@@ -493,38 +471,28 @@ internal static class VersusEngine
         return rows.ToArray();
     }
 
-    internal static VersusMatrixRow[] BuildUsageMatrix(IReadOnlyList<VersusContenderSnapshot> snapshots,
-        Func<VersusContenderSnapshot, QuotaAvailability> quotaFor)
-    {
-        if (snapshots.Count == 0) return [];
-        var rows = new List<VersusMatrixRow>();
-
-        if (snapshots.Any(s => quotaFor(s).HasFiveHours))
-            AddComparisonRow(rows, snapshots, "Baja 5 h / prompt", s => quotaFor(s).HasFiveHours ? s.UsageAvg5hDrop : null,
-                s => quotaFor(s).HasFiveHours && s.UsageAvg5hDrop.HasValue ? $"{Percent(s.UsageAvg5hDrop)} ({s.UsageMeasured5h})" : "—",
-                lowerIsBetter: true, isPercentPoint: true);
-        if (snapshots.Any(s => quotaFor(s).HasWeekly))
-            AddComparisonRow(rows, snapshots, "Baja semanal / prompt", s => quotaFor(s).HasWeekly ? s.UsageAvgWeekDrop : null,
-                s => quotaFor(s).HasWeekly && s.UsageAvgWeekDrop.HasValue ? $"{Percent(s.UsageAvgWeekDrop)} ({s.UsageMeasuredWeek})" : "—",
-                lowerIsBetter: true, isPercentPoint: true);
-        AddComparisonRow(rows, snapshots, "Pasos / prompt", s => s.UsageAvgSteps,
-            s => s.UsageAvgSteps.HasValue ? s.UsageAvgSteps.Value.ToString("0.#", Locale) : "—", lowerIsBetter: true);
-        AddComparisonRow(rows, snapshots, "Tasa de caché", s => s.UsageCacheHitPct,
-            s => Percent(s.UsageCacheHitPct), lowerIsBetter: false, isPercentPoint: true);
-        AddComparisonRow(rows, snapshots, "Equivalente API / prompt", s => s.UsageAvgCostUsd,
-            s => Money(s.UsageAvgCostUsd), lowerIsBetter: true);
-        AddComparisonRow(rows, snapshots, "Prompts en el período", s => s.UsageTurns > 0 ? s.UsageTurns : null,
-            s => s.UsageTurns > 0 ? Number(s.UsageTurns) : "0", lowerIsBetter: false);
-
-        return rows.ToArray();
-    }
-
     private static string RunStatusText(VersusContenderSnapshot snapshot) =>
         snapshot.LatestRun?.RunStatus
         ?? (snapshot.LatestRun is null ? "Sin corrida" : "Sin evaluar");
 
+    private static string FormatWeeklyQuota(VersusContenderSnapshot snapshot, bool median)
+    {
+        if (!snapshot.BmMedWeekDrop.HasValue)
+            return FormatQuota(null, snapshot.ObservedWeek, median, snapshot.LatestRun?.Attempt.Week);
+        var core = snapshot.BmWeekIsSubOnePct
+            ? "↓ < 1 %"
+            : snapshot.BmWeekIsEstimated
+                ? $"↓ ~{Percent(snapshot.BmMedWeekDrop)}"
+                : snapshot.BmMedWeekDrop > 0
+                    ? $"↓ {Percent(snapshot.BmMedWeekDrop)}"
+                    : Percent(snapshot.BmMedWeekDrop);
+        return core + (median ? $" ({snapshot.ObservedWeek} med.)" : "");
+    }
+
     private static string FormatQuota(double? value, int observed, bool median, BenchmarkReading? latest) =>
-        value.HasValue ? Percent(value) + (median ? $" ({observed} med.)" : "") : latest?.Status switch
+        value.HasValue
+            ? (value > 0 ? $"↓ {Percent(value)}" : Percent(value)) + (median ? $" ({observed} med.)" : "")
+            : latest?.Status switch
         {
             "discontinuity" => "Reinicio",
             "shared" => "Compartida",

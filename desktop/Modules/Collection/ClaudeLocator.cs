@@ -141,6 +141,29 @@ internal static class ClaudeLocator
                 return resolved;
         }
 
+        // Probe additional fixed drives (D:\, E:\, …) and custom Scoop/Chocolatey/Volta/nvm roots
+        foreach (var c in WindowsDiscovery.ExpandAcrossDrives(
+            @"Program Files\claude-code\claude.exe",
+            @"Tools\claude-code\claude.exe",
+            @"Dev\claude-code\claude.exe",
+            @"scoop\shims\claude.exe",
+            @"scoop\shims\claude.cmd",
+            @"ProgramData\scoop\shims\claude.exe",
+            @"ProgramData\chocolatey\bin\claude.exe",
+            @"ProgramData\chocolatey\bin\claude.cmd"))
+        {
+            if (ResolveClaudeCliFromCandidate(c) is { } resolved)
+                return resolved;
+        }
+        foreach (var pmRoot in WindowsDiscovery.GetPackageManagerRoots())
+        {
+            foreach (var rel in new[] { @"shims\claude.exe", @"shims\claude.cmd", @"bin\claude.exe", @"bin\claude.cmd", "claude.exe", "claude.cmd" })
+            {
+                if (ResolveClaudeCliFromCandidate(Path.Combine(pmRoot, rel)) is { } resolved)
+                    return resolved;
+            }
+        }
+
         // Check VS Code / Cursor / Windsurf bundled Claude Code extension binaries
         foreach (var ideFolder in new[] { ".vscode", ".cursor", ".windsurf", ".vscode-insiders" })
         {

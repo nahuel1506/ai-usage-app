@@ -35,7 +35,14 @@ NONCE_PATTERN = re.compile(r"^\[benchmark-run: [a-zA-Z0-9._-]{4,80}\]\r?\n\r?\n"
 SAFE_SKILL_NAME = re.compile(r"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$")
 MAX_SKILL_BYTES = 128 * 1024
 MAX_SKILLS_COUNT = 64
-ACTIVATED_SKILL_RE = re.compile(r"(?:/|\\+)skills(?:/|\\+)([a-zA-Z0-9][a-zA-Z0-9._-]{0,79})(?:/|\\+)SKILL\.md", re.IGNORECASE)
+ACTIVATED_SKILL_RE = re.compile(
+    r"(?:^|[\s\"'`(=,;:/\\])skills[/\\]+([a-zA-Z0-9][a-zA-Z0-9._-]{0,79})[/\\]+SKILL\.md\b",
+    re.IGNORECASE,
+)
+WILDCARD_SKILL_READ_RE = re.compile(
+    r"(?:^|[\s\"'`(=,;:/\\])skills[/\\]+\*[/\\]+SKILL\.md\b",
+    re.IGNORECASE,
+)
 
 SANDBOX_PROBE = """
 const connection = require('node:net').connect(9, '127.0.0.1');
@@ -214,21 +221,40 @@ def extract_codex_usage_from_logs(logs_dir: Path, cli_version: str | None = None
         try:
             with path.open("r", encoding="utf-8", errors="ignore") as fh:
                 for raw_line in fh:
-                    if loaded_set:
-                        for match in ACTIVATED_SKILL_RE.finditer(raw_line):
+                    line = raw_line.strip()
+                    if not line:
+                        continue
+                    if line.startswith("{"):
+                        try:
+                            ev = json.loads(line)
+                        except json.JSONDecodeError:
+                            continue
+                        if not isinstance(ev, dict):
+                            continue
+                        if loaded_set:
+                            item = ev.get("item") if isinstance(ev.get("item"), dict) else {}
+                            payload = ev.get("payload") if isinstance(ev.get("payload"), dict) else {}
+                            scan_parts: list[str] = []
+                            if item.get("type") == "command_execution" and item.get("command"):
+                                scan_parts.append(str(item.get("command")))
+                            elif item.get("type") == "mcp_tool_call":
+                                scan_parts.append(json.dumps(item.get("arguments") or item.get("input") or {}, ensure_ascii=False))
+                            if payload.get("type") in {"function_call", "custom_tool_call"}:
+                                args_val = payload.get("arguments") or payload.get("input") or ""
+                                scan_parts.append(args_val if isinstance(args_val, str) else json.dumps(args_val, ensure_ascii=False))
+                            for scan_text in scan_parts:
+                                for match in ACTIVATED_SKILL_RE.finditer(scan_text):
+                                    raw_name = match.group(1).lower()
+                                    if raw_name in loaded_set and raw_name not in activated_seen:
+                                        activated_seen.add(raw_name)
+                                        activated.append(loaded_set[raw_name])
+                        accumulate_codex_usage_event(ev, totals, seen_responses, source_key=path.name)
+                    elif loaded_set:
+                        for match in ACTIVATED_SKILL_RE.finditer(line):
                             raw_name = match.group(1).lower()
                             if raw_name in loaded_set and raw_name not in activated_seen:
                                 activated_seen.add(raw_name)
                                 activated.append(loaded_set[raw_name])
-                    line = raw_line.strip()
-                    if not line.startswith("{"):
-                        continue
-                    try:
-                        ev = json.loads(line)
-                    except json.JSONDecodeError:
-                        continue
-                    if isinstance(ev, dict):
-                        accumulate_codex_usage_event(ev, totals, seen_responses, source_key=path.name)
         except OSError:
             continue
 

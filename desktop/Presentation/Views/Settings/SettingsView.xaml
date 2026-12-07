@@ -3,7 +3,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
     <StackPanel>
         <!-- Card 1: Appearance & Multi-Theme Picker -->
-        <Border Style="{StaticResource Card}" Padding="18" Margin="0,0,0,14">
+        <Border Style="{StaticResource Card}" Margin="0,0,0,14">
             <StackPanel>
                 <DockPanel Margin="0,0,0,14">
                     <Border DockPanel.Dock="Right" Style="{StaticResource SegmentedGroupBorder}" VerticalAlignment="Center">
@@ -35,17 +35,23 @@
                     </StackPanel>
                 </DockPanel>
 
-                <UniformGrid x:Name="ThemeCardsPanel" Columns="3" Margin="-6,0,-6,0"/>
+                <UniformGrid x:Name="ThemeCardsPanel" Columns="4" Margin="-6,0,-6,0"/>
             </StackPanel>
         </Border>
 
         <!-- Card 2: System Tray, Startup & Notifications -->
-        <Border Style="{StaticResource Card}" Padding="18" Margin="0,0,0,14">
+        <Border Style="{StaticResource Card}" Margin="0,0,0,14">
             <StackPanel>
                 <DockPanel Margin="0,0,0,12">
                     <TextBlock x:Name="PrefsSavedText" DockPanel.Dock="Right" Text="Guardado" FontSize="11.5" FontWeight="SemiBold"
                                Foreground="{DynamicResource AccentSuccess}" VerticalAlignment="Center" Visibility="Collapsed"/>
-                    <TextBlock Text="Bandeja, inicio y notificaciones" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Viewbox Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
+                            <Path Width="16" Height="16" Stroke="{DynamicResource AccentSecondary}" StrokeThickness="1.6"
+                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconPulseGeo}"/>
+                        </Viewbox>
+                        <TextBlock Text="Bandeja, inicio y notificaciones" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
+                    </StackPanel>
                 </DockPanel>
 
                 <Grid>
@@ -56,7 +62,7 @@
                     </Grid.ColumnDefinitions>
 
                     <StackPanel>
-                        <TextBlock Text="COMPORTAMIENTO" Style="{StaticResource Meta}" FontSize="10.5" FontWeight="Bold" Margin="0,0,0,8"/>
+                        <TextBlock Text="COMPORTAMIENTO" Style="{StaticResource SectionKicker}" Margin="0,0,0,8"/>
                         <CheckBox x:Name="MinimizeToTrayCheck" Content="Minimizar a la bandeja al cerrar" Margin="0,0,0,10"
                                   Checked="PreferenceChanged" Unchecked="PreferenceChanged"/>
                         <CheckBox x:Name="StartWithWindowsCheck" Content="Iniciar minimizada con Windows" Margin="0,0,0,4"
@@ -64,7 +70,7 @@
                     </StackPanel>
 
                     <StackPanel Grid.Column="2">
-                        <TextBlock Text="AVISOS DE WINDOWS" Style="{StaticResource Meta}" FontSize="10.5" FontWeight="Bold" Margin="0,0,0,8"/>
+                        <TextBlock Text="AVISOS DE WINDOWS" Style="{StaticResource SectionKicker}" Margin="0,0,0,8"/>
                         <StackPanel Orientation="Horizontal" Margin="0,0,0,9" VerticalAlignment="Center">
                             <CheckBox x:Name="NotifyLowQuotaCheck" Content="Cuota baja debajo de" Margin="0,0,8,0"
                                       VerticalAlignment="Center" Checked="PreferenceChanged" Unchecked="PreferenceChanged"/>
@@ -87,7 +93,7 @@
         </Border>
 
         <!-- Card 3: Data & Storage Management -->
-        <Border Style="{StaticResource Card}" Padding="18" Margin="0,0,0,14">
+        <Border Style="{StaticResource Card}" Margin="0,0,0,14">
             <StackPanel>
                 <DockPanel Margin="0,0,0,12">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
@@ -167,21 +173,56 @@
         </Border>
 
         <!-- Card 4: Provider Detection & Diagnostics -->
-        <Border Style="{StaticResource Card}" Padding="18" Margin="0,0,0,14">
+        <Border Style="{StaticResource Card}" Margin="0,0,0,14">
             <StackPanel>
                 <DockPanel Margin="0,0,0,12">
                     <Button x:Name="RescanProvidersButton" DockPanel.Dock="Right" Content="Reescanear" Click="RescanProviders"
                             Padding="10,4" FontSize="11.5" VerticalAlignment="Center"/>
-                    <TextBlock Text="Agentes y rutas locales" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Viewbox Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
+                            <Path Width="16" Height="16" Stroke="{DynamicResource AccentPrimary}" StrokeThickness="1.6"
+                                  StrokeStartLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconModelGeo}"/>
+                        </Viewbox>
+                        <TextBlock Text="Agentes y rutas locales" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
+                    </StackPanel>
                 </DockPanel>
                 <StackPanel x:Name="ProviderDiagnosticsPanel"/>
             </StackPanel>
         </Border>
 
-        <!-- Card 5: Data Sources & Privacy -->
-        <Border Style="{StaticResource Card}" Padding="18">
+        <!-- Card 4b: Benchmark Runtimes & Dependencies (Multi-drive + 1-click Portable Installers) -->
+        <Border Style="{StaticResource Card}" Margin="0,0,0,14">
             <StackPanel>
-                <TextBlock Text="Fuentes de datos y privacidad" Style="{StaticResource CardTitle}" Margin="0,0,0,12"/>
+                <DockPanel Margin="0,0,0,6">
+                    <Button x:Name="RescanRuntimesButton" DockPanel.Dock="Right" Content="Reescanear discos" Click="RescanRuntimes"
+                            Padding="10,4" FontSize="11.5" VerticalAlignment="Center"
+                            ToolTip="Busca Python, Node.js, uv y Docker en todos los discos y fuentes del sistema."/>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Viewbox Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
+                            <Path Width="16" Height="16" Stroke="{DynamicResource AccentPurple}" StrokeThickness="1.6"
+                                  StrokeStartLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconLayersGeo}"/>
+                        </Viewbox>
+                        <TextBlock Text="Entornos y dependencias" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </DockPanel>
+                <TextBlock Text="Detecta instalaciones en cualquier disco y fuente. Los entornos portables se instalan aislados con verificación SHA-256 sin tocar tus instalaciones del sistema."
+                           Style="{StaticResource Meta}" FontSize="11.5" Margin="0,0,0,12"/>
+                <StackPanel x:Name="RuntimeDiagnosticsPanel"/>
+                <TextBlock x:Name="RuntimeActionStatusText" Style="{StaticResource Meta}" FontSize="11.5" Margin="2,4,2,0"
+                           Visibility="Collapsed" TextWrapping="Wrap"/>
+            </StackPanel>
+        </Border>
+
+        <!-- Card 5: Data Sources & Privacy -->
+        <Border Style="{StaticResource Card}">
+            <StackPanel>
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,12" VerticalAlignment="Center">
+                    <Viewbox Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
+                        <Path Width="16" Height="16" Stroke="{DynamicResource AccentSuccess}" StrokeThickness="1.6"
+                              StrokeStartLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconCheckGeo}"/>
+                    </Viewbox>
+                    <TextBlock Text="Fuentes de datos y privacidad" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
+                </StackPanel>
 
                 <UniformGrid Columns="2" Margin="-6,0,-6,8">
                     <Border x:Name="CodexSourceCard" Style="{StaticResource SubCard}" Padding="13" Margin="6,0,6,10" Visibility="Collapsed">

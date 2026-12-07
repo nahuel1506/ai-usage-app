@@ -10,6 +10,7 @@ using QuotaLab.Core.Config;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Analytics;
 using QuotaLab.Modules.Benchmarks.Storage;
+using QuotaLab.Modules.Collection;
 using QuotaLab.Presentation.Shared;
 using static QuotaLab.Core.Formatting.Formatters;
 
@@ -23,6 +24,10 @@ public partial class MainWindow
     private AppSettings.State userPrefs = new();
     private bool forceExit;
     private bool loadingSettingsUi;
+    private RuntimeDiagnostic[]? cachedRuntimeDiagnostics;
+    private bool loadingRuntimeDiagnostics;
+    private string? installingRuntimeId;
+    private string? runtimeInstallProgressText;
 
     private void InitializeTrayAndPreferences()
     {
@@ -184,6 +189,7 @@ public partial class MainWindow
             SettingsUi.LowQuotaThresholdBox.IsEnabled = userPrefs.NotifyLowQuota;
 
             RenderProviderDiagnostics();
+            _ = RefreshRuntimeDiagnosticsAsync(forceRefresh: false);
             RefreshStorageSectionAsync();
             UpdateAppUpdateButton();
         }
@@ -368,8 +374,6 @@ public partial class MainWindow
         var panel = SettingsUi.ThemeCardsPanel;
         panel.Children.Clear();
 
-        var surfaceAlt = Ui.Theme("BgSurfaceAlt");
-        var surfaceHover = Ui.Theme("BgHover");
         var selectedBg = Ui.Theme("BgSelected");
         var borderSubtle = Ui.Theme("BorderSubtle");
         var accent = Ui.Theme("AccentPrimary");
@@ -423,32 +427,18 @@ public partial class MainWindow
 
             var card = new Border
             {
-                Background = isSelected ? selectedBg : surfaceAlt,
-                BorderBrush = isSelected ? accent : borderSubtle,
-                BorderThickness = new Thickness(isSelected ? 1.6 : 1),
-                CornerRadius = new CornerRadius(10),
+                Style = Ui.FindStyle("InteractiveCard"),
                 Padding = new Thickness(14, 11, 14, 11),
                 Margin = new Thickness(6, 0, 6, 10),
-                Cursor = Cursors.Hand,
                 Child = content,
             };
+            if (isSelected)
+            {
+                card.Background = selectedBg;
+                card.BorderBrush = accent;
+                card.BorderThickness = new Thickness(1.6);
+            }
             var id = preset.Id;
-            card.MouseEnter += (_, _) =>
-            {
-                if (!isSelected)
-                {
-                    card.Background = surfaceHover;
-                    card.BorderBrush = accent;
-                }
-            };
-            card.MouseLeave += (_, _) =>
-            {
-                if (!isSelected)
-                {
-                    card.Background = surfaceAlt;
-                    card.BorderBrush = borderSubtle;
-                }
-            };
             card.MouseLeftButtonUp += (_, _) => SelectThemePreset(id);
             panel.Children.Add(card);
         }
@@ -467,15 +457,32 @@ public partial class MainWindow
         foreach (var diag in GetProviderDiagnostics())
         {
             var dp = new DockPanel();
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+            var kind = diag.Kind;
+
+            if (kind == ProviderKind.Antigravity && string.IsNullOrWhiteSpace(diag.CliPath))
+            {
+                var installAgyBtn = new Button
+                {
+                    Content = installingAntigravityReader ? "Instalando…" : "Instalar CLI",
+                    Style = Ui.FindStyle("SubtleAccentButton"),
+                    Padding = new Thickness(9, 4, 9, 4),
+                    FontSize = 11.5,
+                    Margin = new Thickness(0, 0, 6, 0),
+                    IsEnabled = !installingAntigravityReader,
+                    ToolTip = "Descarga e instala el CLI oficial de Google Antigravity (agy.exe) con verificación SHA-512.",
+                };
+                installAgyBtn.Click += (s, e) => SetupAntigravity(s, e);
+                actions.Children.Add(installAgyBtn);
+            }
+
             var locateBtn = new Button
             {
                 Content = "Ubicar CLI…",
                 Padding = new Thickness(9, 4, 9, 4),
                 FontSize = 11.5,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(10, 0, 0, 0),
             };
-            var kind = diag.Kind;
             locateBtn.Click += async (_, _) =>
             {
                 var ok = kind switch
@@ -487,8 +494,9 @@ public partial class MainWindow
                 };
                 if (ok && activePage == "settings") RenderProviderDiagnostics();
             };
-            DockPanel.SetDock(locateBtn, Dock.Right);
-            dp.Children.Add(locateBtn);
+            actions.Children.Add(locateBtn);
+            DockPanel.SetDock(actions, Dock.Right);
+            dp.Children.Add(actions);
 
             var info = new StackPanel();
             var statusLabel = diag.Detected ? "Detectado" : "No instalado";
@@ -569,9 +577,9 @@ public partial class MainWindow
         SettingsUi.RescanProvidersButton.IsEnabled = false;
         try
         {
-            Modules.Collection.Collector.InvalidateCodexPath();
-            Modules.Collection.Collector.InvalidateAgyPath();
-            Modules.Collection.Collector.InvalidateClaudePath();
+            Collector.InvalidateCodexPath();
+            Collector.InvalidateAgyPath();
+            Collector.InvalidateClaudePath();
             await DetectProvidersAsync();
             await Task.WhenAll(DetectedProviders().Select(InitializeProviderAsync));
             if (activePage == "settings") RenderProviderDiagnostics();
@@ -579,6 +587,254 @@ public partial class MainWindow
         finally
         {
             SettingsUi.RescanProvidersButton.IsEnabled = true;
+        }
+    }
+
+    private async Task RefreshRuntimeDiagnosticsAsync(bool forceRefresh)
+    {
+        if (loadingRuntimeDiagnostics || closing) return;
+        loadingRuntimeDiagnostics = true;
+        try
+        {
+            var list = await RuntimeManager.InspectAllAsync(forceRefresh);
+            if (closing) return;
+            cachedRuntimeDiagnostics = list;
+            if (activePage == "settings") RenderRuntimeDiagnostics();
+            UpdateBenchmarkControls();
+        }
+        catch { /* ignore transient scan errors */ }
+        finally
+        {
+            loadingRuntimeDiagnostics = false;
+        }
+    }
+
+    private void RenderRuntimeDiagnostics()
+    {
+        if (SettingsUi?.RuntimeDiagnosticsPanel is null) return;
+        var host = SettingsUi.RuntimeDiagnosticsPanel;
+        host.Children.Clear();
+
+        var surfaceAlt = Ui.Theme("BgSurfaceAlt");
+        var borderSubtle = Ui.Theme("BorderSubtle");
+        var textMuted = Ui.Theme("TextMuted");
+        var success = Ui.Theme("AccentSuccess");
+        var amber = Ui.Theme("AccentAmber");
+
+        if (cachedRuntimeDiagnostics is null)
+        {
+            host.Children.Add(new TextBlock
+            {
+                Text = "Escaneando discos y entornos instalados…",
+                Foreground = textMuted,
+                FontSize = 11.5,
+                Margin = new Thickness(2, 2, 0, 4),
+            });
+            return;
+        }
+
+        var codexDetected = providers[ProviderKind.Codex].Detected;
+        foreach (var diag in cachedRuntimeDiagnostics)
+        {
+            var needsCodexFix = diag.NeedsCodexPortableFix && codexDetected;
+            var isInstallingThis = string.Equals(installingRuntimeId, diag.Id, StringComparison.OrdinalIgnoreCase);
+            var anyInstalling = installingRuntimeId is not null;
+            var dp = new DockPanel();
+            var actions = new StackPanel
+            {
+                Orientation = Orientation.Horizontal,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(10, 0, 0, 0),
+            };
+
+            if (diag.CanInstallPortable)
+            {
+                var needsHighlight = !diag.Detected || needsCodexFix;
+                var installBtn = new Button
+                {
+                    Content = isInstallingThis ? "Instalando…" : needsCodexFix ? "Instalar portable (sandbox)" : diag.Detected ? "Reinstalar portable" : "Instalar portable",
+                    Style = Ui.FindStyle(needsHighlight ? "PrimaryButton" : "SubtleAccentButton"),
+                    Padding = new Thickness(9, 4, 9, 4),
+                    FontSize = 11.5,
+                    Margin = new Thickness(0, 0, 6, 0),
+                    IsEnabled = !anyInstalling && !benchmarkSuiteRunning,
+                    ToolTip = diag.Id == "python"
+                        ? "Instala Python 3.12 standalone oficial (~21 MB, SHA-256) aislado para QuotaLab y compatible con el sandbox de Codex, sin tocar tu Python del sistema."
+                        : diag.Id == "node"
+                            ? "Instala Node.js LTS oficial (~30 MB, SHA-256) aislado para QuotaLab y compatible con el sandbox de Codex."
+                            : "Instala uv / uvx oficial (~15 MB, SHA-256) aislado para QuotaLab.",
+                };
+                var id = diag.Id;
+                installBtn.Click += async (_, _) => await InstallPortableRuntimeInteractiveAsync(id);
+                actions.Children.Add(installBtn);
+            }
+
+            var locateBtn = new Button
+            {
+                Content = "Ubicar…",
+                Padding = new Thickness(9, 4, 9, 4),
+                FontSize = 11.5,
+                IsEnabled = !anyInstalling && !benchmarkSuiteRunning,
+                ToolTip = "Elegí el ejecutable manualmente desde cualquier disco o carpeta.",
+            };
+            var locId = diag.Id;
+            locateBtn.Click += async (_, _) => await LocateRuntimeInteractiveAsync(locId);
+            actions.Children.Add(locateBtn);
+
+            if (diag.HasManualOverride)
+            {
+                var resetBtn = new Button
+                {
+                    Content = "Auto",
+                    Style = Ui.FindStyle("WarningButton"),
+                    Padding = new Thickness(8, 4, 8, 4),
+                    FontSize = 11,
+                    Margin = new Thickness(6, 0, 0, 0),
+                    IsEnabled = !anyInstalling && !benchmarkSuiteRunning,
+                    ToolTip = "Quitar ruta manual y volver a detección automática.",
+                };
+                resetBtn.Click += async (_, _) =>
+                {
+                    RuntimeManager.ClearManualOverride(locId);
+                    await RefreshRuntimeDiagnosticsAsync(forceRefresh: true);
+                };
+                actions.Children.Add(resetBtn);
+            }
+
+            DockPanel.SetDock(actions, Dock.Right);
+            dp.Children.Add(actions);
+
+            var info = new StackPanel();
+            var (badgeText, statusBrush) = diag.Detected
+                ? needsCodexFix
+                    ? ("Restringido en sandbox de Codex", amber)
+                    : ($"Listo · {diag.Source}", success)
+                : (diag.IsOptional ? "Opcional · no encontrado" : "Faltante", diag.IsOptional ? textMuted : amber);
+
+            var headerText = string.IsNullOrWhiteSpace(diag.Version)
+                ? $"{diag.Name}  ·  {badgeText}"
+                : $"{diag.Name} ({diag.Version})  ·  {badgeText}";
+            info.Children.Add(new TextBlock
+            {
+                Text = headerText,
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 12.2,
+                Foreground = statusBrush,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+            });
+
+            var detailLine = isInstallingThis && !string.IsNullOrWhiteSpace(runtimeInstallProgressText)
+                ? runtimeInstallProgressText
+                : needsCodexFix
+                    ? $"Ruta actual: {diag.ExecutablePath} (sin permiso de lectura para CodexSandboxUsers)"
+                    : diag.ExecutablePath ?? diag.StatusSummary;
+            info.Children.Add(new TextBlock
+            {
+                Text = detailLine,
+                Foreground = textMuted,
+                FontSize = 11,
+                TextTrimming = TextTrimming.CharacterEllipsis,
+                ToolTip = diag.ExecutablePath ?? diag.StatusSummary,
+                Margin = new Thickness(0, 2, 0, 0),
+            });
+            dp.Children.Add(info);
+
+            host.Children.Add(new Border
+            {
+                Background = surfaceAlt,
+                BorderBrush = needsCodexFix ? amber : borderSubtle,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(12, 9, 12, 9),
+                Margin = new Thickness(0, 0, 0, 7),
+                Child = dp,
+            });
+        }
+    }
+
+    private void ShowRuntimeActionStatus(string message, bool isError = false)
+    {
+        if (SettingsUi?.RuntimeActionStatusText is null) return;
+        SettingsUi.RuntimeActionStatusText.Text = message;
+        SettingsUi.RuntimeActionStatusText.SetResourceReference(TextBlock.ForegroundProperty, isError ? "AccentDanger" : "AccentSuccess");
+        SettingsUi.RuntimeActionStatusText.Visibility = Visibility.Visible;
+    }
+
+    private async Task<bool> InstallPortableRuntimeInteractiveAsync(string runtimeId)
+    {
+        if (installingRuntimeId is not null || benchmarkSuiteRunning || lifetime.IsCancellationRequested)
+            return false;
+        installingRuntimeId = runtimeId;
+        runtimeInstallProgressText = "Iniciando descarga oficial…";
+        if (activePage == "settings") RenderRuntimeDiagnostics();
+        UpdateBenchmarkControls();
+        try
+        {
+            var progress = new Progress<string>(msg =>
+            {
+                runtimeInstallProgressText = msg;
+                if (activePage == "settings") RenderRuntimeDiagnostics();
+                if (RunUi?.BenchmarkDepsBanner?.Visibility == Visibility.Visible && RunUi.BenchmarkDepsDetail is not null)
+                    RunUi.BenchmarkDepsDetail.Text = msg;
+            });
+            var installed = await RuntimeManager.InstallPortableAsync(runtimeId, progress, lifetime.Token);
+            cachedRuntimeDiagnostics = await RuntimeManager.InspectAllAsync(forceRefresh: true);
+            ShowRuntimeActionStatus($"{installed.Name} ({installed.Version ?? "portable"}) instalado y verificado en {installed.ExecutablePath}.");
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            ShowRuntimeActionStatus("Instalación cancelada.", isError: true);
+            return false;
+        }
+        catch (Exception error)
+        {
+            App.LogCrash("InstallPortableRuntime:" + runtimeId, error);
+            ShowRuntimeActionStatus($"No se pudo instalar {runtimeId}: {error.Message}", isError: true);
+            if (RunUi?.BenchmarkDepsBanner?.Visibility == Visibility.Visible && RunUi.BenchmarkDepsDetail is not null)
+                RunUi.BenchmarkDepsDetail.Text = $"Error al instalar: {error.Message}";
+            return false;
+        }
+        finally
+        {
+            installingRuntimeId = null;
+            runtimeInstallProgressText = null;
+            if (activePage == "settings") RenderRuntimeDiagnostics();
+            UpdateBenchmarkControls();
+        }
+    }
+
+    private async Task<bool> LocateRuntimeInteractiveAsync(string runtimeId)
+    {
+        var (title, filter) = runtimeId.ToLowerInvariant() switch
+        {
+            "python" => ("Seleccioná python.exe", "Python (python.exe)|python.exe|Ejecutables (*.exe)|*.exe"),
+            "node" => ("Seleccioná node.exe", "Node.js (node.exe)|node.exe|Ejecutables (*.exe)|*.exe"),
+            "uv" => ("Seleccioná uvx.exe o uv.exe", "uv / uvx (uvx.exe;uv.exe)|uvx.exe;uv.exe|Ejecutables (*.exe)|*.exe"),
+            "docker" => ("Seleccioná docker.exe", "Docker (docker.exe)|docker.exe|Ejecutables (*.exe)|*.exe"),
+            _ => ("Seleccioná el ejecutable", "Ejecutables (*.exe)|*.exe"),
+        };
+        var dialog = new Microsoft.Win32.OpenFileDialog { Title = title, Filter = filter, CheckFileExists = true };
+        if (dialog.ShowDialog(this) != true) return false;
+
+        var (valid, _, msg) = await Task.Run(() => RuntimeManager.ValidateAndSaveManualPath(runtimeId, dialog.FileName));
+        ShowRuntimeActionStatus(msg, isError: !valid);
+        await RefreshRuntimeDiagnosticsAsync(forceRefresh: true);
+        return valid;
+    }
+
+    private async void OnRescanRuntimesClicked(object sender, RoutedEventArgs e)
+    {
+        if (SettingsUi?.RescanRuntimesButton is null) return;
+        SettingsUi.RescanRuntimesButton.IsEnabled = false;
+        try
+        {
+            await RefreshRuntimeDiagnosticsAsync(forceRefresh: true);
+            ShowRuntimeActionStatus("Escaneo completado en todos los discos y fuentes del sistema.");
+        }
+        finally
+        {
+            SettingsUi.RescanRuntimesButton.IsEnabled = true;
         }
     }
 }

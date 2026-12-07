@@ -1,6 +1,6 @@
-using System.Globalization;
 using System.IO;
 using System.IO.Compression;
+using QuotaLab.Core.Formatting;
 
 namespace QuotaLab.Core.Config;
 
@@ -10,10 +10,7 @@ internal sealed record StorageStats(
     int BenchmarkCount,
     long BenchmarkBytes,
     int ArtifactItems,
-    long ArtifactBytes)
-{
-    internal long TotalBytes => RecordingBytes + BenchmarkBytes + ArtifactBytes;
-}
+    long ArtifactBytes);
 
 internal static class DataStorageService
 {
@@ -39,14 +36,7 @@ internal static class DataStorageService
         return new StorageStats(recFiles, recBytes, bmCount, bmBytes, artFiles + attFiles + jobFiles, artBytes + attBytes + jobBytes);
     }
 
-    internal static string FormatBytes(long bytes)
-    {
-        var loc = CultureInfo.GetCultureInfo("es-AR");
-        if (bytes < 1024) return $"{bytes} B";
-        if (bytes < 1024L * 1024L) return $"{(bytes / 1024.0).ToString("0.#", loc)} KB";
-        if (bytes < 1024L * 1024L * 1024L) return $"{(bytes / (1024.0 * 1024.0)).ToString("0.##", loc)} MB";
-        return $"{(bytes / (1024.0 * 1024.0 * 1024.0)).ToString("0.##", loc)} GB";
-    }
+    internal static string FormatBytes(long bytes) => Formatters.FormatBytes(bytes);
 
     internal static int ExportBackupZip(string dataDir, string destinationZip)
     {

@@ -37,11 +37,18 @@ public partial class App : Application
         }
 
         var startupSignal = e.Args is [AppUpdates.StartupSignalArgument, var signal] ? signal : null;
+        var smokeTest = e.Args.Any(a => string.Equals(a, "--smoke-test", StringComparison.OrdinalIgnoreCase));
         var startMinimized = e.Args.Any(a => string.Equals(a, WindowsStartup.MinimizedArgument, StringComparison.OrdinalIgnoreCase));
         try
         {
             await Task.Run(PortableRuntime.Prepare);
             var main = new MainWindow();
+            if (smokeTest)
+            {
+                main.Close();
+                Shutdown(0);
+                return;
+            }
             MainWindow = main;
             ShutdownMode = ShutdownMode.OnMainWindowClose;
             if (startMinimized) main.StartMinimizedToTray();
@@ -51,6 +58,12 @@ public partial class App : Application
         catch (Exception error)
         {
             LogCrash("Startup", error);
+            if (smokeTest)
+            {
+                Console.Error.WriteLine(error.ToString());
+                Shutdown(1);
+                return;
+            }
             if (startupSignal is null)
                 MessageBox.Show("No se pudo preparar la aplicación. Revisá el espacio disponible y volvé a abrirla.",
                     "QuotaLab", MessageBoxButton.OK, MessageBoxImage.Error);
@@ -100,7 +113,7 @@ public partial class App : Application
             {
                 if (File.Exists(logPath) && new FileInfo(logPath).Length > 128 * 1024)
                     File.WriteAllText(logPath, "");
-                var entry = $"[{DateTimeOffset.UtcNow:O}] [{scope}] {exception.GetType().FullName}: {exception.Message}\n{exception.StackTrace}\n\n";
+                var entry = $"[{DateTimeOffset.UtcNow:O}] [{scope}] {exception}\n\n";
                 File.AppendAllText(logPath, entry);
             }
         }

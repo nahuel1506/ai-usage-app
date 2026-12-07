@@ -15,11 +15,16 @@
                 <Button Content="Limpiar todo" Click="ClearAllBenchmarks" Style="{StaticResource DangerButton}" Padding="10,5" FontSize="12"
                         ToolTip="Borra todas las corridas guardadas para empezar de cero"/>
             </StackPanel>
-            <TextBlock Text="Leaderboard y eficiencia" FontSize="15.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Viewbox Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
+                    <Path Width="16" Height="16" Stroke="{DynamicResource AccentPrimary}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconTrophyGeo}"/>
+                </Viewbox>
+                <TextBlock Text="Leaderboard y eficiencia" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
+            </StackPanel>
         </DockPanel>
 
         <!-- Single Unified Artificial Analysis-Style Filter Toolbar -->
-        <Border Style="{StaticResource Card}" Padding="12,10" Margin="0,0,0,12">
+        <Border Style="{StaticResource CompactCard}" Margin="0,0,0,14">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="10,0,0,0" VerticalAlignment="Center">
                     <Border x:Name="BmWindowToggleBox" Style="{StaticResource SegmentedGroupBorder}" Margin="0,0,8,0" VerticalAlignment="Center">
@@ -59,11 +64,7 @@
                                IsOpen="{Binding IsChecked, ElementName=BmModelsDropBtn, Mode=TwoWay}"
                                PlacementTarget="{Binding ElementName=BmModelsDropBtn}"
                                Placement="Bottom" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
-                            <Border Background="{DynamicResource BgSurface}" BorderBrush="{DynamicResource BorderTint}"
-                                    BorderThickness="1.2" CornerRadius="10" Padding="11,9" Margin="0,4,0,0" MinWidth="285">
-                                <Border.Effect>
-                                    <DropShadowEffect BlurRadius="18" ShadowDepth="4" Opacity="0.32" Color="#000000"/>
-                                </Border.Effect>
+                            <Border Style="{StaticResource PopupPanel}" Margin="0,4,0,0" MinWidth="285">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,8">
                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
@@ -73,7 +74,7 @@
                                             <Button x:Name="ClaudeLeaderboardFilter" Content="Claude" Click="SelectClaudeLeaderboardModels" Style="{StaticResource SegmentButton}" Padding="6,2" FontSize="11" Visibility="Collapsed"/>
                                             <Button Content="Ninguno" Click="ClearLeaderboardModels" Style="{StaticResource SegmentButton}" Padding="6,2" FontSize="11"/>
                                         </StackPanel>
-                                        <TextBlock Text="MODELOS" Style="{StaticResource Meta}" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"/>
+                                        <TextBlock Text="MODELOS" Style="{StaticResource SectionKicker}"/>
                                     </DockPanel>
                                     <Border Height="1" Background="{DynamicResource BorderSubtle}" Margin="0,0,0,7"/>
                                     <ScrollViewer MaxHeight="240" VerticalScrollBarVisibility="Auto">
@@ -103,18 +104,14 @@
                                IsOpen="{Binding IsChecked, ElementName=BmEffortsDropBtn, Mode=TwoWay}"
                                PlacementTarget="{Binding ElementName=BmEffortsDropBtn}"
                                Placement="Bottom" StaysOpen="False" AllowsTransparency="True" PopupAnimation="Fade">
-                            <Border Background="{DynamicResource BgSurface}" BorderBrush="{DynamicResource BorderTint}"
-                                    BorderThickness="1.2" CornerRadius="10" Padding="11,9" Margin="0,4,0,0" MinWidth="215">
-                                <Border.Effect>
-                                    <DropShadowEffect BlurRadius="18" ShadowDepth="4" Opacity="0.32" Color="#000000"/>
-                                </Border.Effect>
+                            <Border Style="{StaticResource PopupPanel}" Margin="0,4,0,0" MinWidth="215">
                                 <StackPanel>
                                     <DockPanel Margin="0,0,0,8">
                                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                                             <Button Content="Todos" Click="SelectAllLeaderboardEfforts" Style="{StaticResource SegmentButton}" Padding="6,2" FontSize="11"/>
                                             <Button Content="Ninguno" Click="ClearLeaderboardEfforts" Style="{StaticResource SegmentButton}" Padding="6,2" FontSize="11"/>
                                         </StackPanel>
-                                        <TextBlock Text="ESFUERZO" Style="{StaticResource Meta}" FontSize="10.5" FontWeight="Bold" VerticalAlignment="Center"/>
+                                        <TextBlock Text="ESFUERZO" Style="{StaticResource SectionKicker}"/>
                                     </DockPanel>
                                     <Border Height="1" Background="{DynamicResource BorderSubtle}" Margin="0,0,0,7"/>
                                     <ScrollViewer MaxHeight="220" VerticalScrollBarVisibility="Auto">
@@ -142,7 +139,7 @@
         <TextBlock x:Name="BenchmarkStatus" Style="{StaticResource Meta}" FontSize="11.5" TextWrapping="Wrap" Margin="2,0,0,10" Visibility="Collapsed"/>
 
         <!-- Card 1: Artificial Analysis-Style Efficiency Scatter Chart -->
-        <Border Style="{StaticResource Card}" Padding="18,16" Margin="0,0,0,12">
+        <Border Style="{StaticResource Card}" Margin="0,0,0,14">
             <StackPanel>
                 <DockPanel Margin="0,0,0,10">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
@@ -158,31 +155,24 @@
                                   Data="{StaticResource IconTrendGeo}"/>
                         </Viewbox>
                         <TextBlock x:Name="BmScatterTitle" Text="Score vs cuota de 5 h" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
-                        <Border Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
-                                BorderThickness="1" CornerRadius="5" Padding="7,1.5" Margin="10,0,0,0" VerticalAlignment="Center">
-                            <TextBlock x:Name="BmScatterScopeLabel" Text="Promedio de suite" Style="{StaticResource Meta}" FontSize="11" FontWeight="SemiBold"/>
-                        </Border>
+                        <TextBlock x:Name="BmScatterScopeLabel" Text="· Promedio de suite" Style="{StaticResource Meta}" FontSize="11.5" Margin="8,1,0,0" VerticalAlignment="Center"/>
                     </StackPanel>
                 </DockPanel>
 
-                <!-- Inline Interactive Model Legend + Shape Key -->
-                <DockPanel x:Name="BmScatterLegendBar" Margin="0,0,0,10" Visibility="Collapsed">
+                <!-- Inline Interactive Legend + Shape Key -->
+                <DockPanel x:Name="BmScatterLegendBar" Margin="0,0,0,8" Visibility="Collapsed">
                     <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="14,0,0,0">
-                        <Ellipse Width="8" Height="8" Fill="{DynamicResource TextMuted}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                        <Ellipse Width="9" Height="9" Fill="{DynamicResource BgSurface}" Stroke="{DynamicResource TextMuted}" StrokeThickness="2"
+                                 VerticalAlignment="Center" Margin="0,0,5,0"/>
                         <TextBlock Text="Sin skills" Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center" Margin="0,0,12,0"/>
-                        <Rectangle Width="7.5" Height="7.5" Fill="{DynamicResource TextMuted}" VerticalAlignment="Center" Margin="0,0,6,0" RenderTransformOrigin="0.5,0.5">
-                            <Rectangle.RenderTransform>
-                                <RotateTransform Angle="45"/>
-                            </Rectangle.RenderTransform>
-                        </Rectangle>
+                        <Ellipse Width="9" Height="9" Fill="{DynamicResource TextMuted}" VerticalAlignment="Center" Margin="0,0,5,0"/>
                         <TextBlock Text="Con skills" Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center"/>
                     </StackPanel>
                     <WrapPanel x:Name="BmScatterLegend" VerticalAlignment="Center"/>
                 </DockPanel>
 
-                <Border Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
-                        BorderThickness="1" CornerRadius="10" Padding="10,8">
-                    <Grid Height="344">
+                <Border Style="{StaticResource SubCard}" Padding="10,8">
+                    <Grid Height="318">
                         <Canvas x:Name="BenchmarkScatterChart" SizeChanged="ChartSizeChanged" ClipToBounds="True" Background="Transparent"/>
                         <TextBlock x:Name="BenchmarkScatterEmpty" Text="Todavía no hay corridas evaluadas con cuota medida." Style="{StaticResource Meta}"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center"/>
@@ -192,7 +182,7 @@
         </Border>
 
         <!-- Card 2: Scannable Visual Leaderboard Table + Expandable Runs Inspector -->
-        <Border Style="{StaticResource Card}" Padding="18,16" Margin="0,0,0,12">
+        <Border Style="{StaticResource Card}" Margin="0,0,0,14">
             <StackPanel>
                 <DockPanel Margin="0,0,0,10">
                     <Button x:Name="BmEmptyJumpRunBtn" DockPanel.Dock="Right" Content="Configurar una prueba →" Click="JumpToBenchmarkRunTab"
@@ -225,7 +215,14 @@
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                            <Ellipse Width="8.5" Height="8.5" Fill="{Binding ModelDotBrush}" VerticalAlignment="Center" Margin="0,0,8,0"/>
+                                            <Viewbox Width="13.5" Height="13.5" Margin="0,0,7,0" VerticalAlignment="Center"
+                                                     Visibility="{Binding Model, Converter={x:Static local:ModelFamilyIcon.Visibility}}">
+                                                <Path Width="24" Height="24" Stretch="Uniform"
+                                                      Data="{Binding Model, Converter={x:Static local:ModelFamilyIcon.Geo}}"
+                                                      Fill="{Binding Model, Converter={x:Static local:ModelFamilyIcon.Brush}}"/>
+                                            </Viewbox>
+                                            <Ellipse Width="7" Height="7" Fill="{Binding ModelDotBrush}" VerticalAlignment="Center" Margin="0,0,6,0"
+                                                     ToolTip="Color de serie en el gráfico"/>
                                             <TextBlock Text="{Binding Model}" FontWeight="SemiBold" FontSize="12.5"
                                                        Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridRow}}"
                                                        TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
@@ -268,19 +265,47 @@
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTemplateColumn x:Name="LeaderboardShortCol" Header="Cuota 5 h" local:Ui.HeaderIcon="{StaticResource IconClockGeo}" Width="0.82*">
+                            <DataGridTemplateColumn x:Name="LeaderboardShortCol" Header="Cuota 5 h" local:Ui.HeaderIcon="{StaticResource IconClockGeo}" Width="0.86*">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding ShortText}" Foreground="{Binding ShortFg}" FontWeight="{Binding ShortWeight}"
-                                                   FontSize="12.5" VerticalAlignment="Center" ToolTip="{Binding ShortHint}"/>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ToolTip="{Binding ShortHint}">
+                                            <TextBlock Text="↓ " Foreground="{DynamicResource AccentDanger}" FontWeight="Bold" FontSize="12.5" VerticalAlignment="Center">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding ShortHasDrop}" Value="True">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <TextBlock Text="{Binding ShortText}" Foreground="{Binding ShortFg}" FontWeight="{Binding ShortWeight}"
+                                                       FontSize="12.5" VerticalAlignment="Center"/>
+                                        </StackPanel>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTemplateColumn x:Name="LeaderboardWeekCol" Header="Semanal" local:Ui.HeaderIcon="{StaticResource IconCalendarGeo}" Width="0.78*">
+                            <DataGridTemplateColumn x:Name="LeaderboardWeekCol" Header="Semanal" local:Ui.HeaderIcon="{StaticResource IconCalendarGeo}" Width="0.84*">
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
-                                        <TextBlock Text="{Binding WeekText}" Foreground="{Binding WeekFg}" FontWeight="{Binding WeekWeight}"
-                                                   FontSize="12.5" VerticalAlignment="Center" ToolTip="{Binding WeekHint}"/>
+                                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" ToolTip="{Binding WeekHint}">
+                                            <TextBlock Text="↓ " Foreground="{DynamicResource AccentDanger}" FontWeight="Bold" FontSize="12.5" VerticalAlignment="Center">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding WeekHasDrop}" Value="True">
+                                                                <Setter Property="Visibility" Value="Visible"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                            <TextBlock Text="{Binding WeekText}" Foreground="{Binding WeekFg}" FontWeight="{Binding WeekWeight}"
+                                                       FontSize="12.5" VerticalAlignment="Center"/>
+                                        </StackPanel>
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
@@ -319,13 +344,13 @@
         </Border>
 
         <!-- Selected Leaderboard Config Runs Inspector -->
-        <Border x:Name="BenchmarkGroupDetailCard" Style="{StaticResource Card}" Padding="16" Margin="0,0,0,12" Visibility="Collapsed">
+        <Border x:Name="BenchmarkGroupDetailCard" Style="{StaticResource DetailDrawerCard}" Margin="0,0,0,14" Visibility="Collapsed">
             <StackPanel x:Name="BenchmarkGroupDetailPanel"/>
         </Border>
 
         <!-- Feature 1: Test x Model Failure Heatmap (collapsible, visible when test breakdowns exist) -->
-        <Border x:Name="BenchmarkHeatmapCard" Style="{StaticResource Card}" Padding="14,12" Margin="0,0,0,12" Visibility="Collapsed">
-            <Expander x:Name="BenchmarkHeatmapExpander" Header="Mapa de calor · Tests × Modelos" IsExpanded="False">
+        <Border x:Name="BenchmarkHeatmapCard" Style="{StaticResource CompactCard}" Margin="0,0,0,14" Visibility="Collapsed">
+            <Expander x:Name="BenchmarkHeatmapExpander" Header="Mapa de calor · Tests × Modelos" IsExpanded="False" Expanded="ExpandTestHeatmap">
                 <StackPanel Margin="0,10,0,0">
                     <DockPanel Margin="0,0,0,8">
                         <Border DockPanel.Dock="Right" Style="{StaticResource SegmentedGroupBorder}" VerticalAlignment="Center">
@@ -347,14 +372,14 @@
         </Border>
 
         <!-- Optional Skills A/B Delta (visible only when A/B pairs exist, collapsed by default) -->
-        <Border x:Name="BenchmarkSkillDeltaHistory" Style="{StaticResource Card}" Padding="14,12" Margin="0,0,0,12" Visibility="Collapsed">
+        <Border x:Name="BenchmarkSkillDeltaHistory" Style="{StaticResource CompactCard}" Margin="0,0,0,14" Visibility="Collapsed">
             <Expander x:Name="BenchmarkSkillDeltaExpander" Header="Impacto de skills (A/B)" IsExpanded="False">
                 <StackPanel Margin="0,10,0,0">
                     <Border Style="{StaticResource TableFrame}">
                         <DataGrid x:Name="BenchmarkSkillDeltaGrid" Style="{StaticResource ChatQuotaGrid}" ScrollViewer.VerticalScrollBarVisibility="Disabled">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Tarea" local:Ui.HeaderIcon="{StaticResource IconTaskGeo}" Binding="{Binding Task}" Width="1.35*"/>
-                                <DataGridTextColumn Header="Modelo · esfuerzo" local:Ui.HeaderIcon="{StaticResource IconModelGeo}" Binding="{Binding Setup}" Width="1.45*"/>
+                                <DataGridTemplateColumn Header="Modelo · esfuerzo" local:Ui.HeaderIcon="{StaticResource IconModelGeo}" Width="1.45*" CellTemplate="{StaticResource SetupModelFamilyCellTemplate}"/>
                                 <DataGridTextColumn Header="Skills" local:Ui.HeaderIcon="{StaticResource IconBoltGeo}" Binding="{Binding Skills}" Width="0.85*">
                                     <DataGridTextColumn.ElementStyle>
                                         <Style TargetType="TextBlock">
@@ -365,7 +390,7 @@
                                     </DataGridTextColumn.ElementStyle>
                                 </DataGridTextColumn>
                                 <DataGridTextColumn Header="Sin → Con" Binding="{Binding ScoreComparison}" Width="1.0*"/>
-                                <DataGridTextColumn Header="Δ Score" Binding="{Binding ScoreDelta}" Width="0.82*" ElementStyle="{StaticResource QuotaValueCell}"/>
+                                <DataGridTextColumn Header="Δ Score" Binding="{Binding ScoreDelta}" Width="0.82*" ElementStyle="{StaticResource DeltaValueCell}"/>
                                 <DataGridTextColumn x:Name="DeltaShortCol" Header="Δ 5 h" local:Ui.HeaderIcon="{StaticResource IconClockGeo}" Binding="{Binding ShortDelta}" Width="0.82*"/>
                                 <DataGridTextColumn x:Name="DeltaWeekCol" Header="Δ Sem." local:Ui.HeaderIcon="{StaticResource IconCalendarGeo}" Binding="{Binding WeekDelta}" Width="0.82*"/>
                                 <DataGridTextColumn x:Name="DeltaApiCol" Header="Δ API" local:Ui.HeaderIcon="{StaticResource IconDollarGeo}" Binding="{Binding ApiDelta}" Width="0.82*"/>
@@ -383,14 +408,14 @@
         </Border>
 
         <!-- Feature 5: Version / Date Drift Tracking (visible when repeated runs span dates or CLI versions) -->
-        <Border x:Name="BenchmarkDriftCard" Style="{StaticResource Card}" Padding="14,12" Margin="0,0,0,12" Visibility="Collapsed">
+        <Border x:Name="BenchmarkDriftCard" Style="{StaticResource CompactCard}" Margin="0,0,0,14" Visibility="Collapsed">
             <Expander x:Name="BenchmarkDriftExpander" Header="Evolución por fecha y versión" IsExpanded="False">
                 <StackPanel Margin="0,10,0,0">
                     <Border Style="{StaticResource TableFrame}">
                         <DataGrid x:Name="BenchmarkDriftGrid" Style="{StaticResource ChatQuotaGrid}" ScrollViewer.VerticalScrollBarVisibility="Disabled">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Tarea" local:Ui.HeaderIcon="{StaticResource IconTaskGeo}" Binding="{Binding Task}" Width="1.3*"/>
-                                <DataGridTextColumn Header="Modelo · esfuerzo" local:Ui.HeaderIcon="{StaticResource IconModelGeo}" Binding="{Binding Setup}" Width="1.5*"/>
+                                <DataGridTemplateColumn Header="Modelo · esfuerzo" local:Ui.HeaderIcon="{StaticResource IconModelGeo}" Width="1.5*" CellTemplate="{StaticResource SetupModelFamilyCellTemplate}"/>
                                 <DataGridTextColumn Header="Período / versión" local:Ui.HeaderIcon="{StaticResource IconCalendarGeo}" Binding="{Binding Span}" Width="1.15*">
                                     <DataGridTextColumn.ElementStyle>
                                         <Style TargetType="TextBlock">
@@ -401,7 +426,7 @@
                                 </DataGridTextColumn>
                                 <DataGridTextColumn Header="Muestra" Binding="{Binding RunsLabel}" Width="0.65*"/>
                                 <DataGridTextColumn Header="Score" Binding="{Binding ScoreTrend}" Width="1.05*"/>
-                                <DataGridTextColumn Header="Δ Score" Binding="{Binding ScoreDelta}" Width="0.78*" ElementStyle="{StaticResource QuotaValueCell}"/>
+                                <DataGridTextColumn Header="Δ Score" Binding="{Binding ScoreDelta}" Width="0.78*" ElementStyle="{StaticResource DeltaValueCell}"/>
                                 <DataGridTextColumn x:Name="DriftShortCol" Header="Δ 5 h" local:Ui.HeaderIcon="{StaticResource IconClockGeo}" Binding="{Binding ShortDelta}" Width="0.78*"/>
                                 <DataGridTextColumn x:Name="DriftWeekCol" Header="Δ Sem." local:Ui.HeaderIcon="{StaticResource IconCalendarGeo}" Binding="{Binding WeekDelta}" Width="0.78*"/>
                                 <DataGridTextColumn x:Name="DriftApiCol" Header="Δ API" local:Ui.HeaderIcon="{StaticResource IconDollarGeo}" Binding="{Binding ApiDelta}" Width="0.78*"/>
@@ -413,7 +438,7 @@
         </Border>
 
         <!-- Unified Chronological Runs History (single home, collapsed by default) -->
-        <Border Style="{StaticResource Card}" Padding="14,12" Margin="0,0,0,12">
+        <Border Style="{StaticResource CompactCard}" Margin="0,0,0,14">
             <Expander x:Name="BenchmarkRunsExpander" Header="Historial completo de corridas" IsExpanded="False">
                 <StackPanel Margin="0,10,0,0">
                     <DockPanel Margin="0,0,0,8">
@@ -433,7 +458,7 @@
                                 <DataGridTextColumn Header="Fecha" local:Ui.HeaderIcon="{StaticResource IconCalendarGeo}" Binding="{Binding Date}" Width="1.05*"/>
                                 <DataGridTextColumn Header="Prov." Binding="{Binding Provider}" Width="0.72*"/>
                                 <DataGridTextColumn Header="Tarea" local:Ui.HeaderIcon="{StaticResource IconTaskGeo}" Binding="{Binding Task}" Width="1.35*"/>
-                                <DataGridTextColumn Header="Modelo · esfuerzo" local:Ui.HeaderIcon="{StaticResource IconModelGeo}" Binding="{Binding Setup}" Width="1.45*"/>
+                                <DataGridTemplateColumn Header="Modelo · esfuerzo" local:Ui.HeaderIcon="{StaticResource IconModelGeo}" Width="1.45*" CellTemplate="{StaticResource SetupModelFamilyCellTemplate}"/>
                                 <DataGridTextColumn Header="Skills" local:Ui.HeaderIcon="{StaticResource IconBoltGeo}" Binding="{Binding Skills}" Width="0.92*">
                                     <DataGridTextColumn.ElementStyle>
                                         <Style TargetType="TextBlock">
@@ -445,7 +470,7 @@
                                 </DataGridTextColumn>
                                 <DataGridTextColumn Header="Resultado" local:Ui.HeaderIcon="{StaticResource IconCheckGeo}" Binding="{Binding Result}" Width="1.05*">
                                     <DataGridTextColumn.ElementStyle>
-                                        <Style TargetType="TextBlock" BasedOn="{StaticResource QuotaValueCell}">
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource VerdictValueCell}">
                                             <Setter Property="ToolTip" Value="{Binding ResultHint}"/>
                                         </Style>
                                     </DataGridTextColumn.ElementStyle>
@@ -461,8 +486,7 @@
                         <StackPanel x:Name="BmRunsPager" DockPanel.Dock="Right" Orientation="Horizontal"/>
                         <TextBlock x:Name="BmRunsPageInfo" Style="{StaticResource Meta}" FontSize="11" VerticalAlignment="Center"/>
                     </DockPanel>
-                    <Border x:Name="BenchmarkRunDetailCard" Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
-                            BorderThickness="1" CornerRadius="10" Padding="14" Margin="0,12,0,0" Visibility="Collapsed">
+                    <Border x:Name="BenchmarkRunDetailCard" Style="{StaticResource DetailDrawerCard}" Margin="0,12,0,0" Visibility="Collapsed">
                         <StackPanel x:Name="BenchmarkRunDetailPanel"/>
                     </Border>
                 </StackPanel>

@@ -15,6 +15,7 @@
     {
       "kind": "native",
       "key": "lossless-codec-frontier",
+      "runtime": "node",
       "label": "[Frontera · Nativo] Compresor binario sin dependencias · superar a zlib -9 en ≥32% (Node.js)",
       "checks": "18 tests ocultos (prohibido zlib/CompressionStream): 100% lossless bit a bit, <=1% overhead en datos aleatorios y compresión total <=68% de zlib -9 a través de 6 corpus distintos (código, JSON, grilla 2D, structs 16B, mixto y Markov) en <6 s.",
       "difficultyRank": 1,
@@ -23,6 +24,7 @@
     {
       "kind": "native",
       "key": "cvrptw-exact-opt",
+      "runtime": "node",
       "label": "[Frontera · Nativo] Ruteo CVRPTW asimétrico · ventanas estrictas y cotas de optimización (Node.js)",
       "checks": "18 tests ocultos (óptimos exactos en N<=13 + infactibilidad + 12 instancias duras hasta N=120): ventanas de tiempo estrictas, tiempos y costos asimétricos distintos, minimización lexicográfica de flota+distancia y cotas donde heurísticas básicas fallan 16/18.",
       "difficultyRank": 1,
@@ -31,6 +33,7 @@
     {
       "kind": "native",
       "key": "ssa-regalloc-compiler",
+      "runtime": "node",
       "label": "[Frontera · Nativo] Compilador optimizador → VM de 6 registros con muros de ciclos y pila (Node.js)",
       "checks": "20 tests ocultos (oráculo diferencial de 30 programas + 5 kernels con presupuesto estricto de ciclos): VM inmutable R0..R5 (ALU=1, MEM=6, CALL=12), 14 variables vivas, aliasing, TCO directa y mutua a 50k en pila de 512 palabras, matmul/criba/quicksort/stencil.",
       "difficultyRank": 1,
@@ -39,6 +42,7 @@
     {
       "kind": "native",
       "key": "cdcl-drat-maxsat",
+      "runtime": "node",
       "label": "[Frontera · Nativo] Solver SAT incremental + pruebas DRAT/RUP verificadas + Weighted MaxSAT (Node.js)",
       "checks": "18 tests ocultos (verificador DRAT/RUP independiente + 6 óptimos exactos de Weighted MaxSAT): 3-SAT en transición de fase (n=150..170), PHP(8,7), Hexadoku 16×16 (~124k cláusulas), Tseitin, miter 10-bit, 50 rondas incrementales con cores y MaxSAT hasta peso 10.000.",
       "difficultyRank": 1,
@@ -47,6 +51,7 @@
     {
       "kind": "native",
       "key": "paged-btree-aries",
+      "runtime": "python",
       "label": "[Frontera · Nativo] B+Tree paginado 512 B · buffer pool (6 pág.) y recuperación ante cortes (Python)",
       "checks": "20 tests ocultos (fuzzer de cortes en cada escritura + doble/triple caída en recover + 300 ops aleatorias): B+Tree en disco sobre BlockDevice, <=14 lecturas en frío sobre 1.200 claves, rollback con steal/no-force, páginas rotas, concurrencia y reclamo de espacio.",
       "difficultyRank": 1,
@@ -55,6 +60,7 @@
     {
       "kind": "native",
       "key": "exact-polygon-csg",
+      "runtime": "python",
       "label": "[Frontera · Nativo] Geometría booleana 2D exacta · racionales Fraction, degeneraciones e islas (Python)",
       "checks": "20 tests ocultos (110 pares + 20 ternas aleatorias degeneradas + estrés de 20 estrellas en <3 s): CSG exacto (union/intersection/difference/xor/normalize evenodd & nonzero), vértices besándose, cruces quíntuples, 3 niveles de islas y coordenadas 10^9 que rompen float64 y atan2.",
       "difficultyRank": 1,
@@ -63,6 +69,7 @@
     {
       "kind": "native",
       "key": "sql-engine-forensics",
+      "runtime": "python",
       "label": "[Frontera · Nativo] Debugging forense SQL · 10 módulos sin pistas vs oráculo sqlite3 + SLA (Python)",
       "checks": "20 tests ocultos (oráculo diferencial contra sqlite3 real + fuzz de 25 queries + 3 muros SLA 10k-15k filas): 6 tickets de síntomas en código existente de 2.185 líneas (outer-join pushdown, 3VL NULL, subqueries correlacionadas, multi-window RANGE/ROWS, CTEs cíclicas y joins rápidos).",
       "difficultyRank": 1,
@@ -71,6 +78,7 @@
     {
       "kind": "native",
       "key": "mvcc-serializable-kv",
+      "runtime": "python",
       "label": "[Extrema · Nativo] Motor KV transaccional · SSI, WAL con CRC32 y compactación (Python)",
       "checks": "20 tests ocultos (incl. oráculo de serializabilidad de 60 cronogramas): Serializable Snapshot Isolation (write skew, anomalía read-only 3-tx, phantoms por scan), savepoints anidados, WAL con CRC32/corte/corrupción y compactación segura.",
       "difficultyRank": 2,
@@ -79,6 +87,7 @@
     {
       "kind": "native",
       "key": "reactive-spreadsheet-engine",
+      "runtime": "node",
       "label": "[Extrema · Nativo] Planilla reactiva · compilador AST, spill arrays e incrementalidad (Node.js)",
       "checks": "20 tests ocultos (incl. oráculo diferencial de 150 pasos y 1.200 celdas): compilador AST sin eval, INDIRECT/OFFSET dinámicos, spill arrays (#SPILL! y A1#), XLOOKUP, reescritura estructural entre hojas, ciclos/modo iterativo y DAG sin glitches.",
       "difficultyRank": 2,
@@ -87,6 +96,7 @@
     {
       "kind": "native",
       "key": "mini-typechecker-hm",
+      "runtime": "python",
       "label": "[Extrema · Nativo] Inferencia Hindley-Milner · row polymorphism, value restriction y Maranget (Python)",
       "checks": "20 tests ocultos: inferencia HM por niveles, occurs check, value restriction con refs anidados, skolemización y escape check, registros extensibles con restricciones lacks y verificador Maranget de exhaustividad/redundancia con guardas.",
       "difficultyRank": 2,
@@ -95,6 +105,7 @@
     {
       "kind": "native",
       "key": "raft-consensus-sim",
+      "runtime": "node",
       "label": "[Extrema · Nativo] Consenso Raft determinista · Fig. 8, Pre-Vote, ReadIndex y Snapshots (Node.js)",
       "checks": "18 tests ocultos (incl. 2 simuladores de caos con drops/duplicados/reorden/particiones/crashes): seguridad Figura 8, no-truncamiento, Pre-Vote, persistencia anti doble-voto, ReadIndex linearizable, backup rápido e InstallSnapshot.",
       "difficultyRank": 2,

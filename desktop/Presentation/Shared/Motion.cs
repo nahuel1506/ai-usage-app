@@ -125,21 +125,6 @@ internal static class Motion
         element.BeginAnimation(UIElement.OpacityProperty, pulse);
     }
 
-    /// <summary>
-    /// Smoothly fades a chart canvas in on major redraws without adding lag during resize drags.
-    /// </summary>
-    internal static void RevealChart(UIElement canvas, int durationMs = 140)
-    {
-        if (!Enabled || !canvas.IsVisible) return;
-        var fade = new DoubleAnimation(0.45, 1.0, new Duration(TimeSpan.FromMilliseconds(durationMs)))
-        {
-            EasingFunction = EaseOut,
-            FillBehavior = FillBehavior.Stop,
-        };
-        canvas.Opacity = 1.0;
-        canvas.BeginAnimation(UIElement.OpacityProperty, fade);
-    }
-
     private static TranslateTransform EnsureTranslateTransform(UIElement element)
     {
         if (element.RenderTransform is TranslateTransform existing && !existing.IsFrozen)

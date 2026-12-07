@@ -97,19 +97,24 @@ public partial class MainWindow
             catch { return "No se pudo leer el archivo de registro."; }
         }
 
+        var wa = SystemParameters.WorkArea;
+        var dlgW = Math.Min(920, Math.Max(480, wa.Width - 48));
+        var dlgH = Math.Min(640, Math.Max(340, wa.Height - 48));
         var dialog = new Window
         {
             Title = $"Log completo · {VersusEngine.ShortTaskName(run.Task)} · {run.Attempt.Model} ({run.Attempt.Effort})",
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Width = 920,
-            Height = 640,
-            MinWidth = 620,
-            MinHeight = 420,
+            Width = dlgW,
+            Height = dlgH,
+            MinWidth = Math.Min(620, dlgW),
+            MinHeight = Math.Min(420, dlgH),
             Background = Ui.Theme("BgCanvas"),
             Foreground = Ui.Theme("TextPrimary"),
             FontFamily = FontFamily,
             FontSize = 13,
+            UseLayoutRounding = true,
+            SnapsToDevicePixels = true,
         };
 
         var root = new DockPanel { Margin = new Thickness(16) };

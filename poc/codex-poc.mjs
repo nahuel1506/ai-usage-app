@@ -8,6 +8,7 @@ import { monthlyRecordingPath, quotaReadingFrame, recordedQuotaPoints, readQuota
 import { prepareProjectIndex, readProjectFolders } from './shared/projects.mjs';
 import { openCodex } from './providers/codex/app-server.mjs';
 import {
+  buildCachedSessionDetails,
   createMonitorLifecycle,
   createPricingSyncController,
   defaultDataFolder,
@@ -102,21 +103,25 @@ async function main() {
   let currentAccount;
   let accountScope = null;
   let recordings = [];
-  const live = [];
+  let cachedRecordedPoints = null;
+  const livePoints = [];
+  let lastSnapshot = null;
 
-  async function readReport(accountId) {
-    const selection = workspace ? {
+  function currentSelection() {
+    return workspace ? {
       requestedSession: workspace.selected ?? null,
       selectionId: workspace.selectionId,
       projectCatalogAt: workspace.projectCatalogAt,
       projectCatalogStale: workspace.projectCatalogStale,
     } : undefined;
+  }
+
+  async function readReport(accountId) {
+    const selection = currentSelection();
     const history = await recentHistory(home, accountId, salt, Boolean(values.details && values['question-previews']),
       workspace ? { ...workspace, projectIndex: accountId ? workspace.projectIndex : undefined, selected: selection.requestedSession } : undefined);
-    const quotaPoints = [
-      ...recordedQuotaPoints(recordings, accountScope, history),
-      ...liveQuotaPoints(live, accountId),
-    ];
+    const recordedPts = cachedRecordedPoints ?? recordedQuotaPoints(recordings, accountScope, history);
+    const quotaPoints = livePoints.length ? recordedPts.concat(livePoints) : recordedPts;
     const report = prepareMonitorReports(history, {
       hours, provider: 'codex', quotaPoints, selection,
       includeDetails: values.details, summariesOnly: Boolean(stream),
@@ -148,6 +153,13 @@ async function main() {
       if (!cycle) break;
       if (cycle === 'session' && stream && workspace && values.details && previous && client) {
         try {
+          const cached = buildCachedSessionDetails(lastSnapshot, workspace.selected, currentSelection(), {
+            summariesOnly: true,
+          });
+          if (cached?.details) {
+            stream.publishChats(cached.details, { history: cached.history, prepared: cached.prepared, provider: 'codex' });
+            continue;
+          }
           const { history, prepared, details } = await readReport(previous.accountId);
           stream.publishChats(details, { history, prepared, provider: 'codex' });
           continue;
@@ -162,14 +174,22 @@ async function main() {
         if (accountChanged) {
           currentAccount = current.accountId;
           accountScope = values.watch || values.details ? await recordingScope(dataFolder, currentAccount) : null;
-          live.length = 0;
+          livePoints.length = 0;
+          lastSnapshot = null;
         }
         const quotaFrame = quotaReadingFrame('codex', current.sample, accountScope);
         stream?.begin(quotaFrame);
         quotaPublished = Boolean(stream);
-        if (accountChanged) recordings = accountScope && values.details ? await readQuotaRecordings(recordingsFolder) : [];
-        live.push(current);
-        if (live.length > 20000) live.shift();
+        if (accountChanged) {
+          recordings = accountScope && values.details ? await readQuotaRecordings(recordingsFolder) : [];
+          const hasLegacy = recordings.some(r => r.accountScope === undefined);
+          cachedRecordedPoints = hasLegacy ? null : recordedQuotaPoints(recordings, accountScope, null);
+        }
+        const addedLive = liveQuotaPoints([current], current.accountId);
+        if (addedLive.length) {
+          livePoints.push(...addedLive);
+          if (livePoints.length > 80_000) livePoints.splice(0, livePoints.length - 80_000);
+        }
         if (workspace && current.accountId) {
           if (workspace.accountId !== current.accountId) {
             workspace.accountId = current.accountId;
@@ -200,6 +220,7 @@ async function main() {
           }
         }
         const { history, quotaPoints, until, since, prepared, details } = await readReport(current.accountId);
+        lastSnapshot = { history, prepared, quotaPoints, until, since };
         const evidence = {
           historyCoverage: history.coverage,
           tokenRecords: requestSummary(history, since, until),
@@ -226,6 +247,7 @@ async function main() {
         await client?.close();
         client = undefined;
         previous = undefined;
+        lastSnapshot = null;
         if (!values.watch) process.exitCode = 1;
       } finally {
         fullSamples++;

@@ -125,24 +125,18 @@ public partial class MainWindow
         ChatUi.InteractionTitle.Text = question ? row.Label : $"Ejecución automática · {row.Time}";
 
         ChatUi.InteractionChips.Children.Clear();
-        AddChip("Modelo", row.Model);
-        if (row.Effort != "—") AddChip("Esfuerzo", row.Effort);
-        AddChip("Duración", elapsed);
-        if (sent is { } sTime) AddChip("Horario", ClockTime(sTime) + (finished is { } eTime ? $" → {ClockTime(eTime)}" : " → en curso"));
+        AddModelMeta(row.Model, row.Effort);
+        AddCompactMeta(elapsed, sent is { } sTime ? $"Horario: {ClockTime(sTime)}" + (finished is { } eTime ? $" → {ClockTime(eTime)}" : " → en curso") : null);
         var apiCost = turn.Get("apiCost");
         var maxCtxTok = apiCost.Count("maxContextTokens") ?? 0;
-        if (maxCtxTok > 0) AddChip("Contexto máx.", ShortNumber(maxCtxTok));
-        AddChip("Pasos del modelo", Number(steps));
+        if (maxCtxTok > 0) AddCompactMeta($"{ShortNumber(maxCtxTok)} ctx", "Contexto máximo observado en una llamada");
+        AddCompactMeta($"{Number(steps)} {(steps == 1 ? "paso" : "pasos")}", "Llamadas registradas al modelo");
 
         ChatUi.TurnMessagesPanel.Children.Clear();
         if (messages.Length > 1)
         {
-            ChatUi.TurnMessagesPanel.Children.Add(new TextBlock
-            {
-                Text = $"Mensajes enviados en este turno ({messages.Length})",
-                FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = Ui.Theme("TextMuted"),
-                Margin = new Thickness(0, 0, 0, 4),
-            });
+            ChatUi.TurnMessagesExpander.Header = $"{messages.Length} mensajes enviados en este turno";
+            ChatUi.TurnMessagesExpander.IsExpanded = false;
             for (var i = 0; i < messages.Length; i++)
             {
                 var msgTime = messages[i].Date("sentAt") is { } mt ? ClockTime(mt) : "—";
@@ -150,7 +144,7 @@ public partial class MainWindow
                 ChatUi.TurnMessagesPanel.Children.Add(new TextBlock
                 {
                     Text = $"{i + 1}. [{msgTime}]  {msgText}",
-                    FontSize = 11.5, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 2),
+                    FontSize = 11.3, Foreground = Ui.Theme("TextPrimary"), TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 1, 0, 2),
                 });
             }
             ChatUi.TurnMessagesBox.Visibility = Visibility.Visible;
@@ -220,8 +214,8 @@ public partial class MainWindow
         ChatUi.WeekImpactCol.Width = new GridLength(quota.HasWeekly ? 1 : 0, GridUnitType.Star);
         ChatUi.ImpactSpacerCol.Width = new GridLength(quota.Both ? 12 : 0);
 
-        SetImpact(Impact(row.Raw, 300, activePool), row.Raw.Text("status") == "end-unobserved", ChatUi.ShortImpact, ChatUi.ShortReadings, ChatUi.ShortExplanation);
-        SetImpact(Impact(row.Raw, 10080, activePool), row.Raw.Text("status") == "end-unobserved", ChatUi.WeekImpact, ChatUi.WeekReadings, ChatUi.WeekExplanation);
+        SetImpact(Impact(row.Raw, 300, activePool), row.Raw.Text("status") == "end-unobserved", ChatUi.ShortImpactCard, ChatUi.ShortImpact, ChatUi.ShortReadings, ChatUi.ShortExplanation);
+        SetImpact(Impact(row.Raw, 10080, activePool), row.Raw.Text("status") == "end-unobserved", ChatUi.WeekImpactCard, ChatUi.WeekImpact, ChatUi.WeekReadings, ChatUi.WeekExplanation);
 
         var requests = turn.Rows("requests").ToArray();
         var actors = turn.Rows("activity").ToArray();
@@ -245,11 +239,9 @@ public partial class MainWindow
         var calls = turn.Count("observedRequests") ?? requests.Length;
         var subagents = actors.Count(actor => actor.Text("kind") == "subagent");
         var delegated = turn.Count("childRequests") ?? 0;
-        ChatUi.InteractionActivity.Text = $"{Number(calls)} llamadas registradas · {Number(calls - delegated)} propias · {Number(delegated)} vinculadas"
-            + (subagents > 0 ? $" · {Number(subagents)} subagentes identificados" : "")
-            + (delegated > 0 ? "\nLa cuota de los pasos que usan el mismo grupo se mide en conjunto." : "")
-            + (toolCount > 0 ? "\nLos eventos de herramientas no incluyen cuota individual." : "")
-            + "\nLas lecturas son de la cuenta. Puede haber uso en otro dispositivo que el monitor no pueda identificar.";
+        ChatUi.InteractionActivity.Text = $"{Number(calls)} llamadas ({Number(calls - delegated)} propias · {Number(delegated)} vinculadas)"
+            + (subagents > 0 ? $" · {Number(subagents)} subagentes" : "");
+        ChatUi.InteractionActivity.ToolTip = "Las lecturas de cuota corresponden a la cuenta; puede existir uso simultáneo en otro dispositivo.";
         ChatUi.InteractionActors.Visibility = actors.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         ChatUi.InteractionActors.ItemsSource = actors.Select(actor =>
         {
@@ -309,22 +301,36 @@ public partial class MainWindow
             requests.Length, Current.RequestsPager, Paginator.TableSizes, UpdateSelectedInteractionDetail);
     }
 
-    private void AddChip(string label, string value)
+    private void AddModelMeta(string model, string effort)
     {
-        var border = new Border
+        var sp = new StackPanel { Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 0, 2), VerticalAlignment = VerticalAlignment.Center };
+        if (Ui.ModelFamilyBadge(model, 13.5, new Thickness(0, 0, 6, 0)) is { } badge)
+            sp.Children.Add(badge);
+        sp.Children.Add(new TextBlock { Text = model, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Ui.Theme("TextPrimary"), VerticalAlignment = VerticalAlignment.Center });
+        if (!string.IsNullOrWhiteSpace(effort) && effort != "—")
+            sp.Children.Add(new TextBlock { Text = $" · {effort}", FontSize = 11.5, Foreground = Ui.Theme("TextMuted"), VerticalAlignment = VerticalAlignment.Center });
+        ChatUi.InteractionChips.Children.Add(sp);
+    }
+
+    private void AddCompactMeta(string value, string? tooltip = null)
+    {
+        if (ChatUi.InteractionChips.Children.Count > 0)
         {
-            Background = Ui.Theme("BgSurfaceAlt"),
-            BorderBrush = Ui.Theme("BorderSubtle"),
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(7),
-            Padding = new Thickness(9, 4, 9, 4),
-            Margin = new Thickness(0, 0, 6, 6),
-        };
-        var sp = new StackPanel { Orientation = Orientation.Horizontal };
-        sp.Children.Add(new TextBlock { Text = label + ": ", FontSize = 11, Foreground = Ui.Theme("TextMuted") });
-        sp.Children.Add(new TextBlock { Text = value, FontSize = 11, FontWeight = FontWeights.SemiBold });
-        border.Child = sp;
-        ChatUi.InteractionChips.Children.Add(border);
+            ChatUi.InteractionChips.Children.Add(new TextBlock
+            {
+                Text = "·", FontSize = 11.5, Foreground = Ui.Theme("TextMuted"),
+                Margin = new Thickness(7, 0, 7, 2), VerticalAlignment = VerticalAlignment.Center,
+            });
+        }
+        ChatUi.InteractionChips.Children.Add(new TextBlock
+        {
+            Text = value,
+            FontSize = 11.5,
+            Foreground = Ui.Theme("TextMuted"),
+            Margin = new Thickness(0, 0, 0, 2),
+            VerticalAlignment = VerticalAlignment.Center,
+            ToolTip = tooltip,
+        });
     }
 
     private async Task RequestTurnDetailAsync(ProviderState state, string key)
@@ -351,46 +357,67 @@ public partial class MainWindow
         turn.Rows("quota").FirstOrDefault(row =>
             row.Count("minutes") == minutes && (pool is null || row.Text("pool") == pool));
 
-    private static void SetImpact(JsonElement impact, bool endUnobserved, TextBlock amount, TextBlock readings, TextBlock explanation)
+    private static void SetImpact(JsonElement impact, bool endUnobserved, Border card, TextBlock amount, TextBlock readings, TextBlock explanation)
     {
         var before = impact.Get("before");
         var after = impact.Get("after");
         var others = impact.Count("otherTurns") ?? 0;
         var status = impact.Text("status");
         var delta = impact.Number("deltaPp");
-        amount.Text = others > 0 ? $"La cuenta bajó {Percent(delta)} · compartida" : delta switch
+        var isShared = status == "shared" || others > 0;
+        var fluctuated = impact.Get("fluctuated").ValueKind == JsonValueKind.True;
+
+        amount.Text = delta switch
         {
             null => "Sin medición",
-            0 => "0 % observado",
-            double change => $"Bajó {Percent(change)}",
+            0 => "0 %",
+            double change => $"↓ {Percent(change)}",
         };
+        amount.SetResourceReference(TextBlock.ForegroundProperty,
+            delta is null or 0 ? "TextMuted" : isShared ? "AccentAmber" : "AccentPrimary");
 
         var first = AvailableReading(before);
         var last = AvailableReading(after);
         readings.Text = (first, last) switch
         {
             (not null, not null) => $"{first} → {last}",
-            (not null, null) => $"Única lectura: {first}",
-            (null, not null) => $"Única lectura: {last}",
+            (not null, null) => $"Solo {first}",
+            (null, not null) => $"Solo {last}",
             _ => "",
         };
-        if (before.Date("at") is { } bt && after.Date("at") is { } at)
-            readings.Text += $"  ({ClockTime(bt)} → {ClockTime(at)})";
         readings.Visibility = string.IsNullOrEmpty(readings.Text) ? Visibility.Collapsed : Visibility.Visible;
 
         explanation.Text = status switch
         {
-            "discontinuity" => "Ventana reiniciada o incomparable.",
-            "unavailable" or null => "Faltan lecturas antes y después del prompt.",
-            "coverage-incomplete" => "Faltan registros locales en ese tramo para atribuir la baja.",
-            "shared" => $"Coincide con {others} {(others == 1 ? "otra ejecución local" : "otras ejecuciones locales")}. El reparto no se puede medir.",
-            "partial" when others > 0 => "Lecturas parciales con actividad simultánea.",
-            "partial" => endUnobserved ? "Prompt en curso o lectura parcial." : "Medición parcial del tramo.",
-            _ when delta == 0 => "Mismo porcentaje en ambas lecturas.",
-            _ => "Baja observada entre las lecturas que rodean el mensaje.",
+            "discontinuity" => "Reinicio / cambio de cuenta",
+            "unavailable" or null => "Sin lecturas comparables",
+            "coverage-incomplete" => "Cobertura incompleta",
+            "shared" => $"Compartida en la cuenta ({others + 1} turnos)",
+            "partial" when isShared => "Compartida · parcial",
+            "partial" => endUnobserved ? "En curso · parcial" : fluctuated ? "Parcial · baja neta" : "Parcial",
+            _ when isShared => "Compartida en la cuenta",
+            _ when delta == 0 => "Sin cambio",
+            _ => fluctuated ? "Baja neta" : "Exacta",
         };
-        if (impact.Get("fluctuated").ValueKind == JsonValueKind.True)
-            explanation.Text += " La cuota fluctuó entre lecturas. Se muestra la baja neta.";
+
+        var tipParts = new List<string>();
+        if (before.Date("at") is { } bt && after.Date("at") is { } at)
+            tipParts.Add($"Lecturas: {first ?? "—"} → {last ?? "—"} ({ClockTime(bt)} → {ClockTime(at)})");
+        var longNote = status switch
+        {
+            "discontinuity" => "Ventana reiniciada o cambio de cuenta entre lecturas.",
+            "unavailable" or null => "Faltan lecturas comparables antes y después del prompt.",
+            "coverage-incomplete" => "Faltan registros locales en ese tramo para atribuir la baja.",
+            "shared" => $"Coincide con {others} {(others == 1 ? "otra ejecución local" : "otras ejecuciones locales")}. La baja corresponde a la cuenta en conjunto.",
+            "partial" when isShared => "Lecturas parciales con actividad simultánea en el mismo grupo de cuota.",
+            "partial" => endUnobserved ? "Prompt en curso o lectura parcial." : "Medición parcial del tramo.",
+            _ when delta == 0 => "Mismo porcentaje disponible antes y después del prompt.",
+            _ => "Baja medida entre dos lecturas comparables que rodean el prompt.",
+        };
+        tipParts.Add(longNote);
+        if (fluctuated)
+            tipParts.Add("La cuota fluctuó levemente entre réplicas; se muestra la baja neta.");
+        card.ToolTip = string.Join("\n", tipParts);
     }
 
     private static string? AvailableReading(JsonElement point) =>

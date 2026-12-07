@@ -85,16 +85,6 @@ internal sealed record QuotaSample(DateTimeOffset At, JsonElement Root, bool Sav
         root.Get("quota").Rows("windows").Any()
             ? new QuotaSample(time, root, saved, provider) : null;
 
-    internal bool IsComparableTo(QuotaSample next, int minutes, string pool)
-    {
-        if (Provider != next.Provider || AccountScope is null || AccountScope != next.AccountScope ||
-            Quota.Text("plan") != next.Quota.Text("plan") || At >= next.At) return false;
-        var reset = Window(minutes, pool).Date("resetsAt");
-        var nextReset = next.Window(minutes, pool).Date("resetsAt");
-        return reset is { } before && nextReset is { } after &&
-            before > next.At && after > next.At && Math.Abs((after - before).TotalSeconds) <= 2;
-    }
-
     internal JsonElement Window(int minutes, string? pool = null)
     {
         var targetPool = pool ?? Provider.DefaultPool();
@@ -151,4 +141,8 @@ internal sealed record InteractionRow(
     public string? TimeHint => At?.ToLocalTime().ToString("dd/MM HH:mm:ss", Formatters.Locale);
 }
 
-internal sealed record PromptQuotaCell(double? Value, string Text, string Status, string Hint);
+internal sealed record PromptQuotaCell(double? Value, string Text, string Status, string Hint, bool IsShared = false)
+{
+    public bool HasDrop => Value is > 0;
+    public bool HasSharedDrop => IsShared && !string.IsNullOrEmpty(Text) && Text != "—";
+}

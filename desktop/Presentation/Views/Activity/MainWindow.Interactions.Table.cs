@@ -187,12 +187,27 @@ public partial class MainWindow
         if (ChatUi.ChatKpiLiveVal is null) return;
         var summary = InteractionAnalyticsService.ComputeChatSummary(state.Kind, allTurns, quotaHistory, pool, useWeekly);
 
+        var defaultBrushKey = useWeekly ? "AccentSecondary" : "AccentPrimary";
         if (summary.FocusWindow is { } focusWin)
         {
             ChatUi.ChatKpiLiveTitle.Text = focusWin.Active
                 ? (useWeekly ? "Semana en curso · este chat" : "Ventana en curso · este chat")
                 : (useWeekly ? "Última semana · este chat" : "Última ventana · este chat");
-            ChatUi.ChatKpiLiveVal.Text = focusWin.Drop.HasValue ? Percent(focusWin.Drop) : "Sin baja medida";
+            ChatUi.ChatKpiLiveVal.Text = focusWin.Drop.HasValue ? Ui.FormatDropText(focusWin.Drop) : "Sin baja medida";
+            var barVal = focusWin.Drop ?? focusWin.AccountUsed;
+            if (barVal.HasValue)
+            {
+                var brushKey = barVal >= 85 ? "AccentDanger" : barVal >= 70 ? "AccentAmber" : defaultBrushKey;
+                ChatUi.ChatKpiLiveVal.SetResourceReference(TextBlock.ForegroundProperty, brushKey);
+                ChatUi.ChatKpiLiveBar.SetResourceReference(ProgressBar.ForegroundProperty, brushKey);
+                Motion.AnimateProgress(ChatUi.ChatKpiLiveBar, Math.Clamp(barVal.Value, 0, 100));
+                ChatUi.ChatKpiLiveBar.Visibility = Visibility.Visible;
+            }
+            else
+            {
+                ChatUi.ChatKpiLiveVal.SetResourceReference(TextBlock.ForegroundProperty, defaultBrushKey);
+                ChatUi.ChatKpiLiveBar.Visibility = Visibility.Collapsed;
+            }
             var winRange = useWeekly
                 ? HierarchyRenderer.FormatShortWeekRange(focusWin.StartsAt, focusWin.EndsAt)
                 : HierarchyRenderer.Format5hRange(focusWin.StartsAt, focusWin.EndsAt);
@@ -205,6 +220,8 @@ public partial class MainWindow
         {
             ChatUi.ChatKpiLiveTitle.Text = useWeekly ? "Semana en curso · este chat" : "Ventana en curso · este chat";
             ChatUi.ChatKpiLiveVal.Text = "—";
+            ChatUi.ChatKpiLiveVal.SetResourceReference(TextBlock.ForegroundProperty, defaultBrushKey);
+            ChatUi.ChatKpiLiveBar.Visibility = Visibility.Collapsed;
             ChatUi.ChatKpiLiveSub.Text = "Sin actividad medida aún";
         }
 
@@ -213,9 +230,9 @@ public partial class MainWindow
         ChatUi.ChatKpiPromptTitle.Text = useWeekly ? "Promedio / prompt (sem.)" : "Promedio / prompt (5 h)";
         if (summary.PrimaryAvgDrop.HasValue)
         {
-            ChatUi.ChatKpiPromptVal.Text = Percent(summary.PrimaryAvgDrop);
+            ChatUi.ChatKpiPromptVal.Text = Ui.FormatDropText(summary.PrimaryAvgDrop);
             ChatUi.ChatKpiPromptSub.Text = $"{Number(summary.PrimaryMeasuredCount)} {(summary.PrimaryMeasuredCount == 1 ? "prompt medido" : "prompts medidos")}"
-                + (summary.SecondaryWeekAvgDrop.HasValue ? $" · {Percent(summary.SecondaryWeekAvgDrop)} sem." : "");
+                + (summary.SecondaryWeekAvgDrop.HasValue ? $" · {Ui.FormatDropText(summary.SecondaryWeekAvgDrop)} sem." : "");
         }
         else
         {
@@ -308,8 +325,8 @@ public partial class MainWindow
                     .ToArray();
                 if (weeklyDrops.Length > 0)
                     weeklySummary = weeklyDrops.Length == 1
-                        ? $"Semanal: -{Percent(weeklyDrops[0])}"
-                        : $"Semanal: {string.Join(" / ", weeklyDrops.Select(Percent))}";
+                        ? $"Semanal: {Ui.FormatDropText(weeklyDrops[0])}"
+                        : $"Semanal: {string.Join(" / ", weeklyDrops.Select(Ui.FormatDropText))}";
             }
             return new ChartRenderer.ChatTimelineBar(
                 entry.Selection.Key,
@@ -384,7 +401,7 @@ public partial class MainWindow
         var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
         right.Children.Add(new TextBlock
         {
-            Text = drop is > 0 ? $"Bajó {Percent(drop)}" : drop == 0 ? "0 % observado" : "Sin baja medida",
+            Text = drop is > 0 ? Ui.FormatDropText(drop) : drop == 0 ? "0 % observado" : "Sin baja medida",
             Foreground = drop is > 0 ? accent : muted,
             FontSize = 15, FontWeight = FontWeights.Bold, VerticalAlignment = VerticalAlignment.Center,
         });
@@ -484,8 +501,10 @@ public partial class MainWindow
     private static PromptQuotaCell QuotaCell(JsonElement impact, bool running, string window)
     {
         var shared = impact.Text("status") == "shared" || impact.Count("otherTurns") is > 0;
-        var delta = shared ? null : impact.Number("deltaPp");
+        var rawDelta = impact.Number("deltaPp");
+        var delta = shared ? null : rawDelta;
         var fluctuated = impact.Get("fluctuated").ValueKind == JsonValueKind.True;
+        var crossedReset = impact.Get("crossedReset").ValueKind == JsonValueKind.True;
         var status = shared ? "Compartida" : impact.Text("status") switch
         {
             "observed" when !fluctuated => "Exacta",
@@ -494,12 +513,16 @@ public partial class MainWindow
         };
         var explanation = status switch
         {
+            "Exacta" when crossedReset => "El turno cruzó un reinicio de ventana; se sumó el tramo previo y el posterior al reinicio.",
             "Exacta" => "Dos lecturas comparables rodean el turno sin otra actividad local detectada.",
-            "Compartida" => "La baja de la cuenta coincidió con otra actividad o con lecturas que se superponen.",
-            "Parcial" when fluctuated => "La cuota fluctuó. Se muestra la baja neta del tramo con lecturas.",
+            "Compartida" => "La baja mostrada corresponde a la cuenta en ese tramo (coincidió con otra actividad simultánea y no se atribuye en exclusiva a este prompt).",
+            "Parcial" when crossedReset => "El turno cruzó un reinicio de ventana con una breve brecha previa; se muestra la suma medida.",
+            "Parcial" when fluctuated && impact.Get("before").Text("source") == "agy-cli" =>
+                "Antigravity alterna entre réplicas de backend con pequeño desfasaje (hasta ~0,9 pp); se muestra la diferencia neta medida.",
+            "Parcial" when fluctuated => "La cuota fluctuó levemente. Se muestra la baja neta del tramo con lecturas.",
             "Parcial" => "Se pudo medir un tramo del turno.",
             _ when impact.Text("status") == "coverage-incomplete" => "Faltan registros locales en ese tramo para atribuir la baja.",
-            _ when impact.Text("status") == "discontinuity" => "Las lecturas cruzan un reinicio o corresponden a ventanas incompatibles.",
+            _ when impact.Text("status") == "discontinuity" => "Las lecturas cruzan un reinicio sin muestras previas o un cambio de cuenta.",
             _ when running => "El turno sigue en curso y faltan lecturas comparables.",
             _ => "Faltan dos lecturas comparables para calcular la baja.",
         };
@@ -507,7 +530,14 @@ public partial class MainWindow
         var before = AvailableReading(impact.Get("before"));
         var after = AvailableReading(impact.Get("after"));
         var readings = before is not null && after is not null ? $"\nCuota disponible · {before} → {after}" : "";
-        return new PromptQuotaCell(delta, Percent(delta), status, $"{window} · {status}\n{explanation}{readings}");
+        var integerWeekNote = impact.Count("minutes") == 10080 && delta is 0 or 1
+            && impact.Get("before").Text("source") is "app-server" or "rollout"
+            ? "\nNota: Codex reporta la cuota en enteros de 1 %, por lo que 0 % o 1 % puede arrastrar fracción de turnos previos."
+            : "";
+        var displayText = shared
+            ? (rawDelta is > 0 ? $"{Percent(rawDelta)} (cta.)" : "—")
+            : Percent(delta);
+        return new PromptQuotaCell(delta, displayText, status, $"{window} · {status}\n{explanation}{readings}{integerWeekNote}", IsShared: shared);
     }
 
     private void SortInteractions(object sender, DataGridSortingEventArgs e)

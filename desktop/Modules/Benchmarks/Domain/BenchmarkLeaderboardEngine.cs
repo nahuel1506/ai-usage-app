@@ -10,9 +10,11 @@ internal static class BenchmarkLeaderboardEngine
 {
     internal static SkillDeltaRow[] ComputeSkillDeltas(
         IEnumerable<BenchmarkRun> runs,
-        IReadOnlyDictionary<string, BenchmarkApiCost>? apiCosts = null)
+        IReadOnlyDictionary<string, BenchmarkApiCost>? apiCosts = null,
+        IReadOnlyDictionary<string, WeeklyCalibrationPool>? weeklyCalibration = null)
     {
         var list = runs.ToArray();
+        var calibration = weeklyCalibration ?? BenchmarkWeeklyCalibration.BuildMap(list);
         var baselines = list
             .Where(r => !r.Attempt.HasSkills)
             .GroupBy(r => (r.Task, r.Attempt.Provider, Plan: r.Attempt.Plan ?? "", r.Attempt.Pool, r.Attempt.Model, r.Attempt.Effort,
@@ -46,8 +48,8 @@ internal static class BenchmarkLeaderboardEngine
             var skillShort = MedianObserved(skillRuns.Select(r => r.Attempt.Short));
             var shortDelta = baseShort.HasValue && skillShort.HasValue ? FormatSignedPp(skillShort.Value - baseShort.Value) : "—";
 
-            var baseWeek = MedianObserved(baseRuns.Select(r => r.Attempt.Week));
-            var skillWeek = MedianObserved(skillRuns.Select(r => r.Attempt.Week));
+            var baseWeek = BenchmarkWeeklyCalibration.ResolveGroup(baseRuns, calibration).MedianEffective;
+            var skillWeek = BenchmarkWeeklyCalibration.ResolveGroup(skillRuns, calibration).MedianEffective;
             var weekDelta = baseWeek.HasValue && skillWeek.HasValue ? FormatSignedPp(skillWeek.Value - baseWeek.Value) : "—";
 
             var baseApi = MedianApiLow(baseRuns, apiCosts);
@@ -141,9 +143,12 @@ internal static class BenchmarkLeaderboardEngine
         IEnumerable<BenchmarkRun> runs,
         string axisMode,
         int minRuns,
-        IReadOnlyDictionary<string, BenchmarkApiCost>? apiCosts = null)
+        IReadOnlyDictionary<string, BenchmarkApiCost>? apiCosts = null,
+        IReadOnlyDictionary<string, WeeklyCalibrationPool>? weeklyCalibration = null)
     {
-        var grouped = runs
+        var allFiltered = runs.ToArray();
+        var calibration = weeklyCalibration ?? BenchmarkWeeklyCalibration.BuildMap(allFiltered);
+        var grouped = allFiltered
             .GroupBy(r => (
                 Provider: r.Attempt.Provider,
                 Model: string.IsNullOrWhiteSpace(r.Attempt.Model) ? "Sin modelo" : r.Attempt.Model,
@@ -177,7 +182,8 @@ internal static class BenchmarkLeaderboardEngine
 
                 var med5h = MedianObserved(list.Select(r => r.Attempt.Short));
                 var obs5h = list.Count(r => r.Attempt.Short.Status == "observed" && r.Attempt.Short.Drop.HasValue);
-                var medWeek = MedianObserved(list.Select(r => r.Attempt.Week));
+                var weekResolved = BenchmarkWeeklyCalibration.ResolveGroup(list, calibration);
+                var medWeek = weekResolved.MedianEffective;
                 var obsWeek = list.Count(r => r.Attempt.Week.Status == "observed" && r.Attempt.Week.Drop.HasValue);
                 var medDur = Median(list.Select(r => (double)r.Attempt.DurationMs));
                 var caches = list.Where(r => r.Attempt.CacheHitPct.HasValue).Select(r => r.Attempt.CacheHitPct!.Value).ToArray();
@@ -249,7 +255,11 @@ internal static class BenchmarkLeaderboardEngine
                     list,
                     medApiLow,
                     medApiHigh,
-                    priced.Length);
+                    priced.Length,
+                    weekResolved.IsEstimated,
+                    weekResolved.IsSubOnePct,
+                    weekResolved.MedianRaw,
+                    weekResolved.CalibrationNote);
             })
             .Where(e => e.TotalRuns >= Math.Max(1, minRuns) && (minRuns <= 1 || e.EvaluatedCount >= minRuns))
             .OrderByDescending(e => e.EvaluatedCount > 0)
@@ -363,10 +373,13 @@ internal static class BenchmarkLeaderboardEngine
 
     internal static VersionDriftRow[] ComputeVersionDrift(
         IEnumerable<BenchmarkRun> runs,
-        IReadOnlyDictionary<string, BenchmarkApiCost>? apiCosts = null)
+        IReadOnlyDictionary<string, BenchmarkApiCost>? apiCosts = null,
+        IReadOnlyDictionary<string, WeeklyCalibrationPool>? weeklyCalibration = null)
     {
+        var allRuns = runs.ToArray();
+        var calibration = weeklyCalibration ?? BenchmarkWeeklyCalibration.BuildMap(allRuns);
         var results = new List<VersionDriftRow>();
-        var groups = runs
+        var groups = allRuns
             .Where(r => RunScorePct(r).HasValue)
             .GroupBy(r => (
                 r.Task,
@@ -426,8 +439,8 @@ internal static class BenchmarkLeaderboardEngine
             var l5 = MedianObserved(lastBucket.Select(r => r.Attempt.Short));
             var shortDelta = f5.HasValue && l5.HasValue ? FormatSignedPp(l5.Value - f5.Value) : "—";
 
-            var fw = MedianObserved(firstBucket.Select(r => r.Attempt.Week));
-            var lw = MedianObserved(lastBucket.Select(r => r.Attempt.Week));
+            var fw = BenchmarkWeeklyCalibration.ResolveGroup(firstBucket, calibration).MedianEffective;
+            var lw = BenchmarkWeeklyCalibration.ResolveGroup(lastBucket, calibration).MedianEffective;
             var weekDelta = fw.HasValue && lw.HasValue ? FormatSignedPp(lw.Value - fw.Value) : "—";
 
             var fa = MedianApiLow(firstBucket, apiCosts);

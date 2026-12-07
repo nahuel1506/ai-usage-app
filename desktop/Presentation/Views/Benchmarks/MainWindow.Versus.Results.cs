@@ -1,259 +1,150 @@
-using System.ComponentModel;
 using System.IO;
-using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
-using System.Windows.Input;
 using System.Windows.Media;
-using System.Windows.Shapes;
-using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
-using QuotaLab.Modules.Benchmarks.Execution;
 using QuotaLab.Modules.Benchmarks.Storage;
 using QuotaLab.Presentation.Charts;
 using QuotaLab.Presentation.Shared;
 using static QuotaLab.Core.Formatting.Formatters;
-using SkillMode = QuotaLab.Modules.Benchmarks.Domain.BenchmarkSkillMode;
 
 namespace QuotaLab;
 
 public partial class MainWindow
 {
-    private void RenderVersusCards(VersusContenderSnapshot[] snapshots)
+    /// <summary>
+    /// Compact, non-redundant detail rows for completed runs in the current batch:
+    /// skips empty/pending slots and focuses strictly on failed tests, activated skills, log & code links.
+    /// </summary>
+    private void RenderVersusRunDetails(VersusContenderSnapshot[] snapshots)
     {
-        RunUi.VersusCardsGrid.Columns = Math.Clamp(snapshots.Length, 1, 2);
-        RunUi.VersusCardsGrid.Children.Clear();
-        if (snapshots.Length == 0) return;
+        RunUi.VersusRunsDetailList.Children.Clear();
+        var completed = snapshots
+            .Where(s => s.LatestRun is { RunStatus: not BenchmarkRun.Running })
+            .ToArray();
+        if (completed.Length == 0) return;
 
-        var surface = (Brush)Application.Current.Resources["BgSurface"];
-        var border = (Brush)Application.Current.Resources["BorderSubtle"];
-        var muted = (Brush)Application.Current.Resources["TextMuted"];
-        var primary = (Brush)Application.Current.Resources["TextPrimary"];
-        var success = (Brush)Application.Current.Resources["AccentSuccess"];
-        var danger = (Brush)Application.Current.Resources["AccentDanger"];
+        var surfaceAlt = Ui.Theme("BgSurfaceAlt");
+        var border = Ui.Theme("BorderSubtle");
+        var muted = Ui.Theme("TextMuted");
+        var primary = Ui.Theme("TextPrimary");
+        var danger = Ui.Theme("AccentDanger");
+        var accent = Ui.Theme("AccentPrimary");
 
-        foreach (var snap in snapshots)
+        var totalFailures = completed.Sum(s => BenchmarkStore.ExtractFailedTests(s.LatestRun!.Evaluation).Length);
+        RunUi.VersusDetails.Header = totalFailures > 0
+            ? $"Logs, código y fallos del lote ({completed.Length} corridas · {totalFailures} {(totalFailures == 1 ? "fallo" : "fallos")})"
+            : $"Logs, código y skills del lote ({completed.Length} {(completed.Length == 1 ? "corrida" : "corridas")})";
+
+        foreach (var snap in completed)
         {
-            var latest = snap.LatestRun;
-            var isRunning = latest?.RunStatus == BenchmarkRun.Running;
+            var latest = snap.LatestRun!;
+            var (verdictText, verdictBrush) = Ui.FormatVerdict(latest);
 
-            var card = new Border
+            var rowBody = new StackPanel();
+            var top = new DockPanel();
+
+            var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (BuildAttemptLogButton(latest) is { } logButton)
             {
-                Background = surface,
-                BorderBrush = border,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(14),
-                Padding = new Thickness(16),
-                Margin = new Thickness(6, 0, 6, 12),
-            };
-            var stack = new StackPanel();
+                logButton.Content = "Log";
+                logButton.Padding = new Thickness(8, 3, 8, 3);
+                logButton.FontSize = 11;
+                logButton.Margin = new Thickness(0, 0, 6, 0);
+                actions.Children.Add(logButton);
+            }
+            if (latest.Evaluation?.ArtifactsDir is { } artDir && Directory.Exists(artDir))
+            {
+                Ui.AddArtifactGradeButtons(actions, latest, OpenBenchmarkArtifact,
+                    (runToGrade, passed) => { BenchmarkStore.UpdateVerdict(runToGrade, passed); RenderVersus(); RenderBenchmarks(); },
+                    compact: true);
+            }
+            DockPanel.SetDock(actions, Dock.Right);
+            top.Children.Add(actions);
 
-            // 1. Header: [A] Model · Effort + Status Verdict Pill
-            var top = new DockPanel { Margin = new Thickness(0, 0, 0, 10) };
-            var (pillText, pillBackground, pillForeground) = isRunning
-                ? ("En curso…", "BgSelected", "TextSelected")
-                : snap.BmRuns == 0
-                    ? ("Sin corrida", "BgSurfaceAlt", "TextMuted")
-                    : snap.BmEvaluated > 0 && snap.BmPassed == snap.BmEvaluated
-                        ? ("Pasó", "BgSuccessTint", "AccentSuccess")
-                        : latest?.Evaluation?.ArtifactsDir is not null && latest.Passed is null
-                            ? ("Revisar visual", "BgWarningTint", "AccentAmber")
-                            : latest is not null && Ui.IsTimeoutRun(latest)
-                                ? ("Tiempo agotado", "BgWarningTint", "AccentAmber")
-                                : snap.BmEvaluated > 0 && snap.BmPassed == 0
-                                    ? ("Falló", "BgDangerTint", "AccentDanger")
-                                    : !string.IsNullOrWhiteSpace(latest?.RunStatus)
-                                        ? (latest.RunStatus!, "BgDangerTint", "AccentDanger")
-                                        : ($"{Percent(snap.BmPassRatePct)} aprob.", "BgWarningTint", "AccentAmber");
-
-            var verdictPill = Ui.BuildBadge(pillText, pillBackground, pillForeground);
-            DockPanel.SetDock(verdictPill, Dock.Right);
-            top.Children.Add(verdictPill);
-
-            var titleStack = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var slotBadge = Ui.BuildBadge(snap.SlotLabel, "BgSurfaceAlt", ChartRenderer.SeriesColorKey(snap.ColorIndex));
+            var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var slotBadge = Ui.BuildBadge(snap.SlotLabel, "BgSurface", ChartRenderer.SeriesColorKey(snap.ColorIndex));
             slotBadge.Margin = new Thickness(0, 0, 8, 0);
-            titleStack.Children.Add(slotBadge);
-            var nameBlock = new StackPanel();
-            nameBlock.Children.Add(new TextBlock
+            left.Children.Add(slotBadge);
+            if (Ui.ModelFamilyBadge(snap.Option.Model, 13, new Thickness(0, 0, 5, 0)) is { } famIcon)
+                left.Children.Add(famIcon);
+
+            var labelText = $"{snap.Option.Model} · {snap.Option.EffortLabel}"
+                + (snap.SkillCondition is { } cond ? $" · {cond}" : "");
+            left.Children.Add(new TextBlock
             {
-                Text = snap.Option.Model + (snap.SkillCondition is { } condition ? $" · {condition}" : ""),
+                Text = labelText,
                 FontWeight = FontWeights.SemiBold,
-                FontSize = 14,
-                TextTrimming = TextTrimming.CharacterEllipsis,
+                FontSize = 12,
+                Foreground = primary,
+                VerticalAlignment = VerticalAlignment.Center,
+                Margin = new Thickness(0, 0, 10, 0),
             });
-            nameBlock.Children.Add(new TextBlock
+            left.Children.Add(new TextBlock
             {
-                Text = $"{snap.Option.Provider} · Esfuerzo {snap.Option.EffortLabel}"
-                    + (latest?.Attempt.HasSkills == true ? $" · {latest.Attempt.NormalizedSkills}" : ""),
-                Foreground = muted,
-                FontSize = 11,
-                TextTrimming = TextTrimming.CharacterEllipsis,
+                Text = verdictText,
+                Foreground = verdictBrush,
+                FontWeight = FontWeights.SemiBold,
+                FontSize = 11.8,
+                VerticalAlignment = VerticalAlignment.Center,
             });
-            titleStack.Children.Add(nameBlock);
-            top.Children.Add(titleStack);
-            stack.Children.Add(top);
-
-            // Non-redundant test & log details (metrics and totals already live in the comparison matrix above)
-            if (latest is not null && !isRunning)
+            if (latest.Attempt.SkillsActivated is { Length: > 0 } activated)
             {
-                if (latest.Trial is { Rounds: > 1 } trial)
-                    stack.Children.Add(new TextBlock
-                    {
-                        Text = $"Detalle de la ronda {trial.Round} de {trial.Rounds}",
-                        Foreground = muted, FontSize = 11.5, Margin = new Thickness(0, 0, 0, 8),
-                    });
-                var failedTests = BenchmarkStore.ExtractFailedTests(latest.Evaluation);
-                var passedTests = latest.Evaluation?.PassedTests ?? [];
+                left.Children.Add(new TextBlock
+                {
+                    Text = $" · Skills usadas: {string.Join(", ", activated)}",
+                    Foreground = accent,
+                    FontSize = 11,
+                    VerticalAlignment = VerticalAlignment.Center,
+                    TextTrimming = TextTrimming.CharacterEllipsis,
+                    Margin = new Thickness(4, 0, 0, 0),
+                    ToolTip = $"Activadas por el modelo: {string.Join(", ", activated)}",
+                });
+            }
+            top.Children.Add(left);
+            rowBody.Children.Add(top);
 
-                if (failedTests.Length > 0)
+            if (Ui.BuildFailedTestsSummary(latest.Evaluation, leftMargin: 28) is { } failStack)
+            {
+                rowBody.Children.Add(failStack);
+            }
+            else if (latest.RunStatus is { Length: > 0 } status && latest.Evaluation?.ArtifactsDir is null)
+            {
+                rowBody.Children.Add(new TextBlock
                 {
-                    stack.Children.Add(new TextBlock
-                    {
-                        Text = $"TESTS FALLIDOS ({failedTests.Length})",
-                        Foreground = danger,
-                        FontSize = 10,
-                        FontWeight = FontWeights.SemiBold,
-                        Margin = new Thickness(0, 2, 0, 4),
-                    });
-                    var shown = failedTests.Take(5).ToArray();
-                    foreach (var test in shown)
-                    {
-                        stack.Children.Add(new TextBlock
-                        {
-                            Text = "✗  " + BenchmarkStore.HumanizeTestName(test),
-                            Foreground = primary,
-                            FontSize = 11.5,
-                            TextWrapping = TextWrapping.Wrap,
-                            Margin = new Thickness(2, 0, 0, 2),
-                            ToolTip = test,
-                        });
-                    }
-                    if (failedTests.Length > shown.Length)
-                    {
-                        var moreExp = new Expander
-                        {
-                            Header = $"Ver {failedTests.Length - shown.Length} fallos más",
-                            Foreground = muted,
-                            FontSize = 11,
-                            Margin = new Thickness(0, 2, 0, 2),
-                        };
-                        var morePanel = new StackPanel { Margin = new Thickness(6, 4, 0, 0) };
-                        foreach (var test in failedTests.Skip(shown.Length))
-                        {
-                            morePanel.Children.Add(new TextBlock
-                            {
-                                Text = "✗  " + BenchmarkStore.HumanizeTestName(test),
-                                Foreground = primary,
-                                FontSize = 11,
-                                TextWrapping = TextWrapping.Wrap,
-                                Margin = new Thickness(0, 0, 0, 2),
-                                ToolTip = test,
-                            });
-                        }
-                        moreExp.Content = morePanel;
-                        stack.Children.Add(moreExp);
-                    }
-                }
-                else if (latest.Passed == true && latest.Evaluation?.Total is null)
-                {
-                    stack.Children.Add(new TextBlock
-                    {
-                        Text = "✓  Prueba aprobada",
-                        Foreground = success,
-                        FontSize = 11.5,
-                        FontWeight = FontWeights.SemiBold,
-                        Margin = new Thickness(0, 2, 0, 4),
-                    });
-                }
-                else if (latest.RunStatus is { Length: > 0 } status && status != BenchmarkRun.Running &&
-                    latest.Evaluation?.ArtifactsDir is null)
-                {
-                    stack.Children.Add(new TextBlock
-                    {
-                        Text = status == BenchmarkRun.Interrupted ? "El intento terminó sin guardar una evaluación." : status,
-                        Foreground = danger,
-                        FontSize = 11.5,
-                        TextWrapping = TextWrapping.Wrap,
-                        Margin = new Thickness(0, 2, 0, 4),
-                    });
-                }
-
-                if (BuildAttemptLogButton(latest) is { } logButton)
-                {
-                    logButton.HorizontalAlignment = HorizontalAlignment.Left;
-                    logButton.Margin = new Thickness(0, 4, 0, 0);
-                    stack.Children.Add(logButton);
-                }
-
-                if (passedTests.Length > 0)
-                {
-                    var passExp = new Expander
-                    {
-                        Header = $"Ver {passedTests.Length} tests aprobados",
-                        Foreground = muted,
-                        FontSize = 11,
-                        Margin = new Thickness(0, 3, 0, 0),
-                    };
-                    var passPanel = new StackPanel { Margin = new Thickness(6, 4, 0, 0) };
-                    foreach (var test in passedTests)
-                    {
-                        passPanel.Children.Add(new TextBlock
-                        {
-                            Text = "✓  " + BenchmarkStore.HumanizeTestName(test),
-                            Foreground = muted,
-                            FontSize = 11,
-                            TextWrapping = TextWrapping.Wrap,
-                            Margin = new Thickness(0, 0, 0, 2),
-                            ToolTip = test,
-                        });
-                    }
-                    passExp.Content = passPanel;
-                    stack.Children.Add(passExp);
-                }
-
-                if (latest.Attempt.SkillsActivated is { Length: > 0 } activated)
-                {
-                    stack.Children.Add(new TextBlock
-                    {
-                        Text = $"Skills usadas: {string.Join(", ", activated)}",
-                        Foreground = muted,
-                        FontSize = 11,
-                        Margin = new Thickness(0, 4, 0, 0),
-                        TextWrapping = TextWrapping.Wrap,
-                    });
-                }
-
-                // Quick visual artifact review controls
-                if (latest.Evaluation?.ArtifactsDir is { } artDir && Directory.Exists(artDir))
-                {
-                    var artifactRow = new WrapPanel { Margin = new Thickness(0, 8, 0, 0) };
-                    Ui.AddArtifactGradeButtons(artifactRow, latest, OpenBenchmarkArtifact,
-                        (runToGrade, passed) => { BenchmarkStore.UpdateVerdict(runToGrade, passed); RenderVersus(); RenderBenchmarks(); },
-                        compact: true);
-                    stack.Children.Add(artifactRow);
-                }
+                    Text = status == BenchmarkRun.Interrupted ? "El intento terminó sin guardar una evaluación." : status,
+                    Foreground = danger,
+                    FontSize = 11.2,
+                    Margin = new Thickness(28, 4, 0, 0),
+                });
             }
 
-            card.Child = stack;
-            RunUi.VersusCardsGrid.Children.Add(card);
+            if (Ui.BuildTestBreakdownExpander(latest.Evaluation, expandFailures: false) is { } exp)
+            {
+                exp.SetValue(FrameworkElement.MarginProperty, new Thickness(28, 4, 0, 0));
+                rowBody.Children.Add(exp);
+            }
+
+            RunUi.VersusRunsDetailList.Children.Add(new Border
+            {
+                Background = surfaceAlt,
+                BorderBrush = border,
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(9),
+                Padding = new Thickness(11, 8, 11, 8),
+                Margin = new Thickness(0, 0, 0, 7),
+                Child = rowBody,
+            });
         }
     }
 
-    private void RenderVersusMatrices(
-        VersusContenderSnapshot[] snapshots,
-        bool isRaceMode,
-        VersusRaceSummary? selectedRace,
-        string? taskFilter,
-        string skillsFilter)
+    private void RenderVersusMatrices(VersusContenderSnapshot[] snapshots, VersusRaceSummary? selectedRace)
     {
-        RunUi.VersusMatrixScopeBadge.Text = isRaceMode
-            ? selectedRace is not null ? $"{selectedRace.ShortTask} · {selectedRace.SkillsSummary}" : "Preparando prueba"
-            : $"{VersusEngine.ShortTaskName(taskFilter ?? "")} · {skillsFilter}";
-        PopulateComparisonGrid(RunUi.VersusMatrixGrid, snapshots, VersusEngine.BuildBenchmarkMatrix(snapshots, isRaceMode, VersusWindows));
-        var byModel = snapshots.DistinctBy(s => s.Option.Key, StringComparer.OrdinalIgnoreCase).ToArray();
-        PopulateComparisonGrid(RunUi.VersusUsageGrid, byModel, VersusEngine.BuildUsageMatrix(byModel, VersusWindows));
+        RunUi.VersusMatrixScopeBadge.Text = selectedRace is not null
+            ? $"· {selectedRace.ShortTask} · {selectedRace.SkillsSummary}"
+            : "· Preparando prueba";
+        PopulateComparisonGrid(RunUi.VersusMatrixGrid, snapshots, VersusEngine.BuildBenchmarkMatrix(snapshots, isConcreteRace: true, VersusWindows));
     }
 
     private sealed record ComparisonCellVm(

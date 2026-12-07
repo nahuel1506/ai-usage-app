@@ -104,7 +104,7 @@ internal static class PlanValueEngine
             foreach (var r in bmRuns)
             {
                 var reading = weekly ? r.Attempt.Week : r.Attempt.Short;
-                if (reading.Status != "observed" || reading.Drop is not (> 0 and <= 100)) continue;
+                if (reading.Status != "observed" || reading.Drop is not (>= 0 and <= 100)) continue;
                 if (r.Attempt.DurationMs <= 0 || r.Attempt.DurationMs > maxMs) continue;
                 var cost = benchmarkApiCosts[r.RunId!];
                 sumLow += cost.Low;
@@ -138,43 +138,139 @@ internal static class PlanValueEngine
         BenchmarkRun[] runs,
         Func<BenchmarkRun, BenchmarkTokenUsage?> tokenReader)
     {
-        var payload = runs.Select(run => new
+        if (runs.Length == 0) return [];
+
+        var fingerprint = BenchmarkApiCostCache.ComputePricingFingerprint();
+        var tokensByIndex = new BenchmarkTokenUsage?[runs.Length];
+        var keys = new (string? RunId, string InputKey)[runs.Length];
+        for (var i = 0; i < runs.Length; i++)
         {
-            run.Attempt.Model,
-            run.Attempt.Provider,
-            run.Attempt.Calls,
-            At = run.Attempt.Sent.ToUnixTimeMilliseconds(),
-            Tokens = tokenReader(run),
+            var tokens = tokenReader(runs[i]);
+            tokensByIndex[i] = tokens;
+            keys[i] = (runs[i].RunId, BenchmarkApiCostCache.ComputeRunInputKey(runs[i], tokens));
+        }
+
+        var (results, missing) = BenchmarkApiCostCache.ReadBatch(fingerprint, keys);
+        if (missing.Count == 0)
+            return results;
+
+        var payload = missing.Select(idx => new
+        {
+            runs[idx].Attempt.Model,
+            runs[idx].Attempt.Provider,
+            runs[idx].Attempt.Calls,
+            At = runs[idx].Attempt.Sent.ToUnixTimeMilliseconds(),
+            Tokens = tokensByIndex[idx],
         }).ToArray();
 
-        var raw = await RunNodeAsync(JsonSerializer.Serialize(payload), runsMode: true).ConfigureAwait(false);
-        return JsonSerializer.Deserialize<BenchmarkApiCost?[]>(raw, ValueJson) ?? [];
+        var raw = await RunNodeAsync(JsonSerializer.Serialize(payload)).ConfigureAwait(false);
+        var computed = JsonSerializer.Deserialize<BenchmarkApiCost?[]>(raw, ValueJson) ?? [];
+        var toStore = new List<(string? RunId, string InputKey, BenchmarkApiCost? Cost)>(missing.Count);
+
+        for (var j = 0; j < missing.Count; j++)
+        {
+            var idx = missing[j];
+            var cost = j < computed.Length ? computed[j] : null;
+            results[idx] = cost;
+            toStore.Add((keys[idx].RunId, keys[idx].InputKey, cost));
+        }
+
+        BenchmarkApiCostCache.WriteBatch(fingerprint, toStore);
+        return results;
     }
 
     internal static async Task<ValueSummary[]> EstimateBenchmarkValueAsync(
         ValueScope[] scopes,
         Func<BenchmarkRun, BenchmarkTokenUsage?> tokenReader)
     {
-        var minDate = DateTimeOffset.UtcNow.AddDays(-30);
-        var groups = scopes.Select(scope => scope.Runs.Select(run =>
-        {
-            var attempt = run.Attempt;
-            var canProject = attempt.Sent >= minDate;
-            return new
-            {
-                attempt.Model,
-                attempt.Provider,
-                attempt.Calls,
-                attempt.DurationMs,
-                At = attempt.Sent.ToUnixTimeMilliseconds(),
-                Tokens = tokenReader(run),
-                Short = canProject ? new { attempt.Short.Status, attempt.Short.Drop } : null,
-                Week = canProject ? new { attempt.Week.Status, attempt.Week.Drop } : null,
-            };
-        }).ToArray()).ToArray();
+        if (scopes.Length == 0) return [];
 
-        var raw = await RunNodeAsync(JsonSerializer.Serialize(groups), runsMode: false).ConfigureAwait(false);
-        return JsonSerializer.Deserialize<ValueSummary[]>(raw, ValueJson) ?? [];
+        var allRuns = new List<BenchmarkRun>();
+        var runIndices = new int[scopes.Length][];
+        for (var s = 0; s < scopes.Length; s++)
+        {
+            var scopeRuns = scopes[s].Runs;
+            var indices = new int[scopeRuns.Length];
+            for (var r = 0; r < scopeRuns.Length; r++)
+            {
+                indices[r] = allRuns.Count;
+                allRuns.Add(scopeRuns[r]);
+            }
+            runIndices[s] = indices;
+        }
+
+        var costs = await EstimateRunsApiCostAsync(allRuns.ToArray(), tokenReader).ConfigureAwait(false);
+        var minDate = DateTimeOffset.UtcNow.AddDays(-30);
+        var summaries = new ValueSummary[scopes.Length];
+
+        for (var s = 0; s < scopes.Length; s++)
+        {
+            var scopeRuns = scopes[s].Runs;
+            var indices = runIndices[s];
+            var priced = new List<(BenchmarkRun Run, BenchmarkApiCost Cost, bool CanProject)>(scopeRuns.Length);
+            for (var r = 0; r < scopeRuns.Length; r++)
+            {
+                var idx = indices[r];
+                if (idx < costs.Length && costs[idx] is { } cost)
+                    priced.Add((scopeRuns[r], cost, scopeRuns[r].Attempt.Sent >= minDate));
+            }
+
+            var blockStats = ComputeWindowStats(priced, weekly: false, limitMs: 5L * 3_600_000L);
+            var weekStats = ComputeWindowStats(priced, weekly: true, limitMs: 7L * 24L * 3_600_000L);
+            var perRun = priced.Count > 0
+                ? new ValueRange(
+                    Median(priced.Select(p => p.Cost.Low)),
+                    Median(priced.Select(p => p.Cost.High)))
+                : null;
+            var blockStrict = blockStats.Samples < 3
+                ? new ValueRange(null, null, blockStats.Samples, null)
+                : new ValueRange(blockStats.Low, blockStats.High, blockStats.Samples, blockStats.Attempts);
+            var weekStrict = weekStats.Samples < 3
+                ? new ValueRange(null, null, weekStats.Samples, null)
+                : new ValueRange(weekStats.Low, weekStats.High, weekStats.Samples, weekStats.Attempts);
+
+            summaries[s] = new ValueSummary(perRun, priced.Count, blockStrict, weekStrict, blockStats, weekStats);
+        }
+
+        return summaries;
+    }
+
+    private static double Median(IEnumerable<double> values)
+    {
+        var ordered = values.OrderBy(v => v).ToArray();
+        var middle = ordered.Length / 2;
+        return ordered.Length % 2 == 1 ? ordered[middle] : (ordered[middle - 1] + ordered[middle]) / 2.0;
+    }
+
+    private static ValueRange ComputeWindowStats(
+        List<(BenchmarkRun Run, BenchmarkApiCost Cost, bool CanProject)> priced,
+        bool weekly,
+        long limitMs)
+    {
+        double sumLow = 0, sumHigh = 0, percent = 0;
+        var count = 0;
+        foreach (var (run, cost, canProject) in priced)
+        {
+            if (!canProject) continue;
+            var reading = weekly ? run.Attempt.Week : run.Attempt.Short;
+            if (reading.Status != "observed" || reading.Drop is not (>= 0 and <= 100)) continue;
+            if (run.Attempt.DurationMs is not (> 0) || run.Attempt.DurationMs > limitMs) continue;
+            sumLow += cost.Low;
+            sumHigh += cost.High;
+            percent += reading.Drop.Value;
+            count++;
+        }
+
+        if (count == 0 || percent <= 0)
+            return new ValueRange(null, null, 0, null, null, null);
+
+        return new ValueRange(
+            Low: 100.0 * sumLow / percent,
+            High: 100.0 * sumHigh / percent,
+            Samples: count,
+            Attempts: Math.Floor(count * 100.0 / percent),
+            PerPctLow: sumLow / percent,
+            PerPctHigh: sumHigh / percent);
     }
 
     internal static string FormatPctImpact(double loPct, double hiPct)
@@ -205,7 +301,7 @@ internal static class PlanValueEngine
         return (shortLabel, normalizedSkills);
     }
 
-    private static async Task<string> RunNodeAsync(string stdinJson, bool runsMode)
+    private static async Task<string> RunNodeAsync(string stdinJson)
     {
         var start = new ProcessStartInfo(AppConfig.Current.ResolveNode())
         {
@@ -220,7 +316,7 @@ internal static class PlanValueEngine
         var script = AppConfig.FindBundledFile("poc", "benchmark-value.mjs")
             ?? throw new FileNotFoundException("No se encontró poc/benchmark-value.mjs.");
         start.ArgumentList.Add(script);
-        if (runsMode) start.ArgumentList.Add("--runs");
+        start.ArgumentList.Add("--runs");
 
         using var process = Process.Start(start) ?? throw new InvalidOperationException("No se pudo iniciar Node.");
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));

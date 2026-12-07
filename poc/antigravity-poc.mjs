@@ -10,6 +10,7 @@ import { findAgyExecutable, readAgyModels, readAgyUsage } from './providers/anti
 import { recentAntigravityHistory } from './providers/antigravity/db.mjs';
 import { resolveAntigravityHome } from './shared/config.mjs';
 import {
+  buildCachedSessionDetails,
   createMonitorLifecycle,
   createPricingSyncController,
   defaultDataFolder,
@@ -106,22 +107,28 @@ async function main() {
   const stream = values['desktop-stream'] ? new MonitorStream() : null;
 
   const workspace = { selected: null, dbCache: new Map(), catalogCache: null };
-  const recordedHistory = await readAntigravityRecordings(recordingsFolder, accountScope);
-  const liveRecords = [];
+  const recordedQuotaPoints = antigravityQuotaPoints(await readAntigravityRecordings(recordingsFolder, accountScope));
+  const liveQuotaPoints = [];
   const quotaOptions = { buckets: AG_BUCKETS };
-  let hasFullReport = false;
+  let lastSnapshot = null;
 
-  async function readHistory() {
-    const selection = values['session-view'] ? {
+  function currentSelection() {
+    return values['session-view'] ? {
       requestedSession: workspace.selected ?? null,
       selectionId: workspace.selectionId,
     } : undefined;
+  }
+
+  async function readHistory() {
+    const selection = currentSelection();
     const history = await recentAntigravityHistory(agHome, salt, Boolean(values.details && values['question-previews']), workspace);
     return { history, selection };
   }
 
   function prepareReport(history, selection) {
-    const quotaPoints = antigravityQuotaPoints([...recordedHistory, ...liveRecords]);
+    const quotaPoints = liveQuotaPoints.length
+      ? recordedQuotaPoints.concat(liveQuotaPoints)
+      : recordedQuotaPoints;
     const report = prepareMonitorReports(history, {
       hours, provider: 'antigravity', quotaPoints, quotaOptions, selection,
       includeDetails: values.details, summariesOnly: Boolean(stream),
@@ -151,8 +158,15 @@ async function main() {
     for (let fullSamples = 0; fullSamples < (values.watch ? samples : 1);) {
       const cycle = await nextCycle();
       if (!cycle) break;
-      if (cycle === 'session' && stream && values['session-view'] && values.details && hasFullReport) {
+      if (cycle === 'session' && stream && values['session-view'] && values.details && lastSnapshot) {
         try {
+          const cached = buildCachedSessionDetails(lastSnapshot, workspace.selected, currentSelection(), {
+            quotaOptions, summariesOnly: true,
+          });
+          if (cached?.details) {
+            stream.publishChats(cached.details, { history: cached.history, prepared: cached.prepared, provider: 'antigravity' });
+            continue;
+          }
           const { history, selection } = await readHistory();
           const { prepared, details } = prepareReport(history, selection);
           stream.publishChats(details, { history, prepared, provider: 'antigravity' });
@@ -179,16 +193,20 @@ async function main() {
         if (quota) {
           const observedMs = Date.parse(quota.observedAt);
           if (Number.isFinite(observedMs)) {
-            liveRecords.push({
+            const added = antigravityQuotaPoints([{
               time: observedMs,
               quota,
               accountScope,
               recorded: Boolean(watchOutput),
-            });
-            if (liveRecords.length > 20_000) liveRecords.shift();
+            }]);
+            if (added.length) {
+              liveQuotaPoints.push(...added);
+              if (liveQuotaPoints.length > 80_000) liveQuotaPoints.splice(0, liveQuotaPoints.length - 80_000);
+            }
           }
         }
         const { quotaPoints, until, since, prepared, details } = prepareReport(history, selection);
+        lastSnapshot = { history, prepared, quotaPoints, until, since };
 
         const evidence = {
           historyCoverage: history.coverage,
@@ -209,9 +227,8 @@ async function main() {
           const rendered = { ...quotaFrame, ...evidence, ...(details ? { interactionDetails: details } : {}), analytics };
           console.log(values.watch || values.json ? JSON.stringify(rendered) : JSON.stringify(rendered, null, 2));
         }
-        hasFullReport = true;
       } catch (error) {
-        hasFullReport = false;
+        lastSnapshot = null;
         if (!values.watch && !stream) throw error;
         const failure = quotaReadingFrame('antigravity', null, accountScope);
         if (stream) {

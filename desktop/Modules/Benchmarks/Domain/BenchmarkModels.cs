@@ -39,10 +39,13 @@ internal sealed record TaskTemplate(
     string DifficultyLabel = "Media",
     string Methodology = "",
     string? EmpiricalSummary = null,
-    bool SupportsAntigravity = true)
+    bool SupportsAntigravity = true,
+    string RequiredRuntime = "any")
 {
     internal bool CanRunIsolated => NativeTask is not null || IsCustom || (HarborTask is not null && !NeedsLocalNetwork);
     internal bool UsesDocker => HarborTask is not null && NativeTask is null && !IsCustom;
+    internal bool RequiresPython => RequiredRuntime.Equals("python", StringComparison.OrdinalIgnoreCase);
+    internal bool RequiresNode => RequiredRuntime.Equals("node", StringComparison.OrdinalIgnoreCase);
 
     public string TooltipText =>
         $"Dificultad relativa: {DifficultyLabel}"
@@ -314,14 +317,15 @@ internal sealed record LeaderboardEntry(
     BenchmarkRun[] Runs,
     double? MedianApiLow = null,
     double? MedianApiHigh = null,
-    int ApiPricedCount = 0)
+    int ApiPricedCount = 0,
+    bool WeekIsEstimated = false,
+    bool WeekIsSubOnePct = false,
+    double? RawMedianWeek = null,
+    string? WeekCalibrationNote = null)
 {
     public BenchmarkApiCost? MedianApiCost => MedianApiLow.HasValue && MedianApiHigh.HasValue
         ? new BenchmarkApiCost(MedianApiLow.Value, MedianApiHigh.Value) : null;
     public string RankText => $"#{Rank}";
-    public string ScoreDisplay => EvaluatedCount > 0
-        ? $"{Formatters.Percent(ScorePct)} (n={EvaluatedCount})"
-        : $"Sin evaluar ({TotalRuns})";
     public string ScoreHint => EvaluatedCount == 0
         ? "Corridas sin veredicto todavía."
         : (DistinctTaskCount > 1
@@ -334,5 +338,4 @@ internal sealed record LeaderboardEntry(
                 : "")
             + (ScoreStdDev is >= 0.05 ? $"\nVariación entre corridas: ±{Formatters.Percent(ScoreStdDev)}" : "");
     public string DurationDisplay => Formatters.FormatDuration((long)Math.Max(0, MedianDurationMs));
-    public string CacheDisplay => AvgCachePct.HasValue ? Formatters.Percent(AvgCachePct) : "—";
 }

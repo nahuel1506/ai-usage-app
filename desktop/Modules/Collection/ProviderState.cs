@@ -32,7 +32,6 @@ internal sealed class ProviderState(ProviderKind kind)
     public bool Stopping { get; set; }
     public bool LatestSucceeded { get; set; }
     public int ReconnectAttempts { get; set; }
-    public bool HistoryDirty { get; set; } = true;
     public string StatusMessage { get; set; } = "Preparando…";
     public ProviderStatusLevel StatusLevel { get; set; } = ProviderStatusLevel.Neutral;
     public string SubLabel { get; set; } = "Iniciando…";
@@ -55,7 +54,6 @@ internal sealed class ProviderState(ProviderKind kind)
     public string? SelectedChatBlockSession { get; set; }
     public bool PromptDetailOpen { get; set; }
 
-    public PaginatorState HistoryPager { get; } = new(15);
     public PaginatorState ModelEffortPager { get; } = new(10);
     public PaginatorState PromptsPager { get; } = new(20);
     public PaginatorState ToolsPager { get; } = new(15);

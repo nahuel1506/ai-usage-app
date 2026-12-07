@@ -2,7 +2,7 @@
 // Reads ~/.gemini/antigravity/conversations/*.db with mtime+size+WAL caching.
 
 import { createHmac } from 'node:crypto';
-import { readFileSync } from 'node:fs';
+import { readFileSync, statSync } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -134,26 +134,40 @@ async function dbFingerprint(dbPath) {
   };
 }
 
+const transcriptModelCache = new Map();
+
 function resolveUnknownModelsFromTranscript(home, cascadeId, stepModels) {
   const discovered = new Map();
   if (!home || !cascadeId || stepModels.size === 0) return discovered;
   const transcriptPath = join(home, 'brain', cascadeId, '.system_generated', 'logs', 'transcript.jsonl');
   try {
-    const text = readFileSync(transcriptPath, 'utf8');
-    let currentName = null;
-    for (const line of text.split(/\r?\n/)) {
-      if (!line.trim()) continue;
-      let obj;
-      try { obj = JSON.parse(line); } catch { continue; }
-      if (typeof obj.content === 'string') {
-        const match = /Model Selection` from .+? to (.+?)\.\s/.exec(obj.content);
-        if (match) currentName = match[1].trim();
+    const info = statSync(transcriptPath);
+    const cacheKey = `${transcriptPath}\0${info.mtimeMs}\0${info.size}`;
+    let stepToName = transcriptModelCache.get(cacheKey);
+    if (!stepToName) {
+      stepToName = new Map();
+      const text = readFileSync(transcriptPath, 'utf8');
+      let currentName = null;
+      for (const line of text.split(/\r?\n/)) {
+        if (!line || (!line.includes('PLANNER_RESPONSE') && !line.includes('Model Selection'))) continue;
+        let obj;
+        try { obj = JSON.parse(line); } catch { continue; }
+        if (typeof obj.content === 'string') {
+          const match = /Model Selection` from .+? to (.+?)\.\s/.exec(obj.content);
+          if (match) currentName = match[1].trim();
+        }
+        if (obj.type === 'PLANNER_RESPONSE' && Number.isInteger(obj.step_index)) {
+          const directName = typeof obj.model === 'string' ? normalizeTranscriptModelName(obj.model) : null;
+          const resolved = directName || currentName;
+          if (resolved) stepToName.set(obj.step_index, resolved);
+        }
       }
-      if (obj.type === 'PLANNER_RESPONSE' && stepModels.has(obj.step_index)) {
-        const directName = typeof obj.model === 'string' ? normalizeTranscriptModelName(obj.model) : null;
-        const resolved = directName || currentName;
-        if (resolved) discovered.set(stepModels.get(obj.step_index), resolved);
-      }
+      if (transcriptModelCache.size > 256) transcriptModelCache.clear();
+      transcriptModelCache.set(cacheKey, stepToName);
+    }
+    for (const [stepIndex, enumVal] of stepModels) {
+      const resolved = stepToName.get(stepIndex);
+      if (resolved) discovered.set(enumVal, resolved);
     }
   } catch { /* Transcript may not exist for older conversations */ }
   return discovered;
@@ -196,12 +210,20 @@ export function readConversationDb(dbPath, salt, includePreviews = false, home =
     let lastUserTurnKey = null;
     let latestTitle = null;
 
-    // Query only USER_INPUT (14) and LLM-bearing steps (15, 23). Avoids reading huge gen_metadata blobs.
-    const sql = includePreviews
-      ? `SELECT idx, step_type, status, metadata, CASE WHEN step_type = ${STEP_USER_INPUT} THEN step_payload ELSE NULL END AS payload
-         FROM steps WHERE step_type IN (${STEP_USER_INPUT}, ${STEP_PLANNER_RESPONSE}, ${STEP_SUMMARY_CALL}) ORDER BY idx ASC`
-      : `SELECT idx, step_type, status, metadata, NULL AS payload
-         FROM steps WHERE step_type IN (${STEP_USER_INPUT}, ${STEP_PLANNER_RESPONSE}, ${STEP_SUMMARY_CALL}) ORDER BY idx ASC`;
+    // Single-pass query for USER_INPUT (14), LLM-bearing steps (15, 23), and INVOKE_SUBAGENT (132 for parents).
+    // Avoids reading huge gen_metadata blobs and eliminates a second full table scan for subagent links.
+    const stepTypes = isSubagent
+      ? `${STEP_USER_INPUT}, ${STEP_PLANNER_RESPONSE}, ${STEP_SUMMARY_CALL}`
+      : `${STEP_USER_INPUT}, ${STEP_PLANNER_RESPONSE}, ${STEP_SUMMARY_CALL}, ${STEP_INVOKE_SUBAGENT}`;
+    const payloadExpr = !isSubagent && includePreviews
+      ? `CASE WHEN step_type IN (${STEP_USER_INPUT}, ${STEP_INVOKE_SUBAGENT}) THEN step_payload ELSE NULL END`
+      : !isSubagent
+        ? `CASE WHEN step_type = ${STEP_INVOKE_SUBAGENT} THEN step_payload ELSE NULL END`
+        : includePreviews
+          ? `CASE WHEN step_type = ${STEP_USER_INPUT} THEN step_payload ELSE NULL END`
+          : 'NULL';
+    const sql = `SELECT idx, step_type, status, metadata, ${payloadExpr} AS payload
+      FROM steps WHERE step_type IN (${stepTypes}) ORDER BY idx ASC`;
 
     let rows = [];
     try {
@@ -212,6 +234,23 @@ export function readConversationDb(dbPath, salt, includePreviews = false, home =
 
     for (const row of rows) {
       if (!row.metadata) continue;
+      if (row.step_type === STEP_INVOKE_SUBAGENT) {
+        if (!row.payload) continue;
+        const payloadBuf = Buffer.isBuffer(row.payload) ? row.payload : Buffer.from(row.payload);
+        if (payloadBuf.length < 36) continue;
+        const matches = payloadBuf.toString('latin1').match(UUID_RE);
+        if (!matches) continue;
+        const metaParsed = parseStepMetadata(row.metadata);
+        const parentTurnId = metaParsed?.turnId;
+        if (!parentTurnId) continue;
+        for (const uuid of matches) {
+          const lower = uuid.toLowerCase();
+          if (lower !== cascadeId.toLowerCase() && !subagentLinks.has(lower)) {
+            subagentLinks.set(lower, parentTurnId);
+          }
+        }
+        continue;
+      }
       const parsed = parseStepMetadata(row.metadata);
       if (!parsed) {
         malformed++;
@@ -346,30 +385,6 @@ export function readConversationDb(dbPath, salt, includePreviews = false, home =
     for (const turn of turns.values()) delete turn._rawEnums;
     for (const req of requests.values()) delete req._rawEnum;
 
-    if (!isSubagent) {
-      try {
-        const invokeRows = db.prepare(
-          `SELECT metadata, step_payload FROM steps WHERE step_type = ${STEP_INVOKE_SUBAGENT} AND step_payload IS NOT NULL ORDER BY idx ASC`,
-        ).all();
-        for (const row of invokeRows) {
-          if (!row.metadata || !row.step_payload) continue;
-          const payloadBuf = Buffer.isBuffer(row.step_payload) ? row.step_payload : Buffer.from(row.step_payload);
-          if (payloadBuf.length < 36) continue;
-          const matches = payloadBuf.toString('latin1').match(UUID_RE);
-          if (!matches) continue;
-          const metaParsed = parseStepMetadata(row.metadata);
-          const parentTurnId = metaParsed?.turnId;
-          if (!parentTurnId) continue;
-          for (const uuid of matches) {
-            const lower = uuid.toLowerCase();
-            if (lower !== cascadeId.toLowerCase() && !subagentLinks.has(lower)) {
-              subagentLinks.set(lower, parentTurnId);
-            }
-          }
-        }
-      } catch { /* Optional step type */ }
-    }
-
     return {
       rawId: cascadeId,
       parentRawId,
@@ -428,6 +443,19 @@ export async function recentAntigravityHistory(home = defaultAntigravityHome(), 
   const selectedFile = wanted && files.slice(MAX_DBS).find(file =>
     reference(salt, 'ag-session/' + basename(file.path, '.db')) === wanted);
   if (selectedFile) topFiles.push(selectedFile);
+
+  const mergedKey = workspace
+    ? `${files.length}|${skipped}|${unavailableRoots}|${includePreviews ? 1 : 0}|`
+      + topFiles.map(f => `${f.path}:${f.mainMtime}:${f.size}:${f.ino}:${f.walMtime}:${f.walSize}`).join('\n')
+    : null;
+  if (workspace?.mergedCache && workspace.mergedCache.key === mergedKey
+      && workspace.mergedCache.catalog === catalog && workspace.mergedCache.salt === salt) {
+    const cachedResult = workspace.mergedCache.result;
+    const selectedSession = cachedResult.sessionCatalog.some(s => s.reference === selected)
+      ? selected
+      : cachedResult.sessionCatalog[0]?.reference ?? null;
+    return { ...cachedResult, selectedSession };
+  }
 
   const cache = workspace?.dbCache;
   if (cache) {
@@ -675,5 +703,8 @@ export async function recentAntigravityHistory(home = defaultAntigravityHome(), 
     selectedSession,
     projects,
   };
+  if (workspace && mergedKey !== null) {
+    workspace.mergedCache = { key: mergedKey, catalog, salt, result };
+  }
   return result;
 }

@@ -15,9 +15,64 @@
             </Trigger>
         </Style.Triggers>
     </Style>
-    <Style x:Key="QuotaWeekValueCell" TargetType="TextBlock" BasedOn="{StaticResource QuotaValueCell}">
-        <Setter Property="Foreground" Value="{DynamicResource AccentSecondary}"/>
+    <Style x:Key="DeltaValueCell" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{Binding Text, RelativeSource={RelativeSource Self}, Converter={x:Static local:SemanticCellBrush.Delta}}"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Style.Triggers>
+            <Trigger Property="Text" Value="—">
+                <Setter Property="FontWeight" Value="Normal"/>
+            </Trigger>
+        </Style.Triggers>
     </Style>
+    <Style x:Key="VerdictValueCell" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{Binding Text, RelativeSource={RelativeSource Self}, Converter={x:Static local:SemanticCellBrush.Verdict}}"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+    </Style>
+    <Style x:Key="SectionKicker" TargetType="TextBlock">
+        <Setter Property="Foreground" Value="{DynamicResource TextMuted}"/>
+        <Setter Property="FontSize" Value="10.5"/>
+        <Setter Property="FontWeight" Value="Bold"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+    <DataTemplate x:Key="ModelFamilyCellTemplate">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center"
+                     Visibility="{Binding Model, Converter={x:Static local:ModelFamilyIcon.Visibility}}">
+                <Path Width="24" Height="24" Stretch="Uniform"
+                      Data="{Binding Model, Converter={x:Static local:ModelFamilyIcon.Geo}}"
+                      Fill="{Binding Model, Converter={x:Static local:ModelFamilyIcon.Brush}}"/>
+            </Viewbox>
+            <TextBlock Text="{Binding Model}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Model}"
+                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridRow}}"
+                       VerticalAlignment="Center"/>
+        </StackPanel>
+    </DataTemplate>
+    <DataTemplate x:Key="SetupModelFamilyCellTemplate">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center"
+                     Visibility="{Binding Setup, Converter={x:Static local:ModelFamilyIcon.Visibility}}">
+                <Path Width="24" Height="24" Stretch="Uniform"
+                      Data="{Binding Setup, Converter={x:Static local:ModelFamilyIcon.Geo}}"
+                      Fill="{Binding Setup, Converter={x:Static local:ModelFamilyIcon.Brush}}"/>
+            </Viewbox>
+            <TextBlock Text="{Binding Setup}" TextTrimming="CharacterEllipsis" ToolTip="{Binding Setup}"
+                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridRow}}"
+                       VerticalAlignment="Center"/>
+        </StackPanel>
+    </DataTemplate>
+    <DataTemplate x:Key="ModelEffortFamilyCellTemplate">
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <Viewbox Width="13" Height="13" Margin="0,0,6,0" VerticalAlignment="Center"
+                     Visibility="{Binding ModelEffort, Converter={x:Static local:ModelFamilyIcon.Visibility}}">
+                <Path Width="24" Height="24" Stretch="Uniform"
+                      Data="{Binding ModelEffort, Converter={x:Static local:ModelFamilyIcon.Geo}}"
+                      Fill="{Binding ModelEffort, Converter={x:Static local:ModelFamilyIcon.Brush}}"/>
+            </Viewbox>
+            <TextBlock Text="{Binding ModelEffort}" TextTrimming="CharacterEllipsis" ToolTip="{Binding ModelEffort}"
+                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridRow}}"
+                       VerticalAlignment="Center"/>
+        </StackPanel>
+    </DataTemplate>
     <Style x:Key="Badge" TargetType="Border">
         <Setter Property="Background" Value="{DynamicResource BgSelected}"/>
         <Setter Property="CornerRadius" Value="5"/>
@@ -35,13 +90,52 @@
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="CornerRadius" Value="12"/>
         <Setter Property="Padding" Value="16"/>
+        <Setter Property="Effect" Value="{DynamicResource CardElevationShadow}"/>
+    </Style>
+    <Style x:Key="CompactCard" TargetType="Border" BasedOn="{StaticResource Card}">
+        <Setter Property="Padding" Value="14,12"/>
     </Style>
     <Style x:Key="SubCard" TargetType="Border">
         <Setter Property="Background" Value="{DynamicResource BgSurfaceAlt}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtle}"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="CornerRadius" Value="10"/>
+        <Setter Property="Padding" Value="12,10"/>
+    </Style>
+    <Style x:Key="SubCardLight" TargetType="Border" BasedOn="{StaticResource SubCard}">
+        <Setter Property="Background" Value="{DynamicResource BgSurface}"/>
+    </Style>
+    <Style x:Key="DetailDrawerCard" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource BgSurfaceAlt}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderTint}"/>
+        <Setter Property="BorderThickness" Value="1.2"/>
+        <Setter Property="CornerRadius" Value="10"/>
         <Setter Property="Padding" Value="14"/>
+    </Style>
+    <Style x:Key="AlertBanner" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource BgWarningTint}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource AccentAmber}"/>
+        <Setter Property="BorderThickness" Value="1"/>
+        <Setter Property="CornerRadius" Value="10"/>
+        <Setter Property="Padding" Value="14,10"/>
+    </Style>
+    <Style x:Key="PopupPanel" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource BgSurface}"/>
+        <Setter Property="BorderBrush" Value="{DynamicResource BorderTint}"/>
+        <Setter Property="BorderThickness" Value="1.2"/>
+        <Setter Property="CornerRadius" Value="10"/>
+        <Setter Property="Padding" Value="11,9"/>
+        <Setter Property="Effect" Value="{DynamicResource PopupElevationShadow}"/>
+    </Style>
+    <Style x:Key="InteractiveCard" TargetType="Border" BasedOn="{StaticResource SubCard}">
+        <Setter Property="BorderThickness" Value="1.2"/>
+        <Setter Property="Cursor" Value="Hand"/>
+        <Style.Triggers>
+            <Trigger Property="IsMouseOver" Value="True">
+                <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimary}"/>
+                <Setter Property="Effect" Value="{DynamicResource AccentHoverGlow}"/>
+            </Trigger>
+        </Style.Triggers>
     </Style>
     <Style x:Key="TableFrame" TargetType="Border">
         <Setter Property="Background" Value="{DynamicResource BgSurfaceAlt}"/>
@@ -64,7 +158,7 @@
     <Style x:Key="KpiValue" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="Segoe UI Variable Display, Segoe UI Variable, Segoe UI"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
-        <Setter Property="FontSize" Value="26"/>
+        <Setter Property="FontSize" Value="24"/>
         <Setter Property="Margin" Value="0,5,0,2"/>
     </Style>
     <Style x:Key="ChatQuotaGrid" TargetType="DataGrid">
@@ -181,6 +275,7 @@
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource AccentPrimaryHover}"/>
                             <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AccentPrimaryHover}"/>
+                            <Setter TargetName="ButtonSurface" Property="Effect" Value="{DynamicResource AccentHoverGlow}"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="ButtonSurface" Property="Opacity" Value="0.88"/>
@@ -242,6 +337,7 @@
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="ButtonSurface" Property="Background" Value="{DynamicResource BgSelected}"/>
                             <Setter TargetName="ButtonSurface" Property="BorderBrush" Value="{DynamicResource AccentPrimary}"/>
+                            <Setter TargetName="ButtonSurface" Property="Effect" Value="{DynamicResource AccentHoverGlow}"/>
                         </Trigger>
                         <Trigger Property="IsPressed" Value="True">
                             <Setter TargetName="ButtonSurface" Property="Opacity" Value="0.86"/>
@@ -420,6 +516,7 @@
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
                             <Setter TargetName="CardSurface" Property="BorderBrush" Value="{DynamicResource AccentPrimary}"/>
+                            <Setter TargetName="CardSurface" Property="Effect" Value="{DynamicResource AccentHoverGlow}"/>
                         </Trigger>
                         <Trigger Property="IsEnabled" Value="False">
                             <Setter TargetName="CardSurface" Property="Opacity" Value="0.5"/>
@@ -806,10 +903,8 @@
                 <ControlTemplate TargetType="ToolTip">
                     <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}" CornerRadius="8"
-                            Padding="{TemplateBinding Padding}" Margin="4">
-                        <Border.Effect>
-                            <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.24" Color="#000000"/>
-                        </Border.Effect>
+                            Padding="{TemplateBinding Padding}" Margin="4"
+                            Effect="{DynamicResource PopupElevationShadow}">
                         <ContentPresenter/>
                     </Border>
                 </ControlTemplate>

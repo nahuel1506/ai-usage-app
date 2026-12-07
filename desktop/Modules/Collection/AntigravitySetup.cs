@@ -17,12 +17,13 @@ internal static class AntigravitySetup
         MaxResponseContentBufferSize = 256 * 1024,
     };
 
-    internal static string? FindDesktop() => AntigravityLocator.FindDesktop();
-
     internal static async Task InstallCliAsync(CancellationToken cancellation, IProgress<string>? progress = null)
     {
         var toolCfg = AppConfig.Current.Tools;
         var manifestRoot = toolCfg.AgyManifestRoot.TrimEnd('/') + "/";
+        var allowedHost = toolCfg.AgyAllowedHost;
+        var allowedPrefix = toolCfg.AgyAllowedPathPrefix;
+        var expectedPublisher = toolCfg.AgyExpectedPublisher;
         var maxCliBytes = Math.Max(512L * 1024 * 1024, toolCfg.AgyMaxDownloadBytes);
 
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
@@ -36,9 +37,10 @@ internal static class AntigravitySetup
         var root = json.RootElement;
         if (!root.TryGetProperty("url", out var url) ||
             !Uri.TryCreate(url.GetString(), UriKind.Absolute, out var uri) ||
-            uri.Scheme != Uri.UriSchemeHttps || uri.Host != "storage.googleapis.com" ||
+            uri.Scheme != Uri.UriSchemeHttps ||
+            !uri.Host.Equals(allowedHost, StringComparison.OrdinalIgnoreCase) ||
             !uri.IsDefaultPort || uri.UserInfo.Length != 0 ||
-            !uri.AbsolutePath.StartsWith("/antigravity-public/antigravity-cli/", StringComparison.Ordinal) ||
+            !uri.AbsolutePath.StartsWith(allowedPrefix, StringComparison.Ordinal) ||
             !root.TryGetProperty("sha512", out var checksum) || checksum.GetString() is not { Length: 128 } expected)
             throw new InvalidDataException("El manifiesto de Antigravity no es válido.");
 
@@ -84,7 +86,7 @@ internal static class AntigravitySetup
                     throw new InvalidDataException("La descarga de Antigravity no coincide con su versión oficial.");
             }
             progress?.Report("Verificando firma digital de Google…");
-            await VerifyPublisherAsync(pending, token);
+            await VerifyPublisherAsync(pending, expectedPublisher, token);
             try { File.Move(pending, target, overwrite: true); }
             catch (IOException) when (File.Exists(target)) { }
         }
@@ -94,9 +96,10 @@ internal static class AntigravitySetup
         }
     }
 
-    private static async Task VerifyPublisherAsync(string path, CancellationToken cancellation)
+    private static async Task VerifyPublisherAsync(string path, string expectedPublisher, CancellationToken cancellation)
     {
-        var shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        var winPs = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+        var shell = File.Exists(winPs) ? winPs : (AppConfig.FindOnPath("pwsh.exe") ?? "powershell.exe");
         var start = new ProcessStartInfo(shell) { CreateNoWindow = true, UseShellExecute = false };
         start.ArgumentList.Add("-NoProfile");
         start.ArgumentList.Add("-NonInteractive");
@@ -106,9 +109,10 @@ internal static class AntigravitySetup
         start.ArgumentList.Add("""
             $signature = Get-AuthenticodeSignature -LiteralPath $env:QUOTALAB_AGY_VERIFY
             if ($signature.Status -ne 'Valid' -or
-                $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -cne 'Google LLC') { exit 1 }
+                $signature.SignerCertificate.GetNameInfo('SimpleName', $false) -cne $env:QUOTALAB_AGY_PUBLISHER) { exit 1 }
             """);
         start.Environment["QUOTALAB_AGY_VERIFY"] = path;
+        start.Environment["QUOTALAB_AGY_PUBLISHER"] = expectedPublisher;
         using var process = Process.Start(start) ?? throw new InvalidOperationException("No se pudo verificar la firma de Antigravity.");
         try { await process.WaitForExitAsync(cancellation); }
         catch (OperationCanceledException)

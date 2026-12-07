@@ -33,7 +33,6 @@ internal sealed record PersistedBenchmarkQueue(
     PersistedQueueItem[] Items)
 {
     internal int PendingCount => Items.Count(i => string.Equals(i.Status, "pending", StringComparison.OrdinalIgnoreCase));
-    internal int CompletedCount => Items.Length - PendingCount;
 }
 
 /// <summary>
@@ -42,6 +41,7 @@ internal sealed record PersistedBenchmarkQueue(
 /// </summary>
 internal static class BenchmarkQueueStore
 {
+    private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
     private static readonly object SyncLock = new();
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -81,7 +81,7 @@ internal static class BenchmarkQueueStore
                 Directory.CreateDirectory(AppConfig.Current.DataDir);
                 var path = QueueFilePath;
                 var tmp = path + ".tmp";
-                File.WriteAllText(tmp, JsonSerializer.Serialize(queue, JsonOptions), Encoding.UTF8);
+                File.WriteAllText(tmp, JsonSerializer.Serialize(queue, JsonOptions), Utf8NoBom);
                 File.Move(tmp, path, overwrite: true);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
@@ -111,7 +111,7 @@ internal static class BenchmarkQueueStore
                     return;
                 }
                 var tmp = path + ".tmp";
-                File.WriteAllText(tmp, JsonSerializer.Serialize(next, JsonOptions), Encoding.UTF8);
+                File.WriteAllText(tmp, JsonSerializer.Serialize(next, JsonOptions), Utf8NoBom);
                 File.Move(tmp, path, overwrite: true);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { }

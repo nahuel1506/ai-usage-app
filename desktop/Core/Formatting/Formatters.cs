@@ -145,6 +145,79 @@ internal static class Formatters
 
     internal static string CompactTokens(long tokens) => $"{ShortNumber(tokens)} tok";
 
+    internal static string FormatBytes(long bytes)
+    {
+        if (bytes < 1024) return $"{bytes} B";
+        if (bytes < 1024L * 1024L) return $"{(bytes / 1024.0).ToString("0.#", Locale)} KB";
+        if (bytes < 1024L * 1024L * 1024L) return $"{(bytes / (1024.0 * 1024.0)).ToString("0.##", Locale)} MB";
+        return $"{(bytes / (1024.0 * 1024.0 * 1024.0)).ToString("0.##", Locale)} GB";
+    }
+
+    internal static string Fixed(double value, string format = "0.##") =>
+        value.ToString(format, Locale);
+
+    /// <summary>
+    /// Parses user-entered decimal numbers tolerant of both Rioplatense ("1.500,50", "2,50")
+    /// and US ("1,500.50", "2.50") formatting without corrupting thousands separators.
+    /// </summary>
+    internal static bool TryParseUserDecimal(string? raw, out double value)
+    {
+        value = 0;
+        if (string.IsNullOrWhiteSpace(raw)) return false;
+        var s = raw.Trim().Replace("$", "").Replace(" ", "");
+        if (s.Length == 0) return false;
+
+        var lastDot = s.LastIndexOf('.');
+        var lastComma = s.LastIndexOf(',');
+        string normalized;
+        if (lastDot >= 0 && lastComma >= 0)
+        {
+            normalized = lastComma > lastDot
+                ? s.Replace(".", "").Replace(',', '.')
+                : s.Replace(",", "");
+        }
+        else if (lastComma >= 0)
+        {
+            var commaCount = s.Count(c => c == ',');
+            normalized = commaCount > 1 ? s.Replace(",", "") : s.Replace(',', '.');
+        }
+        else if (lastDot >= 0)
+        {
+            var dotCount = s.Count(c => c == '.');
+            normalized = dotCount > 1 ? s.Replace(".", "") : s;
+        }
+        else
+        {
+            normalized = s;
+        }
+
+        return double.TryParse(normalized, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out value)
+            && double.IsFinite(value);
+    }
+
+    /// <summary>
+    /// Single source of truth for classifying model names into canonical families
+    /// (used by both benchmark engines and presentation badges).
+    /// </summary>
+    internal static string? ResolveModelFamily(string? modelName)
+    {
+        if (string.IsNullOrWhiteSpace(modelName)) return null;
+        var m = modelName.Trim();
+        if (m is "—" or "-" or "Sin modelo" or "Sin identificar") return null;
+        if (m.Contains("orchestrator", StringComparison.OrdinalIgnoreCase)) return "orchestrator";
+        if (m.Contains("gemini", StringComparison.OrdinalIgnoreCase)) return "gemini";
+        if (m.Contains("claude", StringComparison.OrdinalIgnoreCase) ||
+            m.Contains("opus", StringComparison.OrdinalIgnoreCase) ||
+            m.Contains("sonnet", StringComparison.OrdinalIgnoreCase) ||
+            m.Contains("haiku", StringComparison.OrdinalIgnoreCase)) return "claude";
+        if (m.Contains("gpt", StringComparison.OrdinalIgnoreCase) ||
+            m.Contains("codex", StringComparison.OrdinalIgnoreCase) ||
+            m.StartsWith("o1", StringComparison.OrdinalIgnoreCase) ||
+            m.StartsWith("o3", StringComparison.OrdinalIgnoreCase) ||
+            m.StartsWith("o4", StringComparison.OrdinalIgnoreCase)) return "openai";
+        return null;
+    }
+
     internal static string FormatPlanLabel(string? rawPlan, bool weeklyOnly, ProviderKind provider)
     {
         if (provider == ProviderKind.Antigravity)

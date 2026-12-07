@@ -87,9 +87,13 @@ internal static partial class BenchmarkStore
         };
         var passedList = TextArray(result, "passed_tests");
         var failedList = TextArray(result, "failed_tests");
+        var unexpectedSkills = TextArray(result, "unexpected_skills");
+        var auditWarnings = TextArray(result, "audit_warnings");
         var summary = result.Text("eval_summary") ?? result.Text("error");
         if (failedList.Length > 0) summary += $"\nFallaron: {string.Join(", ", failedList)}";
         if (result.Text("eval_hint") is { Length: > 0 } hint) summary += $"\nError: {hint}";
+        if (unexpectedSkills.Length > 0) summary += $"\nAviso skills externas: {string.Join(", ", unexpectedSkills)}";
+        if (auditWarnings.Length > 0) summary += $"\nAuditoría: {auditWarnings.Length} comando(s) con referencia externa";
         var evaluation = new BenchmarkEvaluation(
             result.Text("method") ?? (status == "timeout" ? "Nativo · tiempo agotado" : "Nativo"),
             (int?)result.Count("tests_passed"), (int?)result.Count("tests_total"),

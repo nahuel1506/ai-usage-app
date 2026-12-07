@@ -77,9 +77,9 @@ public partial class MainWindow
 
     private void ClearProviderView()
     {
-        AggregateUi.ApiCostValue.Text = AggregateUi.QuotaRateValue.Text = AggregateUi.CacheSavingsValue.Text = AggregateUi.PaceValue.Text = "—";
-        AggregateUi.CacheHitRateLabel.Text = "";
-        AggregateUi.CacheHitBar.Value = 0;
+        AggregateUi.ApiCostCard.Value = AggregateUi.QuotaRateCard.Value = AggregateUi.CacheSavingsCard.Value = AggregateUi.PaceCard.Value = "—";
+        AggregateUi.CacheSavingsCard.BadgeLabel.Text = "";
+        AggregateUi.CacheSavingsCard.Bar.Value = 0;
         ChatUi.InteractionsGrid.ItemsSource = null;
         ChatUi.InteractionCoverage.Text = "";
         ChatUi.InteractionDetail.Visibility = Visibility.Collapsed;

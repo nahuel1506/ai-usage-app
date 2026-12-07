@@ -7,14 +7,12 @@ import { createHmac } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
-import { createInterface } from 'node:readline';
 import { mapConcurrent } from '../../shared/async.mjs';
 import { projectPath } from '../../shared/projects.mjs';
 import { parseClaudeRateLimits } from './cli.mjs';
 
 const MAX_FILES = 256;
 const STAT_CONCURRENCY = 16;
-const RECENT_WINDOW_MS = 35 * 86_400_000;
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
 const VALID_EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
 
@@ -121,15 +119,17 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
   let remainder = Buffer.alloc(0);
   let consumedBytes = startByte;
 
-  const processLine = rawLine => {
-    const line = rawLine.trim();
-    if (!line || line[0] !== '{') return;
-    let rec;
-    try {
-      rec = JSON.parse(line);
-    } catch {
-      state.malformed++;
-      return;
+  const processLine = (rawLine, preParsed = undefined) => {
+    let rec = preParsed;
+    if (rec === undefined) {
+      const line = rawLine.trim();
+      if (!line || line[0] !== '{') return;
+      try {
+        rec = JSON.parse(line);
+      } catch {
+        state.malformed++;
+        return;
+      }
     }
     if (!rec || typeof rec !== 'object') return;
     if (typeof rec.sessionId === 'string' && rec.sessionId.trim()) state.sessionId = rec.sessionId.trim();
@@ -274,6 +274,20 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
     }
   };
 
+  const shouldDecodeSlice = slice => {
+    if (!state.cwd) return true;
+    // Fast skip for non-conversation records (progress, file-history-snapshot, system)
+    // while letting malformed/non-JSON fragments pass through to malformed-line counting.
+    let start = 0;
+    let end = slice.length;
+    while (start < end && (slice[start] <= 0x20)) start++;
+    while (end > start && (slice[end - 1] <= 0x20)) end--;
+    if (end <= start) return false;
+    if (slice[start] !== 0x7b || slice[end - 1] !== 0x7d) return true;
+    return slice.includes('"user"') || slice.includes('"assistant"')
+      || slice.includes('rate_limit') || slice.includes('rateLimits');
+  };
+
   try {
     for await (const chunk of input) {
       const buf = remainder.length ? Buffer.concat([remainder, chunk]) : chunk;
@@ -281,7 +295,10 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
       while (offset < buf.length) {
         const nl = buf.indexOf(0x0a, offset);
         if (nl === -1) break;
-        processLine(buf.toString('utf8', offset, nl));
+        const slice = buf.subarray(offset, nl);
+        if (shouldDecodeSlice(slice)) {
+          processLine(slice.toString('utf8'));
+        }
         consumedBytes += (nl - offset) + 1;
         offset = nl + 1;
       }
@@ -292,8 +309,8 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
       const tail = remainder.toString('utf8').trim();
       if (tail.startsWith('{') && tail.endsWith('}')) {
         try {
-          JSON.parse(tail);
-          processLine(tail);
+          const parsedTail = JSON.parse(tail);
+          processLine(tail, parsedTail);
           consumedBytes += remainder.length;
         } catch {
           /* Leave cursor before incomplete trailing line so next tick retries cleanly */
@@ -304,15 +321,6 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
   } finally {
     input.destroy();
   }
-}
-
-export async function parseClaudeSessionFile(filePath, dirName, salt, includePreviews = false) {
-  const info = await stat(filePath);
-  const state = createInitialFileState(filePath, dirName);
-  if (info.size > 0) {
-    await ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 0, info.size);
-  }
-  return finalizeFileState(state, salt);
 }
 
 async function discoverClaudeJsonlFiles(projectsDir) {
@@ -337,7 +345,6 @@ async function discoverClaudeJsonlFiles(projectsDir) {
   });
   const candidates = perDir.flat();
 
-  const cutoff = Date.now() - RECENT_WINDOW_MS;
   const stats = await mapConcurrent(candidates, STAT_CONCURRENCY, async item => {
     try {
       const info = await stat(item.path);
@@ -347,7 +354,6 @@ async function discoverClaudeJsonlFiles(projectsDir) {
         mtimeMs: info.mtimeMs,
         size: info.size,
         ino: info.ino,
-        recent: info.mtimeMs >= cutoff,
       };
     } catch {
       return null;
@@ -363,6 +369,18 @@ export async function recentClaudeHistory(claudeHome, salt, includePreviews = fa
   const projectsDir = join(claudeHome, 'projects');
   const discovered = await discoverClaudeJsonlFiles(projectsDir);
   const toScan = discovered.slice(0, MAX_FILES);
+  const mergedKey = workspace
+    ? `${discovered.length}|${includePreviews ? 1 : 0}|`
+      + toScan.map(f => `${f.path}:${f.mtimeMs}:${f.size}:${f.ino}`).join('\n')
+    : null;
+  if (workspace?.mergedCache && workspace.mergedCache.key === mergedKey && workspace.mergedCache.salt === salt) {
+    const cachedResult = workspace.mergedCache.result;
+    const selected = workspace.selected;
+    const selectedSession = cachedResult.sessionCatalog.some(s => s.reference === selected)
+      ? selected
+      : cachedResult.sessionCatalog[0]?.reference ?? null;
+    return { ...cachedResult, selectedSession };
+  }
 
   const cache = workspace?.fileCache ?? new Map();
   const activePaths = new Set(toScan.map(f => f.path));
@@ -435,7 +453,7 @@ export async function recentClaudeHistory(claudeHome, salt, includePreviews = fa
   const projects = [...projectsMap.values()]
     .sort((a, b) => a.name.localeCompare(b.name, 'es'));
 
-  return {
+  const result = {
     coverage: {
       discoveredFiles: discovered.length,
       scannedFiles,
@@ -448,4 +466,8 @@ export async function recentClaudeHistory(claudeHome, salt, includePreviews = fa
     selectedSession,
     projects,
   };
+  if (workspace && mergedKey !== null) {
+    workspace.mergedCache = { key: mergedKey, salt, result };
+  }
+  return result;
 }

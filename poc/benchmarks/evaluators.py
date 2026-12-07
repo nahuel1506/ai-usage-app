@@ -8,18 +8,38 @@ import re
 import shutil
 import subprocess
 import sys
+import uuid
 
 from .config import load_app_config
-from .process_io import copy_tree_clean, log_line, sanitize_eval_workspace
+from .process_io import copy_clean_eval_workspace, copy_tree_clean, log_line, sanitize_eval_workspace
 from .tasks_standard import inject_hidden_tests
 
 
-def _clean_eval_env() -> dict[str, str]:
+def _clean_eval_env(python_bin: str | None = None, node_bin: str | None = None) -> dict[str, str]:
     env = dict(os.environ)
     for var in ("NODE_OPTIONS", "PYTHONPATH", "PYTHONSTARTUP"):
         env.pop(var, None)
     env["PYTHONNOUSERSITE"] = "1"
     env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PYTHONUTF8"] = "1"
+    env["PYTHONIOENCODING"] = "utf-8"
+    extra_dirs: list[str] = []
+    for raw in (python_bin, node_bin):
+        if not raw:
+            continue
+        p = Path(raw).resolve()
+        parent = p.parent if p.is_file() else p
+        if parent.is_dir():
+            extra_dirs.append(str(parent))
+            scripts = parent / "Scripts"
+            if scripts.is_dir():
+                extra_dirs.append(str(scripts))
+    if extra_dirs:
+        existing = env.get("PATH", "")
+        parts = [d for d in extra_dirs if d]
+        if existing:
+            parts.append(existing)
+        env["PATH"] = os.pathsep.join(parts)
     return env
 
 
@@ -97,6 +117,100 @@ def parse_test_output(output: str, return_code: int) -> tuple[bool, int | None, 
     return (return_code == 0), None, None, passed_names, failed_names
 
 
+def _run_sandboxed_eval(
+    work_dir: Path,
+    *,
+    eval_timeout: int,
+    python_bin: str | None,
+    node_bin: str | None,
+    integrity_method: str,
+    eval_method: str,
+    prepare_cmd,
+    shell: bool,
+    timeout_log: str,
+    timeout_summary: str,
+    timeout_hint: str,
+    fallback_summary,
+    log_failed_names: bool = False,
+) -> dict:
+    tampered = sanitize_eval_workspace(work_dir)
+    if tampered:
+        detail = ", ".join(tampered)
+        log_line(f"[INTEGRIDAD] Manipulación detectada en workspace antes de evaluar: {detail}")
+        return {
+            "passed": False,
+            "tests_passed": 0,
+            "tests_total": None,
+            "passed_tests": [],
+            "failed_tests": [f"integrity: {t}" for t in tampered],
+            "eval_summary": f"Invalidado · manipulación detectada ({detail})",
+            "eval_hint": f"El agente modificó rutas reservadas de evaluación: {detail}",
+            "eval_output": "",
+            "eval_output_full": "",
+            "method": integrity_method,
+        }
+
+    # Evaluate inside a brand-new post-exit sibling directory so `_hidden_eval` is never written to `work_dir`.
+    eval_sandbox = work_dir.parent / f"eval-{uuid.uuid4().hex[:8]}"
+    try:
+        copy_clean_eval_workspace(work_dir, eval_sandbox)
+        cmd = prepare_cmd(eval_sandbox)
+        try:
+            ev_proc = subprocess.run(
+                cmd,
+                shell=shell,
+                cwd=str(eval_sandbox),
+                env=_clean_eval_env(python_bin=python_bin, node_bin=node_bin),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=eval_timeout,
+                creationflags=0x08000000,
+            )
+        except subprocess.TimeoutExpired:
+            log_line(timeout_log)
+            return {
+                "passed": False,
+                "tests_passed": 0,
+                "tests_total": None,
+                "passed_tests": [],
+                "failed_tests": ["eval_timeout"],
+                "eval_summary": timeout_summary,
+                "eval_hint": timeout_hint,
+                "eval_output": "",
+                "eval_output_full": "",
+                "method": eval_method,
+            }
+    finally:
+        shutil.rmtree(eval_sandbox, ignore_errors=True)
+
+    combined_out = (ev_proc.stdout or "") + "\n" + (ev_proc.stderr or "")
+    passed, t_pass, t_total, passed_names, failed_names = parse_test_output(combined_out, ev_proc.returncode)
+    summary = (
+        f"{t_pass}/{t_total} tests aprobados"
+        if t_pass is not None and t_total is not None
+        else fallback_summary(passed, ev_proc.returncode)
+    )
+    suffix = f" · fallaron: {', '.join(failed_names[:4])}" if (log_failed_names and failed_names) else ""
+    log_line(f"[EVAL] {summary}{suffix}")
+    eval_hint = extract_eval_error_snippet(combined_out) if (not passed and (t_total is None or t_total <= 1)) else None
+    if eval_hint:
+        log_line(f"[EVAL] Detalle del error: {eval_hint}")
+    return {
+        "passed": passed,
+        "tests_passed": t_pass,
+        "tests_total": t_total,
+        "passed_tests": passed_names,
+        "failed_tests": failed_names,
+        "eval_summary": summary,
+        "eval_hint": eval_hint,
+        "eval_output": combined_out[-4000:] if combined_out else "",
+        "eval_output_full": combined_out[-65536:] if combined_out else "",
+        "method": eval_method,
+    }
+
+
 def evaluate_attempt(
     *,
     native_task,
@@ -105,140 +219,70 @@ def evaluate_attempt(
     eval_dir: str,
     eval_cmd: str,
     entry_file: str | None,
+    python_bin: str | None = None,
+    node_bin: str | None = None,
 ) -> dict:
     """Run hidden or custom evaluation after an agent finishes, or mark visual review."""
     eval_timeout = int(load_app_config()["benchmarks"].get("nativeEvalTimeoutSeconds") or 180)
 
     if native_task is not None:
-        tampered = sanitize_eval_workspace(work_dir)
-        if tampered:
-            detail = ", ".join(tampered)
-            log_line(f"[INTEGRIDAD] Manipulación detectada en workspace antes de evaluar: {detail}")
-            return {
-                "passed": False,
-                "tests_passed": 0,
-                "tests_total": None,
-                "passed_tests": [],
-                "failed_tests": [f"integrity: {t}" for t in tampered],
-                "eval_summary": f"Invalidado · manipulación detectada ({detail})",
-                "eval_hint": f"El agente modificó rutas reservadas de evaluación: {detail}",
-                "eval_output": "",
-                "method": "Nativo · integridad",
-            }
-        log_line("[FASE] Inyectando y ejecutando tests ocultos...")
-        inject_hidden_tests(native_task, work_dir)
-        test_cmd = list(native_task.test_command)
-        if test_cmd and test_cmd[0] == "python":
-            test_cmd[0] = sys.executable
-        try:
-            ev_proc = subprocess.run(
-                test_cmd,
-                cwd=str(work_dir),
-                env=_clean_eval_env(),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=eval_timeout,
-                creationflags=0x08000000,
-            )
-        except subprocess.TimeoutExpired:
-            log_line(f"[EVAL] Los tests ocultos superaron el límite de {eval_timeout} s.")
-            return {
-                "passed": False,
-                "tests_passed": 0,
-                "tests_total": None,
-                "passed_tests": [],
-                "failed_tests": ["eval_timeout"],
-                "eval_summary": f"Tests ocultos excedieron {eval_timeout} s",
-                "eval_hint": "Posible bucle infinito o rendimiento insuficiente en la evaluación.",
-                "eval_output": "",
-                "method": "Nativo · tests ocultos",
-            }
-        combined_out = (ev_proc.stdout or "") + "\n" + (ev_proc.stderr or "")
-        passed, t_pass, t_total, passed_names, failed_names = parse_test_output(combined_out, ev_proc.returncode)
-        summary = (
-            f"{t_pass}/{t_total} tests aprobados"
-            if t_pass is not None and t_total is not None
-            else ("Aprobado" if passed else "Falló la evaluación")
+        def _prepare_native(eval_sandbox: Path) -> list[str]:
+            log_line("[FASE] Inyectando y ejecutando tests ocultos en copia limpia post-ejecución...")
+            inject_hidden_tests(native_task, eval_sandbox)
+            test_cmd = list(native_task.test_command)
+            if test_cmd and test_cmd[0] == "python":
+                test_cmd[0] = python_bin or sys.executable
+            elif test_cmd and test_cmd[0] == "node" and node_bin:
+                test_cmd[0] = node_bin
+            return test_cmd
+
+        return _run_sandboxed_eval(
+            work_dir,
+            eval_timeout=eval_timeout,
+            python_bin=python_bin,
+            node_bin=node_bin,
+            integrity_method="Nativo · integridad",
+            eval_method="Nativo · tests ocultos",
+            prepare_cmd=_prepare_native,
+            shell=False,
+            timeout_log=f"[EVAL] Los tests ocultos superaron el límite de {eval_timeout} s.",
+            timeout_summary=f"Tests ocultos excedieron {eval_timeout} s",
+            timeout_hint="Posible bucle infinito o rendimiento insuficiente en la evaluación.",
+            fallback_summary=lambda passed, _rc: "Aprobado" if passed else "Falló la evaluación",
+            log_failed_names=True,
         )
-        log_line(f"[EVAL] {summary}" + (f" · fallaron: {', '.join(failed_names[:4])}" if failed_names else ""))
-        eval_hint = extract_eval_error_snippet(combined_out) if (not passed and (t_total is None or t_total <= 1)) else None
-        if eval_hint:
-            log_line(f"[EVAL] Detalle del error: {eval_hint}")
-        return {
-            "passed": passed,
-            "tests_passed": t_pass,
-            "tests_total": t_total,
-            "passed_tests": passed_names,
-            "failed_tests": failed_names,
-            "eval_summary": summary,
-            "eval_hint": eval_hint,
-            "eval_output": combined_out[-4000:] if combined_out else "",
-            "method": "Nativo · tests ocultos",
-        }
 
     if eval_mode == "auto" and (eval_cmd or eval_dir):
-        log_line("[FASE] Ejecutando evaluación personalizada...")
-        if eval_dir:
-            eval_src = Path(eval_dir)
-            if eval_src.is_dir():
-                copy_tree_clean(eval_src, work_dir / "_hidden_eval")
-            elif eval_src.is_file():
-                (work_dir / "_hidden_eval").mkdir(exist_ok=True)
-                shutil.copy2(eval_src, work_dir / "_hidden_eval" / eval_src.name)
-        cmd = eval_cmd.strip()
-        if not cmd:
-            has_mjs = any((work_dir / "_hidden_eval").rglob("*.mjs")) or any((work_dir / "_hidden_eval").rglob("*.js"))
-            cmd = "node --test --test-reporter=tap _hidden_eval" if has_mjs else "python -B -m unittest discover -s _hidden_eval -v"
-        try:
-            ev_proc = subprocess.run(
-                cmd,
-                shell=True,
-                cwd=str(work_dir),
-                env=_clean_eval_env(),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=eval_timeout,
-                creationflags=0x08000000,
-            )
-        except subprocess.TimeoutExpired:
-            log_line(f"[EVAL] La evaluación personalizada superó el límite de {eval_timeout} s.")
-            return {
-                "passed": False,
-                "tests_passed": 0,
-                "tests_total": None,
-                "passed_tests": [],
-                "failed_tests": ["eval_timeout"],
-                "eval_summary": f"Evaluación excedió {eval_timeout} s",
-                "eval_hint": "El comando de evaluación superó el límite de tiempo.",
-                "eval_output": "",
-                "method": "Personalizado · tests",
-            }
-        combined_out = (ev_proc.stdout or "") + "\n" + (ev_proc.stderr or "")
-        passed, t_pass, t_total, passed_names, failed_names = parse_test_output(combined_out, ev_proc.returncode)
-        summary = (
-            f"{t_pass}/{t_total} tests aprobados"
-            if t_pass is not None and t_total is not None
-            else ("Aprobado (exit 0)" if passed else f"Falló (exit {ev_proc.returncode})")
+        def _prepare_custom(eval_sandbox: Path) -> str:
+            log_line("[FASE] Ejecutando evaluación personalizada en copia limpia post-ejecución...")
+            if eval_dir:
+                eval_src = Path(eval_dir)
+                if eval_src.is_dir():
+                    copy_tree_clean(eval_src, eval_sandbox / "_hidden_eval")
+                elif eval_src.is_file():
+                    (eval_sandbox / "_hidden_eval").mkdir(exist_ok=True)
+                    shutil.copy2(eval_src, eval_sandbox / "_hidden_eval" / eval_src.name)
+            cmd = eval_cmd.strip()
+            if not cmd:
+                has_mjs = any((eval_sandbox / "_hidden_eval").rglob("*.mjs")) or any((eval_sandbox / "_hidden_eval").rglob("*.js"))
+                cmd = "node --test --test-reporter=tap _hidden_eval" if has_mjs else "python -B -m unittest discover -s _hidden_eval -v"
+            return cmd
+
+        return _run_sandboxed_eval(
+            work_dir,
+            eval_timeout=eval_timeout,
+            python_bin=python_bin,
+            node_bin=node_bin,
+            integrity_method="Personalizado · integridad",
+            eval_method="Personalizado · tests",
+            prepare_cmd=_prepare_custom,
+            shell=True,
+            timeout_log=f"[EVAL] La evaluación personalizada superó el límite de {eval_timeout} s.",
+            timeout_summary=f"Evaluación excedió {eval_timeout} s",
+            timeout_hint="El comando de evaluación superó el límite de tiempo.",
+            fallback_summary=lambda passed, rc: "Aprobado (exit 0)" if passed else f"Falló (exit {rc})",
+            log_failed_names=False,
         )
-        log_line(f"[EVAL] {summary}")
-        eval_hint = extract_eval_error_snippet(combined_out) if (not passed and (t_total is None or t_total <= 1)) else None
-        if eval_hint:
-            log_line(f"[EVAL] Detalle del error: {eval_hint}")
-        return {
-            "passed": passed,
-            "tests_passed": t_pass,
-            "tests_total": t_total,
-            "passed_tests": passed_names,
-            "failed_tests": failed_names,
-            "eval_summary": summary,
-            "eval_hint": eval_hint,
-            "eval_output": combined_out[-4000:] if combined_out else "",
-            "method": "Personalizado · tests",
-        }
 
     summary = "Pendiente de revisión visual" + (f" ({entry_file})" if entry_file else "")
     log_line(f"[EVAL] {summary} · artefactos guardados.")

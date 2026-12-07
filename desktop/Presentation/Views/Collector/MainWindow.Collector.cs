@@ -156,10 +156,19 @@ public partial class MainWindow
             if (closing) await Collector.StopAsync(process);
             var errorTask = process.StandardError.ReadToEndAsync();
             using var inbox = new MonitorInbox();
-            while (await process.StandardOutput.ReadLineAsync() is { } line)
+            try
             {
-                if (await Task.Run(() => inbox.Read(line)) is { } message)
-                    await ReceiveMonitorEvent(state, watch, message);
+                await Task.Run(async () =>
+                {
+                    while (await process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
+                    {
+                        if (inbox.Read(line) is { } message)
+                            await Dispatcher.InvokeAsync(() => ReceiveMonitorEvent(state, watch, message)).Task.Unwrap().ConfigureAwait(false);
+                    }
+                });
+            }
+            catch (OperationCanceledException) when (closing || lifetime.IsCancellationRequested)
+            {
             }
             await process.WaitForExitAsync();
             var errors = await errorTask;
@@ -421,7 +430,6 @@ public partial class MainWindow
         var visible = state.LatestSample ?? new QuotaSample(default, default, false, state.Kind);
         UpdateProviderLiveBadges(state, visible);
         RenderOverviewProvider(state, visible);
-        state.HistoryDirty = true;
         if (overviewChartProvider is null || state.Kind == overviewChartProvider)
             DrawVisibleCharts();
     }
@@ -675,12 +683,8 @@ public partial class MainWindow
     private void AddSample(ProviderState state, QuotaSample sample)
     {
         if (sample.AccountScope is null) state.Samples.Clear();
-        state.Samples.Add(sample with
-        {
-            Root = JsonSerializer.SerializeToElement(new { quota = sample.Quota, accountScope = sample.AccountScope }),
-        });
+        state.Samples.Add(sample);
         if (state.Samples.Count > 500) state.Samples.RemoveRange(0, state.Samples.Count - 500);
-        state.HistoryDirty = true;
         if (overviewChartProvider is null || state.Kind == overviewChartProvider)
             DrawVisibleCharts();
     }

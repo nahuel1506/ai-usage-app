@@ -15,6 +15,7 @@ import {
 import { recentClaudeHistory } from './providers/claude/sessions.mjs';
 import { resolveClaudeHome } from './shared/config.mjs';
 import {
+  buildCachedSessionDetails,
   createMonitorLifecycle,
   createPricingSyncController,
   defaultDataFolder,
@@ -155,16 +156,21 @@ async function main() {
   const workspace = { selected: null, fileCache: new Map() };
 
   const { accountScope: initialScope } = await resolveAuthAndScope();
-  const recordedHistory = await readClaudeRecordings(recordingsFolder, initialScope);
-  const liveRecords = [];
+  let currentAccountScope = initialScope;
+  let recordedQuotaPoints = claudeQuotaPoints(await readClaudeRecordings(recordingsFolder, currentAccountScope));
+  const liveQuotaPoints = [];
   const quotaOptions = { provider: 'claude', buckets: CLAUDE_BUCKETS };
-  let hasFullReport = false;
+  let lastSnapshot = null;
 
-  async function readHistory() {
-    const selection = values['session-view'] ? {
+  function currentSelection() {
+    return values['session-view'] ? {
       requestedSession: workspace.selected ?? null,
       selectionId: workspace.selectionId,
     } : undefined;
+  }
+
+  async function readHistory() {
+    const selection = currentSelection();
     const history = await recentClaudeHistory(
       claudeHome,
       salt,
@@ -175,7 +181,9 @@ async function main() {
   }
 
   function prepareReport(history, selection) {
-    const quotaPoints = claudeQuotaPoints([...recordedHistory, ...liveRecords]);
+    const quotaPoints = liveQuotaPoints.length
+      ? recordedQuotaPoints.concat(liveQuotaPoints)
+      : recordedQuotaPoints;
     const report = prepareMonitorReports(history, {
       hours,
       provider: 'claude',
@@ -210,8 +218,15 @@ async function main() {
     for (let fullSamples = 0; fullSamples < (values.watch ? samples : 1);) {
       const cycle = await nextCycle();
       if (!cycle) break;
-      if (cycle === 'session' && stream && values['session-view'] && values.details && hasFullReport) {
+      if (cycle === 'session' && stream && values['session-view'] && values.details && lastSnapshot) {
         try {
+          const cached = buildCachedSessionDetails(lastSnapshot, workspace.selected, currentSelection(), {
+            quotaOptions, summariesOnly: true,
+          });
+          if (cached?.details) {
+            stream.publishChats(cached.details, { history: cached.history, prepared: cached.prepared, provider: 'claude' });
+            continue;
+          }
           const { history, selection } = await readHistory();
           const { prepared, details } = prepareReport(history, selection);
           stream.publishChats(details, { history, prepared, provider: 'claude' });
@@ -229,23 +244,35 @@ async function main() {
         const { history, selection } = historyResult;
         const statusLineQuota = await readClaudeStatusLineQuota(dataFolder, authInfo.auth.plan || 'Claude');
         const { quota, accountScope, frame: quotaFrame } = await readQuota(history, { authInfo, statusLineQuota });
+        if (accountScope && accountScope !== currentAccountScope) {
+          currentAccountScope = accountScope;
+          liveQuotaPoints.length = 0;
+          lastSnapshot = null;
+          recordedQuotaPoints = claudeQuotaPoints(await readClaudeRecordings(recordingsFolder, currentAccountScope));
+          workspace.fileCache.clear();
+          workspace.mergedCache = null;
+        }
         stream?.begin(quotaFrame);
         quotaPublished = Boolean(stream);
 
         if (quota) {
           const observedMs = Date.parse(quota.observedAt);
           if (Number.isFinite(observedMs)) {
-            liveRecords.push({
+            const added = claudeQuotaPoints([{
               time: observedMs,
               quota,
               accountScope,
               recorded: Boolean(watchOutput),
-            });
-            if (liveRecords.length > 20_000) liveRecords.shift();
+            }]);
+            if (added.length) {
+              liveQuotaPoints.push(...added);
+              if (liveQuotaPoints.length > 80_000) liveQuotaPoints.splice(0, liveQuotaPoints.length - 80_000);
+            }
           }
         }
 
         const { quotaPoints, until, since, prepared, details } = prepareReport(history, selection);
+        lastSnapshot = { history, prepared, quotaPoints, until, since };
         const evidence = {
           historyCoverage: history.coverage,
           tokenRecords: requestSummary(history, since, until, 'claude'),
@@ -265,9 +292,8 @@ async function main() {
           const rendered = { ...quotaFrame, ...evidence, ...(details ? { interactionDetails: details } : {}), analytics };
           console.log(values.watch || values.json ? JSON.stringify(rendered) : JSON.stringify(rendered, null, 2));
         }
-        hasFullReport = true;
       } catch (error) {
-        hasFullReport = false;
+        lastSnapshot = null;
         if (!values.watch && !stream) throw error;
         const failure = quotaReadingFrame('claude', null, initialScope);
         if (stream) {

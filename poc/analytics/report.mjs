@@ -2,13 +2,13 @@
 // Composes interaction-quota, quota-explorer, cost-analytics, and pricing without provider I/O.
 
 import {
-  antigravityRequestPool, quotaObservations, quotaWindowHistory,
+  antigravityRequestPool, empiricalWeeklyCalibration, quotaObservations, quotaWindowHistory,
   sessionQuotaHistory, turnQuotaLedger,
 } from './interaction-quota.mjs';
 import { aggregateCosts, priceRequest, pricingCatalogStatus } from './pricing.mjs';
 import { promptQuotaProfile } from './quota-explorer.mjs';
 import {
-  buildModelEffortComparison, buildPeriodAnalytics, isQuestion,
+  buildModelEffortComparison, buildPeriodRollups, isQuestion,
   modelEffortLabels, requestTokens, resolveReqEffort, resolveReqModel, summarizeRequests,
 } from './cost-analytics.mjs';
 
@@ -59,16 +59,26 @@ export function changesBetween(previous, current, history) {
     if (rows.length !== 1 || current.sample.windows.filter(row => bucket(row) === key).length !== 1) continue;
     const old = rows[0];
     const detail = { pool: live.pool, minutes: live.minutes };
-    if (!old.resetsAt || !live.resetsAt) {
+    if (!live.resetsAt) {
       changes.push({ ...detail, status: 'window-unverified' });
-    } else if (!sameWindowEnd(old.resetsAt, live.resetsAt, to) || live.usedPercent < old.usedPercent) {
-      changes.push({ ...detail, status: 'discontinuity' });
-    } else if (old.usedPercent !== live.usedPercent) {
-      changes.push({
-        ...detail, status: 'observed-increase', deltaPp: live.usedPercent - old.usedPercent,
-        candidateTurns: candidates.map(turn => ({ reference: turn.key, account: turn.scope, pool: 'unverified' })),
-        attribution: 'unassigned',
-      });
+    } else {
+      const oldReset = old.resetsAt ? Date.parse(old.resetsAt) : NaN;
+      const liveReset = Date.parse(live.resetsAt);
+      const freshWindowStart = old.usedPercent === 0 && live.usedPercent > 0
+        && Number.isFinite(liveReset) && liveReset > to
+        && (!Number.isFinite(oldReset) || oldReset <= to
+          || (liveReset >= oldReset && (liveReset - oldReset) <= (to - from) + 120_000));
+      if (!old.resetsAt && !freshWindowStart) {
+        changes.push({ ...detail, status: 'window-unverified' });
+      } else if ((!freshWindowStart && !sameWindowEnd(old.resetsAt, live.resetsAt, to)) || live.usedPercent < old.usedPercent) {
+        changes.push({ ...detail, status: 'discontinuity' });
+      } else if (old.usedPercent !== live.usedPercent) {
+        changes.push({
+          ...detail, status: 'observed-increase', deltaPp: Number((live.usedPercent - old.usedPercent).toFixed(6)),
+          candidateTurns: candidates.map(turn => ({ reference: turn.key, account: turn.scope, pool: 'unverified' })),
+          attribution: 'unassigned',
+        });
+      }
     }
   }
   return changes;
@@ -200,11 +210,11 @@ export function analyticsSummary(history, until, provider = 'codex', live = [], 
   return {
     catalog: pricingCatalogStatus(),
     promptQuota: hasAnyQuota ? promptQuotaProfile(series, groups, impacts, until, provider) : [],
-    periods: {
-      '24h': buildPeriodAnalytics(sameRequests, history, until - 24 * 3_600_000, until, provider, 'hour', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot, measuredWindows, windowPrompts, labels, pricedCache, periodOpts),
-      '7d': buildPeriodAnalytics(sameRequests, history, until - 7 * 86_400_000, until, provider, '7d', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot, measuredWindows, windowPrompts, labels, pricedCache, periodOpts),
-      '30d': buildPeriodAnalytics(sameRequests, history, until - 30 * 86_400_000, until, provider, '30d', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot, measuredWindows, windowPrompts, labels, pricedCache, periodOpts),
-    },
+    quotaCalibration: hasAnyQuota ? empiricalWeeklyCalibration(series) : [],
+    periods: buildPeriodRollups(
+      sameRequests, history, until, provider, projectNames, sessionProjects, sessionTitles,
+      turnQuotaMap, resolveTurnRoot, measuredWindows, windowPrompts, labels, pricedCache, periodOpts,
+    ),
   };
 }
 

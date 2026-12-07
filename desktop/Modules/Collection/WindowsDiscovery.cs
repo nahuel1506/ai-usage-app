@@ -2,6 +2,8 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using System.Text;
 using Microsoft.Win32;
 
@@ -107,6 +109,132 @@ internal static class WindowsDiscovery
             }
         }
         return null;
+    }
+
+    private static readonly Lazy<SecurityIdentifier?> CodexSandboxGroupSid = new(TryResolveCodexSandboxSid);
+    private static readonly SecurityIdentifier UsersSid = new(WellKnownSidType.BuiltinUsersSid, null);
+    private static readonly SecurityIdentifier AuthUsersSid = new(WellKnownSidType.AuthenticatedUserSid, null);
+    private static readonly SecurityIdentifier WorldSid = new(WellKnownSidType.WorldSid, null);
+
+    private static SecurityIdentifier? TryResolveCodexSandboxSid()
+    {
+        try
+        {
+            return (SecurityIdentifier)new NTAccount("CodexSandboxUsers").Translate(typeof(SecurityIdentifier));
+        }
+        catch { return null; }
+    }
+
+    /// <summary>
+    /// Returns all ready fixed drive roots (e.g. C:\, D:\, E:\), ordered with the system drive first.
+    /// </summary>
+    internal static string[] GetFixedDriveRoots()
+    {
+        try
+        {
+            var sysRoot = Path.GetPathRoot(Environment.SystemDirectory) ?? @"C:\";
+            return DriveInfo.GetDrives()
+                .Where(d => d.DriveType == DriveType.Fixed && d.IsReady)
+                .Select(d => d.RootDirectory.FullName)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .OrderByDescending(r => r.Equals(sysRoot, StringComparison.OrdinalIgnoreCase))
+                .ThenBy(r => r, StringComparer.OrdinalIgnoreCase)
+                .ToArray();
+        }
+        catch { return [@"C:\"]; }
+    }
+
+    /// <summary>
+    /// Expands relative candidate paths across every fixed Windows drive (C:\, D:\, E:\, …).
+    /// </summary>
+    internal static IEnumerable<string> ExpandAcrossDrives(params string[] relativePaths)
+    {
+        foreach (var root in GetFixedDriveRoots())
+            foreach (var rel in relativePaths)
+                if (!string.IsNullOrWhiteSpace(rel))
+                    yield return Path.Combine(root, rel.TrimStart('\\', '/'));
+    }
+
+    /// <summary>
+    /// Returns package-manager bin/shim roots across env vars and fixed drives (Scoop, Chocolatey, Winget, Volta, fnm, nvm).
+    /// </summary>
+    internal static string[] GetPackageManagerRoots()
+    {
+        var roots = new List<string>();
+        void AddIfExists(string? dir)
+        {
+            if (string.IsNullOrWhiteSpace(dir)) return;
+            var clean = Environment.ExpandEnvironmentVariables(dir.Trim().Trim('"'));
+            if (Directory.Exists(clean)) roots.Add(clean);
+        }
+
+        foreach (var varName in new[] { "SCOOP", "SCOOP_GLOBAL", "ChocolateyInstall", "NVM_HOME", "NVM_SYMLINK", "FNM_DIR", "VOLTA_HOME", "PYENV", "PYENV_ROOT", "CONDA_PREFIX", "CARGO_HOME" })
+            AddIfExists(Environment.GetEnvironmentVariable(varName));
+
+        foreach (var drive in GetFixedDriveRoots())
+        {
+            AddIfExists(Path.Combine(drive, "scoop"));
+            AddIfExists(Path.Combine(drive, "ProgramData", "scoop"));
+            AddIfExists(Path.Combine(drive, "ProgramData", "chocolatey"));
+            AddIfExists(Path.Combine(drive, "Tools"));
+            AddIfExists(Path.Combine(drive, "Dev"));
+        }
+
+        return roots.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    /// <summary>
+    /// Checks Windows ACLs on an executable and its parent directory to verify whether Codex's restricted
+    /// sandbox user (CodexSandboxUsers / BUILTIN\Users / Authenticated Users / Everyone) has Read+Execute access.
+    /// Does not modify any permissions.
+    /// </summary>
+    internal static bool IsCodexSandboxReadable(string? executablePath)
+    {
+        if (string.IsNullOrWhiteSpace(executablePath) || !File.Exists(executablePath)) return false;
+        if (executablePath.Contains(@"\Microsoft\WindowsApps\", StringComparison.OrdinalIgnoreCase)) return false;
+        try
+        {
+            var fileInfo = new FileInfo(executablePath);
+            if (fileInfo.Length == 0) return false;
+            var dirInfo = fileInfo.Directory;
+            if (dirInfo is null || !dirInfo.Exists) return false;
+            return HasSandboxReadExecute(dirInfo.GetAccessControl(AccessControlSections.Access))
+                && HasSandboxReadExecute(fileInfo.GetAccessControl(AccessControlSections.Access));
+        }
+        catch { return false; }
+    }
+
+    private static bool HasSandboxReadExecute(FileSystemSecurity security)
+    {
+        var rules = security.GetAccessRules(includeExplicit: true, includeInherited: true, typeof(SecurityIdentifier));
+        var codexSid = CodexSandboxGroupSid.Value;
+        var allowed = false;
+
+        foreach (FileSystemAccessRule rule in rules)
+        {
+            if (rule.IdentityReference is not SecurityIdentifier sid) continue;
+            var matchesSandbox = sid.Equals(UsersSid)
+                || sid.Equals(AuthUsersSid)
+                || sid.Equals(WorldSid)
+                || (codexSid is not null && sid.Equals(codexSid));
+            if (!matchesSandbox) continue;
+
+            var rights = rule.FileSystemRights;
+            if (rule.AccessControlType == AccessControlType.Deny)
+            {
+                if ((rights & (FileSystemRights.ReadData | FileSystemRights.ExecuteFile | FileSystemRights.ReadAndExecute | FileSystemRights.FullControl)) != 0)
+                    return false;
+            }
+            else if (rule.AccessControlType == AccessControlType.Allow)
+            {
+                if ((rights & FileSystemRights.ReadAndExecute) == FileSystemRights.ReadAndExecute
+                    || (rights & FileSystemRights.FullControl) == FileSystemRights.FullControl)
+                {
+                    allowed = true;
+                }
+            }
+        }
+        return allowed;
     }
 
     internal static bool IsElectronAppDir(string? dir)

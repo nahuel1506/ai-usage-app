@@ -1,5 +1,8 @@
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { priceRequest, resolveTariff } from './pricing.mjs';
+import { resolveDataFolder } from '../shared/config.mjs';
+import { applyExternalPricing, priceRequest, resolveTariff } from './pricing.mjs';
+import { readPricingCache } from './pricing-sync.mjs';
 
 export function priceBenchmarkTokens(tokens, model, provider, calls, at) {
   if (!tokens || /^orchestrator\b/i.test(model) || !Number.isFinite(at) || !Number.isSafeInteger(calls) || calls < 1) return null;
@@ -31,11 +34,11 @@ function median(values) {
 function windowStats(attempts, window, limitMs) {
   const pairs = attempts.filter(row => {
     const reading = row[window];
-    return reading?.Status === 'observed' && reading.Drop > 0 && reading.Drop <= 100
+    return reading?.Status === 'observed' && Number.isFinite(reading.Drop) && reading.Drop >= 0 && reading.Drop <= 100
       && row.durationMs > 0 && row.durationMs <= limitMs;
   });
-  if (pairs.length === 0) return { low: null, high: null, samples: 0, attempts: null, perPctLow: null, perPctHigh: null };
   const percent = pairs.reduce((sum, row) => sum + row[window].Drop, 0);
+  if (pairs.length === 0 || percent <= 0) return { low: null, high: null, samples: 0, attempts: null, perPctLow: null, perPctHigh: null };
   const sumLow = pairs.reduce((sum, row) => sum + row.usd.low, 0);
   const sumHigh = pairs.reduce((sum, row) => sum + row.usd.high, 0);
   return {
@@ -67,6 +70,8 @@ export function estimateBenchmarkValue(attempts) {
 }
 
 export async function runBenchmarkValueCli(argv = process.argv, stdin = process.stdin, stdout = process.stdout) {
+  const cachedPricing = await readPricingCache(join(resolveDataFolder(), 'pricing-cache.json'));
+  if (cachedPricing) applyExternalPricing(cachedPricing);
   stdin.setEncoding('utf8');
   let input = '';
   for await (const chunk of stdin) input += chunk;

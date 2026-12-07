@@ -41,7 +41,12 @@
     <SolidColorBrush x:Key="AccentPurple" Color="#D2B0FF" po:Freeze="True"/>
     <SolidColorBrush x:Key="AccentRose" Color="#F9A8CF" po:Freeze="True"/>
     <SolidColorBrush x:Key="AccentBlue" Color="#8FC8FF" po:Freeze="True"/>
+    <SolidColorBrush x:Key="QuotaUnassigned" Color="#76B5F5" po:Freeze="True"/>
     <SolidColorBrush x:Key="PaceMarker" Color="#F2FBF6" po:Freeze="True"/>
+
+    <DropShadowEffect x:Key="CardElevationShadow" BlurRadius="16" ShadowDepth="2" Direction="270" Opacity="0.28" Color="#000000" po:Freeze="True"/>
+    <DropShadowEffect x:Key="PopupElevationShadow" BlurRadius="18" ShadowDepth="4" Direction="270" Opacity="0.38" Color="#000000" po:Freeze="True"/>
+    <DropShadowEffect x:Key="AccentHoverGlow" BlurRadius="14" ShadowDepth="0" Opacity="0.30" Color="#6CE8AC" po:Freeze="True"/>
 
     <SolidColorBrush x:Key="TrackBg" Color="#1E3026" po:Freeze="True"/>
     <SolidColorBrush x:Key="GridHeaderBg" Color="#13201A" po:Freeze="True"/>

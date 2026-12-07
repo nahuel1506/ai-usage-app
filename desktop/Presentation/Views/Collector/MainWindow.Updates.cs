@@ -11,8 +11,8 @@ namespace QuotaLab;
 
 public partial class MainWindow
 {
-    private static readonly TimeSpan AutoUpdatePollInterval = TimeSpan.FromMinutes(30);
-    private static readonly TimeSpan FocusRecheckCooldown = TimeSpan.FromMinutes(30);
+    private static readonly TimeSpan AutoUpdatePollInterval = TimeSpan.FromMinutes(Math.Clamp(AppConfig.Current.Updates.AutoCheckIntervalMinutes, 5, 1440));
+    private static readonly TimeSpan FocusRecheckCooldown = AutoUpdatePollInterval;
 
     private readonly DispatcherTimer appUpdateTimer = new() { Interval = AutoUpdatePollInterval };
     private readonly DispatcherTimer updateFeedbackTimer = new() { Interval = TimeSpan.FromSeconds(6) };
@@ -66,7 +66,7 @@ public partial class MainWindow
         if (readyUpdate is null && !checkingUpdate && !downloadingUpdate && !applyingUpdate)
         {
             appUpdateStatus = lastUpdateCheckAt != DateTimeOffset.MinValue
-                ? $"v{AppUpdates.CurrentVersion} · Al día ({lastUpdateCheckAt.ToLocalTime():HH:mm})"
+                ? $"v{AppUpdates.CurrentVersion} · Al día ({lastUpdateCheckAt.ToLocalTime().ToString("HH:mm", Core.Formatting.Formatters.Locale)})"
                 : $"v{AppUpdates.CurrentVersion} · Auto";
             appUpdateStatusBrush = "TextMuted";
             UpdateAppUpdateButton();
@@ -87,19 +87,24 @@ public partial class MainWindow
             ? "Esta versión incluye mejoras y correcciones publicadas en GitHub Releases."
             : asset.ReleaseNotes;
 
+        var wa = SystemParameters.WorkArea;
+        var dlgW = Math.Min(560, Math.Max(360, wa.Width - 48));
+        var dlgH = Math.Min(460, Math.Max(280, wa.Height - 48));
         var dialog = new Window
         {
             Title = $"Novedades · v{asset.Version}",
             Owner = this,
             WindowStartupLocation = WindowStartupLocation.CenterOwner,
-            Width = 560,
-            Height = 460,
-            MinWidth = 420,
-            MinHeight = 320,
+            Width = dlgW,
+            Height = dlgH,
+            MinWidth = Math.Min(420, dlgW),
+            MinHeight = Math.Min(320, dlgH),
             Background = Presentation.Shared.Ui.Theme("BgCanvas"),
             Foreground = Presentation.Shared.Ui.Theme("TextPrimary"),
             FontFamily = FontFamily,
             FontSize = 13,
+            UseLayoutRounding = true,
+            SnapsToDevicePixels = true,
         };
 
         var root = new System.Windows.Controls.DockPanel { Margin = new Thickness(18) };

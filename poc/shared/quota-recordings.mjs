@@ -177,8 +177,8 @@ export function recordedQuotaPoints(recordings, accountScope, history) {
   });
 }
 
-export function readAntigravityRecordings(folder, accountScope = null) {
-  return readJsonlTailDirectory(folder, /^antigravity-[a-f0-9-]+\.jsonl$/i, record => {
+function readProviderRecordings(folder, pattern, accountScope = null) {
+  return readJsonlTailDirectory(folder, pattern, record => {
     const time = Date.parse(record.quota?.observedAt);
     const recordScope = typeof record.accountScope === 'string' && record.accountScope ? record.accountScope : null;
     if (record.type === 'sample' && Array.isArray(record.quota?.windows) && record.quota.windows.length &&
@@ -189,66 +189,53 @@ export function readAntigravityRecordings(folder, accountScope = null) {
   });
 }
 
-export function antigravityQuotaPoints(records) {
+function providerQuotaPoints(records, { defaultPool, defaultSource, defaultPlan }) {
   if (!Array.isArray(records) || !records.length) return [];
-  return records.flatMap(record => {
+  const out = [];
+  for (const record of records) {
     const time = record.time ?? Date.parse(record.quota?.observedAt);
-    if (!Number.isFinite(time)) return [];
-    const source = record.quota?.source || 'agy-cli';
-    const plan = record.quota?.plan || 'Antigravity';
-    const out = [];
+    if (!Number.isFinite(time)) continue;
+    const source = record.quota?.source || defaultSource;
+    const plan = record.quota?.plan || defaultPlan;
+    const recorded = Boolean(record.recorded);
     for (const row of record.quota?.windows ?? []) {
       const resetMs = Date.parse(row.resetsAt);
       if (!MAIN_WINDOWS.includes(row.minutes) || !Number.isFinite(row.usedPercent) || row.usedPercent < 0 ||
           !Number.isFinite(resetMs) || resetMs <= 86_400_000) continue;
       out.push({
         ...row,
-        pool: row.pool || 'gemini',
+        pool: row.pool || defaultPool,
         plan,
         time,
         scope: 'same',
         source,
-        recorded: Boolean(record.recorded),
+        recorded,
       });
     }
-    return out;
+  }
+  return out;
+}
+
+export function readAntigravityRecordings(folder, accountScope = null) {
+  return readProviderRecordings(folder, /^antigravity-[a-f0-9-]+\.jsonl$/i, accountScope);
+}
+
+export function antigravityQuotaPoints(records) {
+  return providerQuotaPoints(records, {
+    defaultPool: 'gemini',
+    defaultSource: 'agy-cli',
+    defaultPlan: 'Antigravity',
   });
 }
 
 export function readClaudeRecordings(folder, accountScope = null) {
-  return readJsonlTailDirectory(folder, /^claude-[a-f0-9-]+\.jsonl$/i, record => {
-    const time = Date.parse(record.quota?.observedAt);
-    const recordScope = typeof record.accountScope === 'string' && record.accountScope ? record.accountScope : null;
-    if (record.type === 'sample' && Array.isArray(record.quota?.windows) && record.quota.windows.length &&
-        Number.isFinite(time) && (!accountScope || recordScope === null || recordScope === accountScope)) {
-      return { time, quota: record.quota, accountScope: recordScope, recorded: true };
-    }
-    return null;
-  });
+  return readProviderRecordings(folder, /^claude-[a-f0-9-]+\.jsonl$/i, accountScope);
 }
 
 export function claudeQuotaPoints(records) {
-  if (!Array.isArray(records) || !records.length) return [];
-  return records.flatMap(record => {
-    const time = record.time ?? Date.parse(record.quota?.observedAt);
-    if (!Number.isFinite(time)) return [];
-    const source = record.quota?.source || 'claude-statusline';
-    const plan = record.quota?.plan || 'Claude';
-    const out = [];
-    for (const row of record.quota?.windows ?? []) {
-      const resetMs = Date.parse(row.resetsAt);
-      if (!MAIN_WINDOWS.includes(row.minutes) || !Number.isFinite(row.usedPercent) || row.usedPercent < 0 ||
-          !Number.isFinite(resetMs) || resetMs <= 86_400_000) continue;
-      out.push({
-        ...row,
-        pool: row.pool || 'claude',
-        plan,
-        time,
-        scope: 'same',
-        source,
-        recorded: Boolean(record.recorded),
-      });
-    }
-    return out;
+  return providerQuotaPoints(records, {
+    defaultPool: 'claude',
+    defaultSource: 'claude-statusline',
+    defaultPlan: 'Claude',
   });
 }

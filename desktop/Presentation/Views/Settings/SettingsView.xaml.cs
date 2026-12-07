@@ -9,6 +9,7 @@ public partial class SettingsView : UserControl
     public event RoutedEventHandler? PreferenceChangedRequested;
     public event RoutedEventHandler? TestNotificationRequested;
     public event RoutedEventHandler? RescanProvidersRequested;
+    public event RoutedEventHandler? RescanRuntimesRequested;
     public event RoutedEventHandler? OpenRecordingsRequested;
     public event RoutedEventHandler? UpdateApplicationRequested;
     public event RoutedEventHandler? ExportDataBackupRequested;
@@ -26,6 +27,7 @@ public partial class SettingsView : UserControl
     private void ThresholdChanged(object sender, SelectionChangedEventArgs e) => PreferenceChangedRequested?.Invoke(sender, e);
     private void TestNotification(object sender, RoutedEventArgs e) => TestNotificationRequested?.Invoke(sender, e);
     private void RescanProviders(object sender, RoutedEventArgs e) => RescanProvidersRequested?.Invoke(sender, e);
+    private void RescanRuntimes(object sender, RoutedEventArgs e) => RescanRuntimesRequested?.Invoke(sender, e);
     private void OpenRecordings(object sender, RoutedEventArgs e) => OpenRecordingsRequested?.Invoke(sender, e);
     private void UpdateApplication(object sender, RoutedEventArgs e) => UpdateApplicationRequested?.Invoke(sender, e);
     private void ExportDataBackup(object sender, RoutedEventArgs e) => ExportDataBackupRequested?.Invoke(sender, e);

@@ -481,22 +481,18 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
 
   const recentCutoff = Date.now() - RECENT_WINDOW_MS;
   const skippedInLoop = new Set();
-  for (let fileIndex = 0; fileIndex < Math.min(files.length, MAX_FILES); fileIndex++) {
-    const file = files[fileIndex];
+  const topSlice = files.slice(0, Math.min(files.length, MAX_FILES)).map((file, fileIndex) => ({ file, fileIndex }));
+  const scannedTop = await mapConcurrent(topSlice, 8, async ({ file, fileIndex }) => {
     const { absolute, mtime, size, ino } = file;
     const compressed = absolute.endsWith('.zst');
     try {
       if (fileIndex >= ALWAYS_SCAN_COUNT && mtime < recentCutoff && workspace) {
         const hdr = await cachedHeader(file);
-        if (hdr.head) register(absolute, mtime, hdr.head, true, hdr.meta);
-        continue;
+        return { kind: 'header', absolute, mtime, head: hdr.head, meta: hdr.meta };
       }
       if (compressed && size > MAX_COMPRESSED) {
-        coverage.skippedFiles++;
-        skippedInLoop.add(absolute);
         const hdr = workspace ? await cachedHeader(file) : null;
-        if (hdr?.head) register(absolute, mtime, hdr.head, true, hdr.meta);
-        continue;
+        return { kind: 'skipped-large', absolute, mtime, head: hdr?.head ?? null, meta: hdr?.meta };
       }
 
       const { head, meta: headMeta } = await cachedHeader(file);
@@ -532,11 +528,25 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
 
       const result = state.reader.result();
       const truncated = Boolean(state.skippedLines);
-      collected.push({ path: absolute, result, truncated, full: true });
-      if (workspace && result.scope === 'same') register(absolute, mtime, state.head, truncated, state.headMeta);
+      return { kind: 'scanned', absolute, mtime, result, truncated, head: state.head, headMeta: state.headMeta };
     } catch {
+      return { kind: 'error', absolute };
+    }
+  });
+
+  for (const item of scannedTop) {
+    if (item.kind === 'header') {
+      if (item.head) register(item.absolute, item.mtime, item.head, true, item.meta);
+    } else if (item.kind === 'skipped-large') {
       coverage.skippedFiles++;
-      skippedInLoop.add(absolute);
+      skippedInLoop.add(item.absolute);
+      if (item.head) register(item.absolute, item.mtime, item.head, true, item.meta);
+    } else if (item.kind === 'scanned') {
+      collected.push({ path: item.absolute, result: item.result, truncated: item.truncated, full: true });
+      if (workspace && item.result.scope === 'same') register(item.absolute, item.mtime, item.head, item.truncated, item.headMeta);
+    } else {
+      coverage.skippedFiles++;
+      skippedInLoop.add(item.absolute);
     }
   }
 
@@ -544,12 +554,16 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
     const beyondSample = files.slice(MAX_FILES).filter(file =>
       workspace.projectIndex.files.has(projectPath(file.absolute)?.replace(/\.zst$/, '')));
     // Index these session headers only. Opening a session streams its body on demand.
-    for (const file of beyondSample) {
+    const beyondHeaders = await mapConcurrent(beyondSample, 8, async file => {
       try {
         const hdr = await cachedHeader(file);
-        register(file.absolute, file.mtime, hdr.head, true, hdr.meta);
+        return { file, hdr };
+      } catch {
+        return null; /* The indexed file may have moved while Codex was writing. */
       }
-      catch { /* The indexed file may have moved while Codex was writing. */ }
+    });
+    for (const entry of beyondHeaders) {
+      if (entry) register(entry.file.absolute, entry.file.mtime, entry.hdr.head, true, entry.hdr.meta);
     }
   }
 

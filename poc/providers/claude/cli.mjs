@@ -188,34 +188,24 @@ export async function readClaudeStatusLineQuota(dataFolder, fallbackPlan = 'Clau
 }
 
 export function readClaudeModels() {
-  const efforts = [
-    { id: 'low', variant: 'low' },
-    { id: 'medium', variant: 'medium' },
-    { id: 'high', variant: 'high' },
-    { id: 'max', variant: 'max' },
+  const configured = loadAppConfig().tools?.claudeModels;
+  const fallback = [
+    { id: 'claude-opus-4-6', label: 'Claude Opus 4.6', pool: 'claude', efforts: ['low', 'medium', 'high', 'max'] },
+    { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', pool: 'claude', efforts: ['low', 'medium', 'high', 'max'] },
+    { id: 'claude-haiku-4-5', label: 'Claude Haiku 4.5', pool: 'claude', efforts: ['low', 'medium', 'high'] },
   ];
-  return [
-    {
-      id: 'claude-opus-4-6',
-      label: 'Claude Opus 4.6',
-      pool: 'claude',
-      efforts: efforts.map(e => ({ id: e.id, variant: 'claude-opus-4-6' })),
-    },
-    {
-      id: 'claude-sonnet-4-6',
-      label: 'Claude Sonnet 4.6',
-      pool: 'claude',
-      efforts: efforts.map(e => ({ id: e.id, variant: 'claude-sonnet-4-6' })),
-    },
-    {
-      id: 'claude-haiku-4-5',
-      label: 'Claude Haiku 4.5',
-      pool: 'claude',
-      efforts: [
-        { id: 'low', variant: 'claude-haiku-4-5' },
-        { id: 'medium', variant: 'claude-haiku-4-5' },
-        { id: 'high', variant: 'claude-haiku-4-5' },
-      ],
-    },
-  ];
+  const source = Array.isArray(configured) && configured.length > 0 ? configured : fallback;
+  return source
+    .filter(m => m && typeof m.id === 'string' && m.id.trim())
+    .map(m => {
+      const id = m.id.trim();
+      const efforts = (Array.isArray(m.efforts) && m.efforts.length > 0 ? m.efforts : ['low', 'medium', 'high'])
+        .map(e => (typeof e === 'string' ? { id: e, variant: id } : { id: e.id || 'default', variant: e.variant || id }));
+      return {
+        id,
+        label: typeof m.label === 'string' && m.label.trim() ? m.label.trim() : id,
+        pool: typeof m.pool === 'string' && m.pool.trim() ? m.pool.trim() : 'claude',
+        efforts,
+      };
+    });
 }

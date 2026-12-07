@@ -25,6 +25,7 @@ public partial class BenchmarkResultsTabView : UserControl
     internal event RoutedEventHandler? SelectCodexLeaderboardModelsRequested;
     internal event RoutedEventHandler? SelectRecentRunsScopeRequested;
     internal event RoutedEventHandler? SelectHeatmapFilterRequested;
+    internal event RoutedEventHandler? ExpandTestHeatmapRequested;
     internal event MouseButtonEventHandler? ClickBenchmarkRunRowRequested;
     internal event MouseButtonEventHandler? ClickLeaderboardRowRequested;
     internal event SelectionChangedEventHandler? FilterBenchmarksRequested;
@@ -49,6 +50,7 @@ public partial class BenchmarkResultsTabView : UserControl
     private void SelectCodexLeaderboardModels(object sender, RoutedEventArgs e) => SelectCodexLeaderboardModelsRequested?.Invoke(sender, e);
     private void SelectRecentRunsScope(object sender, RoutedEventArgs e) => SelectRecentRunsScopeRequested?.Invoke(sender, e);
     private void SelectHeatmapFilter(object sender, RoutedEventArgs e) => SelectHeatmapFilterRequested?.Invoke(sender, e);
+    private void ExpandTestHeatmap(object sender, RoutedEventArgs e) => ExpandTestHeatmapRequested?.Invoke(sender, e);
     private void ClickBenchmarkRunRow(object sender, MouseButtonEventArgs e) => ClickBenchmarkRunRowRequested?.Invoke(sender, e);
     private void ClickLeaderboardRow(object sender, MouseButtonEventArgs e) => ClickLeaderboardRowRequested?.Invoke(sender, e);
     private void FilterBenchmarks(object sender, SelectionChangedEventArgs e) => FilterBenchmarksRequested?.Invoke(sender, e);

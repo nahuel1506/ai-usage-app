@@ -15,6 +15,43 @@
     "fetchTimeoutMs": 8000,
     "maxResponseBytes": 15728640
   },
+  "updates": {
+    "repositories": [
+      "nahuel1506/quotalab",
+      "nahuel1506/ai-usage-app"
+    ],
+    "packageName": "QuotaLab-win-x64.exe",
+    "arm64PackageName": "QuotaLab-win-arm64.exe",
+    "legacyPackageName": "AI-Usage-Intelligence-win-x64.exe",
+    "maxPackageBytes": 536870912,
+    "allowedDownloadHosts": [
+      "github.com",
+      "release-assets.githubusercontent.com",
+      "objects.githubusercontent.com"
+    ],
+    "apiTimeoutSeconds": 30,
+    "downloadTimeoutMinutes": 10,
+    "autoCheckIntervalMinutes": 30
+  },
+  "runtimes": {
+    "pythonReleaseApi": "https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest",
+    "pythonSeries": "3.12",
+    "nodeIndexUrl": "https://nodejs.org/dist/index.json",
+    "nodeDistBaseUrl": "https://nodejs.org/dist/",
+    "nodePreferredMajor": "v24.",
+    "uvReleaseApi": "https://api.github.com/repos/astral-sh/uv/releases/latest",
+    "allowedDownloadHosts": [
+      "api.github.com",
+      "github.com",
+      "objects.githubusercontent.com",
+      "release-assets.githubusercontent.com",
+      "nodejs.org"
+    ],
+    "maxArchiveBytes": 146800640,
+    "maxExtractedBytes": 536870912,
+    "cacheTtlSeconds": 45,
+    "probeTimeoutMs": 4000
+  },
   "plans": {
     "codexDefaultUsd": 20,
     "antigravityPaidUsd": 20,
@@ -119,10 +156,24 @@
     ],
     "agyFallback": "agy.exe",
     "agyManifestRoot": "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/",
+    "agyAllowedHost": "storage.googleapis.com",
+    "agyAllowedPathPrefix": "/antigravity-public/antigravity-cli/",
+    "agyExpectedPublisher": "Google LLC",
     "agyMaxDownloadBytes": 1073741824,
     "agyUsageTimeoutMs": 15000,
     "agyModelsTimeoutMs": 15000,
     "agyPrintTimeout": "12s",
+    "antigravityModelEnums": {
+      "1401": "Claude Opus 5.5 (Medium)",
+      "1417": "Gemini 4 Argon (High)",
+      "1418": "Gemini 4 Argon (Medium)",
+      "1526": "Gemini 4 Hydrogen (Medium)",
+      "1530": "Gemini 4 Hydrogen (High)",
+      "1532": "Gemini 4 Neon (High)",
+      "1533": "Gemini 4 Neon (Medium)",
+      "1534": "Gemini 4 Neon (Low)",
+      "1535": "Gemini 4 Neon (XHigh)"
+    },
     "claudeEnvVar": "QUOTALAB_CLAUDE_BIN",
     "claudeHomeEnvVar": "CLAUDE_CONFIG_DIR",
     "claudeDefaultHomeDir": ".claude",
@@ -134,6 +185,11 @@
     ],
     "claudeFallback": "claude.exe",
     "claudeTimeoutMs": 15000,
+    "claudeModels": [
+      { "id": "claude-opus-4-6", "label": "Claude Opus 4.6", "pool": "claude", "efforts": ["low", "medium", "high", "max"] },
+      { "id": "claude-sonnet-4-6", "label": "Claude Sonnet 4.6", "pool": "claude", "efforts": ["low", "medium", "high", "max"] },
+      { "id": "claude-haiku-4-5", "label": "Claude Haiku 4.5", "pool": "claude", "efforts": ["low", "medium", "high"] }
+    ],
     "dockerEnvVar": "QUOTALAB_DOCKER_BIN",
     "dockerCandidates": ["%ProgramFiles%\\Docker\\Docker\\resources\\bin\\docker.exe"],
     "dockerFallback": "docker.exe",

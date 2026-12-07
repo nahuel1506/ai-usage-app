@@ -205,20 +205,23 @@ test('la equivalencia de un benchmark usa un rango si el contexto por llamada no
   assert.equal(priceBenchmarkTokens(tokens, 'gpt-6.9-unknown', 'Codex', 4, at), null);
 });
 
-test('la equivalencia por cuota requiere tres pares aislados de la misma ventana', async () => {
+test('la equivalencia por cuota requiere tres pares aislados de la misma ventana e incluye ceros observados sin sesgo', async () => {
   const { estimateBenchmarkValue } = await import('./benchmark-value.mjs');
   const sample = (rate, drop, status, elapsedMs = 60000) => ({
     usd: { low: rate, high: rate * 2 }, durationMs: elapsedMs,
-    hours: { Status: status, Drop: drop }, week: { Status: 'observed', Drop: drop / 10 },
+    hours: { Status: status, Drop: drop }, week: { Status: 'observed', Drop: drop === null ? null : drop / 10 },
   });
   const attempts = [
     sample(1, 5, 'observed'), sample(2, 7, 'observed'), sample(3, 8, 'observed'),
     sample(4, 30, 'shared'), sample(5, 40, 'discontinuity'), sample(6, 0, 'observed'),
+    sample(7, null, 'observed'), sample(8, -1, 'observed'),
   ];
   const value = estimateBenchmarkValue(attempts);
-  assert.deepEqual(value.block, { low: 30, high: 60, samples: 3, attempts: 15 });
-  assert.equal(value.week.samples, 5);
+  // Los 4 pares observados (5+7+8+0 = 20 %) suman $1+$2+$3+$6 = $12 -> $60-$120 por 100 % (sin sesgo por omitir el 0 % observado)
+  assert.deepEqual(value.block, { low: 60, high: 120, samples: 4, attempts: 20 });
+  assert.equal(value.week.samples, 6);
   assert.equal(estimateBenchmarkValue(attempts.slice(0, 2)).block.low, null);
+  assert.equal(estimateBenchmarkValue([sample(1, 0, 'observed'), sample(2, 0, 'observed'), sample(3, 0, 'observed')]).block.low, null);
   assert.equal(estimateBenchmarkValue([sample(1, 5, 'observed', 5 * 3600000 + 1)]).block.samples, 0);
 });
 
@@ -329,4 +332,42 @@ test('analyticsSummary detecta alertas de desperdicio (cache-bust, long-context 
   assert.equal(waste.longContext.count, 1);
   assert.equal(waste.toolLoop.count, 1);
   assert.equal(waste.cacheBust.topExamples[0].title, 'Chat pesado');
+});
+
+test('buildPeriodRollups coincide bit a bit con 3 llamadas independientes a buildPeriodAnalytics', async () => {
+  const { buildPeriodAnalytics, buildPeriodRollups, modelEffortLabels } = await import('./analytics/cost-analytics.mjs');
+  const now = Date.UTC(2026, 11, 6, 18, 0, 0);
+  const requests = [
+    { turn: 't1', time: now - 2 * 3_600_000, model: 'gpt-6.2-sol', effort: 'high', scope: 'same', usage: { input_tokens: 80_000, cached_input_tokens: 60_000, output_tokens: 1_200, reasoning_output_tokens: 400 } },
+    { turn: 't2', time: now - 3 * 86_400_000, model: 'gpt-6.1-terra', effort: 'medium', scope: 'same', usage: { input_tokens: 120_000, cached_input_tokens: 100_000, output_tokens: 900 } },
+    { turn: 't3', time: now - 15 * 86_400_000, model: 'gpt-6.2-sol', effort: 'low', scope: 'same', usage: { input_tokens: 45_000, cached_input_tokens: 20_000, output_tokens: 500 } },
+    { turn: 't4', time: now - 40 * 86_400_000, model: 'gpt-6.2-sol', effort: 'low', scope: 'same', usage: { input_tokens: 30_000, cached_input_tokens: 0, output_tokens: 300 } },
+  ];
+  const history = {
+    turns: new Map([
+      ['t1', { key: 't1', session: 's1', scope: 'same', composer: true, started: now - 2 * 3_600_000, models: ['gpt-6.2-sol'], efforts: ['high'], messages: new Map([['m1', { time: now - 2 * 3_600_000, preview: 'Hoy' }]]) }],
+      ['t2', { key: 't2', session: 's2', scope: 'same', composer: true, started: now - 3 * 86_400_000, models: ['gpt-6.1-terra'], efforts: ['medium'], messages: new Map([['m2', { time: now - 3 * 86_400_000, preview: 'Semana' }]]) }],
+      ['t3', { key: 't3', session: 's3', scope: 'same', composer: true, started: now - 15 * 86_400_000, models: ['gpt-6.2-sol'], efforts: ['low'], messages: new Map([['m3', { time: now - 15 * 86_400_000, preview: 'Mes' }]]) }],
+      ['t4', { key: 't4', session: 's4', scope: 'same', composer: true, started: now - 40 * 86_400_000, models: ['gpt-6.2-sol'], efforts: ['low'], messages: new Map([['m4', { time: now - 40 * 86_400_000, preview: 'Viejo' }]]) }],
+    ]),
+  };
+  const projectNames = new Map([['p1', 'Proyecto A'], ['p2', 'Proyecto B']]);
+  const sessionProjects = new Map([['s1', 'p1'], ['s2', 'p2'], ['s3', 'p1'], ['s4', 'p1']]);
+  const sessionTitles = new Map([['s1', 'Chat 1'], ['s2', 'Chat 2'], ['s3', 'Chat 3']]);
+  const turnQuotaMap = new Map();
+  const resolveRoot = k => k;
+  const labels = modelEffortLabels(requests, history, resolveRoot);
+  const measuredWindows = [];
+  const windowPrompts = new Map();
+
+  const rollup = buildPeriodRollups(
+    requests, history, now, 'codex', projectNames, sessionProjects, sessionTitles,
+    turnQuotaMap, resolveRoot, measuredWindows, windowPrompts, labels, new WeakMap(),
+  );
+  const expected = {
+    '24h': buildPeriodAnalytics(requests, history, now - 24 * 3_600_000, now, 'codex', 'hour', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveRoot, measuredWindows, windowPrompts, labels, new WeakMap()),
+    '7d': buildPeriodAnalytics(requests, history, now - 7 * 86_400_000, now, 'codex', '7d', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveRoot, measuredWindows, windowPrompts, labels, new WeakMap()),
+    '30d': buildPeriodAnalytics(requests, history, now - 30 * 86_400_000, now, 'codex', '30d', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveRoot, measuredWindows, windowPrompts, labels, new WeakMap()),
+  };
+  assert.deepEqual(rollup, expected);
 });

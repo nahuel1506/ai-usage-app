@@ -173,6 +173,21 @@ function hasCoverageGap(coverage, from) {
     || coverage.truncatedFiles > 0 || coverage.skippedFiles > 0 || coverage.malformedLines > 0;
 }
 
+const RESET_JITTER_MS = 2000;
+const AGY_REPLICA_JITTER_PP = 1.0;
+const PREMATURE_SWITCH_MS = 120_000;
+const CROSS_RESET_MAX_BLIND_MS = 120_000;
+const CROSS_RESET_EXACT_GAP_MS = 95_000;
+
+function isPrematureResetJump(prevReset, prevUsed, nextReset, nextUsed, nextTime, minutes) {
+  if (!Number.isFinite(prevReset) || !Number.isFinite(nextReset)) return false;
+  if (!(prevReset > nextTime + PREMATURE_SWITCH_MS)) return false;
+  if (Math.abs(nextReset - prevReset) <= PREMATURE_SWITCH_MS) return false;
+  // Idle 5h windows slide forward while usedPercent === 0; only flag when active usage existed.
+  if (minutes === 300) return prevUsed > 0 && nextUsed > 0;
+  return prevUsed > 0;
+}
+
 function measureWindow(minutes, samples, turn, turnIndex, pool = null) {
   const members = turn.members ?? new Set([turn.reference]);
   const { start, end } = turnBounds(turn);
@@ -198,29 +213,142 @@ function measureWindow(minutes, samples, turn, turnIndex, pool = null) {
   };
   if (!left || !right || left.time >= right.time) return result;
   if (left.accountComparable === false || right.accountComparable === false) return result;
+  if (left.plan && right.plan && left.plan !== right.plan) return { ...result, status: 'discontinuity' };
 
   const reset = Date.parse(left.resetsAt);
-  const usedBySource = new Map();
+  const rightReset = Date.parse(right.resetsAt);
   const agyEndpoints = left.source === 'agy-cli' && right.source === 'agy-cli';
-  let fluctuated = false;
-  if (right.usedPercent < left.usedPercent) return { ...result, status: 'discontinuity' };
-
   const intervalStart = lowerBound(samples, left.time, relStart, relEnd);
   const intervalEnd = lowerBound(samples, right.time + 1, intervalStart, relEnd);
+  const intervalRows = [];
   for (let i = intervalStart; i < intervalEnd; i++) {
     const row = samples[i];
     if (agyEndpoints && row.source !== 'agy-cli') continue;
+    if (left.plan && row.plan && left.plan !== row.plan) return { ...result, status: 'discontinuity' };
+    intervalRows.push(row);
+  }
+
+  // Case 1: Fresh window activation from idle 0% (first prompt after a reset where resetsAt slid or locked).
+  const isFreshStart = left.usedPercent === 0 && right.usedPercent > 0
+    && Number.isFinite(rightReset) && rightReset > right.time
+    && (!Number.isFinite(reset)
+      || reset <= right.time
+      || (rightReset >= reset && (rightReset - reset) <= (right.time - left.time) + 120_000));
+  if (isFreshStart && (!Number.isFinite(reset) || Math.abs(rightReset - reset) > RESET_JITTER_MS || reset <= right.time)) {
+    let sawPositive = false;
+    let fluctuated = false;
+    const usedBySource = new Map();
+    let validFresh = true;
+    for (const row of intervalRows) {
+      const rReset = Date.parse(row.resetsAt);
+      if (row.usedPercent === 0) {
+        if (sawPositive) { validFresh = false; break; }
+        continue;
+      }
+      sawPositive = true;
+      const decreased = row.usedPercent < (usedBySource.get(row.source) ?? -Infinity);
+      fluctuated ||= decreased;
+      if (!Number.isFinite(rReset) || Math.abs(rReset - rightReset) > RESET_JITTER_MS || rReset <= row.time
+          || (decreased && !agyEndpoints)) {
+        validFresh = false;
+        break;
+      }
+      usedBySource.set(row.source, row.usedPercent);
+    }
+    if (validFresh && sawPositive) {
+      const deltaPp = Number(right.usedPercent.toFixed(6));
+      const otherTurns = overlappingTurns(turnIndex, members, left.time, right.time, pool);
+      const status = !result.hasStart || !result.hasEnd ? 'partial' : otherTurns ? 'shared' : 'observed';
+      if (!otherTurns && hasCoverageGap(turnIndex.coverage, left.time))
+        return { ...result, status: 'coverage-incomplete', resetsAt: right.resetsAt, plan: right.plan ?? left.plan };
+      return {
+        ...result, status, deltaPp, otherTurns, resetsAt: right.resetsAt, plan: right.plan ?? left.plan,
+        ...(fluctuated ? { fluctuated: true } : {}),
+      };
+    }
+  }
+
+  // Case 2: Genuine scheduled reset occurred strictly between left.time and right.time.
+  const minWindowSpanMs = Math.max(60_000, (minutes - 5) * 60_000);
+  const isScheduledReset = Number.isFinite(reset) && Number.isFinite(rightReset)
+    && left.time < reset && reset <= right.time && rightReset > right.time
+    && (rightReset - reset) >= minWindowSpanMs;
+  if (isScheduledReset) {
+    let prePeak = left.usedPercent;
+    let lastPreTime = left.time;
+    let enteredNewWindow = false;
+    let fluctuated = false;
+    const oldUsedBySource = new Map();
+    const newUsedBySource = new Map();
+    let validCross = true;
+    for (const row of intervalRows) {
+      const rReset = Date.parse(row.resetsAt);
+      const inOld = Number.isFinite(rReset) && Math.abs(rReset - reset) <= RESET_JITTER_MS && row.time <= reset + 5000;
+      const inNew = Number.isFinite(rReset) && Math.abs(rReset - rightReset) <= RESET_JITTER_MS && row.time >= reset - 5000;
+      const isIdleBetween = row.usedPercent === 0 && row.time >= reset - RESET_JITTER_MS;
+      if (inOld && !enteredNewWindow) {
+        const decreased = row.usedPercent < (oldUsedBySource.get(row.source) ?? -Infinity);
+        fluctuated ||= decreased;
+        if (decreased && !agyEndpoints) { validCross = false; break; }
+        oldUsedBySource.set(row.source, row.usedPercent);
+        if (row.usedPercent > prePeak) prePeak = row.usedPercent;
+        if (row.time > lastPreTime) lastPreTime = row.time;
+      } else if (inNew) {
+        enteredNewWindow = true;
+        const decreased = row.usedPercent < (newUsedBySource.get(row.source) ?? -Infinity);
+        fluctuated ||= decreased;
+        if (decreased && !agyEndpoints) { validCross = false; break; }
+        newUsedBySource.set(row.source, row.usedPercent);
+      } else if (isIdleBetween) {
+        enteredNewWindow = true;
+      } else {
+        validCross = false;
+        break;
+      }
+    }
+    const preGapMs = Math.max(0, reset - lastPreTime);
+    if (validCross && enteredNewWindow && preGapMs <= CROSS_RESET_MAX_BLIND_MS) {
+      const preDrop = Math.max(0, prePeak - left.usedPercent);
+      const postDrop = Math.max(0, right.usedPercent);
+      const deltaPp = Number((preDrop + postDrop).toFixed(6));
+      const otherTurns = overlappingTurns(turnIndex, members, left.time, right.time, pool);
+      const tightPre = preGapMs <= CROSS_RESET_EXACT_GAP_MS && prePeak < 99.9;
+      const status = !result.hasStart || !result.hasEnd || !tightPre ? 'partial' : otherTurns ? 'shared' : 'observed';
+      if (!otherTurns && hasCoverageGap(turnIndex.coverage, left.time))
+        return { ...result, status: 'coverage-incomplete', resetsAt: right.resetsAt, plan: right.plan ?? left.plan };
+      return {
+        ...result, status, deltaPp, otherTurns, crossedReset: true, resetsAt: right.resetsAt, plan: right.plan ?? left.plan,
+        ...(fluctuated ? { fluctuated: true } : {}),
+      };
+    }
+    return { ...result, status: 'discontinuity' };
+  }
+
+  // Case 3: Standard single-window measurement.
+  const usedBySource = new Map();
+  let fluctuated = false;
+  if (right.usedPercent < left.usedPercent) {
+    const minorAgyJitter = agyEndpoints
+      && Number.isFinite(reset) && Number.isFinite(rightReset)
+      && Math.abs(rightReset - reset) <= RESET_JITTER_MS
+      && rightReset > right.time
+      && (left.usedPercent - right.usedPercent) <= AGY_REPLICA_JITTER_PP;
+    if (!minorAgyJitter) return { ...result, status: 'discontinuity' };
+    fluctuated = true;
+  }
+
+  for (const row of intervalRows) {
     const nextReset = Date.parse(row.resetsAt);
     const decreased = row.usedPercent < (usedBySource.get(row.source) ?? -Infinity);
     fluctuated ||= decreased;
     const differs = !Number.isFinite(reset) || !Number.isFinite(nextReset) ||
-      Math.abs(nextReset - reset) > 2000 || nextReset <= row.time ||
-      (left.plan && row.plan && left.plan !== row.plan) || (decreased && !agyEndpoints);
+      Math.abs(nextReset - reset) > RESET_JITTER_MS || nextReset <= row.time ||
+      (decreased && !agyEndpoints);
     if (differs) return { ...result, status: 'discontinuity' };
     usedBySource.set(row.source, row.usedPercent);
   }
 
-  const deltaPp = Number((right.usedPercent - left.usedPercent).toFixed(6));
+  const deltaPp = Number(Math.max(0, right.usedPercent - left.usedPercent).toFixed(6));
   const otherTurns = overlappingTurns(turnIndex, members, left.time, right.time, pool);
   const status = !result.hasStart || !result.hasEnd ? 'partial' : otherTurns ? 'shared' : 'observed';
   if (!otherTurns && hasCoverageGap(turnIndex.coverage, left.time))
@@ -238,44 +366,104 @@ export function interactionQuota(series, turn, history) {
 
 function quotaPeriods(samples, minutes) {
   const duration = minutes * 60_000;
-  const readings = samples.flatMap(sample => {
+  const rawReadings = samples.flatMap(sample => {
     const reset = Date.parse(sample.resetsAt);
-    return sample.time >= reset - duration - 2000 && sample.time < reset ? [{ sample, reset }] : [];
+    return sample.time >= reset - duration - RESET_JITTER_MS && sample.time < reset ? [{ sample, reset }] : [];
   });
-  const resets = [...new Set(readings
-    .filter(({ sample }) => minutes !== 300 || sample.usedPercent > 0)
-    .map(({ reset }) => reset))].sort((a, b) => a - b);
-  const periods = [];
-  for (const reset of resets) {
-    // The provider can report the same reset a second or two apart.
-    if (reset - (periods.at(-1)?.time ?? -Infinity) > 2000)
-      periods.push({ time: reset, start: reset - duration, end: reset, samples: [] });
-  }
-  for (const { sample, reset } of readings) {
-    const period = periods[lowerBound(periods, reset - 2000)];
-    if (period && period.time <= reset + 2000 && sample.time >= period.start) {
-      period.samples.push(sample);
-      period.end = Math.max(period.end, reset);
+
+  // Tag chronological regimes so premature reset jumps (e.g., switching accounts back and forth)
+  // never merge disjoint episodes that happen to share a future resetsAt timestamp.
+  let regime = 0;
+  let lastActiveReset = NaN;
+  let lastActiveUsed = 0;
+  let lastPlan = null;
+  const readings = [];
+  for (const item of rawReadings) {
+    const { sample, reset } = item;
+    if ((sample.plan && lastPlan && sample.plan !== lastPlan)
+        || isPrematureResetJump(lastActiveReset, lastActiveUsed, reset, sample.usedPercent, sample.time, minutes)) {
+      regime++;
     }
+    if (sample.usedPercent > 0 || minutes !== 300) {
+      lastActiveReset = reset;
+      lastActiveUsed = sample.usedPercent;
+    }
+    if (sample.plan) lastPlan = sample.plan;
+    readings.push({ sample, reset, regime });
   }
-  const confirmed = periods.flatMap(period => {
-    const segments = [];
-    for (const sample of period.samples) {
-      let active = segments.at(-1);
-      if (!active || (sample.plan && active.plan && sample.plan !== active.plan)) {
-        if (active) active.end = sample.time;
-        active = {
-          ...period, episode: segments.length, plan: sample.plan,
-          start: active ? sample.time : period.start, samples: [],
-        };
-        segments.push(active);
+
+  const regimeGroups = new Map();
+  for (const r of readings) {
+    let bucket = regimeGroups.get(r.regime);
+    if (!bucket) { bucket = []; regimeGroups.set(r.regime, bucket); }
+    bucket.push(r);
+  }
+
+  const confirmed = [];
+  for (const [regimeId, group] of regimeGroups) {
+    const resets = [...new Set(group
+      .filter(({ sample }) => minutes !== 300 || sample.usedPercent > 0)
+      .map(({ reset }) => reset))].sort((a, b) => a - b);
+    const periods = [];
+    for (const reset of resets) {
+      if (reset - (periods.at(-1)?.time ?? -Infinity) > RESET_JITTER_MS)
+        periods.push({ time: reset, start: reset - duration, end: reset, samples: [], regimeId });
+    }
+    for (const { sample, reset } of group) {
+      const period = periods[lowerBound(periods, reset - RESET_JITTER_MS)];
+      if (period && period.time <= reset + RESET_JITTER_MS && sample.time >= period.start) {
+        period.samples.push(sample);
+        period.end = Math.max(period.end, reset);
       }
-      active.plan ??= sample.plan;
-      active.samples.push(sample);
     }
-    return segments.filter(segment => segment.samples.some(sample => sample.usedPercent > 0) ||
-      (minutes !== 300 && (segment.samples.at(-1)?.time - segment.samples[0]?.time) > 2000));
-  }).sort((a, b) => a.samples[0].time - b.samples[0].time);
+    // Attach the most recent idle 0% anchor right before a fresh 5h window activation so the first
+    // prompt after a reset is also measured cleanly inside its confirmed period.
+    if (minutes === 300) {
+      const idleZeros = group.filter(r => r.sample.usedPercent === 0);
+      for (const period of periods) {
+        if (!period.samples.length || period.samples[0].usedPercent <= 0) continue;
+        const firstPos = period.samples[0];
+        let anchor = null;
+        for (let i = idleZeros.length - 1; i >= 0; i--) {
+          const z = idleZeros[i];
+          if (z.sample.time >= firstPos.time) continue;
+          if (firstPos.time - z.sample.time > BEFORE_MS + 120_000) break;
+          if (z.reset <= period.time + RESET_JITTER_MS
+              && (period.time - z.reset) <= (firstPos.time - z.sample.time) + 120_000) {
+            anchor = z.sample;
+            break;
+          }
+        }
+        if (anchor && !period.samples.includes(anchor)) {
+          period.samples.unshift(anchor);
+          period.start = Math.min(period.start, anchor.time);
+        }
+      }
+    }
+    for (const period of periods) {
+      const segments = [];
+      for (const sample of period.samples) {
+        let active = segments.at(-1);
+        if (!active || (sample.plan && active.plan && sample.plan !== active.plan)) {
+          if (active) active.end = sample.time;
+          active = {
+            ...period, episode: regimeId > 0 ? `${regimeId}-${segments.length}` : segments.length, plan: sample.plan,
+            start: active ? sample.time : period.start, samples: [],
+          };
+          segments.push(active);
+        }
+        active.plan ??= sample.plan;
+        active.samples.push(sample);
+      }
+      for (const segment of segments) {
+        if (segment.samples.some(sample => sample.usedPercent > 0) ||
+            (minutes !== 300 && (segment.samples.at(-1)?.time - segment.samples[0]?.time) > RESET_JITTER_MS)) {
+          confirmed.push(segment);
+        }
+      }
+    }
+  }
+  confirmed.sort((a, b) => a.samples[0].time - b.samples[0].time);
   for (let index = 1; index < confirmed.length; index++) {
     const previous = confirmed[index - 1];
     const next = confirmed[index];
@@ -401,6 +589,12 @@ export function turnQuotaLedger(series, turns, history, windows) {
     const entries = byTurn.get(turn.reference) ?? [];
     return [turn.reference, impacts.map(impact => {
       if (impact.status === 'shared' || impact.otherTurns || !Number.isFinite(impact.deltaPp)) return impact;
+      if (impact.crossedReset) {
+        const sameBucket = entries.filter(({ window }) => window.minutes === impact.minutes && window.pool === (impact.pool ?? 'codex'));
+        if (sameBucket.some(({ record }) => record.status === 'shared'))
+          return { ...impact, status: 'shared', deltaPp: null };
+        return impact;
+      }
       const after = Date.parse(impact.after?.at);
       const reset = Date.parse(impact.resetsAt);
       const match = entries.find(({ window }) => window.minutes === impact.minutes && window.pool === (impact.pool ?? 'codex')
@@ -439,4 +633,128 @@ export function sessionQuotaHistory(windows, selectedSession) {
     }
   }
   return { weeks, blocks, current };
+}
+
+/**
+ * Derives an empirically grounded weekly-per-5h quota ratio per (pool, plan) strictly from
+ * contiguous, monotonic, same-window segments in the account's recorded quota telemetry.
+ * Refuses to emit weak calibrations (requires sumWeek >= 5, sum5h >= 25, error bound <= 20 %).
+ */
+export function empiricalWeeklyCalibration(series) {
+  const buckets = new Map();
+  for (const [key, value] of series) {
+    const { pool = 'codex', minutes, samples } = Array.isArray(value)
+      ? { minutes: key, samples: value }
+      : value;
+    if (minutes !== 300 && minutes !== 10080) continue;
+    let entry = buckets.get(pool);
+    if (!entry) {
+      entry = { short: [], week: [] };
+      buckets.set(pool, entry);
+    }
+    if (minutes === 300) entry.short = samples;
+    else entry.week = samples;
+  }
+
+  const results = [];
+  for (const [pool, { short, week }] of buckets) {
+    if (!short.length || !week.length) continue;
+    // Align 5h and weekly samples captured within 2 seconds of each other.
+    const pairedByPlan = new Map();
+    let wi = 0;
+    for (const s5 of short) {
+      if (!Number.isFinite(s5.usedPercent) || !Number.isFinite(s5.time)) continue;
+      while (wi + 1 < week.length && week[wi + 1].time <= s5.time + RESET_JITTER_MS && week[wi].time < s5.time - RESET_JITTER_MS) {
+        wi++;
+      }
+      let best = null;
+      let bestDiff = RESET_JITTER_MS + 1;
+      for (let j = Math.max(0, wi - 1); j < Math.min(week.length, wi + 3); j++) {
+        const sw = week[j];
+        if (!Number.isFinite(sw.usedPercent) || !Number.isFinite(sw.time)) continue;
+        const diff = Math.abs(sw.time - s5.time);
+        if (diff < bestDiff) {
+          bestDiff = diff;
+          best = sw;
+        }
+      }
+      if (!best) continue;
+      const plan = (s5.plan ?? best.plan ?? '').trim().toLowerCase();
+      if (s5.plan && best.plan && s5.plan.trim().toLowerCase() !== best.plan.trim().toLowerCase()) continue;
+      const pReset = Date.parse(s5.resetsAt);
+      const sReset = Date.parse(best.resetsAt);
+      if (!Number.isFinite(pReset) || !Number.isFinite(sReset)) continue;
+      let list = pairedByPlan.get(plan);
+      if (!list) { list = []; pairedByPlan.set(plan, list); }
+      list.push({ time: s5.time, pUsed: s5.usedPercent, sUsed: best.usedPercent, pReset, sReset });
+    }
+
+    for (const [plan, pts] of pairedByPlan) {
+      if (pts.length < 2) continue;
+      const isIntegerMeter = pts.every(pt =>
+        Math.abs(pt.pUsed - Math.round(pt.pUsed)) < 1e-4 && Math.abs(pt.sUsed - Math.round(pt.sUsed)) < 1e-4);
+
+      const segments = [];
+      let cur = [pts[0]];
+      for (let i = 1; i < pts.length; i++) {
+        const prev = cur.at(-1);
+        const next = pts[i];
+        const pResetChanged = Math.abs(next.pReset - prev.pReset) > 120_000;
+        const sResetChanged = Math.abs(next.sReset - prev.sReset) > 120_000;
+        const dropped = next.pUsed < prev.pUsed || next.sUsed < prev.sUsed;
+        if (pResetChanged || sResetChanged || dropped) {
+          segments.push(cur);
+          cur = [next];
+        } else {
+          cur.push(next);
+        }
+      }
+      segments.push(cur);
+
+      let sum5h = 0;
+      let sumWeek = 0;
+      let usedSegments = 0;
+      for (const seg of segments) {
+        if (seg.length < 2) continue;
+        let dp = seg.at(-1).pUsed - seg[0].pUsed;
+        let ds = seg.at(-1).sUsed - seg[0].sUsed;
+        // On integer meters, when a segment crosses >= 2 weekly boundaries, measure tick-to-tick
+        // between the first weekly flip and the last weekly flip to cancel initial fractional carry-over.
+        if (isIntegerMeter && ds >= 2) {
+          const firstFlip = seg.find(pt => pt.sUsed > seg[0].sUsed);
+          const lastVal = seg.at(-1).sUsed;
+          const lastFlip = firstFlip ? seg.find(pt => pt.sUsed === lastVal) : null;
+          if (firstFlip && lastFlip && lastFlip.sUsed > firstFlip.sUsed && lastFlip.pUsed > firstFlip.pUsed) {
+            dp = lastFlip.pUsed - firstFlip.pUsed;
+            ds = lastFlip.sUsed - firstFlip.sUsed;
+          }
+        }
+        if (dp >= 4 && ds >= 0) {
+          sum5h += dp;
+          sumWeek += ds;
+          usedSegments++;
+        }
+      }
+
+      if (sumWeek < 5 || sum5h < 25 || usedSegments === 0) continue;
+      const weeklyPer5h = sumWeek / sum5h;
+      if (weeklyPer5h < 0.01 || weeklyPer5h > 1.0) continue;
+      const maxRelativeErrorPct = isIntegerMeter
+        ? Math.min(100, Math.max(1, Math.round((Math.sqrt(usedSegments) / sumWeek) * 100)))
+        : 2;
+      if (maxRelativeErrorPct > 20) continue;
+      results.push({
+        pool,
+        plan,
+        isIntegerMeter,
+        sum5h: Number(sum5h.toFixed(2)),
+        sumWeek: Number(sumWeek.toFixed(2)),
+        segments: usedSegments,
+        weeklyPer5h: Number(weeklyPer5h.toFixed(5)),
+        ratio5hPer1PctWeek: Number((sum5h / sumWeek).toFixed(2)),
+        maxRelativeErrorPct,
+      });
+    }
+  }
+  return results;
 }

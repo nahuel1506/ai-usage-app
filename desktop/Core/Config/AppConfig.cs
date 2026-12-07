@@ -17,9 +17,60 @@ internal sealed class AppConfig
 
     internal string DataDir { get; private set; } = DefaultDataDir();
     internal CollectorSettings Collector { get; } = new();
+    internal PricingSettings Pricing { get; } = new();
+    internal UpdateSettings Updates { get; } = new();
+    internal RuntimeSettings Runtimes { get; } = new();
     internal PlanSettings Plans { get; } = new();
     internal BenchmarkSettings Benchmarks { get; } = new();
     internal ToolSettings Tools { get; } = new();
+
+    internal sealed class PricingSettings
+    {
+        public string CatalogUrl { get; set; } = "https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json";
+        public int SyncIntervalHours { get; set; } = 24;
+        public int FetchTimeoutMs { get; set; } = 8000;
+        public long MaxResponseBytes { get; set; } = 15L * 1024L * 1024L;
+    }
+
+    internal sealed class UpdateSettings
+    {
+        public string[] Repositories { get; set; } = ["nahuel1506/quotalab", "nahuel1506/ai-usage-app"];
+        public string PackageName { get; set; } = "QuotaLab-win-x64.exe";
+        public string Arm64PackageName { get; set; } = "QuotaLab-win-arm64.exe";
+        public string LegacyPackageName { get; set; } = "AI-Usage-Intelligence-win-x64.exe";
+        public long MaxPackageBytes { get; set; } = 512L * 1024L * 1024L;
+        public string[] AllowedDownloadHosts { get; set; } =
+        [
+            "github.com",
+            "release-assets.githubusercontent.com",
+            "objects.githubusercontent.com",
+        ];
+        public int ApiTimeoutSeconds { get; set; } = 30;
+        public int DownloadTimeoutMinutes { get; set; } = 10;
+        public int AutoCheckIntervalMinutes { get; set; } = 30;
+    }
+
+    internal sealed class RuntimeSettings
+    {
+        public string PythonReleaseApi { get; set; } = "https://api.github.com/repos/astral-sh/python-build-standalone/releases/latest";
+        public string PythonSeries { get; set; } = "3.12";
+        public string NodeIndexUrl { get; set; } = "https://nodejs.org/dist/index.json";
+        public string NodeDistBaseUrl { get; set; } = "https://nodejs.org/dist/";
+        public string NodePreferredMajor { get; set; } = "v24.";
+        public string UvReleaseApi { get; set; } = "https://api.github.com/repos/astral-sh/uv/releases/latest";
+        public string[] AllowedDownloadHosts { get; set; } =
+        [
+            "api.github.com",
+            "github.com",
+            "objects.githubusercontent.com",
+            "release-assets.githubusercontent.com",
+            "nodejs.org",
+        ];
+        public long MaxArchiveBytes { get; set; } = 140L * 1024L * 1024L;
+        public long MaxExtractedBytes { get; set; } = 512L * 1024L * 1024L;
+        public int CacheTtlSeconds { get; set; } = 45;
+        public int ProbeTimeoutMs { get; set; } = 4000;
+    }
 
     internal sealed class CollectorSettings
     {
@@ -45,6 +96,7 @@ internal sealed class AppConfig
             ["plus"] = 20,
             ["prolite"] = 100,
             ["pro100"] = 100,
+            ["prostandard"] = 100,
             ["team"] = 30,
             ["business"] = 30,
             ["pro"] = 200,
@@ -117,6 +169,9 @@ internal sealed class AppConfig
         ];
         public string AgyFallback { get; set; } = "agy.exe";
         public string AgyManifestRoot { get; set; } = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/";
+        public string AgyAllowedHost { get; set; } = "storage.googleapis.com";
+        public string AgyAllowedPathPrefix { get; set; } = "/antigravity-public/antigravity-cli/";
+        public string AgyExpectedPublisher { get; set; } = "Google LLC";
         public long AgyMaxDownloadBytes { get; set; } = 1024L * 1024L * 1024L;
 
         public string ClaudeEnvVar { get; set; } = "QUOTALAB_CLAUDE_BIN";
@@ -141,6 +196,18 @@ internal sealed class AppConfig
 
     internal static string CanonicalDefaultDataDir() =>
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "QuotaLab");
+
+    /// <summary>
+    /// Isolated per-user directory for QuotaLab-managed portable runtimes (Python, Node.js, uv).
+    /// Placed directly under %LOCALAPPDATA% (outside %LOCALAPPDATA%\QuotaLab) so isolated benchmark
+    /// agents never see QuotaLab data AND Windows automatically inherits CodexSandboxUsers RX ACLs.
+    /// </summary>
+    internal static string ManagedRuntimesRoot() =>
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "QuotaLab-Runtimes");
+
+    internal static string ManagedPythonPath() => Path.Combine(ManagedRuntimesRoot(), "python", "python.exe");
+    internal static string ManagedNodePath() => Path.Combine(ManagedRuntimesRoot(), "node", "node.exe");
+    internal static string ManagedUvxPath() => Path.Combine(ManagedRuntimesRoot(), "uv", "uvx.exe");
 
     internal static string DataLocationPointerPath() =>
         Path.Combine(CanonicalDefaultDataDir(), "data-location.txt");
@@ -252,19 +319,48 @@ internal sealed class AppConfig
 
     internal string ResolveNode()
     {
-        string[] candidates = PortableRuntime.Root is { } root
-            ? [Path.Combine(root, "runtime", "node.exe"), .. Tools.NodeCandidates]
-            : Tools.NodeCandidates;
-        return ResolveExecutable(Tools.NodeEnvVar, candidates, Tools.NodeFallback, requireExists: false)!;
+        var saved = AppSettings.Load().NodeExecutablePath;
+        var list = new List<string>();
+        if (!string.IsNullOrWhiteSpace(saved)) list.Add(saved);
+        list.Add(ManagedNodePath());
+        if (PortableRuntime.Root is { } root) list.Add(Path.Combine(root, "runtime", "node.exe"));
+        list.AddRange(Tools.NodeCandidates);
+        return ResolveExecutable(Tools.NodeEnvVar, [.. list], Tools.NodeFallback, requireExists: false)!;
     }
-    internal string ResolvePython() => ResolveExecutable(Tools.PythonEnvVar, Tools.PythonCandidates, Tools.PythonFallback, requireExists: false)!;
+
+    internal string ResolvePython()
+    {
+        var saved = AppSettings.Load().PythonExecutablePath;
+        var list = new List<string>();
+        if (!string.IsNullOrWhiteSpace(saved)) list.Add(saved);
+        list.Add(ManagedPythonPath());
+        list.AddRange(Tools.PythonCandidates);
+        return ResolveExecutable(Tools.PythonEnvVar, [.. list], Tools.PythonFallback, requireExists: false)!;
+    }
+
     internal string? ResolveAgy(bool requireExists = true) =>
         ResolveExecutable(Tools.AgyEnvVar, Tools.AgyCandidates, Tools.AgyFallback, requireExists, "AGY_BIN");
     internal string? ResolveClaude(bool requireExists = true) =>
         ResolveExecutable(Tools.ClaudeEnvVar, Tools.ClaudeCandidates, Tools.ClaudeFallback, requireExists, "CLAUDE_BIN");
-    internal string? ResolveDocker(bool requireExists = true) =>
-        ResolveExecutable(Tools.DockerEnvVar, Tools.DockerCandidates, Tools.DockerFallback, requireExists);
-    internal string ResolveUvx() => ResolveExecutable(Tools.UvxEnvVar, Tools.UvxCandidates, Tools.UvxFallback, requireExists: false)!;
+
+    internal string? ResolveDocker(bool requireExists = true)
+    {
+        var saved = AppSettings.Load().DockerExecutablePath;
+        var list = new List<string>();
+        if (!string.IsNullOrWhiteSpace(saved)) list.Add(saved);
+        list.AddRange(Tools.DockerCandidates);
+        return ResolveExecutable(Tools.DockerEnvVar, [.. list], Tools.DockerFallback, requireExists);
+    }
+
+    internal string ResolveUvx()
+    {
+        var saved = AppSettings.Load().UvxExecutablePath;
+        var list = new List<string>();
+        if (!string.IsNullOrWhiteSpace(saved)) list.Add(saved);
+        list.Add(ManagedUvxPath());
+        list.AddRange(Tools.UvxCandidates);
+        return ResolveExecutable(Tools.UvxEnvVar, [.. list], Tools.UvxFallback, requireExists: false)!;
+    }
 
     internal string ResolveCodexHome()
     {
@@ -276,8 +372,6 @@ internal sealed class AppConfig
         }
         return Path.GetFullPath(Environment.ExpandEnvironmentVariables(home.Trim()));
     }
-
-    internal string ResolveCodexAuthPath() => Path.Combine(ResolveCodexHome(), "auth.json");
 
     internal string ResolveAntigravityHome()
     {
@@ -361,11 +455,25 @@ internal sealed class AppConfig
         return requireExists ? null : fallback;
     }
 
-    internal static string? FindOnPath(string fileName)
+    internal static bool IsWindowsStoreStub(string path)
     {
-        if (string.IsNullOrWhiteSpace(fileName)) return null;
+        try
+        {
+            if (!path.Contains(@"\Microsoft\WindowsApps\", StringComparison.OrdinalIgnoreCase)) return false;
+            var info = new FileInfo(path);
+            return info.Exists && info.Length == 0;
+        }
+        catch { return false; }
+    }
+
+    internal static string? FindOnPath(string fileName) =>
+        FindAllOnPath(fileName).FirstOrDefault();
+
+    internal static IEnumerable<string> FindAllOnPath(string fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName)) yield break;
         var pathEnv = Environment.GetEnvironmentVariable("PATH");
-        if (string.IsNullOrWhiteSpace(pathEnv)) return null;
+        if (string.IsNullOrWhiteSpace(pathEnv)) yield break;
         var exts = Path.HasExtension(fileName) ? [""] : new[] { ".exe", ".cmd", ".bat", "" };
         foreach (var rawDir in pathEnv.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
@@ -373,15 +481,12 @@ internal sealed class AppConfig
             if (string.IsNullOrEmpty(dir)) continue;
             foreach (var ext in exts)
             {
-                try
-                {
-                    var full = Path.Combine(dir, fileName + ext);
-                    if (File.Exists(full)) return full;
-                }
-                catch (ArgumentException) { }
+                string full;
+                try { full = Path.Combine(dir, fileName + ext); }
+                catch (ArgumentException) { continue; }
+                if (File.Exists(full) && !IsWindowsStoreStub(full)) yield return full;
             }
         }
-        return null;
     }
 
     private static AppConfig Load()
@@ -429,6 +534,42 @@ internal sealed class AppConfig
                         .Select(e => e.GetInt32()).ToArray();
                     if (arr.Length > 0) cfg.Collector.ReconnectBackoffSeconds = arr;
                 }
+            }
+
+            if (root.TryGetProperty("pricing", out var pricing) && pricing.ValueKind == JsonValueKind.Object)
+            {
+                if (TryStr(pricing, "catalogUrl", out var cu)) cfg.Pricing.CatalogUrl = cu;
+                if (TryInt(pricing, "syncIntervalHours", 1, 168, out var sih)) cfg.Pricing.SyncIntervalHours = sih;
+                if (TryInt(pricing, "fetchTimeoutMs", 1000, 60000, out var ftm)) cfg.Pricing.FetchTimeoutMs = ftm;
+                if (TryLong(pricing, "maxResponseBytes", 64L * 1024, 64L * 1024 * 1024, out var mrb)) cfg.Pricing.MaxResponseBytes = mrb;
+            }
+
+            if (root.TryGetProperty("updates", out var upd) && upd.ValueKind == JsonValueKind.Object)
+            {
+                if (TryStrArray(upd, "repositories", out var repos) && repos.Length > 0) cfg.Updates.Repositories = repos;
+                if (TryStr(upd, "packageName", out var pkg)) cfg.Updates.PackageName = pkg;
+                if (TryStr(upd, "arm64PackageName", out var armPkg)) cfg.Updates.Arm64PackageName = armPkg;
+                if (TryStr(upd, "legacyPackageName", out var lpkg)) cfg.Updates.LegacyPackageName = lpkg;
+                if (TryLong(upd, "maxPackageBytes", 10L * 1024 * 1024, 2L * 1024 * 1024 * 1024, out var mpb)) cfg.Updates.MaxPackageBytes = mpb;
+                if (TryStrArray(upd, "allowedDownloadHosts", out var adh) && adh.Length > 0) cfg.Updates.AllowedDownloadHosts = adh;
+                if (TryInt(upd, "apiTimeoutSeconds", 5, 180, out var ats)) cfg.Updates.ApiTimeoutSeconds = ats;
+                if (TryInt(upd, "downloadTimeoutMinutes", 1, 60, out var dtm)) cfg.Updates.DownloadTimeoutMinutes = dtm;
+                if (TryInt(upd, "autoCheckIntervalMinutes", 5, 1440, out var acm)) cfg.Updates.AutoCheckIntervalMinutes = acm;
+            }
+
+            if (root.TryGetProperty("runtimes", out var rt) && rt.ValueKind == JsonValueKind.Object)
+            {
+                if (TryStr(rt, "pythonReleaseApi", out var pra)) cfg.Runtimes.PythonReleaseApi = pra;
+                if (TryStr(rt, "pythonSeries", out var ps)) cfg.Runtimes.PythonSeries = ps;
+                if (TryStr(rt, "nodeIndexUrl", out var niu)) cfg.Runtimes.NodeIndexUrl = niu;
+                if (TryStr(rt, "nodeDistBaseUrl", out var ndb)) cfg.Runtimes.NodeDistBaseUrl = ndb;
+                if (TryStr(rt, "nodePreferredMajor", out var npm)) cfg.Runtimes.NodePreferredMajor = npm;
+                if (TryStr(rt, "uvReleaseApi", out var ura)) cfg.Runtimes.UvReleaseApi = ura;
+                if (TryStrArray(rt, "allowedDownloadHosts", out var rdh) && rdh.Length > 0) cfg.Runtimes.AllowedDownloadHosts = rdh;
+                if (TryLong(rt, "maxArchiveBytes", 10L * 1024 * 1024, 1024L * 1024 * 1024, out var mab)) cfg.Runtimes.MaxArchiveBytes = mab;
+                if (TryLong(rt, "maxExtractedBytes", 32L * 1024 * 1024, 2L * 1024 * 1024 * 1024, out var meb)) cfg.Runtimes.MaxExtractedBytes = meb;
+                if (TryInt(rt, "cacheTtlSeconds", 5, 600, out var cts)) cfg.Runtimes.CacheTtlSeconds = cts;
+                if (TryInt(rt, "probeTimeoutMs", 1000, 30000, out var ptm)) cfg.Runtimes.ProbeTimeoutMs = ptm;
             }
 
             if (root.TryGetProperty("plans", out var plans) && plans.ValueKind == JsonValueKind.Object)
@@ -488,6 +629,9 @@ internal sealed class AppConfig
                 if (TryStrArray(tools, "agyCandidates", out var ac)) cfg.Tools.AgyCandidates = ac;
                 if (TryStr(tools, "agyFallback", out var af)) cfg.Tools.AgyFallback = af;
                 if (TryStr(tools, "agyManifestRoot", out var amr)) cfg.Tools.AgyManifestRoot = amr;
+                if (TryStr(tools, "agyAllowedHost", out var aah)) cfg.Tools.AgyAllowedHost = aah;
+                if (TryStr(tools, "agyAllowedPathPrefix", out var aap)) cfg.Tools.AgyAllowedPathPrefix = aap;
+                if (TryStr(tools, "agyExpectedPublisher", out var aep)) cfg.Tools.AgyExpectedPublisher = aep;
                 if (TryLong(tools, "agyMaxDownloadBytes", 64L * 1024 * 1024, 4L * 1024 * 1024 * 1024, out var amdb)) cfg.Tools.AgyMaxDownloadBytes = amdb;
                 if (TryStr(tools, "claudeEnvVar", out var clev)) cfg.Tools.ClaudeEnvVar = clev;
                 if (TryStr(tools, "claudeHomeEnvVar", out var clhev)) cfg.Tools.ClaudeHomeEnvVar = clhev;

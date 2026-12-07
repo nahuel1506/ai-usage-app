@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
@@ -24,7 +25,11 @@ internal sealed record BenchmarkPrereqs(
     string? ClaudeBinary,
     string? UvxPath,
     string? HarborTaskDir,
-    string? HarborTaskRef);
+    string? HarborTaskRef,
+    string? PythonBinary = null,
+    string? NodeBinary = null,
+    string? CodexVersion = null,
+    string? ClaudeVersion = null);
 
 internal sealed record BenchmarkAttemptContext(
     ProviderKind Provider,
@@ -54,7 +59,12 @@ internal sealed record BenchmarkAttemptContext(
     string LogPrefix,
     BenchmarkTrial Trial,
     int AgentTimeoutSeconds,
-    string? PauseFlagPath = null);
+    string? PauseFlagPath = null,
+    string? PythonBinary = null,
+    string? NodeBinary = null,
+    string? CodexVersion = null,
+    string? ClaudeVersion = null,
+    string? CodexHostSkillsCachePath = null);
 
 internal sealed record BenchmarkRunHooks(
     Action<string, string?> OnLog,
@@ -62,7 +72,8 @@ internal sealed record BenchmarkRunHooks(
     Action OnAttemptStarted,
     Action<ProviderKind, QuotaSample> OnFreshQuota,
     Func<ProviderKind, DateTimeOffset, DateTimeOffset, bool> HasConcurrentActivity,
-    Func<ProviderKind, Collector> GetCollector);
+    Func<ProviderKind, Collector> GetCollector,
+    Func<ProviderKind, DateTimeOffset, DateTimeOffset, IReadOnlyList<QuotaSample>>? GetWindowSamples = null);
 
 /// <summary>
 /// Pure non-UI service for benchmark orchestration: prerequisite resolution, native & Harbor process execution,
@@ -77,6 +88,43 @@ internal static class BenchmarkExecutionService
         long? DurationMs,
         BenchmarkUsageTelemetry? Usage);
 
+    private sealed record CachedVersionProbe(long LastWriteTicks, long FileLength, int ExitCode, string Output);
+
+    private static readonly ConcurrentDictionary<string, CachedVersionProbe> VersionProbeCache = new(StringComparer.OrdinalIgnoreCase);
+
+    private static async Task<(int ExitCode, string Output)> ProbeBinaryVersionCachedAsync(
+        string binaryPath,
+        int timeoutSeconds,
+        CancellationToken token,
+        BenchmarkRunHooks hooks)
+    {
+        try
+        {
+            var fullPath = Path.GetFullPath(binaryPath);
+            var info = new FileInfo(fullPath);
+            if (info.Exists
+                && VersionProbeCache.TryGetValue(fullPath, out var cached)
+                && cached.LastWriteTicks == info.LastWriteTimeUtc.Ticks
+                && cached.FileLength == info.Length)
+            {
+                return (cached.ExitCode, cached.Output);
+            }
+
+            var res = await RunProcessAsync(binaryPath, ["--version"], captureOutput: true,
+                TimeSpan.FromSeconds(timeoutSeconds), token, hooks: hooks).ConfigureAwait(false);
+            var trimmed = res.Output.Trim();
+            if (info.Exists && res.ExitCode == 0 && !string.IsNullOrWhiteSpace(trimmed))
+                VersionProbeCache[fullPath] = new CachedVersionProbe(info.LastWriteTimeUtc.Ticks, info.Length, res.ExitCode, trimmed);
+            return (res.ExitCode, trimmed);
+        }
+        catch (IOException)
+        {
+            var res = await RunProcessAsync(binaryPath, ["--version"], captureOutput: true,
+                TimeSpan.FromSeconds(timeoutSeconds), token, hooks: hooks).ConfigureAwait(false);
+            return (res.ExitCode, res.Output.Trim());
+        }
+    }
+
     internal static async Task<BenchmarkPrereqs> PreparePrereqsAsync(
         bool needsCodex,
         bool needsAgy,
@@ -88,7 +136,50 @@ internal static class BenchmarkExecutionService
     {
         var cfg = AppConfig.Current;
         var bmCfg = cfg.Benchmarks;
-        string? codexBin = null, codexAuth = null, agyBin = null, agyVer = null, claudeBin = null, uvx = null, harborDir = null, harborRef = null;
+        string? codexBin = null, codexAuth = null, codexVer = null, agyBin = null, agyVer = null, claudeBin = null, claudeVer = null, uvx = null, harborDir = null, harborRef = null, pythonBin = null, nodeBin = null;
+
+        hooks.OnPhase("Verificando entornos y dependencias locales…");
+        var runtimes = await RuntimeManager.InspectAllAsync(forceRefresh: true).ConfigureAwait(false);
+        var pythonDiag = runtimes.First(r => r.Id == "python");
+        var nodeDiag = runtimes.First(r => r.Id == "node");
+        var uvDiag = runtimes.First(r => r.Id == "uv");
+        var dockerDiag = runtimes.First(r => r.Id == "docker");
+
+        if (!template.UsesDocker)
+        {
+            pythonBin = needsCodex
+                ? (pythonDiag.SandboxReadyPath ?? pythonDiag.ExecutablePath)
+                : pythonDiag.ExecutablePath;
+            nodeBin = needsCodex
+                ? (nodeDiag.SandboxReadyPath ?? nodeDiag.ExecutablePath)
+                : nodeDiag.ExecutablePath;
+
+            if (string.IsNullOrWhiteSpace(pythonBin))
+                throw new InvalidOperationException("Falta Python 3 para ejecutar el runner nativo. Instalalo en 1 clic desde el aviso de Pruebas o en Configuración → Entornos y dependencias.");
+
+            if (template.RequiresPython && needsCodex && !pythonDiag.ReadyForCodexSandbox)
+                throw new InvalidOperationException($"Tu Python ({pythonDiag.ExecutablePath}) está en una carpeta restringida para el sandbox de Codex. Instalá Python portable de QuotaLab (1 clic, ~21 MB, sin tocar tu Python) desde el aviso de Pruebas o en Configuración → Entornos y dependencias.");
+
+            if (template.RequiresNode)
+            {
+                if (string.IsNullOrWhiteSpace(nodeBin))
+                    throw new InvalidOperationException("Esta tarea requiere Node.js. Instalalo en 1 clic desde el aviso de Pruebas o en Configuración → Entornos y dependencias.");
+                if (needsCodex && !nodeDiag.ReadyForCodexSandbox)
+                    throw new InvalidOperationException($"Tu Node.js ({nodeDiag.ExecutablePath}) está en una carpeta restringida para el sandbox de Codex. Instalá Node.js portable de QuotaLab (1 clic) desde Pruebas o Configuración → Entornos y dependencias.");
+            }
+
+            // Fast 0-token preflight: verify the resolved runtime binaries actually execute before spending quota.
+            var pyProbe = await ProbeBinaryVersionCachedAsync(pythonBin, bmCfg.CliVersionTimeoutSeconds, token, hooks).ConfigureAwait(false);
+            if (pyProbe.ExitCode != 0)
+                throw new InvalidOperationException($"Python ({pythonBin}) no respondió correctamente en la comprobación previa. Revisalo en Configuración → Entornos y dependencias.");
+
+            if (template.RequiresNode && !string.IsNullOrWhiteSpace(nodeBin))
+            {
+                var nodeProbe = await ProbeBinaryVersionCachedAsync(nodeBin, bmCfg.CliVersionTimeoutSeconds, token, hooks).ConfigureAwait(false);
+                if (nodeProbe.ExitCode != 0)
+                    throw new InvalidOperationException($"Node.js ({nodeBin}) no respondió correctamente en la comprobación previa. Revisalo en Configuración → Entornos y dependencias.");
+            }
+        }
 
         if (needsCodex)
         {
@@ -101,6 +192,9 @@ internal static class BenchmarkExecutionService
                 codexBin = await Collector.GetCodexPathAsync().ConfigureAwait(false);
                 if (string.IsNullOrWhiteSpace(codexBin) || !CodexLocator.IsUsableCodexPath(codexBin))
                     throw new InvalidOperationException("No se encontró codex.exe instalado en el sistema.");
+                var ver = await ProbeBinaryVersionCachedAsync(codexBin, bmCfg.CliVersionTimeoutSeconds, token, hooks).ConfigureAwait(false);
+                if (ver.ExitCode == 0 && !string.IsNullOrWhiteSpace(ver.Output))
+                    codexVer = ver.Output;
             }
         }
 
@@ -109,8 +203,8 @@ internal static class BenchmarkExecutionService
             agyBin = await Collector.GetAgyPathAsync().ConfigureAwait(false) ?? cfg.ResolveAgy(requireExists: true);
             if (string.IsNullOrWhiteSpace(agyBin))
                 throw new InvalidOperationException("No se encontró la instalación local de Antigravity CLI (agy.exe).");
-            var ver = await RunProcessAsync(agyBin, ["--version"], captureOutput: true, TimeSpan.FromSeconds(bmCfg.CliVersionTimeoutSeconds), token, hooks: hooks).ConfigureAwait(false);
-            agyVer = ver.Output.Trim();
+            var ver = await ProbeBinaryVersionCachedAsync(agyBin, bmCfg.CliVersionTimeoutSeconds, token, hooks).ConfigureAwait(false);
+            agyVer = ver.Output;
             if (ver.ExitCode != 0 || !BenchmarkStore.IsSupportedAgyVersion(agyVer))
                 throw new InvalidOperationException($"Se requiere Antigravity CLI >= {bmCfg.MinAgyVersion} (detectado: {agyVer}).");
         }
@@ -122,12 +216,15 @@ internal static class BenchmarkExecutionService
             claudeBin = await Collector.GetClaudePathAsync().ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(claudeBin) || !ClaudeLocator.IsUsableClaudePath(claudeBin))
                 throw new InvalidOperationException("No se encontró Claude Code CLI (claude.exe / claude.cmd) en el sistema.");
+            var ver = await ProbeBinaryVersionCachedAsync(claudeBin, bmCfg.CliVersionTimeoutSeconds, token, hooks).ConfigureAwait(false);
+            if (ver.ExitCode == 0 && !string.IsNullOrWhiteSpace(ver.Output))
+                claudeVer = ver.Output;
         }
 
         if (template.UsesDocker && template.HarborTask is { } harborTask)
         {
             hooks.OnPhase($"Verificando Docker Desktop y {bmCfg.HarborPackage}…");
-            var docker = cfg.ResolveDocker(requireExists: true);
+            var docker = dockerDiag.ExecutablePath ?? cfg.ResolveDocker(requireExists: true);
             if (string.IsNullOrWhiteSpace(docker))
                 throw new InvalidOperationException("Las tareas Terminal-Bench requieren Docker Desktop. Usá una tarea [Nativo] o [Personalizado] para correr sin Docker.");
             var dockerInfo = await RunProcessAsync(docker, ["--context", bmCfg.DockerContext, "info", "--format", "{{.OSType}}"],
@@ -135,7 +232,9 @@ internal static class BenchmarkExecutionService
             if (dockerInfo.ExitCode != 0 || dockerInfo.Output.Trim() != "linux")
                 throw new InvalidOperationException("Abrí Docker Desktop en modo Linux para tareas Terminal-Bench (o elegí una tarea [Nativo] sin Docker).");
 
-            uvx = cfg.ResolveUvx();
+            uvx = uvDiag.ExecutablePath ?? cfg.ResolveUvx();
+            if (string.IsNullOrWhiteSpace(uvx) || (!File.Exists(uvx) && AppConfig.FindOnPath(uvx) is null))
+                throw new InvalidOperationException("Las tareas Terminal-Bench requieren uv / uvx. Instalalo en 1 clic desde Configuración → Entornos y dependencias.");
             var isolationScript = Collector.FindScript("benchmark_isolation.py");
             harborDir = Path.Combine(stagedRoot, harborTask);
             hooks.OnPhase($"Preparando tarea oficial de Terminal-Bench {bmCfg.HarborTerminalBenchVersion}…");
@@ -146,7 +245,7 @@ internal static class BenchmarkExecutionService
             harborRef = prepared.Output.Trim();
         }
 
-        return new BenchmarkPrereqs(codexBin, codexAuth, agyBin, agyVer, claudeBin, uvx, harborDir, harborRef);
+        return new BenchmarkPrereqs(codexBin, codexAuth, agyBin, agyVer, claudeBin, uvx, harborDir, harborRef, pythonBin, nodeBin, codexVer, claudeVer);
     }
 
     internal static async Task<BenchmarkRun> ExecuteSingleAttemptAsync(
@@ -178,7 +277,7 @@ internal static class BenchmarkExecutionService
             ctx.ModelLabel, ctx.EffortLabel, 0, null,
             BenchmarkReading.Unavailable, BenchmarkReading.Unavailable, ctx.ScopeLabel,
             SkillsLabel: ctx.SkillsLabel, SkillsHash: ctx.SkillsHash,
-            CliVersion: ctx.Provider == ProviderKind.Antigravity ? ctx.AgyVersion : null, CacheNonce: ctx.CacheNonce, ExecutionMode: execMode);
+            CliVersion: isCodex ? ctx.CodexVersion : isClaude ? ctx.ClaudeVersion : ctx.AgyVersion, CacheNonce: ctx.CacheNonce, ExecutionMode: execMode);
         using var owner = Process.GetCurrentProcess();
         var pending = new BenchmarkRun(taskId, null, initial, null, runId, BenchmarkRun.Running, ctx.BatchId,
             BenchmarkProcess.Identify(owner), Trial: ctx.Trial);
@@ -283,12 +382,15 @@ internal static class BenchmarkExecutionService
                 : null;
             var concurrent = before is not null && hooks.HasConcurrentActivity(ctx.Provider, before.At, after?.At ?? ended);
 
+            var intermediate = before is not null && after is not null
+                ? hooks.GetWindowSamples?.Invoke(ctx.Provider, before.At, after.At)
+                : null;
             var measured = initial with
             {
                 Ended = ended,
                 DurationMs = elapsedMs,
-                Short = before is not null ? ComputeSuiteReading(before, after, 300, ctx.Pool, concurrent) : BenchmarkReading.Unavailable,
-                Week = before is not null ? ComputeSuiteReading(before, after, 10080, ctx.Pool, concurrent) : BenchmarkReading.Unavailable,
+                Short = before is not null ? ComputeSuiteReading(before, after, 300, ctx.Pool, concurrent, intermediate) : BenchmarkReading.Unavailable,
+                Week = before is not null ? ComputeSuiteReading(before, after, 10080, ctx.Pool, concurrent, intermediate) : BenchmarkReading.Unavailable,
             };
             var finalRun = ReadHarborAttempt(pending with { Attempt = measured }, harborTask, ctx.HarborTaskRef)
                 ?? pending with
@@ -312,7 +414,16 @@ internal static class BenchmarkExecutionService
                 : TimeSpan.FromSeconds(Math.Max(bmCfg.NativeAttemptTimeoutSeconds, agentTimeoutSeconds + 360));
             var providerArg = isCodex ? "codex" : isClaude ? "claude" : "antigravity";
             var binaryArg = isCodex ? ctx.CodexBinary! : isClaude ? ctx.ClaudeBinary! : ctx.AgyBinary!;
-            var artifactsDir = Path.Combine(BenchmarkStore.BenchmarkArtifacts, runId);
+            var artifactsDir = BenchmarkStore.BuildGroupedArtifactsDir(
+                pending.Task,
+                ctx.BatchId,
+                runId,
+                providerArg,
+                ctx.ModelLabel,
+                ctx.EffortRaw,
+                ctx.SkillsDir is not null,
+                ctx.Trial,
+                start);
             var args = new List<string>
             {
                 "-B", runnerScript,
@@ -329,6 +440,15 @@ internal static class BenchmarkExecutionService
             if (isCodex && ctx.CodexAuthPath is not null) { args.Add("--auth-json"); args.Add(ctx.CodexAuthPath); }
             if (ctx.SkillsDir is not null) { args.Add("--skills-bundle"); args.Add(ctx.SkillsDir); }
             if (!string.IsNullOrWhiteSpace(ctx.PauseFlagPath)) { args.Add("--pause-flag"); args.Add(ctx.PauseFlagPath); }
+            if (!string.IsNullOrWhiteSpace(ctx.PythonBinary)) { args.Add("--python-bin"); args.Add(ctx.PythonBinary); }
+            if (!string.IsNullOrWhiteSpace(ctx.NodeBinary)) { args.Add("--node-bin"); args.Add(ctx.NodeBinary); }
+            var cliVersionHint = isCodex ? ctx.CodexVersion : isClaude ? ctx.ClaudeVersion : ctx.AgyVersion;
+            if (!string.IsNullOrWhiteSpace(cliVersionHint)) { args.Add("--cli-version"); args.Add(cliVersionHint); }
+            if (isCodex && !string.IsNullOrWhiteSpace(ctx.CodexHostSkillsCachePath))
+            {
+                args.Add("--codex-host-skills-cache");
+                args.Add(ctx.CodexHostSkillsCachePath);
+            }
             if (ctx.Template.NativeTask is { } nativeKey)
             {
                 args.Add("--task");
@@ -347,7 +467,8 @@ internal static class BenchmarkExecutionService
                 if (!string.IsNullOrWhiteSpace(custom.EvalCmd)) { args.Add("--eval-cmd"); args.Add(custom.EvalCmd); }
             }
 
-            var exec = await RunProcessAsync(cfg.ResolvePython(), [.. args],
+            var runnerPython = ctx.PythonBinary ?? RuntimeManager.InspectById("python").ExecutablePath ?? cfg.ResolvePython();
+            var exec = await RunProcessAsync(runnerPython, [.. args],
                 captureOutput: false, outerTimeout, token, adapterDir, streamToLog: true,
                 logPrefix: ctx.LogPrefix, onStarted: TrackRunner, hooks: hooks).ConfigureAwait(false);
             var ended = DateTimeOffset.UtcNow;
@@ -359,17 +480,21 @@ internal static class BenchmarkExecutionService
                 : null;
             var concurrent = before is not null && hooks.HasConcurrentActivity(ctx.Provider, before.At, after?.At ?? ended);
 
+            var intermediate = before is not null && after is not null
+                ? hooks.GetWindowSamples?.Invoke(ctx.Provider, before.At, after.At)
+                : null;
             var measured = initial with
             {
                 Ended = ended,
                 DurationMs = elapsedMs,
-                Short = before is not null ? ComputeSuiteReading(before, after, 300, ctx.Pool, concurrent) : BenchmarkReading.Unavailable,
-                Week = before is not null ? ComputeSuiteReading(before, after, 10080, ctx.Pool, concurrent) : BenchmarkReading.Unavailable,
+                Short = before is not null ? ComputeSuiteReading(before, after, 300, ctx.Pool, concurrent, intermediate) : BenchmarkReading.Unavailable,
+                Week = before is not null ? ComputeSuiteReading(before, after, 10080, ctx.Pool, concurrent, intermediate) : BenchmarkReading.Unavailable,
             };
 
             var finalRun = BenchmarkStore.ReadNativeResult(pending with { Attempt = measured }, resultOut, exec.ExitCode)
                 ?? pending with { Attempt = measured, RunStatus = $"Error de ejecución ({exec.ExitCode})", Owner = null, Runner = null };
             BenchmarkStore.Store(finalRun);
+            BenchmarkStore.WriteGroupedArtifactsMetadata(finalRun, resultOut);
             return finalRun;
         }
     }
@@ -535,32 +660,113 @@ internal static class BenchmarkExecutionService
         QuotaSample? after,
         int minutes,
         string pool,
-        bool concurrentLocal = false)
+        bool concurrentLocal = false,
+        IReadOnlyList<QuotaSample>? intermediateSamples = null)
     {
         if (after is null || before.Provider != after.Provider || before.Quota.Text("source") != after.Quota.Text("source") ||
             before.AccountScope != after.AccountScope || before.At >= after.At)
             return BenchmarkReading.Unavailable;
         if (before.AccountScope is null)
             return new BenchmarkReading("unverified", null, before.At, after.At, null);
+
+        var oldPlan = before.Quota.Text("plan");
+        var newPlan = after.Quota.Text("plan");
+        if (oldPlan != newPlan)
+            return new BenchmarkReading("discontinuity", null, before.At, after.At, null);
+
+        // Guard against implicit account switches (e.g. Antigravity profile switch without changing installation_id):
+        // if a non-expired weekly window's resetsAt shifted prematurely while active usage existed, invalidate both windows.
+        var oldWeekWin = before.Window(10080, pool);
+        var newWeekWin = after.Window(10080, pool);
+        if (oldWeekWin.Date("resetsAt") is { Year: >= 2000 } oldWReset
+            && newWeekWin.Date("resetsAt") is { Year: >= 2000 } newWReset
+            && oldWeekWin.Number("usedPercent") is > 0
+            && oldWReset > after.At + TimeSpan.FromMinutes(5)
+            && (newWReset - oldWReset).Duration() > TimeSpan.FromMinutes(5))
+        {
+            return new BenchmarkReading("discontinuity", null, before.At, after.At, oldWReset);
+        }
+
         var oldWindow = before.Window(minutes, pool);
         var newWindow = after.Window(minutes, pool);
         if (oldWindow.Number("usedPercent") is not { } oldUsed || newWindow.Number("usedPercent") is not { } newUsed)
             return BenchmarkReading.Unavailable;
-        var reset = oldWindow.Date("resetsAt");
-        var nextReset = newWindow.Date("resetsAt");
-        var oldPlan = before.Quota.Text("plan");
-        var newPlan = after.Quota.Text("plan");
-        if (reset is null || nextReset is null || oldPlan != newPlan || newUsed < oldUsed)
-            return new BenchmarkReading("discontinuity", null, before.At, after.At, reset);
-        var resetDrift = nextReset.Value - reset.Value;
+        var rawOldReset = oldWindow.Date("resetsAt");
+        var rawNewReset = newWindow.Date("resetsAt");
+        var reset = rawOldReset is { Year: >= 2000 } ? rawOldReset : null;
+        var nextReset = rawNewReset is { Year: >= 2000 } ? rawNewReset : null;
+
+        // 1. Fresh window activation from idle 0% (supports null/epoch/expired/sliding idle resetsAt)
+        var elapsed = after.At - before.At;
         var freshWindowStart = oldUsed == 0
+            && nextReset is not null
             && nextReset > after.At
-            && (reset.Value.Year <= 1971
-                || (resetDrift >= TimeSpan.Zero && resetDrift <= (after.At - before.At) + TimeSpan.FromMinutes(2)));
-        if (!freshWindowStart && (reset <= after.At || resetDrift.Duration() > TimeSpan.FromSeconds(2)))
+            && (reset is null
+                || reset.Value <= after.At
+                || (nextReset.Value >= reset.Value && (nextReset.Value - reset.Value) <= elapsed + TimeSpan.FromMinutes(2)));
+        if (freshWindowStart && (reset is null || reset.Value <= after.At || (nextReset!.Value - reset.Value).Duration() > TimeSpan.FromSeconds(5)))
+        {
+            var statusFresh = concurrentLocal ? "shared" : "observed";
+            return new BenchmarkReading(statusFresh, Math.Round(newUsed, 4), before.At, after.At, nextReset);
+        }
+
+        // 2. Genuine scheduled reset mid-benchmark (reconstruct total drop from pre-reset peak + post-reset usage when well-sampled)
+        var minSpan = TimeSpan.FromMinutes(Math.Max(1, minutes - 5));
+        var isScheduledReset = reset is not null
+            && nextReset is not null
+            && before.At < reset.Value
+            && reset.Value <= after.At
+            && nextReset.Value > after.At
+            && (nextReset.Value - reset.Value) >= minSpan;
+        if (isScheduledReset)
+        {
+            var prePeak = oldUsed;
+            var lastOldAt = before.At;
+            if (intermediateSamples is not null)
+            {
+                foreach (var mid in intermediateSamples.OrderBy(s => s.At))
+                {
+                    if (mid.At <= before.At || mid.At >= after.At) continue;
+                    if (mid.AccountScope != before.AccountScope || mid.Quota.Text("plan") != oldPlan)
+                        return new BenchmarkReading("discontinuity", null, before.At, after.At, reset);
+                    var mw = mid.Window(minutes, pool);
+                    if (mw.Number("usedPercent") is not { } midUsed) continue;
+                    var midReset = mw.Date("resetsAt");
+                    if (midReset is { Year: >= 2000 } mr
+                        && (mr - reset!.Value).Duration() <= TimeSpan.FromSeconds(5)
+                        && mid.At <= reset.Value + TimeSpan.FromSeconds(10))
+                    {
+                        if (midUsed > prePeak) prePeak = midUsed;
+                        if (mid.At > lastOldAt) lastOldAt = mid.At;
+                    }
+                }
+            }
+            var blindGap = reset!.Value - lastOldAt;
+            if (blindGap <= TimeSpan.FromSeconds(120))
+            {
+                var totalDrop = Math.Round(Math.Max(0, prePeak - oldUsed) + Math.Max(0, newUsed), 4);
+                var tightSample = blindGap <= TimeSpan.FromSeconds(95) && prePeak < 99.9;
+                var crossStatus = !tightSample ? "partial" : concurrentLocal ? "shared" : "observed";
+                return new BenchmarkReading(crossStatus, totalDrop, before.At, after.At, nextReset);
+            }
             return new BenchmarkReading("discontinuity", null, before.At, after.At, reset);
+        }
+
+        // 3. Standard single-window reading
+        if (reset is null || nextReset is null)
+            return new BenchmarkReading("discontinuity", null, before.At, after.At, reset);
+        if (reset.Value <= after.At || (nextReset.Value - reset.Value).Duration() > TimeSpan.FromSeconds(5))
+            return new BenchmarkReading("discontinuity", null, before.At, after.At, reset);
+        if (newUsed < oldUsed)
+        {
+            // Antigravity backend replicas can oscillate slightly (~0.2-0.3 pp) within the exact same window.
+            if (before.Provider == ProviderKind.Antigravity && (oldUsed - newUsed) <= 0.35)
+                return new BenchmarkReading(concurrentLocal ? "shared" : "observed", 0, before.At, after.At, reset);
+            return new BenchmarkReading("discontinuity", null, before.At, after.At, reset);
+        }
+
         var status = concurrentLocal ? "shared" : "observed";
-        return new BenchmarkReading(status, newUsed - oldUsed, before.At, after.At, freshWindowStart ? nextReset : reset);
+        return new BenchmarkReading(status, Math.Round(newUsed - oldUsed, 4), before.At, after.At, reset);
     }
 
     internal static (BenchmarkEvaluation Evaluation, bool Passed) ReadHarborResult(JsonElement result, string task)

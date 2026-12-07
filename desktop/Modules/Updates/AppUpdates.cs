@@ -3,6 +3,7 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Http;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using QuotaLab.Core.Config;
@@ -26,19 +27,16 @@ internal static class AppUpdates
     internal const string ApplyArgument = "--apply-app-update";
     internal const string StartupSignalArgument = "--app-update-started";
     private const string StartupSignalPrefix = @"Local\QuotaLab-Update-";
-    private const string Repository = "nahuel1506/quotalab";
-    private const string LegacyRepository = "nahuel1506/ai-usage-app";
-    private static readonly string[] Repositories = [Repository, LegacyRepository];
-    private const string Package = "QuotaLab-win-x64.exe";
-    private const string LegacyPackage = "AI-Usage-Intelligence-win-x64.exe";
-    private const long MaxPackageBytes = 512 * 1024 * 1024;
+    private static AppConfig.UpdateSettings Config => AppConfig.Current.Updates;
+    private static string[] Repositories => Config.Repositories;
+    private static long MaxPackageBytes => Config.MaxPackageBytes;
     private static readonly object EtagGate = new();
     private static string? cachedRepo;
     private static string? cachedEtag;
     private static ReleaseAsset? cachedRelease;
     private static readonly HttpClient Http = new()
     {
-        Timeout = TimeSpan.FromSeconds(30),
+        Timeout = TimeSpan.FromSeconds(Math.Clamp(AppConfig.Current.Updates.ApiTimeoutSeconds, 5, 180)),
         MaxResponseContentBufferSize = 2 * 1024 * 1024,
     };
 
@@ -137,7 +135,15 @@ internal static class AppUpdates
         {
             pageUrl = parsedHtml;
         }
-        var candidates = new[] { Package, LegacyPackage };
+        var preferArm64 = RuntimeInformation.OSArchitecture == Architecture.Arm64
+            || RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
+        var rawCandidates = preferArm64
+            ? new[] { Config.Arm64PackageName, Config.PackageName, Config.LegacyPackageName }
+            : new[] { Config.PackageName, Config.LegacyPackageName };
+        var candidates = rawCandidates
+            .Where(s => !string.IsNullOrWhiteSpace(s))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
         foreach (var packageName in candidates)
         {
             foreach (var asset in release.Rows("assets"))
@@ -148,7 +154,7 @@ internal static class AppUpdates
                     !Repositories.Any(repo => string.Equals(downloadUrl, $"https://github.com/{repo}/releases/download/{tag}/{packageName}", StringComparison.OrdinalIgnoreCase)) ||
                     asset.Text("digest") is not { Length: 71 } digest || !digest.StartsWith("sha256:", StringComparison.Ordinal) ||
                     !digest[7..].All(Uri.IsHexDigit) ||
-                    asset.Count("size") is not long size || size is <= 0 or > MaxPackageBytes)
+                    asset.Count("size") is not long size || size <= 0 || size > MaxPackageBytes)
                     continue;
                 return new ReleaseAsset(version, new Uri(downloadUrl), digest[7..].ToUpperInvariant(), size, rawNotes, pageUrl);
             }
@@ -163,7 +169,7 @@ internal static class AppUpdates
         var path = Path.Combine(folder, asset.Sha256 + ".exe");
         var pending = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".part");
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellation);
-        limit.CancelAfter(TimeSpan.FromMinutes(10));
+        limit.CancelAfter(TimeSpan.FromMinutes(Math.Clamp(Config.DownloadTimeoutMinutes, 1, 60)));
         var token = limit.Token;
         if (File.Exists(path) && await IsPackageValidAsync(path, asset.Size, asset.Sha256, token) &&
             FileVersion(path) == asset.Version)
@@ -177,7 +183,7 @@ internal static class AppUpdates
             using var download = await Http.GetAsync(asset.Url, HttpCompletionOption.ResponseHeadersRead, token);
             download.EnsureSuccessStatusCode();
             if (download.RequestMessage?.RequestUri is not { Scheme: "https" } final ||
-                final.Host is not ("github.com" or "release-assets.githubusercontent.com" or "objects.githubusercontent.com") ||
+                !Config.AllowedDownloadHosts.Any(h => final.Host.Equals(h, StringComparison.OrdinalIgnoreCase)) ||
                 (download.Content.Headers.ContentLength is { } length && length != asset.Size))
                 throw new InvalidDataException("La descarga no coincide con el archivo de la versión.");
 
@@ -251,7 +257,7 @@ internal static class AppUpdates
         if (args.Length != 8 || !int.TryParse(args[1], out var parentId) || !long.TryParse(args[2], out var parentStart) ||
             !Path.IsPathFullyQualified(args[3]) || !Path.IsPathFullyQualified(args[4]) ||
             !Version.TryParse(args[5], out var version) || !long.TryParse(args[6], out var size) ||
-            size is <= 0 or > MaxPackageBytes)
+            size <= 0 || size > MaxPackageBytes)
             throw new InvalidDataException("Datos de actualización incompletos.");
 
         var target = Path.GetFullPath(args[3]);

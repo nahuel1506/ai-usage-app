@@ -118,3 +118,22 @@ export function prepareMonitorReports(history, { hours, provider, quotaPoints, q
   if (details && selection) Object.assign(details, selection);
   return { until, since, prepared, details };
 }
+
+export function buildCachedSessionDetails(snapshot, requestedSession, selection, { quotaOptions, summariesOnly }) {
+  if (!snapshot?.history || !snapshot.prepared || !requestedSession) return null;
+  const entry = snapshot.history.sessionCatalog?.find(s => s.reference === requestedSession);
+  if (!entry || entry.partial) return null;
+  const selectedHistory = { ...snapshot.history, selectedSession: requestedSession };
+  const details = interactionSummary(
+    selectedHistory,
+    snapshot.since,
+    snapshot.until,
+    snapshot.quotaPoints,
+    true,
+    quotaOptions,
+    snapshot.prepared,
+    { summariesOnly },
+  );
+  if (details && selection) Object.assign(details, selection);
+  return { history: selectedHistory, prepared: snapshot.prepared, details };
+}

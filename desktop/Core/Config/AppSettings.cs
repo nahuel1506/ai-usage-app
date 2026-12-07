@@ -63,6 +63,10 @@ internal static class AppSettings
         public string? CodexExecutablePath { get; set; }
         public string? AgyExecutablePath { get; set; }
         public string? ClaudeExecutablePath { get; set; }
+        public string? PythonExecutablePath { get; set; }
+        public string? NodeExecutablePath { get; set; }
+        public string? UvxExecutablePath { get; set; }
+        public string? DockerExecutablePath { get; set; }
         public string? CodexHomePath { get; set; }
         public string? AntigravityHomePath { get; set; }
         public string? ClaudeHomePath { get; set; }
@@ -85,6 +89,10 @@ internal static class AppSettings
                 CodexExecutablePath = CodexExecutablePath,
                 AgyExecutablePath = AgyExecutablePath,
                 ClaudeExecutablePath = ClaudeExecutablePath,
+                PythonExecutablePath = PythonExecutablePath,
+                NodeExecutablePath = NodeExecutablePath,
+                UvxExecutablePath = UvxExecutablePath,
+                DockerExecutablePath = DockerExecutablePath,
                 CodexHomePath = CodexHomePath,
                 AntigravityHomePath = AntigravityHomePath,
                 ClaudeHomePath = ClaudeHomePath,
@@ -159,6 +167,10 @@ internal static class AppSettings
                     if (TryString(root, "CodexExecutablePath", out var codexBin)) state.CodexExecutablePath = codexBin;
                     if (TryString(root, "AgyExecutablePath", out var agyBin)) state.AgyExecutablePath = agyBin;
                     if (TryString(root, "ClaudeExecutablePath", out var claudeBin)) state.ClaudeExecutablePath = claudeBin;
+                    if (TryString(root, "PythonExecutablePath", out var pyBin)) state.PythonExecutablePath = pyBin;
+                    if (TryString(root, "NodeExecutablePath", out var nodeBin)) state.NodeExecutablePath = nodeBin;
+                    if (TryString(root, "UvxExecutablePath", out var uvxBin)) state.UvxExecutablePath = uvxBin;
+                    if (TryString(root, "DockerExecutablePath", out var dockerBin)) state.DockerExecutablePath = dockerBin;
                     if (TryString(root, "CodexHomePath", out var codexHome)) state.CodexHomePath = codexHome;
                     if (TryString(root, "AntigravityHomePath", out var agHome)) state.AntigravityHomePath = agHome;
                     if (TryString(root, "ClaudeHomePath", out var claudeHome)) state.ClaudeHomePath = claudeHome;
@@ -253,8 +265,6 @@ internal static class AppSettings
         if (!string.IsNullOrWhiteSpace(themeId)) s.ThemeId = themeId.Trim();
     });
 
-    internal static void SaveThemeId(string themeId) => Update(s => s.ThemeId = CleanPath(themeId));
-
     internal static void SaveCodexExecutablePath(string? path) =>
         Update(s => s.CodexExecutablePath = CleanPath(path));
 
@@ -264,17 +274,17 @@ internal static class AppSettings
     internal static void SaveClaudeExecutablePath(string? path) =>
         Update(s => s.ClaudeExecutablePath = CleanPath(path));
 
-    internal static void SaveProviderHomePath(ProviderKind provider, string? path) =>
-        Update(s =>
-        {
-            var clean = CleanPath(path);
-            switch (provider)
-            {
-                case ProviderKind.Codex: s.CodexHomePath = clean; break;
-                case ProviderKind.Antigravity: s.AntigravityHomePath = clean; break;
-                case ProviderKind.ClaudeCode: s.ClaudeHomePath = clean; break;
-            }
-        });
+    internal static void SavePythonExecutablePath(string? path) =>
+        Update(s => s.PythonExecutablePath = CleanPath(path));
+
+    internal static void SaveNodeExecutablePath(string? path) =>
+        Update(s => s.NodeExecutablePath = CleanPath(path));
+
+    internal static void SaveUvxExecutablePath(string? path) =>
+        Update(s => s.UvxExecutablePath = CleanPath(path));
+
+    internal static void SaveDockerExecutablePath(string? path) =>
+        Update(s => s.DockerExecutablePath = CleanPath(path));
 
     internal static void SaveMonthlyPlanPrices(IReadOnlyDictionary<string, double> prices) =>
         Update(s =>
@@ -326,6 +336,10 @@ internal static class AppSettings
             if (!string.IsNullOrWhiteSpace(state.CodexExecutablePath)) payload["CodexExecutablePath"] = state.CodexExecutablePath;
             if (!string.IsNullOrWhiteSpace(state.AgyExecutablePath)) payload["AgyExecutablePath"] = state.AgyExecutablePath;
             if (!string.IsNullOrWhiteSpace(state.ClaudeExecutablePath)) payload["ClaudeExecutablePath"] = state.ClaudeExecutablePath;
+            if (!string.IsNullOrWhiteSpace(state.PythonExecutablePath)) payload["PythonExecutablePath"] = state.PythonExecutablePath;
+            if (!string.IsNullOrWhiteSpace(state.NodeExecutablePath)) payload["NodeExecutablePath"] = state.NodeExecutablePath;
+            if (!string.IsNullOrWhiteSpace(state.UvxExecutablePath)) payload["UvxExecutablePath"] = state.UvxExecutablePath;
+            if (!string.IsNullOrWhiteSpace(state.DockerExecutablePath)) payload["DockerExecutablePath"] = state.DockerExecutablePath;
             if (!string.IsNullOrWhiteSpace(state.CodexHomePath)) payload["CodexHomePath"] = state.CodexHomePath;
             if (!string.IsNullOrWhiteSpace(state.AntigravityHomePath)) payload["AntigravityHomePath"] = state.AntigravityHomePath;
             if (!string.IsNullOrWhiteSpace(state.ClaudeHomePath)) payload["ClaudeHomePath"] = state.ClaudeHomePath;

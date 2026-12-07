@@ -219,9 +219,10 @@ public partial class MainWindow
 
     private void RenderBenchmarks()
     {
+        if (BenchmarksPanel.Visibility != Visibility.Visible) return;
         var provider = Current.Kind;
-        List<BenchmarkRun> allRows;
-        try { allRows = BenchmarkStore.Read(); }
+        BenchmarkRun[] allRows;
+        try { allRows = BenchmarkStore.ReadSnapshot().Runs; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
             ResultsUi.BenchmarkStatus.Text = "No se pudo leer el registro local de benchmarks.";
@@ -229,6 +230,7 @@ public partial class MainWindow
             return;
         }
 
+        var isResultsTab = ReferenceEquals(BenchmarksUi.BenchmarksTabControl?.SelectedItem, BenchmarksUi.BmResultsTab);
         var providerChanged = benchmarkPageProvider != provider;
         if (providerChanged)
         {
@@ -264,32 +266,38 @@ public partial class MainWindow
                 RunUi.BenchmarkTaskPicker.SelectedIndex = 0;
             }
             SyncBenchmarkQueueList(updatedTasks);
-            var prevTask = (ResultsUi.BenchmarkFilterTask.SelectedItem as string) ?? savedBm.LeaderboardTask;
-            var taskOptions = new[] { "Todas las tareas" }
-                .Concat(allRows.Select(r => r.Task).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(t => t, TextOrder))
-                .ToArray();
-            if (ResultsUi.BenchmarkFilterTask.ItemsSource is not string[] cur || !cur.SequenceEqual(taskOptions))
-                ResultsUi.BenchmarkFilterTask.ItemsSource = taskOptions;
-            ResultsUi.BenchmarkFilterTask.SelectedItem = prevTask is not null && taskOptions.Contains(prevTask) ? prevTask : taskOptions[0];
-            if (ResultsUi.ClaudeLeaderboardFilter is not null)
-                ResultsUi.ClaudeLeaderboardFilter.Visibility = VisibleWhen(
-                    providers[ProviderKind.ClaudeCode].Detected ||
-                    allRows.Any(r => r.Attempt.Provider.Equals("ClaudeCode", StringComparison.OrdinalIgnoreCase)));
+            if (isResultsTab)
+            {
+                var prevTask = (ResultsUi.BenchmarkFilterTask.SelectedItem as string) ?? savedBm.LeaderboardTask;
+                var taskOptions = new[] { "Todas las tareas" }
+                    .Concat(allRows.Select(r => r.Task).Distinct(StringComparer.OrdinalIgnoreCase).OrderBy(t => t, TextOrder))
+                    .ToArray();
+                if (ResultsUi.BenchmarkFilterTask.ItemsSource is not string[] cur || !cur.SequenceEqual(taskOptions))
+                    ResultsUi.BenchmarkFilterTask.ItemsSource = taskOptions;
+                ResultsUi.BenchmarkFilterTask.SelectedItem = prevTask is not null && taskOptions.Contains(prevTask) ? prevTask : taskOptions[0];
+                if (ResultsUi.ClaudeLeaderboardFilter is not null)
+                    ResultsUi.ClaudeLeaderboardFilter.Visibility = VisibleWhen(
+                        providers[ProviderKind.ClaudeCode].Detected ||
+                        allRows.Any(r => r.Attempt.Provider.Equals("ClaudeCode", StringComparison.OrdinalIgnoreCase)));
+            }
         }
         finally { updatingBenchmarkFilters = false; }
 
         UpdateBenchmarkTaskDetails();
-        UpdateRecentScopeButtons();
         RefreshPendingQueueBanner();
         _ = EnsureBenchmarkApiCostsAsync(allRows);
-        RenderBenchmarkLeaderboard(allRows);
-        RenderBenchmarkRunsAndDeltas(allRows, providerName);
+        if (isResultsTab)
+        {
+            UpdateRecentScopeButtons();
+            RenderBenchmarkLeaderboard(allRows);
+            RenderBenchmarkRunsAndDeltas(allRows, providerName);
+        }
         if (IsValueTabVisible) RenderBenchmarkValueTab();
     }
 
-    private void RenderBenchmarkRunsAndDeltas(List<BenchmarkRun> allRows, string providerName)
+    private void RenderBenchmarkRunsAndDeltas(BenchmarkRun[] allRows, string providerName)
     {
-        var windows = BenchmarkWindows(allRows.ToArray());
+        var windows = BenchmarkWindows(allRows);
         var show5h = benchmarkAxisMode == "5h" && windows.HasFiveHours;
         var showWeek = benchmarkAxisMode == "week" && windows.HasWeekly;
         var showApi = benchmarkAxisMode == "api";
@@ -297,7 +305,7 @@ public partial class MainWindow
         ResultsUi.DeltaWeekCol.Visibility = ResultsUi.RecentWeekCol.Visibility = ResultsUi.DriftWeekCol.Visibility = VisibleWhen(showWeek);
         ResultsUi.DeltaApiCol.Visibility = ResultsUi.RecentApiCol.Visibility = ResultsUi.DriftApiCol.Visibility = VisibleWhen(showApi);
 
-        var deltas = BenchmarkLeaderboardEngine.ComputeSkillDeltas(allRows, benchmarkApiCosts);
+        var deltas = BenchmarkLeaderboardEngine.ComputeSkillDeltas(allRows, benchmarkApiCosts, lastWeeklyCalibration);
         ResultsUi.BenchmarkSkillDeltaHistory.Visibility = deltas.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (ResultsUi.BenchmarkSkillDeltaExpander is not null)
             ResultsUi.BenchmarkSkillDeltaExpander.Header = $"Impacto de skills · {deltas.Length} {(deltas.Length == 1 ? "par A/B" : "pares A/B")}";
@@ -305,7 +313,7 @@ public partial class MainWindow
         ResultsUi.BenchmarkSkillDeltaGrid.ItemsSource = deltaPage;
         Paginator.RenderBar(ResultsUi.BmDeltaPagerBar, ResultsUi.BmDeltaPager, ResultsUi.BmDeltaPageInfo, deltas.Length, bmDeltaPager, Paginator.CompactTableSizes, RenderBenchmarks);
 
-        var driftRows = BenchmarkLeaderboardEngine.ComputeVersionDrift(allRows, benchmarkApiCosts);
+        var driftRows = BenchmarkLeaderboardEngine.ComputeVersionDrift(allRows, benchmarkApiCosts, lastWeeklyCalibration);
         ResultsUi.BenchmarkDriftCard.Visibility = driftRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (ResultsUi.BenchmarkDriftExpander is not null)
             ResultsUi.BenchmarkDriftExpander.Header = $"Evolución por fecha y versión · {driftRows.Length} {(driftRows.Length == 1 ? "serie" : "series")}";
@@ -350,6 +358,13 @@ public partial class MainWindow
                         ? $"Artefactos guardados en {row.Evaluation.ArtifactsDir}\nUsá 'Abrir resultado' y luego '✓ Pasó' o '✗ Falló'."
                         : row.RunStatus);
             var quota = BenchmarkWindows(row.Attempt);
+            var weekRes = BenchmarkWeeklyCalibration.ResolveRun(row, lastWeeklyCalibration);
+            var shortDisplay = !quota.HasFiveHours ? "—"
+                : row.Attempt.Short is { Status: "observed", Drop: > 0 } ? Ui.FormatDropText(row.Attempt.Short.Drop)
+                : Ui.FormatReading(row.Attempt.Short);
+            var weekDisplay = !quota.HasWeekly ? "—"
+                : (weekRes.EffectiveDrop is > 0 || weekRes.IsSubOnePct) ? $"↓ {weekRes.Display}"
+                : weekRes.Display;
             return new BenchmarkRunRow(
                 LocalTime(row.Attempt.Sent),
                 row.RunId ?? "—",
@@ -360,8 +375,8 @@ public partial class MainWindow
                 skillsHint,
                 resultText,
                 resultHint,
-                quota.HasFiveHours ? Ui.FormatReading(row.Attempt.Short) : "—",
-                quota.HasWeekly ? Ui.FormatReading(row.Attempt.Week) : "—",
+                shortDisplay,
+                weekDisplay,
                 row.RunId is not null && benchmarkApiCosts.TryGetValue(row.RunId, out var apiC) ? apiC.FormatCompact() : "—",
                 FormatDuration(row.Attempt.DurationMs),
                 row);
@@ -481,9 +496,16 @@ public partial class MainWindow
         if (benchmarkAxisMode == "api")
             AddMiniMetricTile(tiles, "Costo API equiv.", runApi, surfaceAlt, border, muted, primary);
         else if (benchmarkAxisMode == "week" && windows.HasWeekly)
-            AddMiniMetricTile(tiles, "Cuota semanal", Ui.FormatReading(att.Week), surfaceAlt, border, muted, primary);
+        {
+            var weekRes = BenchmarkWeeklyCalibration.ResolveRun(run, lastWeeklyCalibration);
+            var wVal = weekRes.EffectiveDrop is > 0 || weekRes.IsSubOnePct ? $"↓ {weekRes.Display}" : weekRes.Display;
+            AddMiniMetricTile(tiles, weekRes.IsEstimated ? "Cuota semanal (est.)" : "Cuota semanal", wVal, surfaceAlt, border, muted, primary);
+        }
         else if (windows.HasFiveHours)
-            AddMiniMetricTile(tiles, "Cuota 5 h", Ui.FormatReading(att.Short), surfaceAlt, border, muted, primary);
+        {
+            var sVal = att.Short is { Status: "observed", Drop: > 0 } ? Ui.FormatDropText(att.Short.Drop) : Ui.FormatReading(att.Short);
+            AddMiniMetricTile(tiles, "Cuota 5 h", sVal, surfaceAlt, border, muted, primary);
+        }
         AddMiniMetricTile(tiles, "Tiempo", FormatDuration(att.DurationMs), surfaceAlt, border, muted, primary);
         AddMiniMetricTile(tiles, "Pasos · tokens",
             (att.Calls.HasValue ? $"{Number(att.Calls)} p." : "—") + (att.TokensTotal.HasValue ? $" · {CompactTokens(att.TokensTotal.Value)}" : ""),
