@@ -18,6 +18,20 @@ class NativeTask:
     workspace_files: dict[str, str]
     hidden_files: dict[str, str]
     test_command: tuple[str, ...]
+    required_unittests: tuple[str, ...] = ()
+
+    def protocol_digest(self, eval_timeout: int) -> str:
+        # Bump this policy when changing grading, isolation or tool restrictions.
+        # The command uses logical runtime names, never resolved installation paths.
+        payload = json.dumps({
+            "policy": "native-hidden-v1",
+            "runtime": self.runtime,
+            "command": self.test_command,
+            "required": self.required_unittests,
+            "hidden": sorted(self.hidden_files.items()),
+            "eval_timeout": eval_timeout,
+        }, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return hashlib.sha256(payload).hexdigest()
 
     @property
     def digest(self) -> str:

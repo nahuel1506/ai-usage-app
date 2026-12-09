@@ -23,40 +23,80 @@ function listFiles(dir, ext) {
   return results;
 }
 
-function csUsings(filePath) {
-  const text = readFileSync(filePath, 'utf8');
-  return [...text.matchAll(/^\s*using\s+(?:static\s+)?(?:[A-Za-z_]\w*\s*=\s*)?([A-Za-z_][\w.]*)\s*;/gm)]
-    .map(m => m[1]);
+// Guardas de código fuente. Incluyen referencias calificadas sin un using y
+// rutas literales de importación; no intentan resolver expresiones dinámicas.
+function csDependencies(source) {
+  const code = source.replace(/^\s*(?:namespace [\w.]+|\/\/.*).*$/gm, '');
+  return [...new Set(code.match(/\b(?:QuotaLab|System\.Windows)(?:\.\w+)+|\bSystem\.Windows\b/g) ?? [])];
+}
+
+function modulePaths(source) {
+  return [...source.matchAll(/\b(?:from\s+|import\s*(?:\(\s*)?)['"]([^'"]+)['"]/g)].map(m => m[1]);
 }
 
 function mjsImports(filePath) {
-  const text = readFileSync(filePath, 'utf8');
-  return [...text.matchAll(/\bfrom\s+['"]([^'"]+)['"]/g)].map(m => m[1]);
+  return modulePaths(readFileSync(filePath, 'utf8'));
 }
 
-function assertNoForbiddenUsings(folderRel, forbiddenPrefixes) {
+function assertNoForbiddenReferences(folderRel, forbiddenPrefixes) {
   const folder = join(DESKTOP_DIR, folderRel);
   const violations = [];
   for (const file of listFiles(folder, '.cs')) {
-    for (const u of csUsings(file)) {
+    for (const u of csDependencies(readFileSync(file, 'utf8'))) {
       if (forbiddenPrefixes.some(prefix => u === prefix || u.startsWith(prefix + '.'))) {
-        violations.push(`${relative(DESKTOP_DIR, file)} -> using ${u}`);
+        violations.push(`${relative(DESKTOP_DIR, file)} -> ${u}`);
       }
     }
   }
   assert.deepEqual(violations, [], `Violación de frontera en desktop/${folderRel}:\n${violations.join('\n')}`);
 }
 
+test('el control de dependencias cubre alias, nombres calificados e imports indirectos', () => {
+  const cs = csDependencies('global using P = global::QuotaLab.Presentation.Shared;\n' +
+    'using static QuotaLab.Core.Formatting.Formatters;\n' +
+    'var view = new System.Windows.Controls.Button();\n' +
+    'var data = global::QuotaLab.Modules.Collection.Reader.Load();');
+  for (const name of ['QuotaLab.Presentation.Shared', 'QuotaLab.Core.Formatting.Formatters',
+    'System.Windows.Controls.Button', 'QuotaLab.Modules.Collection.Reader.Load']) assert.ok(cs.includes(name), name);
+  assert.deepEqual(modulePaths("import './a.mjs'; export { b } from './b.mjs'; await import('./c.mjs');"),
+    ['./a.mjs', './b.mjs', './c.mjs']);
+});
+
+test('los componentes visuales compartidos no dependen de vistas, ejecución ni almacenamiento', () => {
+  assertNoForbiddenReferences('Presentation/Shared', [
+    'QuotaLab.Presentation.Views', 'QuotaLab.Modules.Benchmarks.Storage', 'QuotaLab.Modules.Benchmarks.Execution',
+  ]);
+});
+
+test('Updates solo depende del núcleo y bibliotecas externas', () => {
+  assertNoForbiddenReferences('Modules/Updates', ['QuotaLab.Modules']);
+});
+
+test('los iconos usados por las vistas están definidos una sola vez en el tema común', () => {
+  const folder = join(DESKTOP_DIR, 'Presentation');
+  const icons = readFileSync(join(folder, 'Themes', 'Icons.xaml'), 'utf8');
+  const keys = [...icons.matchAll(/x:Key="(Icon\w+Geo)"/g)].map(m => m[1]);
+  const known = new Set(keys);
+  assert.ok(known.size > 0);
+  assert.equal(known.size, keys.length);
+  for (const path of [...listFiles(folder, '.cs'), ...listFiles(folder, '.xaml')]) {
+    const text = readFileSync(path, 'utf8');
+    for (const [, name] of text.matchAll(/(?:Resource |")(Icon\w+Geo)(?:}|")/g)) {
+      assert.ok(known.has(name), relative(DESKTOP_DIR, path) + ' -> ' + name);
+    }
+  }
+});
+
 test('desktop/Core es un núcleo puro sin dependencias de WPF ni módulos', () => {
-  assertNoForbiddenUsings('Core', ['System.Windows', 'QuotaLab.Modules', 'QuotaLab.Presentation']);
+  assertNoForbiddenReferences('Core', ['System.Windows', 'QuotaLab.Modules', 'QuotaLab.Presentation']);
 });
 
 test('desktop/Modules no tiene dependencias de WPF ni de Presentation', () => {
-  assertNoForbiddenUsings('Modules', ['System.Windows', 'QuotaLab.Presentation']);
+  assertNoForbiddenReferences('Modules', ['System.Windows', 'QuotaLab.Presentation']);
 });
 
 test('desktop/Modules/Collection está aislado de Analytics, Pricing y Benchmarks', () => {
-  assertNoForbiddenUsings('Modules/Collection', [
+  assertNoForbiddenReferences('Modules/Collection', [
     'QuotaLab.Modules.Analytics',
     'QuotaLab.Modules.Pricing',
     'QuotaLab.Modules.Benchmarks',
@@ -64,7 +104,7 @@ test('desktop/Modules/Collection está aislado de Analytics, Pricing y Benchmark
 });
 
 test('desktop/Modules/Analytics es cálculo puro aislado de Collection, Pricing y Benchmarks', () => {
-  assertNoForbiddenUsings('Modules/Analytics', [
+  assertNoForbiddenReferences('Modules/Analytics', [
     'QuotaLab.Modules.Collection',
     'QuotaLab.Modules.Pricing',
     'QuotaLab.Modules.Benchmarks',
@@ -72,7 +112,7 @@ test('desktop/Modules/Analytics es cálculo puro aislado de Collection, Pricing 
 });
 
 test('desktop/Modules/Pricing está aislado de Collection y Analytics', () => {
-  assertNoForbiddenUsings('Modules/Pricing', [
+  assertNoForbiddenReferences('Modules/Pricing', [
     'QuotaLab.Modules.Collection',
     'QuotaLab.Modules.Analytics',
     'QuotaLab.Modules.Benchmarks.Storage',
@@ -81,7 +121,7 @@ test('desktop/Modules/Pricing está aislado de Collection y Analytics', () => {
 });
 
 test('desktop/Modules/Benchmarks/Domain es dominio puro sin dependencias de Storage, Execution ni Collection', () => {
-  assertNoForbiddenUsings('Modules/Benchmarks/Domain', [
+  assertNoForbiddenReferences('Modules/Benchmarks/Domain', [
     'QuotaLab.Modules.Collection',
     'QuotaLab.Modules.Analytics',
     'QuotaLab.Modules.Pricing',
@@ -91,14 +131,14 @@ test('desktop/Modules/Benchmarks/Domain es dominio puro sin dependencias de Stor
 });
 
 test('desktop/Modules/Benchmarks/Storage está aislado de Collection y Execution', () => {
-  assertNoForbiddenUsings('Modules/Benchmarks/Storage', [
+  assertNoForbiddenReferences('Modules/Benchmarks/Storage', [
     'QuotaLab.Modules.Collection',
     'QuotaLab.Modules.Benchmarks.Execution',
   ]);
 });
 
 test('desktop/Presentation/Charts no depende de Views', () => {
-  assertNoForbiddenUsings('Presentation/Charts', ['QuotaLab.Presentation.Views']);
+  assertNoForbiddenReferences('Presentation/Charts', ['QuotaLab.Presentation.Views']);
 });
 
 test('todos los temas claro y oscuro comparten recursos y conservan el contraste de los controles', () => {
@@ -152,11 +192,11 @@ test('todos los temas claro y oscuro comparten recursos y conservan el contraste
   }
 });
 
-test('poc/analytics es cálculo puro sin dependencias de poc/providers', () => {
+test('poc/analytics no depende de proveedores ni del arranque del colector', () => {
   const violations = [];
   for (const file of listFiles(join(POC_DIR, 'analytics'), '.mjs')) {
     for (const imp of mjsImports(file)) {
-      if (imp.includes('/providers/') || imp.startsWith('../providers')) {
+      if (imp.includes('/providers/') || imp.startsWith('../providers') || /\/(?:collector-runtime|monitor-stream)\.mjs$/.test(imp)) {
         violations.push(`${relative(POC_DIR, file)} -> ${imp}`);
       }
     }
@@ -195,9 +235,9 @@ test('los UserControls modulares (*View.xaml.cs) son vistas puras sin dependenci
     if (/\bMainWindow\b/.test(text)) {
       violations.push(`${relative(DESKTOP_DIR, file)} referencia MainWindow directamente`);
     }
-    for (const u of csUsings(file)) {
+    for (const u of csDependencies(readFileSync(file, 'utf8'))) {
       if (u.startsWith('QuotaLab.Modules') || u.startsWith('QuotaLab.Core')) {
-        violations.push(`${relative(DESKTOP_DIR, file)} -> using ${u}`);
+        violations.push(`${relative(DESKTOP_DIR, file)} -> ${u}`);
       }
     }
   }

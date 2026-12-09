@@ -32,13 +32,16 @@ $ProgressPreference = 'SilentlyContinue'
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 
 function Invoke-Tests {
+    dotnet run --project tests\QuotaLab.UiChecks\QuotaLab.UiChecks.csproj -c Release
+    if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas de integración de escritorio.' }
     Write-Host '1/5 Ejecutando pruebas unitarias (Node.js)...' -ForegroundColor Cyan
-    node --test poc/poc.test.mjs poc/antigravity.test.mjs poc/claude.test.mjs poc/pricing.test.mjs poc/architecture.test.mjs
+    node --test poc/activity-windows.test.mjs poc/analysis-scopes.test.mjs poc/model-history.test.mjs poc/measurements.test.mjs poc/poc.test.mjs poc/antigravity.test.mjs poc/claude.test.mjs poc/pricing.test.mjs poc/architecture.test.mjs
     if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas unitarias de Node.js.' }
 
     Write-Host '2/5 Ejecutando pruebas unitarias de benchmarks (Python)...' -ForegroundColor Cyan
     if (Get-Command python -ErrorAction SilentlyContinue) {
-        python -B -m unittest poc/test_benchmarks.py
+        python -B -m unittest poc/test_benchmarks.py poc/test_lab_snapshot.py poc/test_laboratory.py poc/test_lab_preview.py `
+            poc/test_lab_evidence.py poc/test_lab_protocol.py poc/test_lab_method.py poc/test_lab_session.py
         if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas unitarias de Python.' }
     } else {
         Write-Host 'Python no encontrado en PATH; se omitieron las pruebas Python.' -ForegroundColor Yellow
@@ -92,7 +95,14 @@ function Resolve-NextReleaseVersion {
 }
 
 function Build-Dev {
-    $devVersion = if ($Version) { $Version } else { '1.0.0' }
+    $devVersion = $Version
+    if (-not $devVersion -and (Get-Command git -ErrorAction SilentlyContinue)) {
+        try {
+            $baseTag = git -C $root describe --tags --abbrev=0 --match 'v[0-9]*' 2>$null
+            if ($baseTag -match '^v(\d+\.\d+\.\d+)$') { $devVersion = $Matches[1] }
+        } catch { Write-Verbose 'No se encontró una etiqueta de versión local.' }
+    }
+    if (-not $devVersion) { $devVersion = '1.0.0' }
     $rids = if ($Runtime -eq 'all') { @('win-x64', 'win-arm64') } else { @($Runtime) }
     Invoke-Tests
 

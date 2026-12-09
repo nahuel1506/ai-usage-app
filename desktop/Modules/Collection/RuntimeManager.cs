@@ -225,7 +225,7 @@ internal static class RuntimeManager
         var source = DescribeSource(preferred, envOverride, manualPath, managedPath: null);
 
         var status = preferred is null
-            ? "No encontrado · opcional (solo para tareas [Docker] de Terminal-Bench)"
+            ? "No encontrado · necesario para Laboratorio y las tareas de Terminal-Bench con Docker"
             : $"{version ?? "Docker"} · detectado ({source})";
 
         return new RuntimeDiagnostic(

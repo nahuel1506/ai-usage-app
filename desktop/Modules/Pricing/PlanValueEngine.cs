@@ -47,7 +47,27 @@ internal sealed record CalibrationBand(double Low, double High, int Samples, str
 internal sealed record PlanCalibration(
     CalibrationBand? Short5h,
     CalibrationBand? Week,
-    double? Realized30dUsd);
+    ApiPriceCoverage Realized30d);
+
+internal readonly record struct ApiPriceCoverage(double? Usd, long? PricedRequests, long? TotalRequests)
+{
+    internal bool IsComplete => PricedRequests is > 0 and var priced && priced == TotalRequests;
+    internal bool IsPartial => PricedRequests is > 0 and var priced && priced < TotalRequests;
+
+    internal string? CoverageLabel => (PricedRequests, TotalRequests) switch
+    {
+        (_, 0) => "Sin llamadas registradas",
+        ({ } priced, { } total) => $"{Number(priced)} de {Number(total)} {(total == 1 ? "llamada tarifada" : "llamadas tarifadas")}",
+        _ => null
+    };
+
+    internal static ApiPriceCoverage Read(JsonElement summary)
+    {
+        var cost = summary.Get("apiCost");
+        return new(cost.Number("usd"), cost.Count("pricedRequests"),
+            cost.Count("totalRequests") ?? summary.Count("observedRequests"));
+    }
+}
 
 /// <summary>
 /// Cohesive domain engine for API-equivalent benchmark pricing, empirical plan calibration,
@@ -69,7 +89,7 @@ internal static class PlanValueEngine
         var p30 = currentAnalytics.Get("periods").Get("30d");
         var p7 = currentAnalytics.Get("periods").Get("7d");
         var p24 = currentAnalytics.Get("periods").Get("24h");
-        var realized30d = p30.ValueKind == JsonValueKind.Object ? p30.Get("apiCost").Number("usd") : null;
+        var realized30d = ApiPriceCoverage.Read(p30);
 
         CalibrationBand? ReadChatBand(string usdField, string countField)
         {
@@ -103,13 +123,12 @@ internal static class PlanValueEngine
             var maxMs = weekly ? 7 * 24 * 3_600_000L : 5 * 3_600_000L;
             foreach (var r in bmRuns)
             {
-                var reading = weekly ? r.Attempt.Week : r.Attempt.Short;
-                if (reading.Status != "observed" || reading.Drop is not (>= 0 and <= 100)) continue;
+                if (r.Attempt.Measurement(weekly).ObservedDrop is not { } drop) continue;
                 if (r.Attempt.DurationMs <= 0 || r.Attempt.DurationMs > maxMs) continue;
                 var cost = benchmarkApiCosts[r.RunId!];
                 sumLow += cost.Low;
                 sumHigh += cost.High;
-                sumDrop += reading.Drop.Value;
+                sumDrop += drop;
                 count++;
             }
             if (count == 0 || sumDrop <= 0) return null;
@@ -252,12 +271,11 @@ internal static class PlanValueEngine
         foreach (var (run, cost, canProject) in priced)
         {
             if (!canProject) continue;
-            var reading = weekly ? run.Attempt.Week : run.Attempt.Short;
-            if (reading.Status != "observed" || reading.Drop is not (>= 0 and <= 100)) continue;
+            if (run.Attempt.Measurement(weekly).ObservedDrop is not { } drop) continue;
             if (run.Attempt.DurationMs is not (> 0) || run.Attempt.DurationMs > limitMs) continue;
             sumLow += cost.Low;
             sumHigh += cost.High;
-            percent += reading.Drop.Value;
+            percent += drop;
             count++;
         }
 

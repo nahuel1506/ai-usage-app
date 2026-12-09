@@ -60,6 +60,9 @@ internal static class AppSettings
     {
         public bool? DarkTheme { get; set; }
         public string? ThemeId { get; set; }
+        public bool SidebarCollapsed { get; set; }
+        public HashSet<string> ExplorerPins { get; private init; } = new(StringComparer.Ordinal);
+        public HashSet<string> ExplorerFolders { get; private init; } = new(StringComparer.Ordinal);
         public string? CodexExecutablePath { get; set; }
         public string? AgyExecutablePath { get; set; }
         public string? ClaudeExecutablePath { get; set; }
@@ -86,6 +89,9 @@ internal static class AppSettings
             {
                 DarkTheme = DarkTheme,
                 ThemeId = ThemeId,
+                SidebarCollapsed = SidebarCollapsed,
+                ExplorerPins = new(ExplorerPins, StringComparer.Ordinal),
+                ExplorerFolders = new(ExplorerFolders, StringComparer.Ordinal),
                 CodexExecutablePath = CodexExecutablePath,
                 AgyExecutablePath = AgyExecutablePath,
                 ClaudeExecutablePath = ClaudeExecutablePath,
@@ -163,6 +169,12 @@ internal static class AppSettings
                 if (root.ValueKind == JsonValueKind.Object)
                 {
                     if (TryBool(root, "DarkTheme", out var dark)) state.DarkTheme = dark;
+                    if (TryBool(root, "SidebarCollapsed", out var collapsed)) state.SidebarCollapsed = collapsed;
+                    foreach (var (key, target) in new[] { ("ExplorerPins", state.ExplorerPins), ("ExplorerFolders", state.ExplorerFolders) })
+                        if (root.TryGetProperty(key, out var list) && list.ValueKind == JsonValueKind.Array)
+                            foreach (var entry in list.EnumerateArray())
+                                if (entry.ValueKind == JsonValueKind.String && entry.GetString() is { Length: > 0 } id)
+                                    target.Add(id);
                     if (TryString(root, "ThemeId", out var themeId)) state.ThemeId = themeId;
                     if (TryString(root, "CodexExecutablePath", out var codexBin)) state.CodexExecutablePath = codexBin;
                     if (TryString(root, "AgyExecutablePath", out var agyBin)) state.AgyExecutablePath = agyBin;
@@ -344,6 +356,9 @@ internal static class AppSettings
             if (!string.IsNullOrWhiteSpace(state.AntigravityHomePath)) payload["AntigravityHomePath"] = state.AntigravityHomePath;
             if (!string.IsNullOrWhiteSpace(state.ClaudeHomePath)) payload["ClaudeHomePath"] = state.ClaudeHomePath;
 
+            payload["SidebarCollapsed"] = state.SidebarCollapsed;
+            payload["ExplorerPins"] = state.ExplorerPins;
+            payload["ExplorerFolders"] = state.ExplorerFolders;
             payload["MinimizeToTray"] = state.MinimizeToTray;
             payload["StartWithWindows"] = state.StartWithWindows;
             payload["TrayCloseHintShown"] = state.TrayCloseHintShown;

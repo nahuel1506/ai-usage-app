@@ -45,13 +45,8 @@ public partial class MainWindow
     private bool loadingVersusCatalogs;
     private bool updatingVersusFilters;
 
-    private bool IsVersusVisible =>
-        BenchmarksPanel?.Visibility == Visibility.Visible
-        && ReferenceEquals(BenchmarksUi.BenchmarksTabControl?.SelectedItem, BenchmarksUi.BmRunTab);
-
-    private bool IsValueTabVisible =>
-        BenchmarksPanel?.Visibility == Visibility.Visible
-        && ReferenceEquals(BenchmarksUi.BenchmarksTabControl?.SelectedItem, BenchmarksUi.BmValueTab);
+    private bool IsVersusVisible => BenchmarksPanel.RunningTab;
+    private bool IsValueTabVisible => BenchmarksPanel.ValueTab;
 
     private bool AnySlotUsesSkills => versusSlots.Any(s => s.SkillMode != SkillMode.Without);
 
@@ -73,25 +68,26 @@ public partial class MainWindow
 
     private void SelectBenchmarkTab(object sender, SelectionChangedEventArgs e)
     {
-        if (!IsLoaded || !ReferenceEquals(e.OriginalSource, BenchmarksUi.BenchmarksTabControl)) return;
-        if (BenchmarksUi.BenchmarksTabControl.SelectedContent is FrameworkElement tabBody)
-            Motion.RevealView(tabBody, offsetY: 4, durationMs: 145);
-        RenderBenchmarks();
-        if (IsVersusVisible) RenderVersus();
-        if (IsValueTabVisible) RenderBenchmarkValueTab();
+        if (MountedBenchmarks is not { } view || !ReferenceEquals(e.OriginalSource, view.BenchmarksTabControl)) return;
+        if (!view.BmRunTab.IsSelected) preparedExperiment = null;
+        UpdateBenchmarkBadge();
+        if (!IsLoaded || activePage != "benchmarks") return;
+        RenderBenchmarkWorkspace();
         _ = Dispatcher.InvokeAsync(RedrawActiveCharts, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
+    private string[] lastSuiteBatchIds = [];
+    private string[] resultBatchIds = [];
+
     private void JumpToBenchmarkResultsTab(object sender, RoutedEventArgs e)
     {
-        var batchTask = versusRaces.FirstOrDefault(r => r.BatchId == selectedVersusBatchId)?.Task;
+        // Un lote puede incluir varias tareas. Mantener la selección concreta, no todas las corridas de esas tareas.
+        ResetResultFilters(imported: false);
+        resultBatchIds = ReferenceEquals(sender, RunUi.BenchmarkFinishedButton) ? lastSuiteBatchIds
+            : selectedVersusBatchId is { } id ? [id] : [];
+        ResultsUi.AnalysisTabs.SelectedItem = ResultsUi.MatrixTab;
         BenchmarksUi.BenchmarksTabControl.SelectedItem = BenchmarksUi.BmResultsTab;
-        if (!string.IsNullOrWhiteSpace(batchTask)
-            && ResultsUi.BenchmarkFilterTask?.ItemsSource is string[] options
-            && options.Contains(batchTask))
-        {
-            ResultsUi.BenchmarkFilterTask.SelectedItem = batchTask;
-        }
+        BenchmarksUi.BenchmarkResultsScroll.ScrollToTop();
     }
 
     private void SelectVersusRace(object sender, SelectionChangedEventArgs e)
@@ -117,17 +113,24 @@ public partial class MainWindow
         RenderVersus();
     }
 
+    private VersusOption[] BaseEffortOptions()
+    {
+        var first = versusSlots.FirstOrDefault()?.OptionKey;
+        var main = versusOptions.FirstOrDefault(o => o.Key == first && o.VariantId is not null && CanRunProvider(o.Provider));
+        if (main is null) return [];
+        return versusOptions
+            .Where(o => o.Provider == main.Provider && o.VariantId is not null &&
+                o.FamilyKey.Equals(main.FamilyKey, StringComparison.OrdinalIgnoreCase) &&
+                o.Model.Equals(main.Model, StringComparison.OrdinalIgnoreCase))
+            .OrderByDescending(o => o.Key == main.Key)
+            .DistinctBy(o => o.EffortRaw, StringComparer.OrdinalIgnoreCase)
+            .Take(VersusEngine.SlotLetters.Length).ToArray();
+    }
+
     private void SweepBaseModelEfforts(object sender, RoutedEventArgs e)
     {
-        if (benchmarkSuiteRunning) return;
-        var main = ConfiguredVersusOptions().FirstOrDefault();
-        if (main is null) return;
-        var sameModelEfforts = versusOptions
-            .Where(o => o.VariantId is not null && CanRunProvider(o.Provider)
-                && o.FamilyKey.Equals(main.FamilyKey, StringComparison.OrdinalIgnoreCase)
-                && o.Model.Equals(main.Model, StringComparison.OrdinalIgnoreCase))
-            .Take(VersusEngine.SlotLetters.Length)
-            .ToArray();
+        if (benchmarkSuiteRunning || loadingVersusCatalogs) return;
+        var sameModelEfforts = BaseEffortOptions();
         if (sameModelEfforts.Length <= 1) return;
         var baseSkill = versusSlots.Count > 0 ? versusSlots[0].SkillMode : SkillMode.Without;
         versusSlots.Clear();
@@ -202,18 +205,19 @@ public partial class MainWindow
         if (RunUi.VersusPickersGrid is null || !IsVersusVisible) return;
         _ = EnsureVersusCatalogsAsync();
 
-        List<BenchmarkRun> runs;
-        try { runs = BenchmarkStore.Read(); }
+        BenchmarkRun[] runs;
+        try { runs = BenchmarkStore.ReadResultScopes().Local; }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
             RunUi.VersusRaceEmptyHint.Visibility = Visibility.Visible;
+            RunUi.BenchmarkBatchDetails.Visibility = Visibility.Visible;
             RunUi.VersusRaceEmptyHint.Text = "No se pudo leer el registro de pruebas.";
             RunUi.VersusResultsBody.Visibility = Visibility.Collapsed;
             return;
         }
         _ = EnsureBenchmarkApiCostsAsync(runs);
         var analyticsMap = AnalyticsByProvider();
-        var weeklyCal = BenchmarkWeeklyCalibration.BuildMap(runs, analyticsMap);
+        var weeklyCal = BenchmarkWeeklyCalibration.BuildMap(runs.Where(IsCurrentBenchmark), analyticsMap, providers[ProviderKind.Codex].AccountScope);
 
         versusOptions = VersusEngine.CollectOptions(analyticsMap, runs, versusLiveCatalogs);
         var available = versusOptions.Where(option => option.VariantId is not null && CanRunProvider(option.Provider)).ToArray();
@@ -238,6 +242,7 @@ public partial class MainWindow
                 used.Add(candidate.Key);
             }
         }
+        if (!loadingVersusCatalogs) ApplyPreparedExperiment(available);
         RenderVersusContenderPickers(available);
 
         versusRaces = VersusEngine.CollectRaces(runs);
@@ -275,11 +280,13 @@ public partial class MainWindow
         var hasCompleted = currentVersusSnapshots.Any(s => s.LatestRun is { RunStatus: not BenchmarkRun.Running });
         RunUi.VersusResultsBody.Visibility = VisibleWhen(showResults);
         RunUi.VersusBestLegend.Visibility = VisibleWhen(showResults && currentVersusSnapshots.Length > 1);
-        RunUi.JumpToBenchmarkResultsBtn.Visibility = VisibleWhen(runs.Count > 0);
+        RunUi.BenchmarkBatchDetails.Visibility = VisibleWhen(selectedRace is not null && !benchmarkSuiteRunning);
+        RunUi.InspectSelectedBatch.Visibility = VisibleWhen(selectedRace is not null &&
+            (RunUi.BenchmarkFinishedButton.Visibility != Visibility.Visible || selectedRace.BatchId != plannedBatchId));
         RunUi.VersusDetails.Visibility = VisibleWhen(hasCompleted);
         if (showResults)
         {
-            RenderVersusMatrices(currentVersusSnapshots, selectedRace);
+            RenderVersusMatrices(currentVersusSnapshots);
             RenderVersusRunDetails(currentVersusSnapshots);
         }
         UpdateBenchmarkControls();

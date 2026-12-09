@@ -12,6 +12,8 @@
   </PropertyGroup>
   <ItemGroup>
     <Resource Include="Assets\App.ico"/>
+    <Resource Include="Assets\Gemini.png"/>
+    <InternalsVisibleTo Include="QuotaLab.UiChecks"/>
   </ItemGroup>
   <ItemGroup Condition="'$(PortablePayload)' != ''">
     <EmbeddedResource Include="$(PortablePayload)" LogicalName="QuotaLab.Portable.zip"/>

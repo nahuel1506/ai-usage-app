@@ -7,16 +7,15 @@ using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Modules.Benchmarks.Storage;
 using QuotaLab.Presentation.Charts;
 using QuotaLab.Presentation.Shared;
+using QuotaLab.Presentation.Views.Benchmarks;
 using static QuotaLab.Core.Formatting.Formatters;
 
 namespace QuotaLab;
 
 public partial class MainWindow
 {
-    /// <summary>
-    /// Compact, non-redundant detail rows for completed runs in the current batch:
-    /// skips empty/pending slots and focuses strictly on failed tests, activated skills, log & code links.
-    /// </summary>
+    private readonly BenchmarkDetailPager batchRunPages = new();
+
     private void RenderVersusRunDetails(VersusContenderSnapshot[] snapshots)
     {
         RunUi.VersusRunsDetailList.Children.Clear();
@@ -25,20 +24,18 @@ public partial class MainWindow
             .ToArray();
         if (completed.Length == 0) return;
 
-        var surfaceAlt = Ui.Theme("BgSurfaceAlt");
-        var border = Ui.Theme("BorderSubtle");
-        var muted = Ui.Theme("TextMuted");
         var primary = Ui.Theme("TextPrimary");
         var danger = Ui.Theme("AccentDanger");
         var accent = Ui.Theme("AccentPrimary");
 
-        var totalFailures = completed.Sum(s => BenchmarkStore.ExtractFailedTests(s.LatestRun!.Evaluation).Length);
-        if (RunUi.VersusDetailsHeaderText is not null)
-            RunUi.VersusDetailsHeaderText.Text = totalFailures > 0
-                ? $"Logs, código y fallos del lote ({completed.Length} corridas · {totalFailures} {(totalFailures == 1 ? "fallo" : "fallos")})"
-                : $"Logs, código y skills del lote ({completed.Length} {(completed.Length == 1 ? "corrida" : "corridas")})";
+        var totalFailures = completed.Sum(s => BenchmarkChecks.ExtractFailedTests(s.LatestRun!.Evaluation).Length);
+        var count = completed.Length == 1 ? "1 corrida" : $"{completed.Length} corridas";
+        RunUi.VersusDetailsHeaderText.Content = totalFailures == 0
+            ? count : $"{count} · {totalFailures} {(totalFailures == 1 ? "fallo" : "fallos")}";
 
-        foreach (var snap in completed)
+        var visibleRuns = batchRunPages.Show(RunUi.VersusRunsDetailList, selectedVersusBatchId, completed,
+            () => RenderVersusRunDetails(currentVersusSnapshots));
+        foreach (var snap in visibleRuns)
         {
             var latest = snap.LatestRun!;
             var (verdictText, verdictBrush) = Ui.FormatVerdict(latest);
@@ -47,14 +44,7 @@ public partial class MainWindow
             var top = new DockPanel();
 
             var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            if (BuildAttemptLogButton(latest) is { } logButton)
-            {
-                logButton.Content = "Log";
-                logButton.Padding = new Thickness(8, 3, 8, 3);
-                logButton.FontSize = 11;
-                logButton.Margin = new Thickness(0, 0, 6, 0);
-                actions.Children.Add(logButton);
-            }
+            AddBenchmarkLogAction(actions, latest);
             if (latest.Evaluation?.ArtifactsDir is { } artDir && Directory.Exists(artDir))
             {
                 Ui.AddArtifactGradeButtons(actions, latest, OpenBenchmarkArtifact,
@@ -64,18 +54,16 @@ public partial class MainWindow
             DockPanel.SetDock(actions, Dock.Right);
             top.Children.Add(actions);
 
-            var left = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            var left = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
             var slotBadge = Ui.BuildBadge(snap.SlotLabel, "BgSurface", ChartRenderer.SeriesColorKey(snap.ColorIndex));
             slotBadge.Margin = new Thickness(0, 0, 8, 0);
             left.Children.Add(slotBadge);
-            if (Ui.ModelFamilyBadge(snap.Option.Model, 13, new Thickness(0, 0, 5, 0)) is { } famIcon)
-                left.Children.Add(famIcon);
 
             var labelText = $"{snap.Option.Model} · {snap.Option.EffortLabel}"
                 + (snap.SkillCondition is { } cond ? $" · {cond}" : "");
             left.Children.Add(new TextBlock
             {
-                Text = labelText,
+                Text = labelText, TextWrapping = TextWrapping.Wrap,
                 FontWeight = FontWeights.SemiBold,
                 FontSize = 12,
                 Foreground = primary,
@@ -94,7 +82,7 @@ public partial class MainWindow
             {
                 left.Children.Add(new TextBlock
                 {
-                    Text = $" · Skills usadas: {string.Join(", ", activated)}",
+                    Text = $" · {activated.Length} {(activated.Length == 1 ? "skill usada" : "skills usadas")}",
                     Foreground = accent,
                     FontSize = 11,
                     VerticalAlignment = VerticalAlignment.Center,
@@ -106,11 +94,8 @@ public partial class MainWindow
             top.Children.Add(left);
             rowBody.Children.Add(top);
 
-            if (Ui.BuildFailedTestsSummary(latest.Evaluation, leftMargin: 28) is { } failStack)
-            {
-                rowBody.Children.Add(failStack);
-            }
-            else if (latest.RunStatus is { Length: > 0 } status && latest.Evaluation?.ArtifactsDir is null)
+            if (latest.RunStatus is { Length: > 0 } status && latest.Evaluation?.ArtifactsDir is null
+                && BenchmarkChecks.ExtractFailedTests(latest.Evaluation).Length == 0)
             {
                 rowBody.Children.Add(new TextBlock
                 {
@@ -121,26 +106,22 @@ public partial class MainWindow
                 });
             }
 
-            if (Ui.BuildTestBreakdownExpander(latest.Evaluation, expandFailures: false) is { } exp)
+            if (BenchmarkTestList.Build(latest.Evaluation) is { } tests)
             {
-                exp.SetValue(FrameworkElement.MarginProperty, new Thickness(28, 4, 0, 0));
-                rowBody.Children.Add(exp);
+                tests.Margin = new Thickness(28, 4, 0, 0);
+                rowBody.Children.Add(tests);
             }
 
             RunUi.VersusRunsDetailList.Children.Add(new Border
             {
-                Background = surfaceAlt,
-                BorderBrush = border,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(9),
-                Padding = new Thickness(11, 8, 11, 8),
+                Style = Ui.FindStyle("FlatGroup"),
                 Margin = new Thickness(0, 0, 0, 7),
                 Child = rowBody,
             });
         }
     }
 
-    private void RenderVersusMatrices(VersusContenderSnapshot[] snapshots, VersusRaceSummary? selectedRace)
+    private void RenderVersusMatrices(VersusContenderSnapshot[] snapshots)
     {
         PopulateComparisonGrid(RunUi.VersusMatrixGrid, snapshots, VersusEngine.BuildBenchmarkMatrix(snapshots, isConcreteRace: true, VersusWindows));
     }

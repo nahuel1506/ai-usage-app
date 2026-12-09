@@ -9,9 +9,8 @@ public partial class MainWindow
 {
     private QuotaAvailability BenchmarkWindows(BenchmarkCandidate attempt)
     {
-        var kind = ProviderKindExtensions.TryParseName(attempt.Provider, out var parsed) ? parsed : ProviderKind.Codex;
-        var provider = providers[kind];
-        if (provider.Detected && provider.LatestSample is not null)
+        if (ProviderKindExtensions.TryParseName(attempt.Provider, out var kind)
+            && providers[kind] is { Detected: true, LatestSample: not null } provider)
             return provider.QuotaFor(kind == ProviderKind.Antigravity ? attempt.Pool : kind.DefaultPool());
         return new QuotaAvailability(HasReading(attempt.Short), HasReading(attempt.Week));
     }
@@ -22,6 +21,14 @@ public partial class MainWindow
     private QuotaAvailability BenchmarkWindows(BenchmarkRun[] runs) => runs.Length > 0
         ? CombineWindows(runs.Select(run => BenchmarkWindows(run.Attempt)))
         : CombineWindows(DetectedProviders().Select(state => state.QuotaFor()));
+
+    // Un cambio de plan no debe ocultar las mediciones históricas de otra cuenta o período.
+    private QuotaAvailability RecordedBenchmarkWindows(BenchmarkRun[] runs)
+    {
+        var recorded = CombineWindows(runs.Select(r => new QuotaAvailability(
+            HasReading(r.Attempt.Short), HasReading(r.Attempt.Week))));
+        return recorded.Any ? recorded : ResultWindows(runs);
+    }
 
     private static QuotaAvailability CombineWindows(IEnumerable<QuotaAvailability> windows) =>
         windows.Aggregate(default(QuotaAvailability), (combined, quota) =>
@@ -38,12 +45,12 @@ public partial class MainWindow
         var parts = new List<string>(2);
         if (windows.HasFiveHours)
         {
-            var r5 = Ui.FormatReading(attempt.Short);
+            var r5 = Ui.FormatReading(attempt.Measurement(false));
             if (r5 != "—") parts.Add($"5 h {r5}");
         }
         if (windows.HasWeekly)
         {
-            var rw = Ui.FormatReading(attempt.Week);
+            var rw = Ui.FormatReading(attempt.Measurement(true));
             if (rw != "—") parts.Add($"Semanal {rw}");
         }
         return string.Join(" · ", parts);

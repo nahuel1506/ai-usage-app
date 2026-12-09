@@ -276,6 +276,16 @@ def extract_codex_usage_from_logs(logs_dir: Path, cli_version: str | None = None
     )
 
 
+def harbor_print_timeout(adapter_timeout: int) -> int:
+    return max(60, adapter_timeout - 30)
+
+
+def harbor_agent_limits(config: dict, adapter_timeout: int) -> dict[str, int]:
+    agent = max(0, int(config.get("agent", {}).get("timeout_sec") or 0))
+    one_shot = min(adapter_timeout, harbor_print_timeout(adapter_timeout))
+    return {"agent": agent, "one_shot": min(agent, one_shot) if agent else one_shot}
+
+
 async def prepare_task(name: str, destination: Path, nonce: str | None = None) -> str:
     ref = "sha256:" + TASK_DIGESTS[name]
     task_id = PackageTaskId(org="terminal-bench", name=name, ref=ref)
@@ -307,6 +317,10 @@ async def prepare_task(name: str, destination: Path, nonce: str | None = None) -
     (destination.parent / "sandbox-compose.json").write_text(json.dumps({
         "services": {"main": {"security_opt": ["seccomp=unconfined", "no-new-privileges:true"]}},
     }), encoding="utf-8")
+    # Keep limits next to the compose files, outside the task and its checksum.
+    adapter_timeout = int(load_app_config()["benchmarks"].get("harborAntigravityTimeoutSeconds") or 1230)
+    (destination.parent / "agent-limits.json").write_text(
+        json.dumps(harbor_agent_limits(config, adapter_timeout)), encoding="utf-8")
     if nonce:
         apply_cache_nonce(destination, nonce)
     return ref

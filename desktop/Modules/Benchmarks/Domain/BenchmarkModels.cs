@@ -1,8 +1,10 @@
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using QuotaLab.Core.Formatting;
 using QuotaLab.Core.Json;
+using QuotaLab.Core.Models;
 
 namespace QuotaLab.Modules.Benchmarks.Domain;
 
@@ -40,10 +42,13 @@ internal sealed record TaskTemplate(
     string Methodology = "",
     string? EmpiricalSummary = null,
     bool SupportsAntigravity = true,
-    string RequiredRuntime = "any")
+    string RequiredRuntime = "any",
+    string? QueueLabel = null,
+    string Category = "Otras tareas")
 {
     internal bool CanRunIsolated => NativeTask is not null || IsCustom || (HarborTask is not null && !NeedsLocalNetwork);
     internal bool UsesDocker => HarborTask is not null && NativeTask is null && !IsCustom;
+    internal string? DigestKey => NativeTask is not null ? $"native/{NativeTask}" : UsesDocker ? $"terminal/{HarborTask}" : null;
     internal bool RequiresPython => RequiredRuntime.Equals("python", StringComparison.OrdinalIgnoreCase);
     internal bool RequiresNode => RequiredRuntime.Equals("node", StringComparison.OrdinalIgnoreCase);
 
@@ -57,7 +62,6 @@ internal sealed record TaskTemplate(
 internal sealed record CustomBenchmarkSpec(
     string TaskId,
     string Prompt,
-    string? BaseDir,
     string EvalMode, // "auto" | "visual"
     string? EvalDir,
     string? EvalCmd);
@@ -65,11 +69,11 @@ internal sealed record CustomBenchmarkSpec(
 internal sealed record SkillOption(
     string Name,
     string FilePath,
-    string ShortHash,
+    string ContentHash,
     string SourceLabel,
     string Group)
 {
-    public string DetailHint => $"Grupo: {Group} · Origen: {SourceLabel} · #{ShortHash[..Math.Min(6, ShortHash.Length)]}\n{FilePath}";
+    public string DetailHint => $"Grupo: {Group} · Origen: {SourceLabel} · #{ContentHash[..Math.Min(6, ContentHash.Length)].ToLowerInvariant()}\n{FilePath}";
 }
 
 internal sealed class SkillCheckItem : System.ComponentModel.INotifyPropertyChanged
@@ -85,7 +89,7 @@ internal sealed class SkillCheckItem : System.ComponentModel.INotifyPropertyChan
     public SkillOption Skill { get; }
     public string Group => Skill.Group;
     public string PillLabel => Skill.Name;
-    public string Hint => Skill.DetailHint;
+    public string Hint => $"{Skill.Name}\n{Skill.DetailHint}";
 
     public bool IsSelected
     {
@@ -119,10 +123,60 @@ internal sealed record BenchmarkRun(
     string? BatchId = null,
     BenchmarkProcess? Owner = null,
     BenchmarkProcess? Runner = null,
-    BenchmarkTrial? Trial = null)
+    BenchmarkTrial? Trial = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Origin = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? AccountKey = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BenchmarkForecast? Forecast = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BenchmarkProtocol? Protocol = null)
 {
+    internal const string Suite = "suite";
+    internal const string Capture = "capture";
+    internal const string Imported = "imported";
+
+    internal static string? LocalKey(string? scope) =>
+        scope is { Length: 64 } && scope.All(Uri.IsHexDigit) ? scope.ToLowerInvariant() : null;
+
+    // A missing origin is ambiguous even in files with a run ID (older imports also have IDs).
+    internal bool BelongsTo(string? account) => Origin == Suite && Attempt.Scope is "Suite" or "Versus"
+        && AccountKey is { Length: 64 } && string.Equals(AccountKey, account, StringComparison.OrdinalIgnoreCase)
+        && AccountKey.All(Uri.IsHexDigit);
+
+    // Captures have no run ID. The same timestamp can occur in two accounts or quota pools.
+    internal bool SameEntry(BenchmarkRun? other, bool includeTask = true)
+    {
+        if (other is null || Origin != other.Origin || AccountKey != other.AccountKey) return false;
+        if (RunId is not null || other.RunId is not null) return RunId == other.RunId;
+        return (!includeTask || Task == other.Task) && Attempt.Provider == other.Attempt.Provider
+            && Attempt.Pool == other.Attempt.Pool && Attempt.Sent == other.Attempt.Sent
+            && (Attempt.Scope ?? "Prompt") == (other.Attempt.Scope ?? "Prompt");
+    }
+
+    internal bool MatchesPlan(string? plan) => !string.IsNullOrWhiteSpace(plan)
+        && !plan.Equals("unknown", StringComparison.OrdinalIgnoreCase)
+        && string.Equals(Attempt.ComparisonPlan, plan, StringComparison.OrdinalIgnoreCase);
+
     internal const string Running = "En ejecución";
     internal const string Interrupted = "Interrumpido";
+
+    // Harbor's package digest identifies the pinned task. Its workspace checksum can
+    // include the per-attempt nonce. Native runs persist NativeTask.digest as TaskRef.
+    internal string? TaskVersion
+    {
+        get
+        {
+            var reference = Evaluation?.TaskRef?.Trim();
+            var checksum = Evaluation?.TaskChecksum?.Trim();
+            var version = Task.StartsWith("terminal-bench@", StringComparison.OrdinalIgnoreCase) && IsTaskDigest(reference)
+                ? reference : string.IsNullOrEmpty(checksum) ? reference : checksum;
+            if (string.IsNullOrEmpty(version) || version.Equals("unknown", StringComparison.OrdinalIgnoreCase)) return null;
+            if (version.Length == 64 && version.All(Uri.IsHexDigit)) version = "sha256:" + version;
+            return IsTaskDigest(version) ? version.ToLowerInvariant() : version;
+        }
+    }
+
+    internal static bool IsTaskDigest(string? value) => value is { Length: 71 }
+        && value.StartsWith("sha256:", StringComparison.OrdinalIgnoreCase)
+        && !value.AsSpan(7).ContainsAnyExcept("0123456789abcdefABCDEF");
 }
 
 internal sealed record BenchmarkTrial(int Slot, int Round, int Rounds, bool ComparesSkills);
@@ -166,25 +220,62 @@ internal sealed record BenchmarkCandidate(
     BenchmarkTokenUsage? BillingTokens = null,
     string? DeclaredPlan = null)
 {
+    // Canonicalize at the boundary, including old JSON exports and record copies.
+    public string Provider { get; init => field = CanonicalProvider(value); } = CanonicalProvider(Provider);
+    public BenchmarkReading Short { get; init; } = Short ?? BenchmarkReading.Unavailable;
+    public BenchmarkReading Week { get; init; } = Week ?? BenchmarkReading.Unavailable;
+
+    // Keep the original readings for storage and per-window attribution. Recheck legacy
+    // observations against the actual attempt before displaying or aggregating them.
+    internal BenchmarkReading Measurement(bool weekly) =>
+        (weekly ? Week : Short).ForAttempt(Sent, Ended, weekly);
+
+    private static string CanonicalProvider(string? name) =>
+        ProviderKindExtensions.TryParseName(name, out var kind) ? kind.ToString() : name?.Trim() ?? "";
+
+    internal bool IsProvider(ProviderKind provider) => Provider == provider.ToString();
+
+    internal static string? ObservedPlan(QuotaSample? sample, ProviderKind provider, string pool)
+    {
+        if (sample is null) return null;
+        var plan = sample.Quota.Text("plan");
+        if (provider != ProviderKind.Antigravity || !string.IsNullOrWhiteSpace(plan)
+            && !plan.Equals("unknown", StringComparison.OrdinalIgnoreCase)
+            && !plan.Equals("Antigravity", StringComparison.OrdinalIgnoreCase)) return plan;
+        var limits = sample.AvailableWindows(pool);
+        return limits.WeeklyOnly ? "Solo semanal" : limits.HasFiveHours && limits.HasWeekly ? "5 h + semanal" : null;
+    }
+
     internal string? PlanForValue
     {
         get
         {
             if (!string.IsNullOrWhiteSpace(Plan)
-                && !Plan.Equals(Provider, StringComparison.OrdinalIgnoreCase)
+                && !CanonicalProvider(Plan).Equals(Provider, StringComparison.OrdinalIgnoreCase)
                 && !Plan.Equals("unknown", StringComparison.OrdinalIgnoreCase))
                 return Plan;
             if (!string.IsNullOrWhiteSpace(DeclaredPlan))
                 return DeclaredPlan;
-            if (Provider.Equals("Antigravity", StringComparison.OrdinalIgnoreCase))
-                return Short.Status == "unavailable" && Week.Status != "unavailable" ? "Solo semanal" : "5 h + semanal";
+            if (IsProvider(ProviderKind.Antigravity) && (Short.Status != "unavailable" || Week.Status != "unavailable"))
+                return Short.Status == "unavailable" ? "Solo semanal" : "5 h + semanal";
             return null;
         }
     }
 
-    internal string NormalizedSkills => string.IsNullOrWhiteSpace(SkillsLabel) ? "Sin skills" : SkillsLabel;
-    internal bool HasSkills => !string.Equals(NormalizedSkills, "Sin skills", StringComparison.OrdinalIgnoreCase);
+    internal string ComparisonPlan => IsProvider(ProviderKind.Antigravity)
+        && !string.IsNullOrWhiteSpace(DeclaredPlan) ? DeclaredPlan : PlanForValue ?? "";
+
+    internal string NormalizedSkills => string.IsNullOrWhiteSpace(SkillsLabel)
+        ? string.IsNullOrWhiteSpace(SkillsHash) ? "Sin skills" : "Con skills" : SkillsLabel;
+    internal bool HasSkills => !string.IsNullOrWhiteSpace(SkillsHash)
+        || !string.Equals(NormalizedSkills, "Sin skills", StringComparison.OrdinalIgnoreCase);
 }
+
+internal sealed record BenchmarkRollover(DateTimeOffset PreviousReset, DateTimeOffset LastPreviousSample,
+    double PreviousDrop, double NewDrop);
+
+// Account balances are only useful for an isolated interval. The detailed export removes them.
+internal sealed record BenchmarkBalance(double Before, double After);
 
 internal sealed record BenchmarkReading(
     string Status,
@@ -194,6 +285,41 @@ internal sealed record BenchmarkReading(
     DateTimeOffset? Reset)
 {
     internal static BenchmarkReading Unavailable { get; } = new("unavailable", null, null, null, null);
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BenchmarkBalance? Available { get; init; }
+
+    internal BenchmarkReading WithUsage(double? start, double? end) =>
+        Status is "observed" or "partial" && Drop is { } drop && Rollover is null &&
+        start is >= 0 and <= 100 && end is >= 0 and <= 100 && end >= start &&
+        Math.Abs(end.Value - start.Value - drop) < 0.0001
+            ? this with { Available = new(100 - start.Value, 100 - end.Value) } : this;
+
+    public BenchmarkRollover? Rollover { get; init; }
+    public bool ActivatedFromIdle { get; init; }
+
+    internal BenchmarkReading ForAttempt(DateTimeOffset sent, DateTimeOffset ended, bool weekly)
+    {
+        if (Status == "shared") return this;
+        if (Rollover is not null) return this with { Status = "reset", Drop = null };
+        if (Status is not ("observed" or "partial")) return this;
+
+        // Old records can lack the explicit split but still contain the new window's anchor.
+        if (!ActivatedFromIdle && Reset is { Year: >= 2000 } reset)
+        {
+            var boundary = reset.AddMinutes(weekly ? -10080 : -300);
+            if (Before < boundary && boundary <= After)
+                return this with { Status = "reset", Drop = null };
+        }
+
+        var overlaps = ended > sent && After > Before && Before < ended && After > sent;
+        if (!overlaps || Drop is not (>= 0 and <= 100))
+            return Status == "partial" ? this with { Drop = null } : Unavailable;
+        if (Status == "partial" || (Before <= sent && After >= ended)) return this;
+        return this with { Status = "partial" };
+    }
+
+    internal double? ObservedDrop => Status == "observed" && Rollover is null && After > Before &&
+        Drop is >= 0 and <= 100 ? Drop : null;
 
     internal static BenchmarkReading From(JsonElement impact, DateTimeOffset sent, DateTimeOffset ended, bool combined)
     {
@@ -201,13 +327,18 @@ internal sealed record BenchmarkReading(
         var after = impact.Get("after").Date("at");
         var drop = impact.Number("deltaPp");
         var status = impact.Text("status") ?? "unavailable";
+        if (impact.Get("crossedReset").ValueKind == JsonValueKind.True)
+            return new BenchmarkReading("reset", null, before, after, impact.Date("resetsAt"));
         if (combined) status = "combined";
         else if (impact.Count("otherTurns") is > 0) status = "shared";
         else if (status == "observed" && (before is null || after is null ||
             before > sent || after < ended || sent - before > TimeSpan.FromMinutes(1) || after - ended > TimeSpan.FromMinutes(1) ||
             impact.Get("fluctuated").ValueKind == JsonValueKind.True))
             status = "partial";
-        return new BenchmarkReading(status, drop, before, after, impact.Date("resetsAt"));
+        return new BenchmarkReading(status, drop, before, after, impact.Date("resetsAt"))
+        {
+            ActivatedFromIdle = impact.Get("activatedFromIdle").ValueKind == JsonValueKind.True,
+        }.WithUsage(impact.Get("before").Number("usedPercent"), impact.Get("after").Number("usedPercent"));
     }
 }
 
@@ -326,10 +457,12 @@ internal sealed record LeaderboardEntry(
     public BenchmarkApiCost? MedianApiCost => MedianApiLow.HasValue && MedianApiHigh.HasValue
         ? new BenchmarkApiCost(MedianApiLow.Value, MedianApiHigh.Value) : null;
     public string RankText => $"#{Rank}";
+    internal string PlanLabel => Runs[0].Attempt.ComparisonPlan is { Length: > 0 } plan
+        ? $"{Provider} · {plan}" : Provider;
     public string ScoreHint => EvaluatedCount == 0
         ? "Corridas sin veredicto todavía."
         : (DistinctTaskCount > 1
-            ? $"{Formatters.Percent(ScorePct)} promedio ponderado por igual en {DistinctTaskCount} tareas ({EvaluatedCount} corridas · {PassedRuns}/{EvaluatedCount} al 100 %)"
+            ? $"{Formatters.Percent(ScorePct)} promedio por tarea en {DistinctTaskCount} tareas ({EvaluatedCount} corridas · {PassedRuns}/{EvaluatedCount} al 100 %)"
             : $"{Formatters.Percent(ScorePct)} promedio en {EvaluatedCount} {(EvaluatedCount == 1 ? "corrida evaluada" : "corridas evaluadas")} ({PassedRuns}/{EvaluatedCount} al 100 %)")
             + (DistinctTaskCount == 1 && SingleTaskTestTotal is > 0 && AvgTestsPassed.HasValue
                 ? (EvaluatedCount == 1

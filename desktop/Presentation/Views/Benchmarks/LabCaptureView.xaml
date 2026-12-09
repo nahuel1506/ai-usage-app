@@ -1,0 +1,31 @@
+<UserControl x:Class="QuotaLab.Presentation.Views.Benchmarks.LabCaptureView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:bm="clr-namespace:QuotaLab.Presentation.Views.Benchmarks">
+    <StackPanel>
+        <DockPanel Margin="0,0,0,8">
+            <bm:LabChoiceList x:Name="LayoutMode" Style="{StaticResource InlineChoices}" SelectedIndex="0"
+                              AutomationProperties.Name="Disposición de las capturas">
+                <ListBoxItem Content="En paralelo"/>
+                <ListBoxItem Content="Superponer"/>
+            </bm:LabChoiceList>
+            <Slider x:Name="Split" Minimum="0" Maximum="100" Value="50" IsMoveToPointEnabled="True" Margin="16,0,4,0"
+                    VerticalAlignment="Center" Visibility="Collapsed" AutomationProperties.Name="Porcentaje visible de la captura izquierda"/>
+        </DockPanel>
+        <UniformGrid Rows="1" Margin="0,0,0,5">
+            <TextBlock x:Name="LeftLabel" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+            <TextBlock x:Name="RightLabel" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+        </UniformGrid>
+        <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" Background="{DynamicResource BgCanvas}">
+            <ScrollViewer x:Name="Frames" MaxHeight="520" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <Viewbox Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Center" VerticalAlignment="Top">
+                    <Grid x:Name="Surface" ClipToBounds="True">
+                        <Image x:Name="RightImage" HorizontalAlignment="Right" Stretch="Fill" AutomationProperties.Name="{Binding Text, ElementName=RightLabel}"/>
+                        <Image x:Name="LeftImage" HorizontalAlignment="Left" Stretch="Fill" AutomationProperties.Name="{Binding Text, ElementName=LeftLabel}"/>
+                        <Border x:Name="Divider" Width="3" Background="{DynamicResource AccentPrimary}" HorizontalAlignment="Left"/>
+                    </Grid>
+                </Viewbox>
+            </ScrollViewer>
+        </Border>
+    </StackPanel>
+</UserControl>

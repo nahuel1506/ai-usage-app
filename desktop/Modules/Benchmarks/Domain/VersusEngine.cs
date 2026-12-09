@@ -220,8 +220,7 @@ internal static class VersusEngine
         // 2. Recorded benchmarks
         foreach (var run in benchmarkRuns)
         {
-            var kind = ProviderKindExtensions.TryParseName(run.Attempt.Provider, out var parsedKind)
-                ? parsedKind : ProviderKind.Codex;
+            if (!ProviderKindExtensions.TryParseName(run.Attempt.Provider, out var kind)) continue;
             Add(kind, run.Attempt.Model, run.Attempt.Effort, pool: run.Attempt.Pool);
         }
 
@@ -308,7 +307,7 @@ internal static class VersusEngine
     {
         // Match benchmarks inside the active scope (concrete race OR historical pool)
         var matchedBm = scopeBenchmarks.Where(run =>
-            string.Equals(run.Attempt.Provider, option.Provider.ToString(), StringComparison.OrdinalIgnoreCase) &&
+            run.Attempt.IsProvider(option.Provider) &&
             string.Equals(run.Attempt.Model, option.Model, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(NormalizeEffortKey(run.Attempt.Effort), option.EffortRaw, StringComparison.OrdinalIgnoreCase) &&
             (string.IsNullOrEmpty(taskFilter) || taskFilter == "Todas las tareas" || string.Equals(run.Task, taskFilter, StringComparison.OrdinalIgnoreCase)) &&
@@ -329,7 +328,7 @@ internal static class VersusEngine
         var sumTotal = scored.Sum(r => r.Evaluation!.Total!.Value);
         double? bmTestPct = sumTotal > 0 ? 100.0 * sumPassed / sumTotal : null;
 
-        var bmMed5h = BenchmarkLeaderboardEngine.MedianObserved(matchedBm.Select(r => r.Attempt.Short));
+        var bmMed5h = BenchmarkLeaderboardEngine.MedianObserved(matchedBm, weekly: false);
         var weekCal = BenchmarkWeeklyCalibration.ResolveGroup(matchedBm, weeklyCalibration);
         var bmMedW = weekCal.MedianEffective;
         string? weekTooltip = null;
@@ -362,8 +361,8 @@ internal static class VersusEngine
             matchedBm.Length, bmEval, bmPass, bmPassRate, sumPassed, sumTotal, bmTestPct,
             bmMed5h, bmMedW, bmMedSec, bmMedCalls, bmMedTokens, bmMedCache, latest,
             showSkillCondition ? skillsFilter : null, plannedRuns,
-            matchedBm.Count(run => run.Attempt.Short is { Status: "observed", Drop: not null }),
-            matchedBm.Count(run => run.Attempt.Week is { Status: "observed", Drop: not null }), matchedBm, bmMedApi,
+            matchedBm.Count(run => run.Attempt.Measurement(false).ObservedDrop.HasValue),
+            matchedBm.Count(run => run.Attempt.Measurement(true).ObservedDrop.HasValue), matchedBm, bmMedApi,
             weekCal.IsEstimated, weekCal.IsSubOnePct, weekTooltip);
     }
 
@@ -418,7 +417,7 @@ internal static class VersusEngine
             AddComparisonRow(rows, snapshots,
                 medians ? "Cuota 5 h (mediana)" : "Cuota 5 h",
                 s => quotaFor(s).HasFiveHours ? s.BmMed5hDrop : null,
-                s => quotaFor(s).HasFiveHours ? FormatQuota(s.BmMed5hDrop, s.Observed5h, medians, s.LatestRun?.Attempt.Short) : "—",
+                s => quotaFor(s).HasFiveHours ? FormatQuota(s.BmMed5hDrop, s.Observed5h, medians, s.LatestRun?.Attempt.Measurement(false)) : "—",
                 lowerIsBetter: true, isPercentPoint: true,
                 compare: samePool && completeBatch && snapshots.All(s => quotaFor(s).HasFiveHours &&
                     (s.Observed5h == s.BmEvaluated || !isConcreteRace)));
@@ -478,7 +477,7 @@ internal static class VersusEngine
     private static string FormatWeeklyQuota(VersusContenderSnapshot snapshot, bool median)
     {
         if (!snapshot.BmMedWeekDrop.HasValue)
-            return FormatQuota(null, snapshot.ObservedWeek, median, snapshot.LatestRun?.Attempt.Week);
+            return FormatQuota(null, snapshot.ObservedWeek, median, snapshot.LatestRun?.Attempt.Measurement(true));
         var core = snapshot.BmWeekIsSubOnePct
             ? "↓ < 1 %"
             : snapshot.BmWeekIsEstimated
@@ -494,7 +493,7 @@ internal static class VersusEngine
             ? (value > 0 ? $"↓ {Percent(value)}" : Percent(value)) + (median ? $" ({observed} med.)" : "")
             : latest?.Status switch
         {
-            "discontinuity" => "Reinicio",
+            "discontinuity" or "reset" or "split" => "Reinicio",
             "shared" => "Compartida",
             "partial" => "Parcial",
             "unverified" => "Sin confirmar",

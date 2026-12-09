@@ -8,14 +8,16 @@ using QuotaLab.Core.Config;
 using QuotaLab.Core.Json;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Collection;
-using QuotaLab.Presentation.Charts;
 using QuotaLab.Presentation.Shared;
+using QuotaLab.Presentation.Views.Collector;
 using static QuotaLab.Core.Formatting.Formatters;
 
 namespace QuotaLab;
 
 public partial class MainWindow
 {
+    private CollectorChartRefresh? collectorCharts;
+
     private async void LoadDashboard(object sender, RoutedEventArgs e)
     {
         try
@@ -28,7 +30,7 @@ public partial class MainWindow
         catch (Exception error)
         {
             App.LogCrash("LoadDashboard", error);
-            NotifyRecoverableError(error);
+            NotifyRecoverableError();
         }
     }
 
@@ -45,7 +47,7 @@ public partial class MainWindow
         catch (Exception error)
         {
             App.LogCrash("Refresh", error);
-            NotifyRecoverableError(error);
+            NotifyRecoverableError();
         }
     }
 
@@ -97,7 +99,7 @@ public partial class MainWindow
         catch (Exception error)
         {
             App.LogCrash("ToggleRecording", error);
-            NotifyRecoverableError(error);
+            NotifyRecoverableError();
         }
     }
 
@@ -108,7 +110,7 @@ public partial class MainWindow
         if (!resume) state.ManualRefreshPending = false;
         UpdateButtons();
         SetProviderStatus(state, resume ? "Conectando…" : "En pausa", ProviderStatusLevel.Neutral);
-        if (state.LatestSample is { } last) RenderOverviewProvider(state, last);
+        if (state.LatestSample is not null) RefreshOverview();
         try { await SendMonitorCommandAsync(state, process, resume ? "resume" : "pause"); }
         catch (Exception error) when (error is IOException or InvalidOperationException)
         {
@@ -155,17 +157,10 @@ public partial class MainWindow
             UpdateButtons();
             if (closing) await Collector.StopAsync(process);
             var errorTask = process.StandardError.ReadToEndAsync();
-            using var inbox = new MonitorInbox();
             try
             {
-                await Task.Run(async () =>
-                {
-                    while (await process.StandardOutput.ReadLineAsync().ConfigureAwait(false) is { } line)
-                    {
-                        if (inbox.Read(line) is { } message)
-                            await Dispatcher.InvokeAsync(() => ReceiveMonitorEvent(state, watch, message)).Task.Unwrap().ConfigureAwait(false);
-                    }
-                });
+                await Task.Run(() => MonitorInbox.ReadAllAsync(process.StandardOutput, message =>
+                    Dispatcher.InvokeAsync(() => ReceiveMonitorEvent(state, watch, message)).Task.Unwrap()));
             }
             catch (OperationCanceledException) when (closing || lifetime.IsCancellationRequested)
             {
@@ -226,6 +221,8 @@ public partial class MainWindow
             if (message.Revision <= state.QuotaRevision) return;
             state.QuotaRevision = message.Revision;
             state.ManualRefreshPending = false;
+            var previousAccount = state.AccountScope;
+            var previousPlan = state.LatestSample?.Quota.Text("plan");
             var previousQuota = state.QuotaFor();
             var previousGemini = state.QuotaFor("gemini");
             var previousOther = state.QuotaFor("claude_gpt");
@@ -268,16 +265,19 @@ public partial class MainWindow
                 if (sample is not null) claudeSetupError = null;
                 UpdateClaudeSetup();
             }
-            if (body.Get("accountScope").ValueKind != JsonValueKind.Undefined && body.Text("accountScope") != state.AccountScope)
-                await ChangeQuotaAccountAsync(state, body.Text("accountScope"), sample?.At ?? DateTimeOffset.UtcNow);
+            var scope = body.Text("accountScope");
+            var accountChanged = body.Get("accountScope").ValueKind != JsonValueKind.Undefined && scope != state.AccountScope;
+            if (accountChanged)
+            {
+                await ChangeQuotaAccountAsync(state, scope, sample?.At ?? DateTimeOffset.UtcNow);
+                if (state.AccountScope != scope) return;
+            }
             if (sample is not null)
             {
                 state.LatestSucceeded = true;
                 state.ReconnectAttempts = 0;
                 state.LatestSample = sample;
                 AddSample(state, sample);
-                UpdateProviderLiveBadges(state, sample);
-                RenderOverviewProvider(state, sample);
                 ProcessQuotaAlertsAndTray(sample);
                 if (!state.Stopping)
                     SetProviderStatus(state, state.Recording ? "En vivo" : watch ? "En pausa" : "Actualizado",
@@ -305,26 +305,33 @@ public partial class MainWindow
                     _ => "Esperando lectura",
                 };
                 SetProviderStatus(state, state.LatestSample is null ? unavailable : "Lectura anterior", ProviderStatusLevel.Warning);
-                if (state.LatestSample is { } last) RenderOverviewProvider(state, last);
             }
-            if (previousQuota != state.QuotaFor() || previousGemini != state.QuotaFor("gemini") ||
-                previousOther != state.QuotaFor("claude_gpt"))
+            if (sample is not null || accountChanged)
+            {
+                var visible = state.LatestSample ?? new QuotaSample(default, default, false, state.Kind);
+                UpdateProviderLiveBadges(state, visible);
+                RefreshOverview();
+                if (activePage == "overview")
+                {
+                    collectorCharts ??= new CollectorChartRefresh(this, DrawVisibleCharts);
+                    collectorCharts.Request(state.Kind, selectedOverviewGroup?.Provider);
+                }
+            }
+            else if (!state.Stopping && state.LatestSample is not null) RefreshOverview();
+            var scopeChanged = previousAccount != state.AccountScope || previousPlan != state.LatestSample?.Quota.Text("plan") ||
+                previousQuota != state.QuotaFor() || previousGemini != state.QuotaFor("gemini") ||
+                previousOther != state.QuotaFor("claude_gpt");
+            if (scopeChanged)
             {
                 SyncWindowMode(state);
-                if (activePage == "benchmarks")
+                if (activePage == "activity" && state.Kind == activeProvider)
                 {
-                    RenderBenchmarks();
-                    if (IsVersusVisible) RenderVersus();
-                }
-                else if (activePage == "activity" && state.Kind == activeProvider)
-                {
-                    if (IsSingleChatSelected()) RenderInteractions();
-                    else RenderAnalyticsPage();
+                    RenderActivityContent();
                 }
             }
-            if (state.Kind == activeProvider && AggregateUi.IsVisible && SelectedProjectFilter() is null && activeAnalyticsMode != "api")
-                RenderAccountQuotaKpi(ActiveAnalyticsMinutes);
-            if (IsValueTabVisible && state.Kind == valueProvider) RenderBenchmarkValueTab();
+            if (state.Kind == activeProvider && AggregateUi.IsVisible && SelectedProjectFilter() is null && activityWindowScale != "api")
+                RenderAccountQuotaKpi(ActivityWindowMinutes);
+            RefreshBenchmarkData(state.Kind, scopeChanged ? BenchmarkChange.Scope : BenchmarkChange.Reading);
             UpdateButtons();
             return;
         }
@@ -356,20 +363,24 @@ public partial class MainWindow
                 break;
             case "analytics":
                 state.CurrentAnalytics = body.Get("analytics");
+                if (ActivityPanel.IsVisible && state.Kind == activeProvider) RenderActivityScopeTree(state);
                 state.AnalyticsRevision = message.Revision;
                 state.SourceEvidence = body;
                 if (state.LatestSample is { } latest)
                 {
-                    RenderOverviewProvider(state, latest);
+                    RefreshOverview();
+                    if (activePage == "overview" && selectedOverviewGroup?.Provider == state.Kind)
+                    {
+                        shortHistoryController?.RefreshNavigation();
+                        weekHistoryController?.RefreshNavigation();
+                    }
                     UpdateSourcesView(state, latest);
                 }
                 if (state.Kind == activeProvider && ActivityPanel.IsVisible && AggregateUi.IsVisible)
                 {
-                    RenderCostAnalytics();
-                    RenderAnalyticsPage();
+                    RenderChatDirectoryPage();
                 }
-                if (IsVersusVisible) RenderVersus();
-                if (IsValueTabVisible && state.Kind == valueProvider) RenderBenchmarkValueTab();
+                RefreshBenchmarkData(state.Kind, BenchmarkChange.Analytics);
                 break;
             case "analysis-error":
             case "report-error":
@@ -382,6 +393,12 @@ public partial class MainWindow
 
     private async Task ChangeQuotaAccountAsync(ProviderState state, string? scope, DateTimeOffset before)
     {
+        if (benchmarkCandidate?.IsProvider(state.Kind) == true)
+        {
+            benchmarkCandidate = null;
+            captureScope = default;
+        }
+        var history = state.Balances = new();
         state.AccountScope = scope;
         state.LatestSample = null;
         state.LatestSucceeded = false;
@@ -392,8 +409,11 @@ public partial class MainWindow
         state.SourceEvidence = default;
         state.AvailableProjects = [];
         state.AvailableSessions = [];
-        state.ExpandedProjects.Clear();
-        state.ExplorerSearch = "";
+        ForgetActivityContext(state.Kind);
+        state.SelectedChatBlockSession = null;
+        state.SelectLatestChatWindow = true;
+        RestoreExplorerFolders(state);
+        if (state.Kind == activeProvider) ProjectExplorer.ClearSearch();
         state.PendingSession = null;
         state.SelectedProject = "*";
         state.SelectedChatFilter = "*";
@@ -407,70 +427,63 @@ public partial class MainWindow
         if (state.Kind == activeProvider)
         {
             CloseInteractionDetail(this, new RoutedEventArgs());
+            RenderActivityScopeTree(state);
             SyncActivityScopeVisibility();
             RenderInteractions();
-            RenderAnalyticsPage();
+            RenderChatDirectoryPage();
         }
         if (scope is not null)
         {
             try
             {
                 var saved = await Collector.LoadSavedAsync(state.Kind, scope);
+                if (state.Balances != history) return;
                 state.Samples.AddRange(saved.Where(s => s.At < before).DistinctBy(s => s.At));
+                foreach (var prior in state.Samples.Where(s => s.AccountScope == scope)) history.Record(BalanceFrame.From(prior));
                 state.LatestSample = state.Samples.LastOrDefault();
+                _ = RestoreBalanceWeekAsync(state, scope, before, history);
             }
             catch (Exception error) when (error is IOException or UnauthorizedAccessException)
             {
                 // A live reading is usable even when saved readings cannot be loaded.
             }
         }
-        var visible = state.LatestSample ?? new QuotaSample(default, default, false, state.Kind);
-        UpdateProviderLiveBadges(state, visible);
-        RenderOverviewProvider(state, visible);
-        if (overviewChartProvider is null || state.Kind == overviewChartProvider)
-            DrawVisibleCharts();
+    }
+
+    private async Task RestoreBalanceWeekAsync(ProviderState state, string scope, DateTimeOffset before, BalanceHistory target)
+    {
+        try
+        {
+            var saved = await Collector.ReadBalanceWeekAsync(state.Kind, scope, before);
+            if (state.Balances != target || state.AccountScope != scope) return;
+            target.Import(saved);
+            if (activePage == "overview")
+            {
+                collectorCharts ??= new CollectorChartRefresh(this, DrawVisibleCharts);
+                collectorCharts.Request(state.Kind, selectedOverviewGroup?.Provider);
+            }
+        }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+        {
+            // Live readings remain available when the archive cannot be opened.
+        }
     }
 
     private void UpdateProviderLiveBadges(ProviderState state, QuotaSample sample)
     {
-        if (state.Kind == ProviderKind.Codex)
+        var button = AgentNavigation.For(state.Kind.Tag()).Button;
+        var plan = state.Kind == ProviderKind.Antigravity ? AntigravityQuotaLabel(sample)
+            : FormatPlanLabel(sample.Quota.Text("plan"), sample.IsWeeklyOnly, state.Kind);
+        var lines = new List<string> { state.Kind.DisplayName(), plan };
+        foreach (var group in OverviewPools.Where(p => p.Provider == state.Kind))
         {
-            var left5h = sample.Left(300);
-            var leftWeek = sample.Left(10080);
-            state.SubLabel = left5h.HasValue
-                ? $"{Percent(left5h)} disp. (5 h)" + (leftWeek.HasValue ? $" · {Percent(leftWeek)} sem." : "")
-                : leftWeek.HasValue ? $"{Percent(leftWeek)} disp. (semanal)"
-                : "Conectado";
-            if (ActivityUi.ActProvCodexSub is not null) ActivityUi.ActProvCodexSub.Text = state.SubLabel;
-            if (ActivityUi.ActCodexPlanText is not null)
-                ActivityUi.ActCodexPlanText.Text = FormatPlanLabel(sample.Quota.Text("plan"), sample.IsWeeklyOnly, ProviderKind.Codex);
+            var balance = new List<string>();
+            if (sample.Left(300, group.Pool) is { } shortLeft) balance.Add($"{Percent(shortLeft)} en 5 h");
+            if (sample.Left(10080, group.Pool) is { } weekLeft) balance.Add($"{Percent(weekLeft)} semanal");
+            if (balance.Count > 0) lines.Add($"{group.Label} · Disponible {string.Join(" · ", balance)}");
         }
-        else if (state.Kind == ProviderKind.Antigravity)
-        {
-            var gem5h = sample.Left(300, "gemini");
-            var gemW = sample.Left(10080, "gemini");
-            var alt5h = sample.Left(300, "claude_gpt");
-            var reqs = sample.Root.Get("tokenRecords").Get("sameAccount").Count("observedRequests");
-            state.SubLabel = gem5h.HasValue
-                ? $"Gemini {Percent(gem5h)} disp. (5 h)" + (alt5h.HasValue ? $" · Claude/GPT {Percent(alt5h)}" : "")
-                : gemW.HasValue ? $"Gemini {Percent(gemW)} disp. (sem.)"
-                : $"{Number(reqs)} pasos (24 h)";
-            if (ActivityUi.ActProvAgSub is not null) ActivityUi.ActProvAgSub.Text = state.SubLabel;
-            if (ActivityUi.ActAgPlanText is not null)
-                ActivityUi.ActAgPlanText.Text = AntigravityQuotaLabel(sample);
-        }
-        else if (state.Kind == ProviderKind.ClaudeCode)
-        {
-            var left5h = sample.Left(300, "claude");
-            var leftWeek = sample.Left(10080, "claude");
-            state.SubLabel = left5h.HasValue
-                ? $"{Percent(left5h)} disp. (5 h)" + (leftWeek.HasValue ? $" · {Percent(leftWeek)} sem." : "")
-                : leftWeek.HasValue ? $"{Percent(leftWeek)} disp. (semanal)"
-                : "Chats locales";
-            if (ActivityUi.ActProvClaudeSub is not null) ActivityUi.ActProvClaudeSub.Text = state.SubLabel;
-            if (ActivityUi.ActClaudePlanText is not null)
-                ActivityUi.ActClaudePlanText.Text = FormatPlanLabel(sample.Quota.Text("plan"), sample.IsWeeklyOnly, ProviderKind.ClaudeCode);
-        }
+        if (state.LatestSample is not null) lines.Add($"Última lectura {LocalTime(sample.At)}");
+        button.ToolTip = string.Join(Environment.NewLine, lines);
     }
 
     private static string FriendlyError(ProviderKind kind, string errors)
@@ -489,6 +502,14 @@ public partial class MainWindow
         if (HandleMinimizeToTrayOnClose())
         {
             e.Cancel = true;
+            return;
+        }
+        if (labEditor?.IsRunning == true)
+        {
+            e.Cancel = true;
+            SelectPage("benchmarks");
+            BenchmarksUi.BenchmarksTabControl.SelectedItem = BenchmarksUi.BmLabTab;
+            labEditor.Cancel();
             return;
         }
         if (benchmarkSuiteRunning)
@@ -577,111 +598,71 @@ public partial class MainWindow
     {
         state.StatusMessage = message;
         state.StatusLevel = level;
+        var (agentButton, agentDot) = AgentNavigation.For(state.Kind.Tag());
         var brushKey = ThemeManager.StatusBrushKey(level);
-        var cardMeta = level == ProviderStatusLevel.Live ? "" : message;
-        if (state.Kind == ProviderKind.Codex)
+        agentDot.SetResourceReference(Shape.FillProperty, brushKey);
+        agentDot.ToolTip = message;
+        System.Windows.Automation.AutomationProperties.SetHelpText(agentButton, message);
+        var source = state.Kind switch
         {
-            ActivityUi.ActProvCodexSub.Text = state.LatestSample is not null ? state.SubLabel : message;
-            if (ActivityUi.ActProvCodexDot is not null) ActivityUi.ActProvCodexDot.SetResourceReference(Shape.FillProperty, brushKey);
-            if (OverviewUi.OvCodexDot is not null) OverviewUi.OvCodexDot.SetResourceReference(Shape.FillProperty, brushKey);
-            if (OverviewUi.OvCodexMeta is not null)
-            {
-                OverviewUi.OvCodexMeta.Text = cardMeta;
-                OverviewUi.OvCodexMeta.Visibility = VisibleWhen(!string.IsNullOrEmpty(cardMeta));
-            }
-        }
-        else if (state.Kind == ProviderKind.Antigravity)
-        {
-            ActivityUi.ActProvAgSub.Text = state.LatestSample is not null ? state.SubLabel : message;
-            if (ActivityUi.ActProvAgDot is not null) ActivityUi.ActProvAgDot.SetResourceReference(Shape.FillProperty, brushKey);
-            if (OverviewUi.OvAgDot is not null) OverviewUi.OvAgDot.SetResourceReference(Shape.FillProperty, brushKey);
-            if (OverviewUi.OvAgMeta is not null)
-            {
-                OverviewUi.OvAgMeta.Text = cardMeta;
-                OverviewUi.OvAgMeta.Visibility = VisibleWhen(!string.IsNullOrEmpty(cardMeta));
-            }
-        }
-        else if (state.Kind == ProviderKind.ClaudeCode)
-        {
-            ActivityUi.ActProvClaudeSub.Text = state.LatestSample is not null ? state.SubLabel : message;
-            if (ActivityUi.ActProvClaudeDot is not null) ActivityUi.ActProvClaudeDot.SetResourceReference(Shape.FillProperty, brushKey);
-            if (OverviewUi.OvClaudeDot is not null) OverviewUi.OvClaudeDot.SetResourceReference(Shape.FillProperty, brushKey);
-            if (OverviewUi.OvClaudeMeta is not null)
-            {
-                OverviewUi.OvClaudeMeta.Text = cardMeta;
-                OverviewUi.OvClaudeMeta.Visibility = VisibleWhen(!string.IsNullOrEmpty(cardMeta));
-            }
-        }
+            ProviderKind.Codex => SettingsUi.CodexSourceStatus,
+            ProviderKind.Antigravity => SettingsUi.AntigravitySourceStatus,
+            _ => SettingsUi.ClaudeSourceStatus,
+        };
+        source.Text = state.LatestSample is { } sample
+            ? $"Última lectura {LocalTime(sample.At)} · {message}" : message;
+        RefreshOverviewRows();
         RefreshTopStatus();
     }
 
+    private static string ProviderNotice(ProviderState state) => state.StatusLevel switch
+    {
+        ProviderStatusLevel.Live => "",
+        ProviderStatusLevel.Warning when state.LatestSample is { } sample =>
+            $"{state.StatusMessage} · {LocalTime(sample.At)}",
+        _ => state.StatusMessage,
+    };
+
     private void RefreshTopStatus()
     {
-        if (activePage is "overview" or "benchmarks" or "settings")
+        ProviderState[] states = activePage == "activity" ? [Current] : DetectedProviders();
+        if (states.Length == 0)
         {
-            var detected = DetectedProviders();
-            if (detected.Length == 0)
-            {
-                SetStatusDisplay(providersChecked ? "Sin agentes" : "Buscando agentes…", ProviderStatusLevel.Neutral);
-                TitleBarUi.ProviderDetail.Text = "";
-                TitleBarUi.ProviderDetail.ToolTip = null;
-                return;
-            }
-            if (detected.Length == 1)
-            {
-                var only = detected[0];
-                SetStatusDisplay(only.StatusMessage, only.StatusLevel);
-                TitleBarUi.ProviderDetail.Text = only.LatestSample is { } sample ? $" · {ClockTime(sample.At)}" : "";
-                TitleBarUi.ProviderDetail.ToolTip = only.LatestSample is { } latest ? $"Última lectura {LocalTime(latest.At)}" : null;
-                return;
-            }
-            var liveOnes = detected.Where(p => p.StatusLevel == ProviderStatusLevel.Live).ToArray();
-            var statusLevel = liveOnes.Length > 0 ? ProviderStatusLevel.Live
-                : detected.Any(p => p.StatusLevel == ProviderStatusLevel.Warning)
-                    ? ProviderStatusLevel.Warning : ProviderStatusLevel.Neutral;
-            var msg = liveOnes.Length == detected.Length
-                ? "En vivo"
-                : string.Join(" · ", detected.Select(p =>
-                    p.StatusLevel == ProviderStatusLevel.Live
-                        ? $"{p.Kind.DisplayName()} OK"
-                        : $"{p.Kind.DisplayName()}: {p.StatusMessage}"));
-            SetStatusDisplay(msg, statusLevel);
-            var latestAt = detected.Select(p => p.LatestSample?.At).Where(t => t.HasValue).Max();
-            TitleBarUi.ProviderDetail.Text = latestAt.HasValue ? $" · {ClockTime(latestAt.Value)}" : "";
-            TitleBarUi.ProviderDetail.ToolTip = latestAt.HasValue ? $"Última lectura {LocalTime(latestAt.Value)}" : null;
+            SetStatusDisplay(providersChecked ? "Sin agentes" : "Buscando agentes…", ProviderStatusLevel.Neutral);
+            return;
         }
-        else
-        {
-            var state = Current;
-            SetStatusDisplay(state.StatusMessage, state.StatusLevel);
-            if (state.LatestSample is { } sample)
-            {
-                var planLabel = FormatPlanLabel(sample.Quota.Text("plan"), sample.IsWeeklyOnly, state.Kind);
-                TitleBarUi.ProviderDetail.Text = $" · {planLabel} · {ClockTime(sample.At)}";
-                TitleBarUi.ProviderDetail.ToolTip = $"{planLabel} · Última lectura {LocalTime(sample.At)}";
-            }
-            else
-            {
-                TitleBarUi.ProviderDetail.Text = "";
-                TitleBarUi.ProviderDetail.ToolTip = null;
-            }
-        }
+
+        // Never present a fresh reading from one provider as the time of a failed one.
+        var affected = states.FirstOrDefault(s => s.StatusLevel == ProviderStatusLevel.Warning)
+            ?? states.FirstOrDefault(s => s.StatusLevel != ProviderStatusLevel.Live);
+        var headline = affected is null
+            ? (states.All(s => s.StatusMessage == "En vivo") ? "En vivo" : "Actualizado")
+            : states.Length == 1 ? ProviderNotice(affected)
+            : states.All(s => s.StatusMessage == "En pausa") ? "En pausa"
+            : $"{affected.Kind.DisplayName()} · {ProviderNotice(affected)}";
+        SetStatusDisplay(headline, affected?.StatusLevel ?? ProviderStatusLevel.Live);
+        var details = states.Select(s => $"{s.Kind.DisplayName()} · {s.StatusMessage}" +
+            (s.LatestSample is { } last ? $" · Última lectura {LocalTime(last.At)}" : "")).ToList();
+        if (states.Any(s => s.Recording)) details.Add($"Consulta automática cada {Collector.IntervalSeconds} s");
+        TitleBarUi.MonitorStatus.ToolTip = string.Join(Environment.NewLine, details);
     }
 
     private void SetStatusDisplay(string message, ProviderStatusLevel level)
     {
         TitleBarUi.Status.Text = message;
-        TitleBarUi.Status.ToolTip = message.Contains("vivo", StringComparison.OrdinalIgnoreCase)
-            ? $"Consulta automática cada {Collector.IntervalSeconds} s" : null;
+        TitleBarUi.MonitorStatus.ToolTip = message;
         TitleBarUi.StatusDot.SetResourceReference(Shape.FillProperty, ThemeManager.StatusBrushKey(level));
     }
 
-    private void AddSample(ProviderState state, QuotaSample sample)
+    private static void AddSample(ProviderState state, QuotaSample sample)
     {
-        if (sample.AccountScope is null) state.Samples.Clear();
+        if (sample.AccountScope is null)
+        {
+            state.Samples.Clear();
+            state.Balances = new();
+        }
+        state.Balances.Record(BalanceFrame.From(sample));
         state.Samples.Add(sample);
         if (state.Samples.Count > 500) state.Samples.RemoveRange(0, state.Samples.Count - 500);
-        if (overviewChartProvider is null || state.Kind == overviewChartProvider)
-            DrawVisibleCharts();
     }
 }

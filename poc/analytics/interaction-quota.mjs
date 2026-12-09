@@ -262,7 +262,7 @@ function measureWindow(minutes, samples, turn, turnIndex, pool = null) {
       if (!otherTurns && hasCoverageGap(turnIndex.coverage, left.time))
         return { ...result, status: 'coverage-incomplete', resetsAt: right.resetsAt, plan: right.plan ?? left.plan };
       return {
-        ...result, status, deltaPp, otherTurns, resetsAt: right.resetsAt, plan: right.plan ?? left.plan,
+        ...result, status, deltaPp, otherTurns, activatedFromIdle: true, resetsAt: right.resetsAt, plan: right.plan ?? left.plan,
         ...(fluctuated ? { fluctuated: true } : {}),
       };
     }
@@ -509,12 +509,27 @@ function measurePeriod(period, turns, turnIndex, from = period.start, to = perio
     return {
       reference: turn.reference, session: turn.session, question: turn.question,
       status, deltaPp, impact: { ...impact, status, deltaPp },
+      // A wide pair of readings may also span consecutive turns without overlap.
+      simultaneous: status === 'shared' && turn.end > turn.start &&
+        overlappingTurns(turnIndex, turn.members ?? new Set([turn.reference]), turn.start, turn.end - 1,
+          period.pool === 'codex' ? null : period.pool) > 0,
+      // This flag is evidence of a boundary, never a delta across two counters.
+      spansWindowReset: (turn.start < period.previousReset && period.previousReset <= turn.end) ||
+        (turn.start < period.time && period.time <= turn.end && Math.abs(period.end - period.time) <= RESET_JITTER_MS),
     };
   });
 }
 
+function measuredDrop(row) {
+  return Number.isFinite(row.deltaPp) && row.deltaPp >= 0 && !row.crossedReset && !row.otherTurns;
+}
+
+export function isIsolatedObservation(row) {
+  return row.status === 'observed' && !row.fluctuated && measuredDrop(row);
+}
+
 export function summarizeQuotaWindow(usedPct, records) {
-  const measured = records.filter(r => r.deltaPp !== null);
+  const measured = records.filter(r => isIsolatedObservation(r) || (r.status === 'partial' && measuredDrop(r)));
   const partial = measured.filter(r => r.status === 'partial');
   const rounded = value => Number(value.toFixed(2));
   const used = rounded(usedPct);
@@ -544,10 +559,13 @@ export function quotaWindowHistory(series, quotaTurns, history, until) {
         usedPct: 0, samples: [latest], records: [],
       });
     }
-    for (const period of periods) {
+    for (const [index, period] of periods.entries()) {
+      const previous = periods[index - 1];
       const active = period === current;
       const usedPct = active ? latest.usedPercent : period.samples.reduce((peak, s) => Math.max(peak, s.usedPercent), 0);
       const window = { ...period, pool, minutes, active, usedPct: Math.max(0, Math.min(100, usedPct)) };
+      if (previous && Math.abs(previous.end - previous.time) <= RESET_JITTER_MS &&
+          previous.time <= period.samples[0].time) window.previousReset = previous.time;
       window.records = measurePeriod(window, eligible, turnIndex);
       windows.push(window);
     }
@@ -566,10 +584,14 @@ export function quotaWindowHistory(series, quotaTurns, history, until) {
   return windows.sort((a, b) => Number(b.active) - Number(a.active) || b.start - a.start || a.pool.localeCompare(b.pool));
 }
 
+function quotaWindowId(window) {
+  return `${window.pool}/${window.minutes}/${window.time}/${window.episode ?? 'calendar'}`;
+}
+
 export function quotaWindowDates(window) {
   return {
     pool: window.pool, minutes: window.minutes, active: window.active,
-    windowId: `${window.pool}/${window.minutes}/${window.time}/${window.episode ?? 'calendar'}`,
+    windowId: quotaWindowId(window),
     startsAt: new Date(window.start).toISOString(), endsAt: new Date(window.end).toISOString(),
     resetsAt: new Date(window.time).toISOString(),
   };
@@ -599,7 +621,7 @@ export function turnQuotaLedger(series, turns, history, windows) {
       const reset = Date.parse(impact.resetsAt);
       const match = entries.find(({ window }) => window.minutes === impact.minutes && window.pool === (impact.pool ?? 'codex')
         && Math.abs(window.time - reset) <= 2000 && window.start <= after && after < window.end);
-      if (match) return match.record.impact;
+      if (match) return { ...match.record.impact, windowId: quotaWindowId(match.window) };
       // Idle readings can support an observed zero without a confirmed period.
       return impact.deltaPp === 0 ? impact : { ...impact, status: 'discontinuity', deltaPp: null };
     })];

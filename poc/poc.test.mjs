@@ -13,6 +13,7 @@ import { analyticsSummary, changesBetween, interactionSummary, prepareQuotaRepor
 import { createMonitorLifecycle } from './shared/collector-runtime.mjs';
 import { MonitorCadence, MonitorStream } from './shared/monitor-stream.mjs';
 import { recentHistory, summarizeRollout } from './providers/codex/rollouts.mjs';
+import { promptQuotaProfile } from './analytics/quota-explorer.mjs';
 import { interactionQuota, liveQuotaPoints, quotaObservations } from './analytics/interaction-quota.mjs';
 
 const at = seconds => new Date(Date.UTC(2026, 0, 1) + seconds * 1000).toISOString();
@@ -202,13 +203,44 @@ test('la comparación y el promedio por proyecto cuentan preguntas raíz y conse
     assert.equal(count('measuredWeekTurns'), 3);
     assert.equal(period.quotaAverages.avgWeekPerTurnPp, 15);
 
+    const projects = period.quotaHierarchy[0].weeklyProjects;
+    assert.deepEqual(projects.map(p => [p.projectReference, p.project, p.dropWeek]).sort(),
+      [['p1', 'Proyecto', 15], ['p2', 'Proyecto', 30]]);
     const { p1, p2, '': ungrouped } = period.byProjectModelEffort;
     assert.deepEqual([p1.observedSessions, p1.observedQuestions, p1.quotaAverages.avg5hPerTurnPp], [1, 2, 15]);
     assert.deepEqual([p2.observedSessions, p2.observedQuestions, p2.quotaAverages.avg5hPerTurnPp], [1, 1, 60]);
     assert.equal(p1.byModelEffort[0].requests, 3);
+    assert.equal(p1.byModelEffort[0].avgDurationMs, 45000);
+    assert.equal(p1.byModelEffort[0].durationSamples, 2);
+    assert.equal(ungrouped.byModelEffort[0].avgDurationMs, null);
     assert.equal(p2.byModelEffort[0].requests, 1);
     assert.equal(ungrouped.observedQuestions, 0);
     assert.equal(ungrouped.byModelEffort[0].measured5hTurns, 0);
+  }
+});
+
+test('la mediana por turno usa bajas aisladas, incluidos ceros, sin promediar grupos ni inventar cuota semanal', () => {
+  const history = quotaLedgerFixture([
+    { key: 'a', start: 120, end: 160 },
+    { key: 'b', start: 500, end: 550 },
+    { key: 'c', start: 700, end: 750 },
+    { key: 'automatic', start: 900, end: 950, automatic: true },
+  ], [
+    [119, 0, 18000], [161, 0, 18000],
+    [499, 0, 18000], [551, 2, 18000],
+    [699, 2, 18000], [751, 82, 18000],
+    [899, 82, 18000], [951, 100, 18000],
+  ]);
+  history.requests.get('c').effort = 'high';
+  history.projects = [{ reference: 'p1', name: 'Proyecto' }];
+  history.sessionCatalog[0].projectReference = 'p1';
+  const period = analyticsSummary(history, Date.parse(at(1100))).periods['7d'];
+  for (const scope of [period, period.byProjectModelEffort.p1]) {
+    assert.equal(scope.quotaAverages.median5hPerTurnPp, 2);
+    assert.equal(scope.quotaAverages.medianWeekPerTurnPp, null);
+    assert.equal(scope.quotaAverages.measured5hTurns, 3);
+    assert.equal(scope.byModelEffort.find(row => row.turns === 2).median5hDropPp, 1);
+    assert.equal(scope.byModelEffort.find(row => row.effort === 'high').median5hDropPp, 80);
   }
 });
 
@@ -285,7 +317,25 @@ test('estima un rango con prompts aislados del plan actual y excluye envíos com
   assert.deepEqual(analytics.promptQuota, [{ pool: 'codex', minutes: 300, count: 8, typical: 6.5, low: 4.75, high: 8.25 }]);
   // The later two drops exceed the ranges learned from earlier prompts in this fixture.
   const validated = analyticsSummary(history, Date.parse(at(3300))).promptQuota[0];
-  assert.deepEqual(validated.validation, { inside: 0, checked: 2 });
+  assert.deepEqual(validated.validation, {
+    inside: 0, checked: 2, meanAbsoluteErrorPp: 4.75, meanActualMinusEstimatePp: 4.75,
+    latest: { predictedPp: 7, actualPp: 12 },
+  });
+});
+
+test('estima solo con el plan más reciente del grupo aunque el otro límite de Claude siga mostrando un plan anterior', () => {
+  const groups = [], impacts = new Map();
+  for (let i = 0; i < 9; i++) {
+    const start = i * 60;
+    groups.push({ messages: [1], requests: [1], sent: Date.parse(at(start)), knownEnd: Date.parse(at(start + 5)),
+      quotaTurn: { question: true, reference: i, pool: 'claude', startedAt: at(start), lastRequest: Date.parse(at(start + 3)) } });
+    impacts.set(i, [{ status: 'observed', pool: 'claude', minutes: 300, deltaPp: i === 8 ? 8 : 2,
+      plan: i === 8 ? 'Max' : 'Pro', before: { at: at(start - 1) }, after: { at: at(start + 6) } }]);
+  }
+  const series = new Map([['claude/300', { pool: 'claude', samples: [{ time: Date.parse(at(490)), plan: 'Max' }] }],
+    ['claude/10080', { pool: 'claude', samples: [{ time: Date.parse(at(470)), plan: 'Pro' }] }]]);
+  const current = promptQuotaProfile(series, groups, impacts, Date.parse(at(500)), 'claude');
+  assert.deepEqual(current, [{ pool: 'claude', minutes: 300, count: 1, typical: 8, low: 8, high: 8 }]);
 });
 
 test('separa prompts simultáneos de grupos distintos y excluye los envíos fuera del período', () => {
@@ -383,6 +433,10 @@ test('separa bloques reales de 5 horas sin sumar reinicios por encima de 100 %',
   assert.equal(chatRow.blocks, 2);
   assert.equal(chatRow.maxBlockDrop, 62);
   assert.equal(chatRow.avgBlockDrop, 61);
+  assert.equal(period.topChats[0].drop5hPp, null);
+  assert.equal(period.quotaAverages.avg5hPerSessionPp, null);
+  assert.equal(period.quotaAverages.measured5hSessions, 0);
+  assert.equal(period.quotaAverages.avg5hPerChatBlockPp, 61);
   assert.ok(chatRow.drop <= 100, 'El consumo por chat en un bloque nunca debe superar 100 %');
 });
 
@@ -434,6 +488,7 @@ test('ignora sondeos ociosos al 0 % de Codex y arma jerarquía semana → 5 h �
   const b5 = wk.blocks5h.find(b => b.usedPct === 45);
   assert.ok(b5);
   assert.equal(b5.projects[0].project, 'Proyecto Alpha');
+  assert.equal(b5.projects[0].projectReference, 'proj-a');
   assert.equal(b5.projects[0].chats[0].title, 'Feature Login');
   assert.equal(b5.projects[0].chats[0].items[0].preview, 'Implementar OAuth');
   assert.equal(b5.projects[0].chats[0].items[0].drop5h, 40);
@@ -534,6 +589,10 @@ test('la ventana del chat y la general comparten total, bajas exactas y parciale
   const breakdown = ({ usedPct, exactPp, partialPp, unassignedPp }) => [usedPct, exactPp, partialPp, unassignedPp];
   assert.deepEqual(breakdown(general), [98, 63, 7, 28]);
   assert.deepEqual(breakdown(chart[0]), breakdown(general));
+  assert.deepEqual(general.unassignedReasons, {
+    sharedTurns: 2, simultaneousTurns: 2, missingReadings: 0, crossedResets: 0, sharedPp: 20, initialPp: 0, unknownPp: 8,
+  }, 'los dos prompts comparten la misma caída, y el 8 % posterior no tiene causa conocida');
+  assert.deepEqual(chart[0].unassignedReasons, general.unassignedReasons);
   assert.deepEqual(breakdown(block.short.questions), breakdown(general));
   assert.equal(chat.drop5h, block.short.questions.deltaPp);
   assert.equal(chat.prompts, 3);
@@ -562,6 +621,10 @@ test('95 % de uso de la cuenta conserva la baja del chat sin lectura y distingue
     const session = interactionSummary(history, 0, until, [], true).sessionQuotaHistory.blocks[0];
     assert.equal(overview.usedPct, 95);
     assert.equal(overview.unassignedPp, 95);
+    assert.deepEqual(overview.unassignedReasons, {
+      initialPp: 95, sharedPp: 0, unknownPp: 0, sharedTurns: 0, simultaneousTurns: 0, crossedResets: 0,
+      missingReadings: history.snapshots.length === 1 ? 1 : 0,
+    });
     assert.equal(overview.prompts, 1);
     assert.equal(overview.projects[0].chats[0].drop5h, session.short.questions.deltaPp);
     return session.short.questions;
@@ -570,6 +633,47 @@ test('95 % de uso de la cuenta conserva la baja del chat sin lectura y distingue
   history.snapshots.push(...[890, 955].map(seconds => ({ ...history.snapshots[0], time: time(seconds) })));
   assert.equal(inspect().deltaPp, 0);
   assert.equal(inspect().measured, 1);
+});
+
+test('dos turnos consecutivos entre las mismas lecturas comparten cuota sin ser simultáneos', () => {
+  const time = seconds => Date.parse(at(seconds));
+  const turns = [[10, 20], [40, 50]].map(([start, end], i) => ({
+    key: String(i), session: 'chat', scope: 'same', composer: true, started: time(start), ended: time(end),
+    first: time(start + 1), last: time(end - 1),
+  }));
+  const history = {
+    turns: new Map(turns.map(t => [t.key, t])),
+    requests: new Map(turns.map(t => [t.key, { turn: t.key, time: t.first, scope: 'same', usage: { input_tokens: 1 } }])),
+    snapshots: [[1, 0], [65, 10]].map(([s, pct]) => ({ ...row(pct, at(18000)), time: time(s), source: 'app-server', scope: 'same' })),
+  };
+  const block = analyticsSummary(history, time(100)).periods['24h'].quotaBlocks.find(w => w.minutes === 300).blocks[0];
+  assert.equal(block.unassignedReasons.sharedPp, 10);
+  assert.equal(block.unassignedReasons.sharedTurns, 2);
+  assert.equal(block.unassignedReasons.simultaneousTurns, 0);
+});
+
+test('un turno entre dos ventanas informa el reinicio sin atribuirle la diferencia entre contadores', () => {
+  const time = seconds => Date.parse(at(seconds));
+  const history = {
+    turns: new Map([['turn', { key: 'turn', session: 'chat', scope: 'same', composer: true,
+      started: time(17985), first: time(17990), last: time(18010), ended: time(18030) }]]),
+    requests: new Map([['request', { turn: 'turn', time: time(17990), scope: 'same', usage: { input_tokens: 1 } }]]),
+    snapshots: [[17980, 71, 18000], [18035, 3, 36000]].map(([t, used, reset]) =>
+      ({ ...row(used, at(reset)), time: time(t), source: 'app-server', scope: 'same' })),
+  };
+  const blocks = analyticsSummary(history, time(18100)).periods['24h'].quotaBlocks.find(w => w.minutes === 300).blocks;
+  assert.equal(blocks.length, 2);
+  for (const block of blocks) {
+    assert.equal(block.unassignedReasons.crossedResets, 1);
+    assert.equal(block.attributedDropPp, null);
+    assert.equal(block.unassignedPp, block.usedPct);
+  }
+  // A turn straddling a reset can still have a measurable segment in each counter.
+  history.snapshots = [[17980, 20, 18000], [17995, 24, 18000], [18005, 1, 36000], [18035, 6, 36000]]
+    .map(([t, used, reset]) => ({ ...row(used, at(reset)), time: time(t), source: 'app-server', scope: 'same' }));
+  const measured = analyticsSummary(history, time(18100)).periods['24h'].quotaBlocks.find(w => w.minutes === 300).blocks;
+  assert.deepEqual(measured.map(w => [w.partialPp, w.unassignedPp, w.unassignedReasons.crossedResets]),
+    [[4, 20, 1], [5, 1, 1]]);
 });
 
 test('cuotas por pool deduplican la copia principal y mantienen las ventanas devueltas', () => {
@@ -666,7 +770,7 @@ test('el detalle de interacción presenta solicitudes de la cuenta verificada, s
   const line = (type, seconds, payload) => JSON.stringify({ type, timestamp: at(seconds), payload });
   const meta = line('session_meta', 0, { id: 'thread-a', creator_account_id: 'account-a' });
   const context = line('turn_context', 2, { turn_id: 'turn-a', model: 'gpt-6.2-sol', effort: 'low', summary: 'private text' });
-  const request = line('token_usage_record', 4, { turn_id: 'turn-a', response_id: 'req-a', usage: { input_tokens: 12 } });
+  const request = line('token_usage_record', 4, { turn_id: 'turn-a', response_id: 'req-a', usage: { input_tokens: 12, output_tokens: 0 } });
   const end = line('event_msg', 5, { type: 'task_complete', turn_id: 'turn-a', duration_ms: 3000, last_agent_message: 'private text' });
   const late = line('token_usage_record', 10, { turn_id: 'turn-a', response_id: 'req-late', usage: { input_tokens: 1 } });
   const result = summarizeRollout([meta], [context, request, request, end, late], 'account-a', Buffer.alloc(32));
@@ -678,7 +782,7 @@ test('el detalle de interacción presenta solicitudes de la cuenta verificada, s
   assert.equal(turn.durationMs, 3000);
   assert.equal(turn.status, 'completed');
   assert.equal(turn.observedRequests, 1);
-  assert.deepEqual(turn.requests, [{ at: at(4), usage: { input_tokens: 12 }, costUsd: 0.000024, tier: 'standard', contextTokens: 12 }]);
+  assert.deepEqual(turn.requests, [{ at: at(4), usage: { input_tokens: 12, output_tokens: 0 }, costUsd: 0.000024, tier: 'standard', contextTokens: 12 }]);
   assert.doesNotMatch(JSON.stringify(detail), /private text|thread-a|account-a|req-a/);
   assert.equal(interactionSummary(result, Date.parse(at(0)), Date.parse(at(4))).turns[0].status, 'end-unobserved');
   const unverified = summarizeRollout([meta], [context, request, end], null, Buffer.alloc(32));
@@ -1299,6 +1403,7 @@ test('primer prompt tras reinicio (0 % ocioso con reset deslizante) mide la baja
   });
   assert.equal(impact.status, 'observed');
   assert.equal(impact.deltaPp, 3.45);
+  assert.equal(impact.activatedFromIdle, true);
   assert.equal(impact.resetsAt, at(18102));
 });
 

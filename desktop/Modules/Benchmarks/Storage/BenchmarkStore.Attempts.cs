@@ -105,7 +105,9 @@ internal static partial class BenchmarkStore
             "timeout" => "Tiempo agotado",
             _ => result.Text("error") ?? (exitCode.HasValue ? $"Error ({exitCode})" : "Error de ejecución"),
         };
-        return pending with { Attempt = attempt, Passed = passed, Evaluation = evaluation, RunStatus = runStatus, Owner = null, Runner = null };
+        var protocol = pending.Protocol?.CompleteNative(result);
+        return pending with { Attempt = attempt, Passed = passed, Evaluation = evaluation, RunStatus = runStatus,
+            Protocol = protocol, Owner = null, Runner = null };
     }
 
     private static string[] TextArray(JsonElement source, string name) =>

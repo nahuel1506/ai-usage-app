@@ -16,13 +16,7 @@ public partial class MainWindow
         var canAdd = !benchmarkSuiteRunning && !loadingVersusCatalogs
             && versusSlots.Count < VersusEngine.SlotLetters.Length
             && versusOptions.Any(o => o.VariantId is not null && CanRunProvider(o.Provider) && !usedKeys.Contains(o.Key));
-        var mainOpt = ConfiguredVersusOptions().FirstOrDefault();
-        var baseModelEfforts = mainOpt is null
-            ? []
-            : versusOptions.Where(o =>
-                o.VariantId is not null && CanRunProvider(o.Provider)
-                && o.FamilyKey.Equals(mainOpt.FamilyKey, StringComparison.OrdinalIgnoreCase)
-                && o.Model.Equals(mainOpt.Model, StringComparison.OrdinalIgnoreCase)).Take(VersusEngine.SlotLetters.Length).ToArray();
+        var baseModelEfforts = BaseEffortOptions();
         var allBaseEffortsLoaded = baseModelEfforts.Length > 1
             && baseModelEfforts.All(e => usedKeys.Contains(e.Key))
             && versusSlots.Count == baseModelEfforts.Length;
@@ -34,16 +28,20 @@ public partial class MainWindow
             var showSweep = baseModelEfforts.Length > 1 && !allBaseEffortsLoaded;
             RunUi.SweepAllEffortsBtn.Visibility = VisibleWhen(showSweep);
             RunUi.SweepAllEffortsBtn.IsEnabled = !benchmarkSuiteRunning && !loadingVersusCatalogs && showSweep;
-            RunUi.SweepAllEffortsBtn.Content = mainOpt is not null
-                ? $"Comparar esfuerzos ({baseModelEfforts.Length})"
-                : "Comparar esfuerzos";
-            RunUi.SweepAllEffortsBtn.ToolTip = mainOpt is not null
-                ? $"Carga los {baseModelEfforts.Length} niveles de esfuerzo de {mainOpt.Model} ({string.Join(", ", baseModelEfforts.Select(e => e.EffortLabel))})."
-                : null;
+            if (showSweep)
+            {
+                var main = baseModelEfforts[0];
+                RunUi.SweepAllEffortsBtn.Content = $"Comparar esfuerzos de A ({baseModelEfforts.Length})";
+                RunUi.SweepAllEffortsBtn.ToolTip = $"Revisar los niveles de {main.Model} antes de cambiar las filas.";
+                RunUi.EffortPreviewText.Text = $"{main.Model}   ·   {string.Join("   ·   ", baseModelEfforts.Select(o => o.EffortLabel))}";
+                RunUi.EffortPreviewChange.Text = versusSlots.Count > 1
+                    ? "Se conserva A y se reemplazan las demás filas. Todos los niveles usarán las skills de A."
+                    : "Se agrega una fila por cada nivel adicional. Todas usarán las skills de A.";
+            }
         }
         if (RunUi.ResetVersusSlotsBtn is not null)
         {
-            RunUi.ResetVersusSlotsBtn.Visibility = VisibleWhen(versusSlots.Count > 1);
+            RunUi.ResetVersusSlotsBtn.Visibility = VisibleWhen(versusSlots.Count > 2);
             RunUi.ResetVersusSlotsBtn.IsEnabled = !benchmarkSuiteRunning;
         }
 
@@ -58,14 +56,7 @@ public partial class MainWindow
         var needsSkills = AnySlotUsesSkills;
         if (needsSkills && benchmarkSkillItems.Length == 0)
             LoadBenchmarkSkills();
-        RunUi.ToggleSkillsDrawerBtn.Visibility = VisibleWhen(needsSkills);
-        RunUi.ToggleSkillsDrawerBtn.IsEnabled = !benchmarkSuiteRunning;
-        if (!needsSkills)
-        {
-            benchmarkSkillsDrawerOpen = false;
-            RunUi.BenchmarkSkillsDrawer.Visibility = Visibility.Collapsed;
-        }
-        UpdateBenchmarkSkillSummary();
+        RunUi.BenchmarkSkillsPanel.Visibility = VisibleWhen(needsSkills);
 
         var sigs = versusSlots.Select(slot => $"{slot.OptionKey}|{(int)slot.SkillMode}|{showPerModelSkills}").ToArray();
         if (renderedPickerSignatures.SequenceEqual(sigs) && renderedPickerOptions.SequenceEqual(options)
@@ -75,9 +66,8 @@ public partial class MainWindow
         pickersWereLocked = benchmarkSuiteRunning;
         pickersWereLoading = loadingVersusCatalogs;
 
-        RunUi.VersusPickersGrid.Columns = versusSlots.Count == 1 ? 1 : 2;
+        RunUi.EffortPreview.Visibility = Visibility.Collapsed;
         RunUi.VersusPickersGrid.Children.Clear();
-        var subCardStyle = (Style)FindResource("SubCard");
 
         var families = options
             .GroupBy(o => o.FamilyKey, StringComparer.OrdinalIgnoreCase)
@@ -92,35 +82,20 @@ public partial class MainWindow
             var currentOpt = options.FirstOrDefault(o => o.Key.Equals(slot.OptionKey, StringComparison.OrdinalIgnoreCase))
                 ?? options.FirstOrDefault();
 
-            var card = new Border
-            {
-                Style = subCardStyle,
-                Padding = new Thickness(12, 10, 12, 11),
-                Margin = new Thickness(6, 0, 6, 10),
-            };
-
-            var stack = new StackPanel();
-            var header = new DockPanel { Margin = new Thickness(0, 0, 0, 8) };
-
-            var rightHeader = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            ListBox? slotSkillPicker = null;
             if (showPerModelSkills)
             {
-                var slotSkillPicker = new ComboBox
+                slotSkillPicker = new ListBox
                 {
-                    MinHeight = 25,
-                    Width = 114,
-                    Padding = new Thickness(7, 2, 7, 2),
-                    FontSize = 11,
+                    Style = Ui.FindStyle("InlineChoices"),
+                    ItemsSource = new[] { "Sin skills", "Con skills", "A/B" },
+                    SelectedIndex = (int)slot.SkillMode,
                     IsEnabled = !benchmarkSuiteRunning,
-                    VerticalAlignment = VerticalAlignment.Center,
                     ToolTip = "Configuración de skills solo para este modelo.",
                 };
-                slotSkillPicker.Items.Add(new ComboBoxItem { Content = "Sin skills" });
-                slotSkillPicker.Items.Add(new ComboBoxItem { Content = "Con skills" });
-                slotSkillPicker.Items.Add(new ComboBoxItem { Content = "A/B skills" });
-                slotSkillPicker.SelectedIndex = (int)slot.SkillMode;
-                slotSkillPicker.SelectionChanged += (_, _) =>
+                slotSkillPicker.SelectionChanged += (_, args) =>
                 {
+                    if (Ui.RestoreRequiredChoice(slotSkillPicker, args)) return;
                     var nextMode = (SkillMode)Math.Clamp(slotSkillPicker.SelectedIndex, 0, 2);
                     if (slot.SkillMode == nextMode) return;
                     slot.SkillMode = nextMode;
@@ -129,23 +104,22 @@ public partial class MainWindow
                     SaveBenchmarkPreferences();
                     RenderVersus();
                 };
-                rightHeader.Children.Add(slotSkillPicker);
+                System.Windows.Automation.AutomationProperties.SetName(slotSkillPicker, $"Skills de {letter}");
             }
 
+            Button? removeBtn = null;
             if (versusSlots.Count > 1 && index > 0)
             {
-                var removeBtn = new Button
+                removeBtn = new Button
                 {
-                    Content = "✕",
-                    Style = Ui.FindStyle("TitleIconButton"),
-                    Width = 22,
-                    Height = 22,
-                    Padding = new Thickness(0),
-                    FontSize = 10.5,
-                    Margin = new Thickness(showPerModelSkills ? 8 : 0, 0, 0, 0),
+                    Content = $"Quitar {letter}",
+                    Style = Ui.FindStyle("SegmentButton"),
+                    Padding = new Thickness(5, 3, 5, 3),
+                    VerticalAlignment = VerticalAlignment.Center,
                     IsEnabled = !benchmarkSuiteRunning,
-                    ToolTip = "Quitar este modelo",
+                    ToolTip = $"Quitar configuración {letter}",
                 };
+                System.Windows.Automation.AutomationProperties.SetName(removeBtn, $"Quitar configuración {letter}");
                 removeBtn.Click += (_, _) =>
                 {
                     if (benchmarkSuiteRunning || versusSlots.Count <= 1) return;
@@ -153,71 +127,20 @@ public partial class MainWindow
                     SaveBenchmarkPreferences();
                     RenderVersus();
                 };
-                rightHeader.Children.Add(removeBtn);
-            }
-            if (rightHeader.Children.Count > 0)
-            {
-                DockPanel.SetDock(rightHeader, Dock.Right);
-                header.Children.Add(rightHeader);
             }
 
-            var badgeRow = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            var badge = Ui.BuildBadge(letter, "BgSurfaceAlt", ChartRenderer.SeriesColorKey(index));
-            badge.Margin = new Thickness(0, 0, 8, 0);
-            badgeRow.Children.Add(badge);
-            if (currentOpt is not null && Ui.ModelFamilyBadge(currentOpt.Model, 13.5, new Thickness(0, 0, 6, 0)) is { } famBadge)
-                badgeRow.Children.Add(famBadge);
-            badgeRow.Children.Add(new TextBlock
-            {
-                Text = currentOpt is not null ? currentOpt.Model : $"Competidor {letter}",
-                FontWeight = FontWeights.SemiBold,
-                FontSize = 12.5,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-            if (currentOpt is not null && !string.IsNullOrWhiteSpace(currentOpt.EffortLabel) && currentOpt.EffortLabel != "—")
-            {
-                badgeRow.Children.Add(new TextBlock
-                {
-                    Text = $" · {currentOpt.EffortLabel}",
-                    FontSize = 11.5,
-                    Foreground = Ui.Theme("TextMuted"),
-                    VerticalAlignment = VerticalAlignment.Center,
-                });
-            }
-            header.Children.Add(badgeRow);
-            stack.Children.Add(header);
-
-            // 3-column cascading selector: Proveedor | Modelo | Esfuerzo
-            var grid = new Grid();
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.05, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.35, GridUnitType.Star) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(6) });
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.85, GridUnitType.Star) });
-
-            static TextBlock FieldLabel(string caption)
-            {
-                var tb = new TextBlock { Text = caption, FontSize = 11, Margin = new Thickness(2, 0, 0, 3) };
-                tb.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
-                return tb;
-            }
-
-            var famPanel = new StackPanel();
-            famPanel.Children.Add(FieldLabel("Proveedor"));
             var familyPicker = new ComboBox
             {
                 ItemsSource = families,
                 DisplayMemberPath = nameof(VersusFamilyChoice.FamilyLabel),
                 SelectedItem = currentOpt is not null ? families.FirstOrDefault(f => f.FamilyKey.Equals(currentOpt.FamilyKey, StringComparison.OrdinalIgnoreCase)) : families.FirstOrDefault(),
                 IsEnabled = !benchmarkSuiteRunning && options.Length > 0,
-                MinHeight = 29,
+                MinHeight = 30,
                 Padding = new Thickness(7, 3, 7, 3),
-                FontSize = 11.5,
+                FontSize = 12.5,
             };
-            famPanel.Children.Add(familyPicker);
-            Grid.SetColumn(famPanel, 0);
-            grid.Children.Add(famPanel);
+            System.Windows.Automation.AutomationProperties.SetName(familyPicker, $"Proveedor de {letter}");
+            familyPicker.ToolTip = (familyPicker.SelectedItem as VersusFamilyChoice)?.FamilyLabel;
 
             var activeFamilyKey = (familyPicker.SelectedItem as VersusFamilyChoice)?.FamilyKey ?? currentOpt?.FamilyKey;
             var familyModels = options
@@ -226,23 +149,20 @@ public partial class MainWindow
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
 
-            var modPanel = new StackPanel();
-            modPanel.Children.Add(FieldLabel("Modelo"));
             var modelPicker = new ComboBox
             {
                 ItemsSource = familyModels,
-                ItemTemplate = ModelFamilyIcon.BuildComboItemTemplate(),
+                ItemTemplate = (DataTemplate)FindResource("ModelPickerTemplate"),
                 SelectedItem = currentOpt is not null && familyModels.Contains(currentOpt.Model, StringComparer.OrdinalIgnoreCase)
                     ? familyModels.First(m => m.Equals(currentOpt.Model, StringComparison.OrdinalIgnoreCase))
                     : familyModels.FirstOrDefault(),
                 IsEnabled = !benchmarkSuiteRunning && options.Length > 0,
-                MinHeight = 29,
+                MinHeight = 30,
                 Padding = new Thickness(7, 3, 7, 3),
-                FontSize = 11.5,
+                FontSize = 12.5,
             };
-            modPanel.Children.Add(modelPicker);
-            Grid.SetColumn(modPanel, 2);
-            grid.Children.Add(modPanel);
+            System.Windows.Automation.AutomationProperties.SetName(modelPicker, $"Modelo de {letter}");
+            modelPicker.ToolTip = modelPicker.SelectedItem;
 
             var activeModel = modelPicker.SelectedItem as string ?? currentOpt?.Model;
             var modelEfforts = options
@@ -250,23 +170,14 @@ public partial class MainWindow
                     && string.Equals(o.Model, activeModel, StringComparison.OrdinalIgnoreCase))
                 .ToArray();
 
-            var effPanel = new StackPanel();
-            effPanel.Children.Add(FieldLabel("Esfuerzo"));
-            var effortPicker = new ComboBox
-            {
-                ItemsSource = modelEfforts,
-                DisplayMemberPath = nameof(VersusOption.EffortLabel),
-                SelectedItem = currentOpt is not null
-                    ? modelEfforts.FirstOrDefault(o => o.Key.Equals(currentOpt.Key, StringComparison.OrdinalIgnoreCase)) ?? modelEfforts.FirstOrDefault()
-                    : modelEfforts.FirstOrDefault(),
-                IsEnabled = !benchmarkSuiteRunning && options.Length > 0,
-                MinHeight = 29,
-                Padding = new Thickness(7, 3, 7, 3),
-                FontSize = 11.5,
-            };
-            effPanel.Children.Add(effortPicker);
-            Grid.SetColumn(effPanel, 4);
-            grid.Children.Add(effPanel);
+            var effortPicker = new ListBox { Style = Ui.FindStyle("InlineChoices") };
+            effortPicker.ItemsSource = modelEfforts;
+            effortPicker.DisplayMemberPath = nameof(VersusOption.EffortLabel);
+            effortPicker.SelectedItem = currentOpt is not null
+                ? modelEfforts.FirstOrDefault(o => o.Key.Equals(currentOpt.Key, StringComparison.OrdinalIgnoreCase)) ?? modelEfforts.FirstOrDefault()
+                : modelEfforts.FirstOrDefault();
+            effortPicker.IsEnabled = !benchmarkSuiteRunning && options.Length > 0;
+            System.Windows.Automation.AutomationProperties.SetName(effortPicker, $"Esfuerzo de {letter}");
 
             familyPicker.SelectionChanged += (_, _) =>
             {
@@ -300,8 +211,9 @@ public partial class MainWindow
                 }
             };
 
-            effortPicker.SelectionChanged += (_, _) =>
+            effortPicker.SelectionChanged += (_, args) =>
             {
+                if (Ui.RestoreRequiredChoice(effortPicker, args)) return;
                 if (effortPicker.SelectedItem is VersusOption chosenOpt && !chosenOpt.Key.Equals(slot.OptionKey, StringComparison.OrdinalIgnoreCase))
                 {
                     slot.OptionKey = chosenOpt.Key;
@@ -310,9 +222,9 @@ public partial class MainWindow
                 }
             };
 
-            stack.Children.Add(grid);
-            card.Child = stack;
-            RunUi.VersusPickersGrid.Children.Add(card);
+            var badge = Ui.BuildBadge(letter, "BgSurfaceAlt", ChartRenderer.SeriesColorKey(index));
+            RunUi.AddContenderRow(badge, familyPicker, modelPicker, effortPicker, slotSkillPicker, removeBtn,
+                showHeaders: index == 0, reserveRemove: versusSlots.Count > 1);
         }
     }
 }

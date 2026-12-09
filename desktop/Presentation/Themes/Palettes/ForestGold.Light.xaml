@@ -18,11 +18,11 @@
     <SolidColorBrush x:Key="BorderSubtle" Color="#D4E2D8" po:Freeze="True"/>
     <SolidColorBrush x:Key="ControlBorder" Color="#6F8A78" po:Freeze="True"/>
     <SolidColorBrush x:Key="BorderTint" Color="#A8DCBF" po:Freeze="True"/>
-    <SolidColorBrush x:Key="BorderMint" Color="#E8CF95" po:Freeze="True"/>
     <SolidColorBrush x:Key="BorderSuccess" Color="#9EDBB9" po:Freeze="True"/>
     <SolidColorBrush x:Key="BorderDanger" Color="#FECACA" po:Freeze="True"/>
 
     <SolidColorBrush x:Key="TextPrimary" Color="#102118" po:Freeze="True"/>
+    <SolidColorBrush x:Key="OpenAiBrandBrush" Color="Black" po:Freeze="True"/>
     <SolidColorBrush x:Key="TextMuted" Color="#425E4E" po:Freeze="True"/>
     <SolidColorBrush x:Key="TextSelected" Color="#0A4A2E" po:Freeze="True"/>
     <SolidColorBrush x:Key="MeasurementExactFg" Color="#0A6943" po:Freeze="True"/>
@@ -30,7 +30,6 @@
     <SolidColorBrush x:Key="MeasurementSharedFg" Color="#0C6B43" po:Freeze="True"/>
 
     <SolidColorBrush x:Key="BrandStart" Color="#0F764A" po:Freeze="True"/>
-    <SolidColorBrush x:Key="BrandEnd" Color="#B0740C" po:Freeze="True"/>
     <SolidColorBrush x:Key="AccentPrimary" Color="#0B6B42" po:Freeze="True"/>
     <SolidColorBrush x:Key="AccentPrimaryHover" Color="#085534" po:Freeze="True"/>
     <SolidColorBrush x:Key="OnAccent" Color="#FFFFFF" po:Freeze="True"/>
@@ -44,9 +43,7 @@
     <SolidColorBrush x:Key="QuotaUnassigned" Color="#2563A6" po:Freeze="True"/>
     <SolidColorBrush x:Key="PaceMarker" Color="#13291E" po:Freeze="True"/>
 
-    <DropShadowEffect x:Key="CardElevationShadow" BlurRadius="14" ShadowDepth="2" Direction="270" Opacity="0.065" Color="#102118" po:Freeze="True"/>
     <DropShadowEffect x:Key="PopupElevationShadow" BlurRadius="16" ShadowDepth="3" Direction="270" Opacity="0.14" Color="#102118" po:Freeze="True"/>
-    <DropShadowEffect x:Key="AccentHoverGlow" BlurRadius="14" ShadowDepth="0" Opacity="0.22" Color="#0F764A" po:Freeze="True"/>
 
     <SolidColorBrush x:Key="TrackBg" Color="#DCE7DF" po:Freeze="True"/>
     <SolidColorBrush x:Key="GridHeaderBg" Color="#EBF2EC" po:Freeze="True"/>
@@ -59,6 +56,6 @@
     <SolidColorBrush x:Key="InputBg" Color="#FFFFFF" po:Freeze="True"/>
     <SolidColorBrush x:Key="LogBg" Color="#0C1712" po:Freeze="True"/>
     <SolidColorBrush x:Key="LogFg" Color="#DFEDE5" po:Freeze="True"/>
-    <SolidColorBrush x:Key="ScrollThumb" Color="#BDD1C4" po:Freeze="True"/>
-    <SolidColorBrush x:Key="ScrollThumbHover" Color="#8FAE9A" po:Freeze="True"/>
+    <SolidColorBrush x:Key="ScrollThumb" Color="#659074" po:Freeze="True"/>
+    <SolidColorBrush x:Key="ScrollThumbHover" Color="#577863" po:Freeze="True"/>
 </ResourceDictionary>

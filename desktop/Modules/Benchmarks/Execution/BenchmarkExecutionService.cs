@@ -64,7 +64,9 @@ internal sealed record BenchmarkAttemptContext(
     string? NodeBinary = null,
     string? CodexVersion = null,
     string? ClaudeVersion = null,
-    string? CodexHostSkillsCachePath = null);
+    string? CodexHostSkillsCachePath = null,
+    BenchmarkForecastBasis? ForecastBasis = null,
+    string? SkillsDigest = null);
 
 internal sealed record BenchmarkRunHooks(
     Action<string, string?> OnLog,
@@ -91,6 +93,16 @@ internal static class BenchmarkExecutionService
     private sealed record CachedVersionProbe(long LastWriteTicks, long FileLength, int ExitCode, string Output);
 
     private static readonly ConcurrentDictionary<string, CachedVersionProbe> VersionProbeCache = new(StringComparer.OrdinalIgnoreCase);
+
+    internal static async Task<IReadOnlyDictionary<string, string>> ReadTaskDigestsAsync(string python, CancellationToken token)
+    {
+        var script = Collector.FindScript("native_benchmark_runner.py");
+        var result = await RunProcessAsync(python, ["-B", script, "--task-digests"], captureOutput: true,
+            TimeSpan.FromSeconds(AppConfig.Current.Benchmarks.CliVersionTimeoutSeconds), token, Path.GetDirectoryName(script))
+            .ConfigureAwait(false);
+        if (result.ExitCode != 0) throw new InvalidOperationException("No se pudo comprobar la versión de las tareas.");
+        return JsonSerializer.Deserialize<Dictionary<string, string>>(result.Output) ?? [];
+    }
 
     private static async Task<(int ExitCode, string Output)> ProbeBinaryVersionCachedAsync(
         string binaryPath,
@@ -267,11 +279,7 @@ internal static class BenchmarkExecutionService
 
         var start = DateTimeOffset.UtcNow;
         var execMode = ctx.Template.UsesDocker && !isCodex ? "One-shot" : "Agéntico";
-        var detectedPlan = isCodex
-            ? before?.Quota.Text("plan")
-            : isClaude
-                ? before?.Quota.Text("plan") ?? "Claude"
-                : before?.IsWeeklyOnly == true ? "Solo semanal" : "5 h + semanal";
+        var detectedPlan = BenchmarkCandidate.ObservedPlan(before, ctx.Provider, ctx.Pool);
         var initial = new BenchmarkCandidate(
             start, start, ctx.Provider.ToString(), detectedPlan, ctx.Pool,
             ctx.ModelLabel, ctx.EffortLabel, 0, null,
@@ -279,8 +287,12 @@ internal static class BenchmarkExecutionService
             SkillsLabel: ctx.SkillsLabel, SkillsHash: ctx.SkillsHash,
             CliVersion: isCodex ? ctx.CodexVersion : isClaude ? ctx.ClaudeVersion : ctx.AgyVersion, CacheNonce: ctx.CacheNonce, ExecutionMode: execMode);
         using var owner = Process.GetCurrentProcess();
+        var account = BenchmarkRun.LocalKey(before?.AccountScope);
         var pending = new BenchmarkRun(taskId, null, initial, null, runId, BenchmarkRun.Running, ctx.BatchId,
-            BenchmarkProcess.Identify(owner), Trial: ctx.Trial);
+            BenchmarkProcess.Identify(owner), Trial: ctx.Trial,
+            Origin: BenchmarkRun.Suite, AccountKey: account,
+            Forecast: ctx.ForecastBasis?.Issue(taskId, initial, account),
+            Protocol: CreateProtocol(ctx));
         BenchmarkStore.Store(pending);
         try
         {
@@ -296,6 +308,45 @@ internal static class BenchmarkExecutionService
             FinishInterruptedAttempt(pending, "Error de ejecución");
             throw;
         }
+    }
+
+    internal static BenchmarkProtocol? CreateProtocol(BenchmarkAttemptContext ctx)
+    {
+        if (ctx.CustomSpec is not null || ctx.Template.IsCustom) return null;
+        var config = AppConfig.Current.Benchmarks;
+        if (ctx.Template.UsesDocker && BenchmarkRun.IsTaskDigest(ctx.HarborTaskRef))
+        {
+            var outer = (int)config.HarborAttemptTimeout.TotalSeconds;
+            int agent;
+            try
+            {
+                using var limits = JsonDocument.Parse(File.ReadAllText(Path.Combine(ctx.StagedRoot, "agent-limits.json")));
+                var key = ctx.Provider == ProviderKind.Codex ? "agent" : "one_shot";
+                var seconds = limits.RootElement.Count(key);
+                if (seconds is not (>= 0 and <= int.MaxValue)) return null;
+                agent = (int)seconds.Value;
+            }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
+            {
+                // A legacy or unreadable sidecar must not prevent the local run.
+                return null;
+            }
+            return new(BenchmarkProtocol.Fingerprint("harbor-docker-v1", config.HarborPackage,
+                config.HarborTerminalBenchCommit, ctx.HarborTaskRef!, outer.ToString(CultureInfo.InvariantCulture)),
+                ctx.VariantId, agent > 0 ? Math.Min(agent, outer) : outer, ctx.SkillsDigest, false);
+        }
+        if (ctx.Template.NativeTask is null) return null;
+        var timeout = ctx.AgentTimeoutSeconds >= 0 ? ctx.AgentTimeoutSeconds : config.NativeAgentTimeoutSeconds;
+        var segment = timeout <= 0 ? 0 : Math.Max(30, timeout);
+        if (ctx.Provider == ProviderKind.Antigravity)
+        {
+            // runner.py enforces the segment budget; drivers_antigravity.py also sets --print-timeout.
+            var print = Math.Max(60, segment - 30);
+            var effective = segment == 0 ? print : Math.Min(segment, print);
+            return new(BenchmarkProtocol.Fingerprint("native-runner-v1", "agy-print-v1",
+                segment.ToString(CultureInfo.InvariantCulture)), ctx.VariantId, effective, ctx.SkillsDigest, false);
+        }
+        return new(BenchmarkProtocol.Fingerprint("native-runner-v1"), ctx.VariantId, segment, ctx.SkillsDigest, false);
     }
 
     private static async Task<BenchmarkRun> RunStoredAttemptAsync(
@@ -389,8 +440,8 @@ internal static class BenchmarkExecutionService
             {
                 Ended = ended,
                 DurationMs = elapsedMs,
-                Short = before is not null ? ComputeSuiteReading(before, after, 300, ctx.Pool, concurrent, intermediate) : BenchmarkReading.Unavailable,
-                Week = before is not null ? ComputeSuiteReading(before, after, 10080, ctx.Pool, concurrent, intermediate) : BenchmarkReading.Unavailable,
+                Short = before is not null ? ComputeSuiteReading(before, after, 300, ctx.Pool, concurrent, intermediate, start, ended) : BenchmarkReading.Unavailable,
+                Week = before is not null ? ComputeSuiteReading(before, after, 10080, ctx.Pool, concurrent, intermediate, start, ended) : BenchmarkReading.Unavailable,
             };
             var finalRun = ReadHarborAttempt(pending with { Attempt = measured }, harborTask, ctx.HarborTaskRef)
                 ?? pending with
@@ -462,7 +513,6 @@ internal static class BenchmarkExecutionService
                 args.Add(promptFile);
                 args.Add("--eval-mode");
                 args.Add(custom.EvalMode);
-                if (!string.IsNullOrWhiteSpace(custom.BaseDir)) { args.Add("--base-dir"); args.Add(custom.BaseDir); }
                 if (!string.IsNullOrWhiteSpace(custom.EvalDir)) { args.Add("--eval-dir"); args.Add(custom.EvalDir); }
                 if (!string.IsNullOrWhiteSpace(custom.EvalCmd)) { args.Add("--eval-cmd"); args.Add(custom.EvalCmd); }
             }
@@ -487,8 +537,8 @@ internal static class BenchmarkExecutionService
             {
                 Ended = ended,
                 DurationMs = elapsedMs,
-                Short = before is not null ? ComputeSuiteReading(before, after, 300, ctx.Pool, concurrent, intermediate) : BenchmarkReading.Unavailable,
-                Week = before is not null ? ComputeSuiteReading(before, after, 10080, ctx.Pool, concurrent, intermediate) : BenchmarkReading.Unavailable,
+                Short = before is not null ? ComputeSuiteReading(before, after, 300, ctx.Pool, concurrent, intermediate, start, ended) : BenchmarkReading.Unavailable,
+                Week = before is not null ? ComputeSuiteReading(before, after, 10080, ctx.Pool, concurrent, intermediate, start, ended) : BenchmarkReading.Unavailable,
             };
 
             var finalRun = BenchmarkStore.ReadNativeResult(pending with { Attempt = measured }, resultOut, exec.ExitCode)
@@ -542,7 +592,7 @@ internal static class BenchmarkExecutionService
         return QuotaSample.From(root, saved: false, provider);
     }
 
-    private static async Task<QuotaSample?> ReadAfterQuotaWithRetryAsync(
+    internal static async Task<QuotaSample?> ReadAfterQuotaWithRetryAsync(
         ProviderKind provider,
         QuotaSample before,
         string pool,
@@ -661,7 +711,9 @@ internal static class BenchmarkExecutionService
         int minutes,
         string pool,
         bool concurrentLocal = false,
-        IReadOnlyList<QuotaSample>? intermediateSamples = null)
+        IReadOnlyList<QuotaSample>? intermediateSamples = null,
+        DateTimeOffset? sent = null,
+        DateTimeOffset? ended = null)
     {
         if (after is null || before.Provider != after.Provider || before.Quota.Text("source") != after.Quota.Text("source") ||
             before.AccountScope != after.AccountScope || before.At >= after.At)
@@ -669,9 +721,13 @@ internal static class BenchmarkExecutionService
         if (before.AccountScope is null)
             return new BenchmarkReading("unverified", null, before.At, after.At, null);
 
+        if (after.At <= sent || before.At >= ended) return BenchmarkReading.Unavailable;
+        var status = concurrentLocal ? "shared" : before.At > sent || after.At < ended ? "partial" : "observed";
         var oldPlan = before.Quota.Text("plan");
         var newPlan = after.Quota.Text("plan");
-        if (oldPlan != newPlan)
+        if (oldPlan != newPlan || BenchmarkCandidate.ObservedPlan(before, before.Provider, pool) != BenchmarkCandidate.ObservedPlan(after, after.Provider, pool)
+            || intermediateSamples?.Any(s => s.At > before.At && s.At < after.At &&
+                (s.AccountScope != before.AccountScope || s.Quota.Text("plan") != oldPlan)) == true)
             return new BenchmarkReading("discontinuity", null, before.At, after.At, null);
 
         // Guard against implicit account switches (e.g. Antigravity profile switch without changing installation_id):
@@ -691,6 +747,8 @@ internal static class BenchmarkExecutionService
         var newWindow = after.Window(minutes, pool);
         if (oldWindow.Number("usedPercent") is not { } oldUsed || newWindow.Number("usedPercent") is not { } newUsed)
             return BenchmarkReading.Unavailable;
+        if (oldUsed is < 0 or > 100 || newUsed is < 0 or > 100)
+            return BenchmarkReading.Unavailable;
         var rawOldReset = oldWindow.Date("resetsAt");
         var rawNewReset = newWindow.Date("resetsAt");
         var reset = rawOldReset is { Year: >= 2000 } ? rawOldReset : null;
@@ -699,6 +757,8 @@ internal static class BenchmarkExecutionService
         // 1. Fresh window activation from idle 0% (supports null/epoch/expired/sliding idle resetsAt)
         var elapsed = after.At - before.At;
         var freshWindowStart = oldUsed == 0
+            && intermediateSamples?.Any(s => s.At > before.At && s.At < reset &&
+                s.Window(minutes, pool).Number("usedPercent") is > 0) != true
             && nextReset is not null
             && nextReset > after.At
             && (reset is null
@@ -706,8 +766,8 @@ internal static class BenchmarkExecutionService
                 || (nextReset.Value >= reset.Value && (nextReset.Value - reset.Value) <= elapsed + TimeSpan.FromMinutes(2)));
         if (freshWindowStart && (reset is null || reset.Value <= after.At || (nextReset!.Value - reset.Value).Duration() > TimeSpan.FromSeconds(5)))
         {
-            var statusFresh = concurrentLocal ? "shared" : "observed";
-            return new BenchmarkReading(statusFresh, Math.Round(newUsed, 4), before.At, after.At, nextReset);
+            return new BenchmarkReading(status, Math.Round(newUsed, 4), before.At, after.At, nextReset)
+                { ActivatedFromIdle = true }.WithUsage(oldUsed, newUsed);
         }
 
         // 2. Genuine scheduled reset mid-benchmark (reconstruct total drop from pre-reset peak + post-reset usage when well-sampled)
@@ -727,14 +787,12 @@ internal static class BenchmarkExecutionService
                 foreach (var mid in intermediateSamples.OrderBy(s => s.At))
                 {
                     if (mid.At <= before.At || mid.At >= after.At) continue;
-                    if (mid.AccountScope != before.AccountScope || mid.Quota.Text("plan") != oldPlan)
-                        return new BenchmarkReading("discontinuity", null, before.At, after.At, reset);
                     var mw = mid.Window(minutes, pool);
-                    if (mw.Number("usedPercent") is not { } midUsed) continue;
+                    if (mw.Number("usedPercent") is not { } midUsed || midUsed is < 0 or > 100) continue;
                     var midReset = mw.Date("resetsAt");
                     if (midReset is { Year: >= 2000 } mr
                         && (mr - reset!.Value).Duration() <= TimeSpan.FromSeconds(5)
-                        && mid.At <= reset.Value + TimeSpan.FromSeconds(10))
+                        && mid.At <= reset.Value)
                     {
                         if (midUsed > prePeak) prePeak = midUsed;
                         if (mid.At > lastOldAt) lastOldAt = mid.At;
@@ -744,10 +802,11 @@ internal static class BenchmarkExecutionService
             var blindGap = reset!.Value - lastOldAt;
             if (blindGap <= TimeSpan.FromSeconds(120))
             {
-                var totalDrop = Math.Round(Math.Max(0, prePeak - oldUsed) + Math.Max(0, newUsed), 4);
-                var tightSample = blindGap <= TimeSpan.FromSeconds(95) && prePeak < 99.9;
-                var crossStatus = !tightSample ? "partial" : concurrentLocal ? "shared" : "observed";
-                return new BenchmarkReading(crossStatus, totalDrop, before.At, after.At, nextReset);
+                // Preserve the measured parts. A blind gap at reset excludes the sum from estimates.
+                var span = new BenchmarkRollover(reset.Value, lastOldAt, Math.Round(prePeak - oldUsed, 4), Math.Round(newUsed, 4));
+                var totalDrop = Math.Round(span.PreviousDrop + span.NewDrop, 4);
+                return new BenchmarkReading(concurrentLocal ? "shared" : "partial", totalDrop, before.At, after.At, nextReset)
+                    { Rollover = span };
             }
             return new BenchmarkReading("discontinuity", null, before.At, after.At, reset);
         }
@@ -761,12 +820,12 @@ internal static class BenchmarkExecutionService
         {
             // Antigravity backend replicas can oscillate slightly (~0.2-0.3 pp) within the exact same window.
             if (before.Provider == ProviderKind.Antigravity && (oldUsed - newUsed) <= 0.35)
-                return new BenchmarkReading(concurrentLocal ? "shared" : "observed", 0, before.At, after.At, reset);
+                return new BenchmarkReading(concurrentLocal ? "shared" : "partial", 0, before.At, after.At, reset);
             return new BenchmarkReading("discontinuity", null, before.At, after.At, reset);
         }
 
-        var status = concurrentLocal ? "shared" : "observed";
-        return new BenchmarkReading(status, Math.Round(newUsed - oldUsed, 4), before.At, after.At, reset);
+        return new BenchmarkReading(status, Math.Round(newUsed - oldUsed, 4), before.At, after.At, reset)
+            .WithUsage(oldUsed, newUsed);
     }
 
     internal static (BenchmarkEvaluation Evaluation, bool Passed) ReadHarborResult(JsonElement result, string task)
@@ -811,6 +870,11 @@ internal static class BenchmarkExecutionService
         return pending with
         {
             Attempt = attempt,
+            Protocol = pending.Protocol is { } protocol ? protocol with
+            {
+                AuditClean = BenchmarkRun.IsTaskDigest(taskRef) && usage is not null
+                    && (protocol.SkillsDigest is not null || usage.SkillsActivated is not { Length: > 0 }),
+            } : null,
             Passed = grade.Passed,
             Evaluation = grade.Evaluation with { Method = method, TaskRef = taskRef ?? grade.Evaluation.TaskRef },
             RunStatus = null,
@@ -853,8 +917,15 @@ internal static class BenchmarkExecutionService
 
     internal static void FinishInterruptedAttempt(BenchmarkRun pending, string status)
     {
+        // Only the live execution path observes the close. Startup recovery uses ReadSavedAttempt alone.
+        var closed = DateTimeOffset.UtcNow;
+        var attempt = pending.Attempt;
         BenchmarkStore.Store(ReadSavedAttempt(pending)
-            ?? pending with { RunStatus = status, Owner = null, Runner = null });
+            ?? pending with
+            {
+                RunStatus = status, Owner = null, Runner = null,
+                Attempt = closed > attempt.Sent ? attempt with { Ended = closed } : attempt
+            });
     }
 
     internal static BenchmarkReading CombineReadings(BenchmarkReading[] readings, bool planChanged)
@@ -863,14 +934,18 @@ internal static class BenchmarkExecutionService
         if (readings.All(reading => reading.Status == "unavailable"))
             return BenchmarkReading.Unavailable;
         var ordered = readings.OrderBy(reading => reading.Before).ToArray();
-        var complete = ordered.All(reading => reading.Status == "observed" && reading.Reset.HasValue && reading.Drop.HasValue &&
-            reading.Before.HasValue && reading.After.HasValue);
+        var complete = ordered.All(reading => reading.ObservedDrop.HasValue && reading.Reset.HasValue);
         if (!complete || planChanged || ordered.Zip(ordered.Skip(1)).Any(pair => pair.First.After > pair.Second.Before))
             return new BenchmarkReading("partial", null, null, null, null);
         if (ordered.Select(reading => reading.Reset).Distinct().Count() > 1)
             return new BenchmarkReading("split", null, null, null, null);
-        return new BenchmarkReading("observed", ordered.Sum(reading => reading.Drop!.Value),
-            ordered[0].Before, ordered[^1].After, ordered[0].Reset);
+        var total = Math.Round(ordered.Sum(reading => reading.Drop!.Value), 6);
+        if (total > 100) return BenchmarkReading.Unavailable;
+        return new BenchmarkReading("observed", total,
+            ordered[0].Before, ordered[^1].After, ordered[0].Reset)
+        {
+            ActivatedFromIdle = ordered[0].ActivatedFromIdle,
+        };
     }
 
     internal static BenchmarkCandidate? BuildCapturedCandidate(
@@ -879,6 +954,20 @@ internal static class BenchmarkExecutionService
         ProviderKind provider,
         string? preferredPool)
     {
+        var pool = preferredPool;
+        if (provider == ProviderKind.Antigravity)
+        {
+            if (pool is null)
+            {
+                var groups = turns.SelectMany(InteractionAnalyticsService.ChatTurnPools).Distinct().Take(2).ToArray();
+                if (groups.Length != 1) return null;
+                pool = groups[0];
+            }
+            if (pool is not ("gemini" or "claude_gpt")) return null;
+            // A turn can contain calls from both groups. Scope it before checking completion or summing usage.
+            turns = turns.Select(turn => InteractionAnalyticsService.TurnForPool(turn, pool))
+                .Where(turn => turn.ValueKind == JsonValueKind.Object).ToArray();
+        }
         if (turns.Length == 0 || !turns.Any(turn => turn.Text("kind") == "question") ||
             turns.Any(turn => turn.Date("endedAt") is null ||
                 (turn.Date("sentAt") ?? turn.Date("startedAt") ?? turn.Date("firstRequestAt")) is null))
@@ -886,11 +975,9 @@ internal static class BenchmarkExecutionService
 
         var sent = turns.Min(turn => (turn.Date("sentAt") ?? turn.Date("startedAt") ?? turn.Date("firstRequestAt"))!.Value);
         var ended = turns.Max(turn => turn.Date("endedAt")!.Value);
-        var pool = preferredPool;
         var impacts = turns.SelectMany(turn => turn.Rows("quota")).ToArray();
-        if (!impacts.Any(impact => impact.Text("pool") == pool))
-            pool = impacts.FirstOrDefault().Text("pool") ?? pool;
-        var plans = impacts.Where(impact => impact.Text("pool") == pool)
+        pool ??= provider.DefaultPool();
+        var plans = impacts.Where(impact => InteractionAnalyticsService.MatchesPool(impact, pool))
             .Select(impact => impact.Text("plan")).Where(plan => plan is not null).Distinct().ToArray();
         var models = turns.Select(turn =>
         {
@@ -910,14 +997,18 @@ internal static class BenchmarkExecutionService
         var weekReadings = ReadWindow(10080);
 
         long totalTok = turns.Sum(t => t.Count("tokensObserved") ?? 0);
-        long cachedTok = turns.Sum(t => t.Get("observedCounts").Count("cached_input_tokens") ?? 0);
-        long inputTok = turns.Sum(t => t.Get("observedCounts").Count("input_tokens") ?? 0);
-        long inputPool = provider == ProviderKind.Codex ? inputTok : (inputTok + cachedTok);
-        double? cachePct = inputPool > 0 ? Math.Round(100.0 * cachedTok / inputPool, 2) : null;
+        long cachedTok = 0, inputPool = 0;
+        foreach (var turn in turns)
+        {
+            var parts = TokenComposition.Read(turn);
+            cachedTok += parts.CacheRead;
+            inputPool += parts.Context;
+        }
+        double? cachePct = inputPool > 0 ? Math.Round(100.0 * cachedTok / inputPool, 1) : null;
 
         return new BenchmarkCandidate(
             sent, ended, provider.ToString(), plans.Length == 1 ? plans[0] : null,
-            pool ?? provider.DefaultPool(),
+            pool,
             models.Length == 1 ? models[0] : $"Mixto ({string.Join(", ", models)})",
             efforts.Length == 1 ? EffortLabel(efforts[0]) : $"Mixto ({string.Join(", ", efforts)})",
             (long)Math.Max(0, (ended - sent).TotalMilliseconds),
@@ -926,7 +1017,7 @@ internal static class BenchmarkExecutionService
             CombineReadings(weekReadings, plans.Length > 1),
             scope, shortReadings, weekReadings,
             TokensTotal: totalTok > 0 ? totalTok : null,
-            CachedTokens: cachedTok > 0 ? cachedTok : null,
+            CachedTokens: inputPool > 0 ? cachedTok : null,
             CacheHitPct: cachePct);
     }
 

@@ -5,7 +5,29 @@ namespace QuotaLab.Presentation.Views.Benchmarks;
 
 public partial class BenchmarkValueTabView : UserControl
 {
-    public BenchmarkValueTabView() => InitializeComponent();
+    public BenchmarkValueTabView()
+    {
+        InitializeComponent();
+        BenchmarkValueMonthly.TextChanged += UpdateThreshold;
+        OtherPlanPrice.TextChanged += UpdateThreshold;
+        SuccessfulTasks.TextChanged += UpdateThreshold;
+        PlanThreshold.Text = ThresholdText();
+    }
+
+    private (string Key, string? Account)? planContext;
+
+    internal void SetPlanContext(string key, string? account)
+    {
+        if (planContext == (key, account)) return;
+        planContext = (key, account);
+        OtherPlanPrice.Clear();
+        SuccessfulTasks.Clear();
+    }
+
+    private void UpdateThreshold(object sender, TextChangedEventArgs args) => PlanThreshold.Text = ThresholdText();
+
+    private string ThresholdText() => BenchmarkPlanPresenter.Format(
+        BenchmarkValueMonthly.Text, OtherPlanPrice.Text, SuccessfulTasks.Text);
 
     internal event RoutedEventHandler? ClickTranslatePresetRequested;
     internal event RoutedEventHandler? SelectValueProviderRequested;

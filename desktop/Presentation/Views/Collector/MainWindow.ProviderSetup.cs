@@ -139,62 +139,30 @@ public partial class MainWindow
         var claude = providers[ProviderKind.ClaudeCode].Detected;
         var detectedCount = (codex ? 1 : 0) + (antigravity ? 1 : 0) + (claude ? 1 : 0);
         var any = detectedCount > 0;
-        var multi = detectedCount > 1;
         var fallback = codex ? ProviderKind.Codex
             : antigravity ? ProviderKind.Antigravity
             : ProviderKind.ClaudeCode;
 
-        OverviewUi.CodexOverviewCard.Visibility = SettingsUi.CodexSourceCard.Visibility = VisibleWhen(codex);
-        OverviewUi.AntigravityOverviewCard.Visibility = SettingsUi.AntigravitySourceCard.Visibility = VisibleWhen(antigravity);
-        OverviewUi.ClaudeOverviewCard.Visibility = SettingsUi.ClaudeSourceCard.Visibility = VisibleWhen(claude);
-        OverviewUi.QuotaEvolutionCard.Visibility = VisibleWhen(any);
-        OverviewUi.OverviewProviderPicker.Visibility = VisibleWhen(multi);
-        OverviewUi.OvChartAllBtn.Visibility = VisibleWhen(multi);
-        OverviewUi.OvChartCodexBtn.Visibility = VisibleWhen(codex);
-        OverviewUi.OvChartAgBtn.Visibility = VisibleWhen(antigravity);
-        OverviewUi.OvChartClaudeBtn.Visibility = VisibleWhen(claude);
+        SettingsUi.CodexSourceCard.Visibility = VisibleWhen(codex);
+        SettingsUi.AntigravitySourceCard.Visibility = VisibleWhen(antigravity);
+        SettingsUi.ClaudeSourceCard.Visibility = VisibleWhen(claude);
 
         OverviewUi.ProviderDiscoveryCard.Visibility = VisibleWhen(!any);
         OverviewUi.ProviderDiscoveryTitle.Text = providersChecked ? "No se detectaron agentes" : "Buscando agentes…";
         OverviewUi.ProviderDiscoveryHint.Visibility = VisibleWhen(providersChecked && !any);
         OverviewUi.ProviderLocateButtons.Visibility = VisibleWhen(providersChecked && !any);
 
-        ActivityUi.ActProvCodexBtn.Visibility = VisibleWhen(codex);
-        ActivityUi.ActProvAgBtn.Visibility = VisibleWhen(antigravity);
-        ActivityUi.ActProvClaudeBtn.Visibility = VisibleWhen(claude);
-        ActivityUi.ActivityProvidersGrid.Columns = Math.Max(1, detectedCount);
+        UpdateChatAgents();
 
-        ActivityNav.Visibility = VisibleWhen(any);
-        ValueUi.ValueProviderPicker.Visibility = VisibleWhen(multi);
-        ValueUi.ValProvCodexBtn.Visibility = VisibleWhen(codex);
-        ValueUi.ValProvAgBtn.Visibility = VisibleWhen(antigravity);
-        ValueUi.ValProvClaudeBtn.Visibility = VisibleWhen(claude);
-        BenchmarksUi.BmValueTab.Visibility = VisibleWhen(any);
-        ResultsUi.CodexLeaderboardFilter.Visibility = VisibleWhen(codex);
-        ResultsUi.AntigravityLeaderboardFilter.Visibility = VisibleWhen(antigravity);
-        ResultsUi.ClaudeLeaderboardFilter.Visibility = VisibleWhen(claude);
-
-        if (!any && activePage == "activity") SelectPage("overview");
-        if (!any && IsValueTabVisible) BenchmarksUi.BenchmarksTabControl.SelectedItem = BenchmarksUi.BmResultsTab;
-        if (any && !multi)
-        {
-            overviewChartProvider = fallback;
-        }
-        else if (any && overviewChartProvider is { } selProv && !providers[selProv].Detected)
-        {
-            overviewChartProvider = null;
-        }
+        if (!any && activePage == "activity") RenderActivityContent();
         if (any && !providers[valueProvider].Detected) valueProvider = fallback;
         if (any && !Current.Detected) SelectProvider(fallback, refreshView: true);
+        UpdateActivityPath();
 
-        UpdateOverviewChartButtons();
-        UpdateValueProviderButtons();
+        RefreshOverview();
+        SyncBenchmarkProviders(MountedBenchmarks);
         DrawVisibleCharts();
-        if (activePage == "benchmarks")
-        {
-            RenderBenchmarks();
-            if (IsVersusVisible) RenderVersus();
-        }
+        if (activePage == "benchmarks") RenderBenchmarkWorkspace();
         UpdateCodexSetup();
         UpdateAntigravitySetup();
         UpdateClaudeSetup();
@@ -209,7 +177,7 @@ public partial class MainWindow
         var offer = providers[ProviderKind.Codex].Detected && (missing || codexSetupError is not null);
         OverviewUi.CodexSetupRow.Visibility = VisibleWhen(offer);
         OverviewUi.CodexSetupHint.Text = codexSetupError ??
-            "No se encontró codex.exe automáticamente. Elegí el archivo codex.exe (o Codex.exe / codex.cmd) donde está instalado.";
+            "Elegí codex.exe o codex.cmd para consultar la cuota.";
         if (!providers[ProviderKind.Codex].Detected && codexSetupError is not null && OverviewUi.ProviderDiscoveryHint is not null)
         {
             OverviewUi.ProviderDiscoveryHint.Text = codexSetupError;

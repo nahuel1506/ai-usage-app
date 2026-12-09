@@ -9,12 +9,14 @@
     "docker": "Versión e imágenes fijadas. Se ejecuta el verificador oficial en un contenedor separado sin red. Límite local de dos horas por corrida.",
     "manualNetwork": "Captura manual en entorno local (requiere servicios de red locales).",
     "sweAtlas": "Evaluación manual contra la rúbrica oficial de 9 criterios de SWE-Atlas.",
-    "custom": "Copia el proyecto a un entorno temporal, reserva los tests para la evaluación o guarda artefactos para revisar. Toma lecturas de cuota antes y después."
+    "custom": "Parte de una carpeta vacía. Reserva los tests para la evaluación o guarda archivos para revisar. Toma lecturas de cuota antes y después."
   },
   "tasks": [
     {
       "kind": "native",
       "key": "lossless-codec-frontier",
+      "category": "Algoritmos y optimización",
+      "queueLabel": "Compresión binaria",
       "runtime": "node",
       "label": "[Frontera · Nativo] Compresor binario sin dependencias · superar a zlib -9 en ≥32% (Node.js)",
       "checks": "18 tests ocultos (prohibido zlib/CompressionStream): 100% lossless bit a bit, <=1% overhead en datos aleatorios y compresión total <=68% de zlib -9 a través de 6 corpus distintos (código, JSON, grilla 2D, structs 16B, mixto y Markov) en <6 s.",
@@ -24,6 +26,8 @@
     {
       "kind": "native",
       "key": "cvrptw-exact-opt",
+      "category": "Algoritmos y optimización",
+      "queueLabel": "Ruteo con ventanas horarias",
       "runtime": "node",
       "label": "[Frontera · Nativo] Ruteo CVRPTW asimétrico · ventanas estrictas y cotas de optimización (Node.js)",
       "checks": "18 tests ocultos (óptimos exactos en N<=13 + infactibilidad + 12 instancias duras hasta N=120): ventanas de tiempo estrictas, tiempos y costos asimétricos distintos, minimización lexicográfica de flota+distancia y cotas donde heurísticas básicas fallan 16/18.",
@@ -33,6 +37,8 @@
     {
       "kind": "native",
       "key": "ssa-regalloc-compiler",
+      "category": "Lenguajes y compiladores",
+      "queueLabel": "Compilador y registros",
       "runtime": "node",
       "label": "[Frontera · Nativo] Compilador optimizador → VM de 6 registros con muros de ciclos y pila (Node.js)",
       "checks": "20 tests ocultos (oráculo diferencial de 30 programas + 5 kernels con presupuesto estricto de ciclos): VM inmutable R0..R5 (ALU=1, MEM=6, CALL=12), 14 variables vivas, aliasing, TCO directa y mutua a 50k en pila de 512 palabras, matmul/criba/quicksort/stencil.",
@@ -42,6 +48,8 @@
     {
       "kind": "native",
       "key": "cdcl-drat-maxsat",
+      "category": "Algoritmos y optimización",
+      "queueLabel": "SAT y MaxSAT",
       "runtime": "node",
       "label": "[Frontera · Nativo] Solver SAT incremental + pruebas DRAT/RUP verificadas + Weighted MaxSAT (Node.js)",
       "checks": "18 tests ocultos (verificador DRAT/RUP independiente + 6 óptimos exactos de Weighted MaxSAT): 3-SAT en transición de fase (n=150..170), PHP(8,7), Hexadoku 16×16 (~124k cláusulas), Tseitin, miter 10-bit, 50 rondas incrementales con cores y MaxSAT hasta peso 10.000.",
@@ -51,6 +59,8 @@
     {
       "kind": "native",
       "key": "paged-btree-aries",
+      "category": "Bases de datos",
+      "queueLabel": "Recuperación de B+Tree",
       "runtime": "python",
       "label": "[Frontera · Nativo] B+Tree paginado 512 B · buffer pool (6 pág.) y recuperación ante cortes (Python)",
       "checks": "20 tests ocultos (fuzzer de cortes en cada escritura + doble/triple caída en recover + 300 ops aleatorias): B+Tree en disco sobre BlockDevice, <=14 lecturas en frío sobre 1.200 claves, rollback con steal/no-force, páginas rotas, concurrencia y reclamo de espacio.",
@@ -60,6 +70,8 @@
     {
       "kind": "native",
       "key": "exact-polygon-csg",
+      "category": "Algoritmos y optimización",
+      "queueLabel": "Geometría booleana 2D",
       "runtime": "python",
       "label": "[Frontera · Nativo] Geometría booleana 2D exacta · racionales Fraction, degeneraciones e islas (Python)",
       "checks": "20 tests ocultos (110 pares + 20 ternas aleatorias degeneradas + estrés de 20 estrellas en <3 s): CSG exacto (union/intersection/difference/xor/normalize evenodd & nonzero), vértices besándose, cruces quíntuples, 3 niveles de islas y coordenadas 10^9 que rompen float64 y atan2.",
@@ -69,6 +81,8 @@
     {
       "kind": "native",
       "key": "sql-engine-forensics",
+      "category": "Bases de datos",
+      "queueLabel": "Depuración de SQL",
       "runtime": "python",
       "label": "[Frontera · Nativo] Debugging forense SQL · 10 módulos sin pistas vs oráculo sqlite3 + SLA (Python)",
       "checks": "20 tests ocultos (oráculo diferencial contra sqlite3 real + fuzz de 25 queries + 3 muros SLA 10k-15k filas): 6 tickets de síntomas en código existente de 2.185 líneas (outer-join pushdown, 3VL NULL, subqueries correlacionadas, multi-window RANGE/ROWS, CTEs cíclicas y joins rápidos).",
@@ -77,7 +91,20 @@
     },
     {
       "kind": "native",
+      "key": "fulfillment-replay-v1",
+      "queueLabel": "Reservas y despachos",
+      "category": "Sistemas distribuidos",
+      "runtime": "python",
+      "label": "[Frontera · Nativo] Reservas y despachos con eventos fuera de orden (Python)",
+      "checks": "32 pruebas ocultas con igual peso. Evalúan sustituciones de costo mínimo con stock limitado, dependencias entre particiones, reintentos, reservas y vencimientos, confirmación de entregas y recuperación en un proceso nuevo.",
+      "difficultyRank": 1,
+      "difficultyLabel": "Frontera · Nativo (Sistemas distribuidos · 32 pruebas ocultas)"
+    },
+    {
+      "kind": "native",
       "key": "mvcc-serializable-kv",
+      "category": "Bases de datos",
+      "queueLabel": "Almacén transaccional",
       "runtime": "python",
       "label": "[Extrema · Nativo] Motor KV transaccional · SSI, WAL con CRC32 y compactación (Python)",
       "checks": "20 tests ocultos (incl. oráculo de serializabilidad de 60 cronogramas): Serializable Snapshot Isolation (write skew, anomalía read-only 3-tx, phantoms por scan), savepoints anidados, WAL con CRC32/corte/corrupción y compactación segura.",
@@ -87,6 +114,8 @@
     {
       "kind": "native",
       "key": "reactive-spreadsheet-engine",
+      "category": "Lenguajes y compiladores",
+      "queueLabel": "Planilla reactiva",
       "runtime": "node",
       "label": "[Extrema · Nativo] Planilla reactiva · compilador AST, spill arrays e incrementalidad (Node.js)",
       "checks": "20 tests ocultos (incl. oráculo diferencial de 150 pasos y 1.200 celdas): compilador AST sin eval, INDIRECT/OFFSET dinámicos, spill arrays (#SPILL! y A1#), XLOOKUP, reescritura estructural entre hojas, ciclos/modo iterativo y DAG sin glitches.",
@@ -96,6 +125,8 @@
     {
       "kind": "native",
       "key": "mini-typechecker-hm",
+      "category": "Lenguajes y compiladores",
+      "queueLabel": "Inferencia de tipos",
       "runtime": "python",
       "label": "[Extrema · Nativo] Inferencia Hindley-Milner · row polymorphism, value restriction y Maranget (Python)",
       "checks": "20 tests ocultos: inferencia HM por niveles, occurs check, value restriction con refs anidados, skolemización y escape check, registros extensibles con restricciones lacks y verificador Maranget de exhaustividad/redundancia con guardas.",
@@ -105,6 +136,8 @@
     {
       "kind": "native",
       "key": "raft-consensus-sim",
+      "category": "Sistemas distribuidos",
+      "queueLabel": "Consenso Raft",
       "runtime": "node",
       "label": "[Extrema · Nativo] Consenso Raft determinista · Fig. 8, Pre-Vote, ReadIndex y Snapshots (Node.js)",
       "checks": "18 tests ocultos (incl. 2 simuladores de caos con drops/duplicados/reorden/particiones/crashes): seguridad Figura 8, no-truncamiento, Pre-Vote, persistencia anti doble-voto, ReadIndex linearizable, backup rápido e InstallSnapshot.",
@@ -114,6 +147,8 @@
     {
       "kind": "terminal",
       "key": "vf2-speedup-networkx",
+      "category": "Algoritmos y optimización",
+      "queueLabel": "Velocidad de NetworkX",
       "label": "[Extrema · Docker] Rendimiento · grafos NetworkX (5000×)",
       "checks": "Terminal-Bench 4.1 oficial (Docker): correctitud de isomorfismo VF2++ y aceleración ≥5000× en C/C++/Rust/Cython.",
       "difficultyRank": 3,
@@ -122,6 +157,8 @@
     {
       "kind": "terminal",
       "key": "mvcc-lsm-compaction",
+      "category": "Bases de datos",
+      "queueLabel": "Compactación MVCC y LSM",
       "label": "[Extrema · Docker] Persistencia · recuperación MVCC y LSM",
       "checks": "Terminal-Bench 4.1 oficial (Docker): reproduce fallo de visibilidad tras caída y exige regresión determinista.",
       "difficultyRank": 3,
@@ -130,6 +167,8 @@
     {
       "kind": "terminal",
       "key": "wal-recovery-ordering",
+      "category": "Bases de datos",
+      "queueLabel": "Recuperación de WAL",
       "label": "[Extrema · Docker] Recuperación WAL bajo concurrencia",
       "checks": "Repará un motor de persistencia y su recuperación tras caídas con escritores concurrentes, visibilidad por orden de escritura, determinismo y límites de tiempo y memoria.",
       "difficultyRank": 3,
@@ -138,6 +177,8 @@
     {
       "kind": "terminal",
       "key": "batched-eval-parity",
+      "category": "Procesamiento de datos",
+      "queueLabel": "Evaluación por lotes",
       "label": "[Extrema · Docker] Paridad y rendimiento de un pipeline por lotes",
       "checks": "Conservá el contrato de un pipeline existente. El verificador compara resultados contra un oráculo independiente y exige rendimiento con lotes y prefijos compartidos.",
       "difficultyRank": 3,
@@ -146,6 +187,8 @@
     {
       "kind": "terminal",
       "key": "production-planning",
+      "category": "Algoritmos y optimización",
+      "queueLabel": "Plan de producción",
       "label": "[Extrema · Docker] Optimización de un plan de producción",
       "checks": "Repará el flujo de planificación y entregá archivos verificables con capacidad, inventario y restricciones de entrega. Requiere Codex para generar y comprobar los artefactos.",
       "difficultyRank": 3,
@@ -155,6 +198,8 @@
     {
       "kind": "terminal",
       "key": "session-window-debug",
+      "category": "Procesamiento de datos",
+      "queueLabel": "Sesiones y eventos tardíos",
       "label": "[Extrema · Docker] Depuración · sesiones y eventos tardíos",
       "checks": "Terminal-Bench 4.1 oficial (Docker): corrige pérdida y fusión de sesiones, resultados tardíos y fuentes a ritmos distintos.",
       "difficultyRank": 3,
@@ -163,6 +208,8 @@
     {
       "kind": "terminal",
       "key": "risk-scorer-replay",
+      "category": "Procesamiento de datos",
+      "queueLabel": "Cálculo de riesgo",
       "label": "[Extrema · Docker] Integración · paridad de pipeline legado",
       "checks": "Terminal-Bench 4.1 oficial (Docker): paridad exacta con sistema legado y procesamiento determinista.",
       "difficultyRank": 3,
@@ -171,14 +218,16 @@
     {
       "kind": "custom",
       "key": "custom/user-task",
-      "label": "[Personalizado] Tu prompt + tu repo + tests ocultos o revisión visual",
-      "checks": "Corré tu propio escenario o una copia temporal de cualquiera de tus repositorios (sin modificar tus archivos reales) con tests ocultos automáticos o revisión visual.",
+      "category": "Personalizadas",
+      "label": "[Personalizado] Desde cero con tests ocultos o revisión visual",
+      "checks": "Escribí una consigna para empezar desde cero. Para comparar cambios en un proyecto existente, abrilo en Laboratorio.",
       "difficultyRank": 4,
       "difficultyLabel": "Personalizada"
     },
     {
       "kind": "terminal",
       "key": "distributed-dedup",
+      "category": "Sistemas distribuidos",
       "label": "[Manual] Deduplicación distribuida en Spark",
       "checks": "Compara exactitud con una referencia y exige límites de latencia, memoria, filas de joins y shuffle.",
       "needsLocalNetwork": true,
@@ -188,6 +237,7 @@
     {
       "kind": "terminal",
       "key": "live-database-cutover",
+      "category": "Bases de datos",
       "label": "[Manual] Migración MySQL a PostgreSQL",
       "checks": "Mantiene lecturas y escrituras activas, paridad de API, consistencia y latencia p95 durante el cambio.",
       "needsLocalNetwork": true,
@@ -197,6 +247,7 @@
     {
       "kind": "terminal",
       "key": "payments-pipeline-fix",
+      "category": "Sistemas distribuidos",
       "label": "[Manual] Eventos durante reinicios de workers",
       "checks": "Verifica latencia y entrega de notificaciones durante reinicios y despliegues, con control de duplicados.",
       "needsLocalNetwork": true,
@@ -206,6 +257,7 @@
     {
       "kind": "terminal",
       "key": "kv-live-surgery",
+      "category": "Bases de datos",
       "label": "[Manual] Servicio bajo carga",
       "checks": "Evalúa el aumento de throughput con conexiones activas, consistencia de datos y latencia de respuestas.",
       "needsLocalNetwork": true,
@@ -215,6 +267,7 @@
     {
       "kind": "atlas",
       "key": "6905333b74f22949d97baa1b",
+      "category": "Análisis de código",
       "label": "[Manual] Diagnóstico · MinIO (SWE-Atlas)",
       "checks": "Evalúa observaciones de MinIO con el servicio en ejecución.",
       "criteria": 9,
@@ -224,6 +277,7 @@
     {
       "kind": "atlas",
       "key": "6905333b74f22949d97ba99d",
+      "category": "Análisis de código",
       "label": "[Manual] Análisis · WordPress Calypso (SWE-Atlas)",
       "checks": "Evalúa el rastreo de navegación en varios componentes.",
       "criteria": 9,

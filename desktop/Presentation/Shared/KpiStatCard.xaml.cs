@@ -67,32 +67,6 @@ public partial class KpiStatCard : UserControl
         }
     }
 
-    public string CardTint
-    {
-        set
-        {
-            switch (value)
-            {
-                case "Tint":
-                    RootBorder.SetResourceReference(Border.BackgroundProperty, "BgSurfaceTint");
-                    RootBorder.SetResourceReference(Border.BorderBrushProperty, "BorderTint");
-                    break;
-                case "Mint":
-                    RootBorder.SetResourceReference(Border.BackgroundProperty, "BgSurfaceMint");
-                    RootBorder.SetResourceReference(Border.BorderBrushProperty, "BorderMint");
-                    break;
-                case "Success":
-                    RootBorder.SetResourceReference(Border.BackgroundProperty, "BgSurfaceMint");
-                    RootBorder.SetResourceReference(Border.BorderBrushProperty, "BorderSuccess");
-                    break;
-                default:
-                    RootBorder.ClearValue(Border.BackgroundProperty);
-                    RootBorder.ClearValue(Border.BorderBrushProperty);
-                    break;
-            }
-        }
-    }
-
     public bool ShowBar
     {
         get => BarHostGrid.Visibility == Visibility.Visible;

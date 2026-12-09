@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { aggregateCosts, applyExternalPricing, priceRequest, resolveTariff } from './analytics/pricing.mjs';
-import { parseExternalPricingJson } from './analytics/pricing-sync.mjs';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { loadAppConfig } from './shared/config.mjs';
+import { parseExternalPricingJson, syncPricingCache } from './analytics/pricing-sync.mjs';
 import { analyticsSummary, interactionSummary } from './analytics/report.mjs';
 
 test('calcula costo de Gemini 4 Neon con entrada exclusiva de caché y salida inclusiva de razonamiento', () => {
@@ -370,4 +374,77 @@ test('buildPeriodRollups coincide bit a bit con 3 llamadas independientes a buil
     '30d': buildPeriodAnalytics(requests, history, now - 30 * 86_400_000, now, 'codex', '30d', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveRoot, measuredWindows, windowPrompts, labels, new WeakMap()),
   };
   assert.deepEqual(rollup, expected);
+});
+
+async function pricingTempDir(t) {
+  const dir = await mkdtemp(join(tmpdir(), 'quotalab-pricing-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+test('la sincronización cancela descargas excesivas y conserva la caché', async t => {
+  const path = join(await pricingTempDir(t), 'pricing-cache.json');
+  const previous = { updatedAt: '2026-01-01T00:00:00Z', models: {} };
+  const original = JSON.stringify(previous, null, 2);
+  await writeFile(path, original);
+  const limit = loadAppConfig().pricing.maxResponseBytes;
+  const chunk = new Uint8Array(Math.ceil(limit / 2));
+  let response;
+  t.mock.method(globalThis, 'fetch', async () => response);
+  for (const headers of [{}, { 'content-length': '10' }, { 'content-length': String(limit + 1) }]) {
+    let reads = 0;
+    let canceled = false;
+    response = new Response(new ReadableStream({
+      pull(controller) {
+        if (++reads <= 3) controller.enqueue(chunk);
+        else controller.close();
+      },
+      cancel() { canceled = true; },
+    }, { highWaterMark: 0 }), { headers });
+    assert.deepEqual(await syncPricingCache(path, { force: true, url: 'https://example.invalid/' }), previous);
+    assert.equal(await readFile(path, 'utf8'), original);
+    assert.equal(canceled, true);
+    assert.equal(reads, Number(headers['content-length']) > limit ? 0 : Math.floor(limit / chunk.length) + 1);
+  }
+});
+
+test('la sincronización guarda un catálogo válido recibido en varios fragmentos', async t => {
+  const path = join(await pricingTempDir(t), 'pricing-cache.json');
+  const json = JSON.stringify(Object.fromEntries(Array.from({ length: 10 }, (_, i) => [
+    'gpt-test-' + i, { input_cost_per_token: 0.000001, output_cost_per_token: 0.000002 },
+  ])));
+  t.mock.method(globalThis, 'fetch', async () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(Buffer.from(json.slice(0, 15)));
+      controller.enqueue(Buffer.from(json.slice(15)));
+      controller.close();
+    },
+  })));
+  const result = await syncPricingCache(path, { url: 'https://example.invalid/' });
+  assert.equal(result.modelCount, 10);
+  assert.equal(JSON.parse(await readFile(path, 'utf8')).models['gpt-test-0'].standard.output, 2);
+});
+
+test('los límites inválidos de precios conservan el último valor válido por campo', async t => {
+  const dir = await pricingTempDir(t);
+  const config = join(dir, 'config');
+  await mkdir(config);
+  const valid = { syncIntervalHours: 1, fetchTimeoutMs: 60000, maxResponseBytes: 65536 };
+  await writeFile(join(config, 'app-config.json'), JSON.stringify({ pricing: valid }));
+  const env = { ...process.env, QUOTALAB_DATA_DIR: dir, QUOTALAB_CONFIG_DIR: dir };
+  delete env.QUOTALAB_PRICING_SYNC_HOURS;
+  delete env.AIUSAGE_PRICING_SYNC_HOURS;
+  const original = process.env;
+  process.env = env;
+  t.after(() => { process.env = original; });
+  for (const [index, pricing] of [
+    { syncIntervalHours: 0, fetchTimeoutMs: 999, maxResponseBytes: 65535 },
+    { syncIntervalHours: 169, fetchTimeoutMs: 60001, maxResponseBytes: 67108865 },
+    { syncIntervalHours: 1.5, fetchTimeoutMs: null, maxResponseBytes: 'invalid' },
+  ].entries()) {
+    await writeFile(join(dir, 'app-config.json'), JSON.stringify({ pricing }));
+    const configModule = await import('./shared/config.mjs?pricing-test=' + index);
+    const resolved = configModule.loadAppConfig().pricing;
+    for (const key of Object.keys(valid)) assert.equal(resolved[key], valid[key]);
+  }
 });

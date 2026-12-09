@@ -42,18 +42,19 @@ flowchart TB
 
 ## Reglas de dependencia verificadas automáticamente
 
-Las fronteras entre capas y módulos se verifican automáticamente en cada corrida de `node --test` mediante [`poc/architecture.test.mjs`](poc/architecture.test.mjs):
+Las verificaciones de dependencias revisan referencias calificadas en C# e importaciones con rutas literales en Node. Se ejecutan con `node --test` mediante [`poc/architecture.test.mjs`](poc/architecture.test.mjs):
 
 - **`desktop/Core/`**: núcleo puro .NET (configuración, formateo, JSON, modelos base). **0** dependencias de WPF (`System.Windows`), `Modules` ni `Presentation`.
 - **`desktop/Modules/`**: lógica de negocio, almacenamiento e infraestructura. **0** dependencias de WPF ni `Presentation`.
   - `Modules/Collection/` depende solo de `Core` (aislado de cálculo, pricing y benchmarks).
   - `Modules/Analytics/` es cálculo puro dependiente solo de `Core` (sin I/O ni procesos).
+  - `Modules/Updates/` depende de `Core` y de bibliotecas externas.
   - `Modules/Pricing/` depende solo de `Core` y `Modules/Benchmarks/Domain` (aislado de Collection y Analytics).
   - `Modules/Benchmarks/Domain/` depende solo de `Core` (sin Storage, Execution ni Collection).
   - `Modules/Benchmarks/Storage/` depende solo de `Core` y `Domain` (aislado de Collection y Execution).
   - `Modules/Benchmarks/Execution/` coordina prerrequisitos, subprocesos y verificación de cuota.
-- **`desktop/Presentation/`**: única capa con WPF (`Shared/`, `Themes/`, `Charts/`, `Views/`). Dentro de ella, `Charts/` nunca depende de `Views/`, `MainWindow.xaml` es una carcasa delgada (<= 160 líneas) y los `UserControl`s modulares (`*View.xaml.cs`) son vistas puras sin referencia a `MainWindow`, `Core` ni `Modules`.
-- **`poc/analytics/`**: cálculo puro de tarifas, atribución de cuota y resúmenes. **0** dependencias de `poc/providers/`.
+- **`desktop/Presentation/`**: única capa con WPF (`Shared/`, `Themes/`, `Charts/`, `Views/`). Tanto los gráficos como los componentes compartidos son independientes de las vistas. Los componentes compartidos no leen archivos de benchmarks ni ejecutan corridas. `MainWindow.xaml` es una carcasa delgada (<= 160 líneas) y los `UserControl`s modulares (`*View.xaml.cs`) son vistas puras sin referencia a `MainWindow`, `Core` ni `Modules`.
+- **`poc/analytics/`**: calcula tarifas, sincroniza precios y prepara las mediciones. Los proveedores y el arranque del colector se mantienen fuera de estas dependencias.
 - **`poc/providers/codex/`, `poc/providers/antigravity/` y `poc/providers/claude/`**: estrictamente aislados entre sí y respecto a `poc/analytics/`.
 
 ## Configuración externalizada (`config/`)
@@ -85,13 +86,35 @@ La resolución de parámetros sigue una jerarquía determinista en los tres runt
 |---|---|
 | `Core/` | `Config/` (`AppConfig.cs`, `AppSettings.cs`, `PortableRuntime.cs`, `WindowsStartup.cs`), `Formatting/` (`Formatters.cs`), `Json/` (`JsonFields.cs`), `Models/` (`ProviderModels.cs`, `PaginatorState.cs`). |
 | `Modules/Collection/` | `Collector.cs` (ciclo de procesos Node multi-proveedor), `CodexLocator.cs`, `AntigravityLocator.cs`, `ClaudeLocator.cs` (localización robusta de binarios CLI y directorios de datos), `AntigravitySetup.cs`, `ClaudeSetup.cs`, `RuntimeManager.cs` (diagnóstico y caché de versiones), `PortableRuntimeInstaller.cs` (instalación verificada con SHA-256 de Python/Node/uv), `MonitorInbox.cs` y `ProviderState.cs`. |
-| `Modules/Analytics/` | `InteractionAnalyticsService.cs` (resúmenes de chat, bloques filtrados, promedios por ventana), `QuotaHierarchyService.cs`, `QuotaPaceService.cs` (ritmo semanal y proyección de agotamiento) y `QuotaAlertTracker.cs` (transiciones de cuota baja / reinicio). |
+| `Modules/Analytics/` | `InteractionAnalyticsService.cs` (resúmenes de chat, bloques filtrados, promedios por ventana), `QuotaHierarchyService.cs`, `QuotaPaceService.cs` (consumo semanal observado frente al tiempo transcurrido) y `QuotaAlertTracker.cs` (transiciones de cuota baja / reinicio). |
 | `Modules/Pricing/` | `PlanValueEngine.cs` (calibración empírica del plan, puente Node de equivalencia API y traductor de costos) y `BenchmarkApiCostCache.cs` (caché persistente `benchmark-api-costs.json` con invalidación automática por cambios en tarifas). |
 | `Modules/Benchmarks/` | Submódulos `Domain/` (`BenchmarkModels.cs`, `BenchmarkCatalog.cs`, `BenchmarkLeaderboardEngine.cs`, `VersusModels.cs`), `Storage/` (`BenchmarkStore.cs`, `BenchmarkStore.Attempts.cs`) y `Execution/` (`BenchmarkExecutionService.cs`). |
-| `Presentation/` | `Shared/` (`ThemeManager.cs`, `UiPrimitives.cs`, `QuotaMeterCard`, `KpiStatCard`, `Paginator.cs`, `TrayIconService.cs`, `Motion.cs`), `Themes/` (4 temas × Claro/Oscuro, `Icons.xaml` y `Styles.xaml`), `Charts/` (`ChartPrimitives.cs`, `ActivityBreakdownCharts.cs`, `QuotaBlocksCharts.cs`, `QuotaSeriesCharts.cs`, `BenchmarkScatterChart.cs`) y `Views/` (`MainWindow.xaml` delgado + `MainWindow.Shell.cs` y 9 `UserControl`s modulares con sus parciales divididos por responsabilidad en `Overview/`, `Activity/`, `Benchmarks/`, `Settings/` y `Collector/`). |
+| `Presentation/` | `Shared/` (`ThemeManager.cs`, `UiPrimitives.cs`, `KpiStatCard`, `Paginator.cs`, `TrayIconService.cs`, `Motion.cs`), `Themes/` (4 temas × Claro/Oscuro, `Icons.xaml` y `Styles.xaml`), `Charts/` (`ChartPrimitives.cs`, `ActivityBreakdownCharts.cs`, `QuotaBlocksCharts.cs`, `BalancePlot.cs`, `BenchmarkScatterChart.cs`) y `Views/` (`MainWindow.xaml` delgado + `MainWindow.Shell.cs` y 9 `UserControl`s modulares con sus parciales divididos por responsabilidad en `Overview/`, `Activity/`, `Benchmarks/`, `Settings/` y `Collector/`). |
 | Raíz `desktop/` | `App.xaml` / `App.xaml.cs` (arranque, `--smoke-test` de verificación WPF en CI/build y escudo global contra excepciones completas en `crash.log`), `app.manifest` (`PerMonitorV2` DPI y soporte de rutas largas) y `Assets/App.ico`. |
 
 Las paletas claro y oscuro definen las mismas claves semánticas en `Presentation/Themes/Light.xaml` y `Dark.xaml`. Los estilos compartidos, las vistas y las gráficas consumen esas claves. `ThemeManager` intercambia la paleta activa y la vista vuelve a dibujar las gráficas visibles. La prueba de arquitectura verifica las claves y el contraste de los pares de color principales.
+
+### Carga de pantallas y actualización
+
+`BenchmarkHost` conserva una sola vista de Benchmarks desde el primer ingreso o la captura de un chat. Antes de abrirla, la recuperación de corridas funciona en segundo plano y deja pendientes los avisos de error. Al crear la vista se conectan sus acciones y se aplican los agentes detectados. Los cambios de tema y los diagnósticos acceden a la vista ya creada sin forzar su construcción.
+
+`MonitorInbox` recibe mensajes en orden y espera la aplicación de cada revisión antes de entregar la siguiente. El documento de cada mensaje se libera al terminar de leerlo. Los eventos conservan solo su contenido y el informe se arma cuando llega el último tramo. En Resumen, `CollectorChartRefresh` agrupa las solicitudes de dibujo pendientes hasta el siguiente ciclo de WPF. Al minimizar, el dibujo espera hasta que la ventana vuelva a estar visible. El historial y las alertas procesan cada muestra.
+
+### Comparación entre instalaciones
+
+`BenchmarkProtocol` registra la variante ejecutada, el presupuesto efectivo y las huellas de las condiciones de evaluación y del contenido preparado. Los identificadores de política en el adaptador de Python y en `BenchmarkExecutionService.CreateProtocol` se deben actualizar cuando cambie la evaluación o el aislamiento sin cambiar sus insumos. Los archivos históricos conservan su formato y pueden carecer de protocolo.
+
+`CommunityProjection` produce una lista explícita de campos públicos desde corridas locales. `CommunityRanking` valida combinaciones e identidades públicas y agrega por configuración e instalación. Solo se permiten tareas del catálogo distribuido al intercambiar. El almacenamiento conserva las tareas retiradas. `CommunityStore` separa el registro privado del archivo de intercambio, verifica duplicados bajo bloqueo y reemplaza los datos con un archivo temporal. `CommunityController` coordina la carga en segundo plano, `CommunityReport` prepara los grupos de la tabla y `CommunityReview` mantiene el contenido que se va a confirmar. La pestaña no consulta servicios externos.
+
+### Comparación de resultados
+
+En Benchmarks, `BenchmarkDecisions` selecciona el conjunto local antes de filtrar las repeticiones, agrupa por entorno y calcula los cambios de esfuerzo, skills y cuota. `BenchmarkDecisionsController` coordina los selectores de WPF y actualiza el saldo con lecturas del colector o del cierre de una corrida. Un temporizador solo invalida la estimación al vencer. `PlanComparison` calcula el umbral de tareas a igual costo por resultado sin consultar precios externos.
+
+`BenchmarkCandidate.Measurement` evalúa por separado cada límite con las fechas del intento. El ranking, Versus, las recomendaciones, la valoración del plan, el CSV y los archivos de cada lote usan esa evaluación. El registro original conserva las lecturas y la evidencia de ambos tramos de un reinicio.
+
+### Historial y redibujado
+
+El gráfico, el inspector y la matriz de benchmarks comparten una lectura de `BenchmarkStore` por revisión. La lectura se realiza fuera del hilo de WPF. `WindowBenchmarkLookup` conserva hasta 512 consultas por proveedor, grupo, intervalo, reinicio y tipo de cuota. La caché se reemplaza al cambiar la revisión y se evita mientras haya intentos en curso. `BenchmarkWindowMatcher` decide qué tramos se pueden atribuir. El gráfico y el detalle consumen esa misma decisión.
 
 ## Almacenamiento local (fuera del repositorio)
 
@@ -104,5 +127,6 @@ Todos los datos generados por el usuario se guardan bajo `%LOCALAPPDATA%\QuotaLa
 - `config/` (opcional): overrides locales de `app-config.json` y `benchmarks.json`.
 - `crash.log`: registro rotado (máx. 128 KB) de excepciones recuperadas.
 - `benchmarks.json`, `benchmark-attempts/`, `benchmark-jobs/` y `benchmark-artifacts/`: historial de corridas, recuperación ante cierres y artefactos locales.
+- `laboratory/` contiene plantillas, rúbricas y experimentos independientes. El editor y el comparador se conectan mediante sus controladores a `LabService`. Este coordina las lecturas de cuota y mantiene un registro por experimento. `LabWorker` invoca `poc/laboratory.py` por mensajes JSON. El módulo `lab_run` congela la imagen y la copia base, administra entregas y ejecuta verificaciones. `lab_inspection` lee manifiestos de la copia saneada y prepara un contexto limitado. `lab_agent` controla los pasos de texto y la configuración de los proveedores. `lab_session` permite una sesión efímera de Codex y contrasta la traza con las operaciones atendidas a través de `lab_session_tool`. `lab_box` es la única vía de ejecución de comandos de proyecto. `lab_snapshot` controla importación, diferencias y exportación, `lab_packages` prepara npm y `lab_measurements` compara los informes de la base y de las propuestas. `lab_preview` gestiona el proxy HTTP local para Edge y las capturas sin puertos publicados dentro del contenedor. Para ejecutar las pruebas de integración se necesita Docker con `node:22-bookworm` instalada y la variable `QUOTALAB_TEST_DOCKER=1`. Para probar el renderizado real se puede fijar `QUOTALAB_TEST_CAPTURE_IMAGE` al nombre de una imagen local compatible que incluya Firefox o Chromium.
 - `quota-scope.key`: secreto HMAC local por usuario para seudonimizar el identificador de cuenta.
 - `project-folders.json` (opcional): alias locales de carpetas movidas para Codex.

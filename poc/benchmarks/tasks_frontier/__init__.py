@@ -5,6 +5,7 @@ from __future__ import annotations
 from ..task_spec import NativeTask
 from .cdcl_maxsat import CDCL_MAXSAT_TASK
 from .cvrptw_opt import CVRPTW_OPT_TASK
+from .fulfillment_replay import FULFILLMENT_REPLAY_TASK
 from .lossless_codec import LOSSLESS_CODEC_TASK
 from .paged_btree import PAGED_BTREE_TASK
 from .polygon_csg import POLYGON_CSG_TASK
@@ -19,6 +20,7 @@ FRONTIER_NATIVE_TASKS: dict[str, NativeTask] = {
     "sql-engine-forensics": SQL_FORENSICS_TASK,
     "lossless-codec-frontier": LOSSLESS_CODEC_TASK,
     "cvrptw-exact-opt": CVRPTW_OPT_TASK,
+    "fulfillment-replay-v1": FULFILLMENT_REPLAY_TASK,
 }
 
 __all__ = ["FRONTIER_NATIVE_TASKS"]

@@ -10,7 +10,7 @@ namespace QuotaLab.Modules.Analytics;
 internal static class QuotaHierarchyService
 {
     private static bool ProjectMatches(JsonElement project, string? filter) =>
-        filter is null || string.Equals(project.Text("project") ?? "Sin proyecto", filter, StringComparison.OrdinalIgnoreCase);
+        filter is null || string.Equals(project.Text("projectReference") ?? project.Text("project"), filter, StringComparison.Ordinal);
 
     internal static JsonElement[] ProjectRows(JsonElement window, string field, string? filter) =>
         window.Rows(field).Where(p => ProjectMatches(p, filter)).ToArray();
@@ -26,29 +26,6 @@ internal static class QuotaHierarchyService
 
     internal static bool IsCurrent(JsonElement window) =>
         window.Get("active").ValueKind == JsonValueKind.True;
-
-    internal static JsonElement[] VisibleWeeks(IEnumerable<JsonElement> weeks, string? filter, bool weekly)
-    {
-        var evaluated = new List<(JsonElement Week, bool HasActiveBlock)>();
-        foreach (var w in weeks)
-        {
-            var blocks = !weekly ? VisibleBlocks(w, filter) : [];
-            var keep = filter is null || (weekly
-                ? WeekProjects(w, filter).Length > 0
-                : blocks.Length > 0 || WeekProjects(w, filter).Length > 0);
-            if (keep) evaluated.Add((w, !weekly && blocks.Any(IsCurrent)));
-        }
-        return evaluated
-            .OrderByDescending(x => x.HasActiveBlock)
-            .ThenByDescending(x => IsCurrent(x.Week))
-            .ThenByDescending(x => x.Week.Date("startsAt"))
-            .ThenBy(x => x.Week.Text("pool"), StringComparer.Ordinal)
-            .Select(x => x.Week)
-            .ToArray();
-    }
-
-    internal static JsonElement[] VisibleBlocks(JsonElement week, string? filter) =>
-        RecentFirst(week.Rows("blocks5h").Where(b => filter is null || ProjectRows(b, "projects", filter).Length > 0)).ToArray();
 
     internal static JsonElement[] WeekProjects(JsonElement week, string? filter) =>
         ProjectRows(week, week.Get("hasOfficialWeek").ValueKind == JsonValueKind.True ? "weeklyProjects" : "directProjects", filter);

@@ -102,12 +102,21 @@ export async function syncPricingCache(cachePath, options = {}) {
       signal: controller.signal,
       headers: { 'User-Agent': 'QuotaLab/1.0' },
     });
-    if (!response.ok) return existing;
     const declaredLen = Number(response.headers.get('content-length'));
-    if (Number.isFinite(declaredLen) && declaredLen > MAX_RESPONSE_BYTES) return existing;
-    const buf = Buffer.from(await response.arrayBuffer());
-    if (buf.length > MAX_RESPONSE_BYTES) return existing;
-    const json = JSON.parse(buf.toString('utf8'));
+    if (!response.ok || declaredLen > MAX_RESPONSE_BYTES) {
+      await response.body?.cancel();
+      return existing;
+    }
+    // Content-Length can be absent or describe compressed bytes. Returning from
+    // for-await cancels the stream before the rest of the body is downloaded.
+    const chunks = [];
+    let size = 0;
+    for await (const chunk of response.body) {
+      size += chunk.byteLength;
+      if (size > MAX_RESPONSE_BYTES) return existing;
+      chunks.push(chunk);
+    }
+    const json = JSON.parse(Buffer.concat(chunks, size).toString('utf8'));
     const models = parseExternalPricingJson(json);
     if (Object.keys(models).length < 10) return existing;
 

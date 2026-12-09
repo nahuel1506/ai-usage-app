@@ -437,6 +437,11 @@ test('integra subagentes de Antigravity en el chat y turno padre sin duplicar ch
     // Analytics also rolls up subagent steps into the 1 prompt and measures observed drop
     const an = analyticsSummary(hist, 1795000060000, 'antigravity', live, { buckets });
     assert.equal(an.periods['24h'].observedTurns, 1);
+    const pools = an.periods['24h'].byPool;
+    assert.equal(pools.gemini.quotaAverages.avg5hPerTurnPp, 5);
+    assert.equal(pools.gemini.observedSessions, 1);
+    assert.equal(pools.claude_gpt.observedQuestions, 0);
+    assert.equal(pools.claude_gpt.quotaAverages.avg5hPerTurnPp, null);
     assert.equal(an.periods['24h'].observedRequests, 3);
     assert.equal(an.periods['24h'].quotaAverages.measured5hTurns, 1);
     assert.equal(an.periods['24h'].quotaAverages.avg5hPerTurnPp, 5);

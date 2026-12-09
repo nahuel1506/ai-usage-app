@@ -45,17 +45,18 @@ internal static class BenchmarkWeeklyCalibration
     internal static string PoolKey(string? provider, string? pool, string? plan) =>
         $"{(provider ?? "").Trim().ToLowerInvariant()}|{(pool ?? "").Trim().ToLowerInvariant()}|{(plan ?? "").Trim().ToLowerInvariant()}";
 
-    internal static string PoolKey(BenchmarkCandidate attempt) =>
-        PoolKey(attempt.Provider, attempt.Pool, attempt.Plan);
+    private static string? PersonalPool(BenchmarkRun run) =>
+        run.BelongsTo(run.AccountKey)
+            ? $"{run.AccountKey}|{PoolKey(run.Attempt.Provider, run.Attempt.Pool, run.Attempt.ComparisonPlan)}" : null;
 
     internal static IReadOnlyDictionary<string, WeeklyCalibrationPool> BuildMap(
         IEnumerable<BenchmarkRun> allRuns,
-        IReadOnlyDictionary<ProviderKind, JsonElement>? analyticsByProvider = null)
+        IReadOnlyDictionary<ProviderKind, JsonElement>? analyticsByProvider = null, string? codexAccount = null)
     {
         var map = new Dictionary<string, WeeklyCalibrationPool>(StringComparer.OrdinalIgnoreCase);
 
         // 1. High-sample empirical calibration from the account's own contiguous monotonic telemetry (Codex only).
-        if (analyticsByProvider is not null && analyticsByProvider.TryGetValue(ProviderKind.Codex, out var codexAnalytics)
+        if (BenchmarkRun.LocalKey(codexAccount) is { } account && analyticsByProvider is not null && analyticsByProvider.TryGetValue(ProviderKind.Codex, out var codexAnalytics)
             && codexAnalytics.ValueKind == JsonValueKind.Object)
         {
             foreach (var row in codexAnalytics.Rows("quotaCalibration"))
@@ -72,13 +73,10 @@ internal static class BenchmarkWeeklyCalibration
                     continue;
                 }
                 var pool = row.Text("pool") ?? "codex";
-                var plan = row.Text("plan") ?? "";
+                var plan = row.Text("plan");
+                if (string.IsNullOrWhiteSpace(plan) || plan.Equals("unknown", StringComparison.OrdinalIgnoreCase)) continue;
                 var cal = new WeeklyCalibrationPool(sum5h, sumWeek, segments, ratio, errPct, "historial de la cuenta");
-                map[PoolKey("Codex", pool, plan)] = cal;
-                // Also register plan-agnostic fallback only if unique for that pool (handles legacy runs missing Plan).
-                var fallbackKey = PoolKey("Codex", pool, "");
-                if (!map.ContainsKey(fallbackKey))
-                    map[fallbackKey] = cal;
+                map[account + "|" + PoolKey("Codex", pool, plan)] = cal;
             }
         }
 
@@ -87,10 +85,10 @@ internal static class BenchmarkWeeklyCalibration
         foreach (var run in allRuns)
         {
             var att = run.Attempt;
-            if (!IsIntegerQuantizedProvider(att.Provider)) continue;
-            if (att.Short is not { Status: "observed", Drop: { } d5 } || d5 <= 0) continue;
-            if (att.Week is not { Status: "observed", Drop: { } dw } || dw < 0) continue;
-            var key = PoolKey(att);
+            if (!IsIntegerQuantizedProvider(att.Provider) || string.IsNullOrWhiteSpace(att.ComparisonPlan)) continue;
+            if (att.Measurement(false).ObservedDrop is not { } d5 || d5 <= 0) continue;
+            if (att.Measurement(true).ObservedDrop is not { } dw) continue;
+            if (PersonalPool(run) is not { } key) continue;
             if (!accum.TryGetValue(key, out var cur))
                 cur = (0, 0, 0);
             accum[key] = (cur.Sum5h + d5, cur.SumWeek + dw, cur.Count + 1);
@@ -116,35 +114,29 @@ internal static class BenchmarkWeeklyCalibration
         IReadOnlyDictionary<string, WeeklyCalibrationPool>? calibration)
     {
         var att = run.Attempt;
-        var week = att.Week;
-        var shortR = att.Short;
+        var week = att.Measurement(true);
         var quantized = IsIntegerQuantizedProvider(att.Provider);
 
-        if (week.Status != "observed" || !week.Drop.HasValue)
+        if (week.ObservedDrop is not { } rawW)
         {
             var fallbackText = week.Status switch
             {
                 "partial" when week.Drop.HasValue => $"{Percent(week.Drop)} (parcial)",
-                "discontinuity" or "reset" => "Reinició",
+                "discontinuity" or "reset" or "split" => "Reinició",
                 "shared" => "Compartido",
                 _ => "—",
             };
             return new ResolvedWeeklyReading(null, week.Drop, false, false, fallbackText, null);
         }
 
-        var rawW = week.Drop.Value;
         if (!quantized)
             return new ResolvedWeeklyReading(rawW, rawW, false, false, Percent(rawW), $"Lectura semanal directa: {Percent(rawW)}");
 
-        var raw5h = shortR is { Status: "observed", Drop: { } d5 } && d5 > 0 ? d5 : (double?)null;
+        var raw5h = att.Measurement(false).ObservedDrop;
         WeeklyCalibrationPool? pool = null;
-        if (calibration is not null)
-        {
-            if (!calibration.TryGetValue(PoolKey(att), out pool) && string.IsNullOrWhiteSpace(att.Plan))
-                calibration.TryGetValue(PoolKey(att.Provider, att.Pool, ""), out pool);
-        }
+        if (PersonalPool(run) is { } key) calibration?.TryGetValue(key, out pool);
 
-        if (rawW <= QuantizationThresholdPp && raw5h.HasValue && pool is not null)
+        if (rawW <= QuantizationThresholdPp && raw5h is > 0 && pool is not null)
         {
             var est = Math.Round(raw5h.Value * pool.WeeklyPer5h, 2);
             var tip = $"Semanal proporcional: ~{Percent(est)} (derivado de {Percent(raw5h)} en cuota 5 h).\n"
@@ -154,7 +146,7 @@ internal static class BenchmarkWeeklyCalibration
             return new ResolvedWeeklyReading(est, rawW, true, false, $"~{Percent(est)}", tip);
         }
 
-        if (rawW <= 0.001 && raw5h.HasValue)
+        if (rawW <= 0.001 && raw5h is > 0)
         {
             var tip = "Consumo semanal menor a 1 % (lectura entera directa: 0 %).\n"
                 + "Codex reporta cuota en enteros de 1 %; sin suficiente historial (≥ 5 % semanal acumulado) no se proyecta una fracción estimada.";
@@ -187,11 +179,7 @@ internal static class BenchmarkWeeklyCalibration
         {
             WeeklyCalibrationPool? pool = null;
             foreach (var r in runs)
-            {
-                if (calibration.TryGetValue(PoolKey(r.Attempt), out pool)) break;
-                if (string.IsNullOrWhiteSpace(r.Attempt.Plan)
-                    && calibration.TryGetValue(PoolKey(r.Attempt.Provider, r.Attempt.Pool, ""), out pool)) break;
-            }
+                if (PersonalPool(r) is { } key && calibration.TryGetValue(key, out pool)) break;
             if (pool is not null)
             {
                 note = $"Proporcional a cuota 5 h · lectura entera directa: {Percent(rawMed)} "

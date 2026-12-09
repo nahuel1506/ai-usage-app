@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
@@ -5,195 +6,133 @@ using QuotaLab.Core.Config;
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Modules.Benchmarks.Storage;
 using QuotaLab.Presentation.Shared;
+using QuotaLab.Presentation.Views.Benchmarks;
 using static QuotaLab.Core.Formatting.Formatters;
 
 namespace QuotaLab;
 
 /// <summary>
-/// Multi-task benchmark queue grouping/selection and per-run skills discovery/filtering drawer.
+/// Task queue grouping and selection, and per-run skills discovery.
 /// </summary>
 public partial class MainWindow
 {
-    private void SyncBenchmarkQueueList(TaskTemplate[] isolatedTasks)
+    private sealed class QueuedTaskItem(TaskTemplate task, bool selected, Action changed) : INotifyPropertyChanged
     {
-        if (RunUi.BenchmarkQueueGroupsPanel is null) return;
-        var queueEligible = isolatedTasks.Where(t => !t.IsCustom).ToArray();
-        var prevChecked = new HashSet<string>(
-            benchmarkQueueItems.Where(i => i.IsSelected).Select(i => i.Task.Id),
-            StringComparer.OrdinalIgnoreCase);
-        if (benchmarkQueueItems.Length == 0 && AppSettings.Load().Benchmarks.QueuedTaskIds is { Length: > 0 } savedQueue)
+        public TaskTemplate Task { get; } = task;
+        public bool Frontier => !Task.UsesDocker && Task.DifficultyRank == 1;
+        public string Category => Frontier ? "Frontera · Nativo" : Task.UsesDocker ? "Docker · Harbor" : "Extrema · Nativo";
+        public string ShortLabel => Task.QueueLabel ?? Task.Label;
+        public string Tooltip { get; } = $"{task.Label}\n{task.TooltipText}";
+
+        public bool IsSelected
         {
-            foreach (var id in savedQueue) prevChecked.Add(id);
+            get => selected;
+            set
+            {
+                if (selected == value) return;
+                selected = value;
+                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSelected)));
+                changed();
+            }
         }
-        if (benchmarkQueueItems.Length == queueEligible.Length &&
-            benchmarkQueueItems.Select(i => i.Task.Id).SequenceEqual(queueEligible.Select(t => t.Id), StringComparer.OrdinalIgnoreCase))
-        {
-            UpdateQueueExpanderHeader();
-            return;
-        }
-        benchmarkQueueItems = queueEligible.Select(t => new QueuedTaskItem(t, prevChecked.Contains(t.Id))).ToArray();
-        RenderBenchmarkQueueGroups();
-        UpdateQueueExpanderHeader();
+        public event PropertyChangedEventHandler? PropertyChanged;
     }
 
-    private void RenderBenchmarkQueueGroups()
+    private QueuedTaskItem[] benchmarkQueueItems = [];
+    private readonly ReentrancyGuard queueBatch = new();
+
+    internal void SyncBenchmarkQueueList(TaskTemplate[] isolatedTasks)
     {
-        if (RunUi.BenchmarkQueueGroupsPanel is null) return;
-        RunUi.BenchmarkQueueGroupsPanel.Children.Clear();
-
-        var groupOrder = new[] { "Frontera · Nativo", "Extrema · Nativo", "Docker · Harbor" };
-        foreach (var category in groupOrder)
-        {
-            var items = benchmarkQueueItems.Where(i => i.Category == category).ToArray();
-            if (items.Length == 0) continue;
-
-            var section = new StackPanel { Margin = new Thickness(0, 0, 0, 8) };
-            var title = new TextBlock
-            {
-                Text = $"{category} ({items.Length})",
-                FontSize = 11, FontWeight = FontWeights.SemiBold, Margin = new Thickness(2, 0, 0, 4),
-            };
-            title.SetResourceReference(TextBlock.ForegroundProperty, "TextMuted");
-            section.Children.Add(title);
-
-            var wrap = new WrapPanel();
-            foreach (var item in items)
-            {
-                var captured = item;
-                var cb = new CheckBox
-                {
-                    Content = captured.ShortLabel,
-                    IsChecked = captured.IsSelected,
-                    FontSize = 11.5,
-                    VerticalContentAlignment = VerticalAlignment.Center,
-                };
-                cb.SetResourceReference(CheckBox.ForegroundProperty, "TextPrimary");
-                captured.PropertyChanged += (_, args) =>
-                {
-                    if (args.PropertyName == nameof(QueuedTaskItem.IsSelected) && cb.IsChecked != captured.IsSelected)
-                        cb.IsChecked = captured.IsSelected;
-                };
-                cb.Checked += (_, _) => { captured.IsSelected = true; OnQueueSelectionChanged(); };
-                cb.Unchecked += (_, _) => { captured.IsSelected = false; OnQueueSelectionChanged(); };
-
-                var chip = new Border
-                {
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(6),
-                    Padding = new Thickness(8, 4, 8, 4),
-                    Margin = new Thickness(0, 0, 6, 5),
-                    ToolTip = captured.Tooltip,
-                    Child = cb,
-                };
-                chip.SetResourceReference(Border.BackgroundProperty, "BgSurface");
-                chip.SetResourceReference(Border.BorderBrushProperty, "BorderSubtle");
-                wrap.Children.Add(chip);
-            }
-            section.Children.Add(wrap);
-            RunUi.BenchmarkQueueGroupsPanel.Children.Add(section);
-        }
+        var eligible = isolatedTasks.Where(t => !t.IsCustom).ToArray();
+        if (benchmarkQueueItems.Select(i => i.Task).SequenceEqual(eligible)) return;
+        var initial = benchmarkQueueItems.Length == 0;
+        var previous = initial
+            ? AppSettings.Load().Benchmarks.QueuedTaskIds ?? []
+            : benchmarkQueueItems.Where(i => i.IsSelected).Select(i => i.Task.Id).ToArray();
+        var selected = previous.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        benchmarkQueueItems = eligible.Select(t => new QueuedTaskItem(t, selected.Contains(t.Id), OnQueueSelectionChanged)).ToArray();
+        RunUi.TaskMode.Visibility = VisibleWhen(eligible.Length > 0);
+        if (initial || eligible.Length == 0)
+            RunUi.TaskMode.SelectedIndex = benchmarkQueueItems.Any(i => i.IsSelected) ? 1 : 0;
+        FilterTaskQueue();
     }
 
     private void OnQueueSelectionChanged()
     {
-        UpdateQueueExpanderHeader();
+        if (queueBatch.IsActive) return;
+        if (RunUi.QueueOnlySelected.IsChecked == true) FilterTaskQueue();
+        else UpdateQueueHeader();
         UpdateBenchmarkControls();
         SaveBenchmarkPreferences();
     }
 
-    private TaskTemplate[] SelectedExecutionTasks()
+    internal TaskTemplate[] SelectedExecutionTasks()
     {
-        var queued = benchmarkQueueItems.Where(i => i.IsSelected).Select(i => i.Task).ToArray();
-        if (queued.Length > 0) return queued;
+        if (RunUi.MultipleTasks)
+            return benchmarkQueueItems.Where(i => i.IsSelected).Select(i => i.Task).ToArray();
         return RunUi.BenchmarkTaskPicker?.SelectedItem is TaskTemplate single ? [single] : [];
     }
 
-    private void UpdateQueueExpanderHeader()
+    private QueuedTaskItem[] visibleQueueItems = [];
+    private void FilterTaskQueue()
     {
-        if (RunUi.BenchmarkQueueHeaderText is null) return;
+        var query = RunUi.QueueSearch.Text.Trim();
+        var selectedOnly = RunUi.QueueOnlySelected.IsChecked == true;
+        RunUi.QueuePlaceholder.Visibility = VisibleWhen(RunUi.QueueSearch.Text.Length == 0);
+        RunUi.ClearQueueSearch.Visibility = VisibleWhen(RunUi.QueueSearch.Text.Length > 0);
+        RunUi.QueuePresets.Visibility = VisibleWhen(query.Length == 0 && !selectedOnly);
+        RunUi.SingleSearchEmpty.Visibility = VisibleWhen(query.Length > 0 &&
+            !RunUi.BenchmarkTaskPicker.Items.OfType<TaskTemplate>().Any(t => GuideTask.Matches(t, query)));
+        visibleQueueItems = benchmarkQueueItems.Where(i => (!selectedOnly || i.IsSelected)
+            && (GuideTask.Matches(i.Task, query) || i.Category.Contains(query, StringComparison.CurrentCultureIgnoreCase))).ToArray();
+        RunUi.BenchmarkQueueGroupsPanel.ItemsSource = visibleQueueItems.GroupBy(i => i.Category)
+            .Select(g => new { Caption = $"{g.Key} ({g.Count()})", Items = g.ToArray() }).ToArray();
+        UpdateQueueHeader();
+    }
+
+    private void UpdateQueueHeader()
+    {
         var count = benchmarkQueueItems.Count(i => i.IsSelected);
-        RunUi.BenchmarkQueueHeaderText.Text = count switch
+        RunUi.BenchmarkQueuePanel.Visibility = VisibleWhen(RunUi.MultipleTasks);
+        RunUi.SingleTaskPanel.Visibility = VisibleWhen(!RunUi.MultipleTasks);
+        RunUi.ClearQueueButton.IsEnabled = count > 0;
+        var total = count == 1 ? "1 tarea marcada" : $"{count} tareas marcadas";
+        var hidden = count - visibleQueueItems.Count(i => i.IsSelected);
+        var visible = visibleQueueItems.Length switch
         {
-            0 => "Cola multi-tarea · Solo tarea seleccionada",
-            1 => $"Cola multi-tarea · 1 tarea en cola ({VersusEngine.ShortTaskName(benchmarkQueueItems.First(i => i.IsSelected).Task.Id)})",
-            _ => $"Cola multi-tarea · {count} tareas en cola",
+            0 when RunUi.QueueOnlySelected.IsChecked == true && count == 0 => "Desactivá «Solo marcadas» para elegir tareas",
+            0 => "Sin coincidencias",
+            1 => "1 tarea visible",
+            _ => $"{visibleQueueItems.Length} tareas visibles",
         };
+        var extra = hidden switch
+        {
+            0 => "",
+            1 => " · 1 marcada queda fuera de la búsqueda y también se ejecutará",
+            _ => $" · {hidden} marcadas quedan fuera de la búsqueda y también se ejecutarán",
+        };
+        RunUi.BenchmarkQueueSummary.Text = $"{total} · {visible}{extra}";
     }
 
-    private void QueueFrontierTasks(object sender, RoutedEventArgs e)
+    private void ApplyQueueSelection(Func<QueuedTaskItem, bool> include)
     {
-        foreach (var item in benchmarkQueueItems)
-            item.IsSelected = item.Task.Label.StartsWith("[Frontera", StringComparison.OrdinalIgnoreCase);
+        // A bulk edit must only calculate the run estimate and save preferences once.
+        using (queueBatch.Enter())
+            foreach (var item in benchmarkQueueItems) item.IsSelected = include(item);
         OnQueueSelectionChanged();
     }
 
-    private void QueueAllNativeTasks(object sender, RoutedEventArgs e)
-    {
-        foreach (var item in benchmarkQueueItems)
-            item.IsSelected = !item.Task.UsesDocker && !item.Task.IsCustom;
-        OnQueueSelectionChanged();
-    }
+    private void QueueFrontierTasks(object sender, RoutedEventArgs e) => ApplyQueueSelection(item => item.Frontier);
 
-    private void ClearTaskQueue(object sender, RoutedEventArgs e)
-    {
-        foreach (var item in benchmarkQueueItems) item.IsSelected = false;
-        OnQueueSelectionChanged();
-    }
+    private void QueueAllNativeTasks(object sender, RoutedEventArgs e) => ApplyQueueSelection(item => !item.Task.UsesDocker);
+
+    private void ClearTaskQueue(object sender, RoutedEventArgs e) => ApplyQueueSelection(_ => false);
 
     private SkillOption[] GetSelectedBenchmarkSkills() =>
         benchmarkSkillItems.Where(item => item.IsSelected).Select(item => item.Skill).ToArray();
 
-    private void ToggleBenchmarkSkillsDrawer(object sender, RoutedEventArgs e)
-    {
-        benchmarkSkillsDrawerOpen = !benchmarkSkillsDrawerOpen;
-        if (benchmarkSkillsDrawerOpen && benchmarkSkillItems.Length == 0)
-            LoadBenchmarkSkills();
-        RunUi.BenchmarkSkillsDrawer.Visibility = VisibleWhen(benchmarkSkillsDrawerOpen);
-        if (benchmarkSkillsDrawerOpen) Motion.RevealDrawer(RunUi.BenchmarkSkillsDrawer);
-        UpdateBenchmarkSkillSummary();
-    }
-
-    private void FilterBenchmarkSkills(object sender, TextChangedEventArgs e) => ApplyBenchmarkSkillFilter();
-
-    private void ApplyBenchmarkSkillFilter()
-    {
-        if (RunUi.BenchmarkSkillsList is null) return;
-        var query = RunUi.BenchmarkSkillSearchBox?.Text?.Trim() ?? "";
-        RunUi.BenchmarkSkillsList.ItemsSource = string.IsNullOrEmpty(query)
-            ? benchmarkSkillItems
-            : benchmarkSkillItems.Where(i =>
-                i.PillLabel.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                i.Group.Contains(query, StringComparison.OrdinalIgnoreCase)).ToArray();
-    }
-
     private void ToggleBenchmarkSkillCheck(object sender, RoutedEventArgs e)
     {
-        UpdateBenchmarkSkillSummary();
-        UpdateBenchmarkControls();
-    }
-
-    private void SelectAllBenchmarkSkills(object sender, RoutedEventArgs e)
-    {
-        foreach (var item in benchmarkSkillItems) item.IsSelected = true;
-        UpdateBenchmarkSkillSummary();
-        UpdateBenchmarkControls();
-    }
-
-    private void ClearBenchmarkSkills(object sender, RoutedEventArgs e)
-    {
-        foreach (var item in benchmarkSkillItems) item.IsSelected = false;
-        UpdateBenchmarkSkillSummary();
-        UpdateBenchmarkControls();
-    }
-
-    private void SelectBenchmarkSkillGroup(object sender, SelectionChangedEventArgs e)
-    {
-        if (updatingSkillGroupPicker || RunUi.BenchmarkSkillGroupPicker.SelectedItem is not string chosen) return;
-        if (chosen == "Elegir grupo…") return;
-        var groupName = chosen.Split(" (")[0];
-        foreach (var item in benchmarkSkillItems)
-            item.IsSelected = string.Equals(item.Group, groupName, StringComparison.OrdinalIgnoreCase);
-        UpdateBenchmarkSkillSummary();
         UpdateBenchmarkControls();
     }
 
@@ -227,46 +166,7 @@ public partial class MainWindow
                 : hasIngenieria ? string.Equals(s.Group, "ingenieria", StringComparison.OrdinalIgnoreCase) : true
         )).ToArray();
 
-        ApplyBenchmarkSkillFilter();
-
-        updatingSkillGroupPicker = true;
-        try
-        {
-            var groups = new List<string> { "Elegir grupo…" };
-            groups.AddRange(skills
-                .GroupBy(s => s.Group, StringComparer.OrdinalIgnoreCase)
-                .OrderBy(g => g.Key, TextOrder)
-                .Select(g => $"{g.Key} ({g.Count()})"));
-            RunUi.BenchmarkSkillGroupPicker.ItemsSource = groups.ToArray();
-            RunUi.BenchmarkSkillGroupPicker.SelectedIndex = 0;
-        }
-        finally { updatingSkillGroupPicker = false; }
-
-        UpdateBenchmarkSkillSummary();
+        RunUi.BenchmarkSkillsList.ItemsSource = benchmarkSkillItems;
         UpdateBenchmarkControls();
-    }
-
-    private void UpdateBenchmarkSkillSummary()
-    {
-        var allCount = benchmarkSkillItems.Length;
-        var chosenCount = benchmarkSkillItems.Count(i => i.IsSelected);
-        if (RunUi.ToggleSkillsDrawerBtn is not null)
-        {
-            var arrow = benchmarkSkillsDrawerOpen ? "▴" : "▾";
-            RunUi.ToggleSkillsDrawerBtn.Content = allCount > 0
-                ? $"Elegir skills ({chosenCount}/{allCount}) {arrow}"
-                : $"Elegir skills {arrow}";
-        }
-        if (RunUi.BenchmarkSkillStatus is not null)
-        {
-            if (!AnySlotUsesSkills)
-                RunUi.BenchmarkSkillStatus.Text = "";
-            else if (allCount == 0)
-                RunUi.BenchmarkSkillStatus.Text = "Sin archivos SKILL.md · abrí «Elegir skills» para seleccionar carpeta";
-            else if (chosenCount == 0)
-                RunUi.BenchmarkSkillStatus.Text = "Marcá al menos una skill en «Elegir skills»";
-            else
-                RunUi.BenchmarkSkillStatus.Text = $"{chosenCount} de {allCount} activas";
-        }
     }
 }

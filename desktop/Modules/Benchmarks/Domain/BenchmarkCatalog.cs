@@ -19,7 +19,6 @@ internal static class BenchmarkCatalog
     internal static TaskTemplate[] GetEnriched(IEnumerable<BenchmarkRun> runs, Func<TaskTemplate, bool> predicate)
     {
         var byTask = runs
-            .Where(r => r.Passed.HasValue)
             .GroupBy(r => r.Task, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(g => g.Key, g => g.ToArray(), StringComparer.OrdinalIgnoreCase);
 
@@ -27,9 +26,8 @@ internal static class BenchmarkCatalog
             .Where(predicate)
             .Select(task =>
             {
-                if (!byTask.TryGetValue(task.Id, out var history)) return task;
-                var passed = history.Count(r => r.Passed == true);
-                return task with { EmpiricalSummary = $"Historial local: {passed} de {history.Length} corridas evaluadas aprobaron." };
+                var result = byTask.TryGetValue(task.Id, out var history) ? BenchmarkDecisions.Difficulty(history) : null;
+                return task with { EmpiricalSummary = $"{task.Category} · {result ?? "Sin resultados comparables en esta cuenta."}" };
             })
             .OrderBy(t => t.DifficultyRank)
             .ToArray();
@@ -45,7 +43,7 @@ internal static class BenchmarkCatalog
         return [FallbackCustomTask()];
     }
 
-    private static TaskTemplate[] ParseCatalogFile(string path)
+    internal static TaskTemplate[] ParseCatalogFile(string path)
     {
         try
         {
@@ -80,6 +78,7 @@ internal static class BenchmarkCatalog
                 var supportsAgy = item.Get("supportsAntigravity").ValueKind != JsonValueKind.False;
                 var criteria = item.Count("criteria") is { } c ? (int?)c : null;
                 var customMethodology = item.Text("methodology");
+                var category = item.Text("category")?.Trim() is { Length: > 0 } name ? name : "Otras tareas";
                 var explicitRuntime = (item.Text("runtime") ?? "").Trim().ToLowerInvariant();
                 var inferredRuntime = !string.IsNullOrEmpty(explicitRuntime)
                     ? explicitRuntime
@@ -95,9 +94,11 @@ internal static class BenchmarkCatalog
                             NativeTask: key,
                             DifficultyRank: rank,
                             DifficultyLabel: diffLabel,
+                            Category: category,
                             Methodology: customMethodology ?? nativeMethod,
                             SupportsAntigravity: supportsAgy,
-                            RequiredRuntime: inferredRuntime));
+                            RequiredRuntime: inferredRuntime,
+                            QueueLabel: item.Text("queueLabel")));
                         break;
 
                     case "custom":
@@ -106,6 +107,7 @@ internal static class BenchmarkCatalog
                             IsCustom: true,
                             DifficultyRank: rank,
                             DifficultyLabel: diffLabel,
+                            Category: category,
                             Methodology: customMethodology ?? customMethod,
                             SupportsAntigravity: supportsAgy,
                             RequiredRuntime: "any"));
@@ -120,9 +122,11 @@ internal static class BenchmarkCatalog
                             NeedsLocalNetwork: needsNet,
                             DifficultyRank: rank,
                             DifficultyLabel: diffLabel,
+                            Category: category,
                             Methodology: customMethodology ?? (needsNet ? manualNetMethod : dockerMethod),
                             SupportsAntigravity: supportsAgy,
-                            RequiredRuntime: "docker"));
+                            RequiredRuntime: "docker",
+                            QueueLabel: item.Text("queueLabel")));
                         break;
 
                     case "atlas":
@@ -135,6 +139,7 @@ internal static class BenchmarkCatalog
                             Criteria: criteria ?? 9,
                             DifficultyRank: rank,
                             DifficultyLabel: diffLabel,
+                            Category: category,
                             Methodology: customMethodology ?? atlasMethod,
                             SupportsAntigravity: supportsAgy));
                         break;
@@ -150,11 +155,11 @@ internal static class BenchmarkCatalog
 
     private static TaskTemplate FallbackCustomTask() => new(
         "custom/user-task",
-        "[Personalizado] Tu prompt + tu repo + tests ocultos o revisión visual",
+        "[Personalizado] Desde cero con tests ocultos o revisión visual",
         "",
-        "Corré tu propio escenario o una copia temporal de tu repositorio con tests ocultos o revisión visual.",
+        "Escribí una consigna para empezar desde cero. Para comparar cambios en un proyecto existente, abrilo en Laboratorio.",
         IsCustom: true,
         DifficultyRank: 4,
         DifficultyLabel: "Personalizada",
-        Methodology: "Copia el proyecto a un entorno temporal aislado y toma lecturas de cuota antes y después.");
+        Methodology: "Parte de una carpeta vacía. Reserva los tests para la evaluación o guarda archivos para revisar. Toma lecturas de cuota antes y después.");
 }

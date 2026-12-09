@@ -86,7 +86,7 @@ public partial class App : Application
         {
             e.Handled = true;
             if (MainWindow is MainWindow mw)
-                mw.NotifyRecoverableError(e.Exception);
+                mw.NotifyRecoverableError();
         }
     }
 

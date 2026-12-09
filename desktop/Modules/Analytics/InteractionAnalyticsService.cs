@@ -1,44 +1,105 @@
 using System.Text.Json;
 using QuotaLab.Core.Json;
+using QuotaLab.Core.Formatting;
 using QuotaLab.Core.Models;
 
 namespace QuotaLab.Modules.Analytics;
 
-internal sealed record ChatWindowSummary(
-    bool Active,
-    DateTimeOffset? StartsAt,
-    DateTimeOffset? EndsAt,
-    double? Drop,
-    double? AccountUsed,
-    long Prompts);
+// Provider-specific semantics are normalized per request in Node, before aggregation.
+internal readonly record struct TokenComposition(long FreshInput, long CacheRead, long CacheWrite,
+    long Output, long Reasoning, long Samples)
+{
+    internal long Cache => CacheRead + CacheWrite;
+    internal long Context => FreshInput + Cache;
+    internal long Total => Context + Output + Reasoning;
 
-internal sealed record ChatSummarySnapshot(
-    ChatWindowSummary? FocusWindow,
-    double?[] ActiveWindowDrops,
-    double? PrimaryAvgDrop,
-    int PrimaryMeasuredCount,
-    double? SecondaryWeekAvgDrop,
-    int PartialCount,
-    int QuestionCount,
-    long TotalSteps,
-    long TotalTokens,
-    double? CachePct,
-    double? TotalUsd,
-    string[] Models);
+    internal static TokenComposition Read(JsonElement row)
+    {
+        var parts = row.Get("tokenComposition");
+        if (parts.Count("samples") is not > 0) return default;
+        return new(parts.Count("freshInput") ?? 0, parts.Count("cacheRead") ?? 0, parts.Count("cacheWrite") ?? 0,
+            parts.Count("output") ?? 0, parts.Count("reasoning") ?? 0, parts.Count("samples") ?? 0);
+    }
+}
 
-internal sealed record WindowAverageSnapshot(
-    double? Average,
-    double? Peak,
-    int MeasuredCount);
+internal readonly record struct ChatPoolOptions(bool Gemini, bool ClaudeGpt)
+{
+    internal bool Both => Gemini && ClaudeGpt;
+    internal string? Single => Both ? null : Gemini ? "gemini" : ClaudeGpt ? "claude_gpt" : null;
 
-/// <summary>
-/// Pure non-UI analytics and JSON aggregation service for chats, projects, and quota windows.
-/// Decouples metric calculations from WPF controls in MainWindow.Analytics and MainWindow.Interactions.
-/// </summary>
+    internal string? Resolve(string? preferred, string? aggregate) =>
+        Both ? preferred ?? aggregate ?? "gemini" : Single;
+
+    internal static ChatPoolOptions FromTurns(IEnumerable<JsonElement> turns)
+    {
+        var gemini = false;
+        var claudeGpt = false;
+        foreach (var pool in turns.SelectMany(InteractionAnalyticsService.ChatTurnPools))
+        {
+            gemini |= pool == "gemini";
+            claudeGpt |= pool == "claude_gpt";
+            if (gemini && claudeGpt) break;
+        }
+        return new(gemini, claudeGpt);
+    }
+}
+
+internal sealed record PromptQuotaSummary(double? Median, int Measured, int Partial)
+{
+    // Both chat rows and account windows use the same statistic, including valid zeroes.
+    internal static PromptQuotaSummary FromCompleteReadings(List<double> values, int partial)
+    {
+        if (values.Count == 0) return new(null, 0, partial);
+        values.Sort();
+        var median = (values[(values.Count - 1) / 2] + values[values.Count / 2]) / 2;
+        return new(median, values.Count, partial);
+    }
+}
+
 internal static class InteractionAnalyticsService
 {
+    // Codex records omit the group on individual turns, but their windows use "codex".
+    internal static bool MatchesPool(JsonElement impact, string? pool) =>
+        pool is null || (impact.Text("pool") ?? "codex") == pool;
+
     internal static JsonElement TurnImpact(JsonElement turn, int minutes, string? pool) =>
-        turn.Rows("quota").FirstOrDefault(row => row.Count("minutes") == minutes && (pool is null || row.Text("pool") == pool));
+        turn.Rows("quota").FirstOrDefault(row => row.Count("minutes") == minutes && MatchesPool(row, pool));
+
+    private static string? LegacyPool(string? model) => Formatters.ResolveModelFamily(model) switch
+    {
+        "gemini" => "gemini",
+        "claude" or "openai" => "claude_gpt",
+        _ => null,
+    };
+
+    internal static IEnumerable<string> ChatTurnPools(JsonElement turn)
+    {
+        // An explicit empty list means the requests could not be assigned reliably.
+        if (turn.Get("quotaPools").ValueKind == JsonValueKind.Array)
+            return turn.Rows("quotaPools").Where(p => p.ValueKind == JsonValueKind.String).Select(p => p.GetString()!);
+        var measured = turn.Rows("quota").Select(q => q.Text("pool")).OfType<string>().Distinct().ToArray();
+        if (measured.Length > 0) return measured;
+        return turn.Rows("configuredModels").Where(m => m.ValueKind == JsonValueKind.String)
+            .Select(m => LegacyPool(m.GetString())).OfType<string>().Distinct();
+    }
+
+    internal static QuotaAvailability ChatWindows(JsonElement details, string? pool, QuotaAvailability live)
+    {
+        if (pool is null) return default;
+        var history = details.Get("sessionQuotaHistory");
+        bool HasWindow(string key) => history.Rows(key).Any(row => row.Text("pool") == pool);
+        return new(live.HasFiveHours || HasWindow("blocks") || HasWindow("current"),
+            live.HasWeekly || HasWindow("weeks"));
+    }
+
+    internal static JsonElement TurnForPool(JsonElement turn, string? pool)
+    {
+        if (pool is not ("gemini" or "claude_gpt")) return turn;
+        if (turn.Get("byPool") is { ValueKind: JsonValueKind.Object } groups) return groups.Get(pool);
+        // Older mixed reports have no per-pool calls. Their combined totals cannot
+        // be assigned to either group.
+        return ChatTurnPools(turn).SequenceEqual([pool]) ? turn : default;
+    }
 
     internal static string JoinLabels(JsonElement container, string field)
     {
@@ -46,137 +107,5 @@ internal static class InteractionAnalyticsService
             .Where(item => item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
             .Select(item => item.GetString()!).Distinct().ToArray();
         return items.Length == 0 ? "—" : string.Join(", ", items);
-    }
-
-    internal static WindowAverageSnapshot ComputeWindowAverage(IEnumerable<double?> usage)
-    {
-        var measured = usage.Where(p => p.HasValue).Select(p => p!.Value).ToArray();
-        return measured.Length == 0
-            ? new WindowAverageSnapshot(null, null, 0)
-            : new WindowAverageSnapshot(measured.Average(), measured.Max(), measured.Length);
-    }
-
-    internal static JsonElement[] ComputeScopedQuotaBlocks(
-        JsonElement period,
-        int minutes,
-        string? projectFilter,
-        JsonElement[]? precomputedWeeks = null)
-    {
-        if (projectFilter is null)
-            return period.Rows("quotaBlocks").FirstOrDefault(row => row.Count("minutes") == minutes).Rows("blocks").ToArray();
-
-        var weekly = minutes == 10080;
-        var weeks = precomputedWeeks ?? QuotaHierarchyService.VisibleWeeks(period.Rows("quotaHierarchy"), projectFilter, weekly);
-        var windows = weekly
-            ? weeks.Where(w => w.Get("hasOfficialWeek").ValueKind == JsonValueKind.True)
-            : weeks.SelectMany(w => QuotaHierarchyService.VisibleBlocks(w, projectFilter));
-        var metric = weekly ? "dropWeek" : "drop5h";
-        var rows = windows.SelectMany(w => (weekly
-            ? QuotaHierarchyService.WeekProjects(w, projectFilter)
-            : w.Rows("projects").Where(p => string.Equals(p.Text("project"), projectFilter, StringComparison.OrdinalIgnoreCase)))
-            .Select(p => new
-            {
-                pool = w.Text("pool"),
-                startsAt = w.Text("startsAt"),
-                endsAt = w.Text("endsAt"),
-                resetsAt = w.Text("resetsAt"),
-                windowId = w.Text("windowId"),
-                active = QuotaHierarchyService.IsCurrent(w),
-                usedPct = p.Number(metric),
-                accountUsedPct = w.Number("usedPct"),
-                prompts = p.Count("prompts"),
-                exactPp = p.Number(weekly ? "exactWeekPp" : "exact5hPp"),
-                partialPp = p.Number(weekly ? "partialWeekPp" : "partial5hPp"),
-                chats = p.Rows("chats")
-                    .Select(c => new { title = c.Text("title"), drop = c.Number(metric), prompts = c.Count("prompts") })
-                    .Where(c => c.drop.HasValue).Take(6),
-            }));
-        return JsonSerializer.SerializeToElement(rows).EnumerateArray().ToArray();
-    }
-
-    internal static ChatSummarySnapshot ComputeChatSummary(
-        ProviderKind provider,
-        JsonElement[] allTurns,
-        JsonElement quotaHistory,
-        string? pool,
-        bool useWeekly)
-    {
-        long totalSteps = 0, totalTokens = 0, totalIn = 0, totalCache = 0;
-        double totalUsd = 0;
-        var hasUsd = false;
-        var questionCount = 0;
-        var models = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        double obs5hSum = 0, obsWeekSum = 0;
-        int obs5hCount = 0, obsWeekCount = 0, partialCount = 0;
-        var primaryMinutes = useWeekly ? 10080 : 300;
-
-        foreach (var t in allTurns)
-        {
-            totalSteps += t.Count("observedRequests") ?? 0;
-            totalTokens += t.Count("tokensObserved") ?? 0;
-            var oc = t.Get("observedCounts");
-            totalIn += oc.Count("input_tokens") ?? 0;
-            totalCache += oc.Count("cached_input_tokens") ?? 0;
-            if (t.Get("apiCost").Number("usd") is { } u) { totalUsd += u; hasUsd = true; }
-            foreach (var m in t.Rows("configuredModels"))
-                if (m.ValueKind == JsonValueKind.String && m.GetString() is { } ms) models.Add(ms);
-
-            if (t.Text("kind") == "question")
-            {
-                questionCount++;
-                var i5 = TurnImpact(t, 300, pool);
-                if (i5.Text("status") == "observed" && i5.Number("deltaPp") is { } d5) { obs5hSum += d5; obs5hCount++; }
-                var iw = TurnImpact(t, 10080, pool);
-                if (iw.Text("status") == "observed" && iw.Number("deltaPp") is { } dw) { obsWeekSum += dw; obsWeekCount++; }
-                var ip = primaryMinutes == 10080 ? iw : i5;
-                if (ip.Text("status") == "partial" && ip.Number("deltaPp").HasValue) partialCount++;
-            }
-        }
-
-        var inputPool = provider == ProviderKind.Codex ? totalIn : (totalIn + totalCache);
-        var cachePct = inputPool > 0 ? (double?)Math.Round(100.0 * totalCache / inputPool, 1) : null;
-
-        var rawWindows = (useWeekly ? quotaHistory.Rows("weeks") : quotaHistory.Rows("blocks").Concat(quotaHistory.Rows("current")))
-            .Where(w => pool is null || w.Text("pool") == pool)
-            .Select(w =>
-            {
-                var q = (useWeekly ? w : w.Get("short")).Get("questions");
-                return (
-                    Key: QuotaHierarchyService.WindowKey(w, primaryMinutes),
-                    Summary: new ChatWindowSummary(
-                        w.Get("active").ValueKind == JsonValueKind.True,
-                        w.Date("startsAt"),
-                        w.Date("endsAt"),
-                        q.Number("deltaPp"),
-                        q.Number("usedPct"),
-                        q.Count("activities") ?? 0));
-            })
-            .Where(x => x.Summary.Active || x.Summary.Prompts > 0)
-            .DistinctBy(x => x.Key, StringComparer.Ordinal)
-            .OrderByDescending(x => x.Summary.Active)
-            .ThenByDescending(x => x.Summary.StartsAt ?? DateTimeOffset.MinValue)
-            .Select(x => x.Summary)
-            .ToArray();
-
-        var focusWin = rawWindows.FirstOrDefault(x => x.Active && x.Prompts > 0)
-            ?? rawWindows.FirstOrDefault(x => x.Prompts > 0);
-
-        var primaryCount = useWeekly ? obsWeekCount : obs5hCount;
-        var primaryAvg = primaryCount > 0 ? (useWeekly ? obsWeekSum : obs5hSum) / primaryCount : (double?)null;
-        var secWeekAvg = !useWeekly && obsWeekCount > 0 ? (double?)(obsWeekSum / obsWeekCount) : null;
-
-        return new ChatSummarySnapshot(
-            focusWin,
-            rawWindows.Where(w => w.Prompts > 0).Select(w => w.Drop).ToArray(),
-            primaryAvg,
-            primaryCount,
-            secWeekAvg,
-            partialCount,
-            questionCount,
-            totalSteps,
-            totalTokens,
-            cachePct,
-            hasUsd ? totalUsd : null,
-            models.ToArray());
     }
 }

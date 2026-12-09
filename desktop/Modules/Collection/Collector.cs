@@ -4,6 +4,7 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using QuotaLab.Core.Config;
+using QuotaLab.Core.Json;
 using QuotaLab.Core.Models;
 
 namespace QuotaLab.Modules.Collection;
@@ -210,14 +211,54 @@ internal sealed class Collector
 
     internal static JsonElement? Decode(string line)
     {
+        using var document = OpenFrame(line);
+        return document?.RootElement.Clone();
+    }
+
+    internal static JsonDocument? OpenFrame(string line)
+    {
         if (string.IsNullOrEmpty(line) || line.Length > AppConfig.Current.Collector.MaxJsonLineBytes) return null;
         try
         {
-            using var doc = JsonDocument.Parse(line);
-            return doc.RootElement.ValueKind == JsonValueKind.Object ? doc.RootElement.Clone() : null;
+            var document = JsonDocument.Parse(line);
+            if (document.RootElement.ValueKind == JsonValueKind.Object) return document;
+            document.Dispose();
+            return null;
         }
         catch (JsonException) { return null; }
     }
+
+    internal static Task<BalanceHistory> ReadBalanceWeekAsync(ProviderKind provider, string scope, DateTimeOffset before,
+        string? directory = null) => Task.Run(() =>
+    {
+        var history = new BalanceHistory();
+        var start = before.AddDays(-7);
+        var folder = new DirectoryInfo(directory ?? Recordings);
+        if (!folder.Exists) return history;
+        foreach (var file in folder.EnumerateFiles(provider.Tag() + "-*.jsonl")
+                     .Where(f => f.LastWriteTimeUtc >= start.UtcDateTime ||
+                         f.Name.EndsWith(before.ToString("yyyy-MM") + ".jsonl", StringComparison.OrdinalIgnoreCase) ||
+                         f.Name.EndsWith(start.ToString("yyyy-MM") + ".jsonl", StringComparison.OrdinalIgnoreCase)))
+        {
+            try
+            {
+                using var stream = new FileStream(file.FullName, FileMode.Open, FileAccess.Read,
+                    FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.SequentialScan);
+                using var reader = new StreamReader(stream);
+                while (reader.ReadLine() is { } line)
+                {
+                    using var doc = OpenFrame(line);
+                    if (doc is null || doc.RootElement.Text("accountScope") != scope ||
+                        QuotaSample.From(doc.RootElement, true, provider) is not { } sample ||
+                        sample.At < start || sample.At >= before) continue;
+                    history.Record(BalanceFrame.From(sample));
+                }
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+        return history;
+    });
 
     internal static Task<List<QuotaSample>> LoadSavedAsync(ProviderKind provider, string accountScope) => Task.Run(async () =>
     {

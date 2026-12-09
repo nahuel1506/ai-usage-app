@@ -5,19 +5,16 @@ namespace QuotaLab.Presentation.Views.Activity;
 
 public partial class ActivityView : UserControl
 {
-    public ActivityView() => InitializeComponent();
-
-    internal event RoutedEventHandler? SwitchProviderRequested;
-    internal event RoutedEventHandler? ToggleExplorerPaneRequested;
-    internal event TextChangedEventHandler? SearchExplorerRequested;
-
-    private void SwitchProvider(object sender, RoutedEventArgs e) => SwitchProviderRequested?.Invoke(sender, e);
-    private void ToggleExplorerPane(object sender, RoutedEventArgs e) => ToggleExplorerPaneRequested?.Invoke(sender, e);
-    private void SearchExplorer(object sender, TextChangedEventArgs e) => SearchExplorerRequested?.Invoke(sender, e);
-
-    private void ClearExplorerSearch(object sender, RoutedEventArgs e)
+    public ActivityView()
     {
-        ExplorerSearchBox.Clear();
-        ExplorerSearchBox.Focus();
+        InitializeComponent();
+        ReadingArea.SizeChanged += (_, args) =>
+        {
+            if (!args.WidthChanged) return;
+            var narrow = args.NewSize.Width < 945;
+            ActivityHeader.Margin = new Thickness(narrow ? 14 : 24, 0, narrow ? 14 : 24, 0);
+            PathProject.MaxWidth = Math.Max(100, args.NewSize.Width * .42);
+            ReadingContent.Margin = narrow ? new Thickness(14, 12, 14, 20) : new Thickness(24, 16, 24, 28);
+        };
     }
 }

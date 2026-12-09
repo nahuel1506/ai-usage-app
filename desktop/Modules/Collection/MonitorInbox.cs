@@ -10,33 +10,47 @@ internal sealed class MonitorInbox : IDisposable
 {
     private const int MaxPartSize = 96 * 1024;
     private const int MaxReportSize = 64 * 1024 * 1024;
-    private readonly byte[] decoded = new byte[MaxPartSize];
     private MemoryStream? report;
     private string? reportKind;
     private long reportRevision;
     private int reportSize;
 
+    internal static async Task ReadAllAsync(TextReader input, Func<MonitorEvent, Task> receive)
+    {
+        using var inbox = new MonitorInbox();
+        while (await input.ReadLineAsync().ConfigureAwait(false) is { } line)
+        {
+            // Wait for account changes and revision updates before delivering the next report.
+            if (inbox.Read(line) is { } message)
+                await receive(message).ConfigureAwait(false);
+        }
+    }
+
     internal MonitorEvent? Read(string line)
     {
-        if (Collector.Decode(line) is not { } frame) return null;
+        using var document = Collector.OpenFrame(line);
+        if (document is null) return null;
+        var frame = document.RootElement;
         if (frame.Text("type") is not { } kind || frame.Count("revision") is not { } revision) return null;
         if (kind == "report-part") return ReadPart(frame, revision);
         Reset();
         var payload = frame.Get("payload");
-        return new MonitorEvent(kind, revision, payload.ValueKind == JsonValueKind.Undefined ? frame : payload);
+        var body = payload.ValueKind == JsonValueKind.Undefined ? frame : payload;
+        return new MonitorEvent(kind, revision, body.Clone());
     }
 
     private MonitorEvent? ReadPart(JsonElement frame, long revision)
     {
         var kind = frame.Text("kind");
+        var data = frame.Get("data");
         if (kind is not ("analytics" or "interaction-index" or "turn-detail") ||
             frame.Count("bytes") is not { } size || size <= 0 || size > MaxReportSize ||
             frame.Count("offset") is not { } offset || offset < 0 || offset >= size ||
-            frame.Text("data") is not { } data ||
-            !Convert.TryFromBase64String(data, decoded, out var written) || written == 0 || offset + written > size)
+            data.ValueKind != JsonValueKind.String || !data.TryGetBytesFromBase64(out var decoded) ||
+            decoded.Length is 0 or > MaxPartSize || offset + decoded.Length > size)
         {
             Reset();
-            return new MonitorEvent("report-error", revision, frame);
+            return new MonitorEvent("report-error", revision, frame.Clone());
         }
 
         if (offset == 0)
@@ -50,19 +64,18 @@ internal sealed class MonitorInbox : IDisposable
         if (report is null || report.Length != offset || reportSize != size || reportRevision != revision || reportKind != kind)
         {
             Reset();
-            return new MonitorEvent("report-error", revision, frame);
+            return new MonitorEvent("report-error", revision, frame.Clone());
         }
 
-        report.Write(decoded, 0, written);
+        report.Write(decoded);
         if (report.Length < reportSize) return null;
         try
         {
-            using var json = JsonDocument.Parse(report.GetBuffer().AsMemory(0, reportSize));
-            return new MonitorEvent(kind, revision, json.RootElement.Clone());
+            return new MonitorEvent(kind, revision, JsonElement.Parse(report.GetBuffer().AsSpan(0, reportSize)));
         }
         catch (JsonException)
         {
-            return new MonitorEvent("report-error", revision, frame);
+            return new MonitorEvent("report-error", revision, frame.Clone());
         }
         finally { Reset(); }
     }

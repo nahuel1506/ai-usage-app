@@ -1,7 +1,7 @@
 // Pure quota window exploration, rankings, and typical prompt quota profile calculations.
 // Isolated from providers and I/O; operates strictly on normalized quota windows and prompt maps.
 
-import { quotaWindowDates, summarizeQuotaWindow } from './interaction-quota.mjs';
+import { antigravityRequestPool, isIsolatedObservation, quotaWindowDates, summarizeQuotaWindow } from './interaction-quota.mjs';
 
 export function localDayKey(ms) {
   const d = new Date(ms);
@@ -26,30 +26,72 @@ export function localHourLabel(ms) {
   return `${String(d.getHours()).padStart(2, '0')}h`;
 }
 
-export function pickQuotaDelta(quotaList, minutes, provider, modelName) {
+export function antigravityPool(modelName) {
+  return antigravityRequestPool({ model: modelName });
+}
+
+export function pickQuotaObservation(quotaList, minutes, provider, modelName) {
   if (!Array.isArray(quotaList)) return null;
   const preferredPool = provider === 'antigravity'
-    ? (/gemini/i.test(modelName || '') ? 'gemini' : /claude|gpt/i.test(modelName || '') ? 'claude_gpt' : null)
+    ? antigravityPool(modelName)
     : null;
   if (provider === 'antigravity' && !preferredPool) return null;
   const match = quotaList.find(q =>
     q.minutes === minutes && (preferredPool === null || q.pool === preferredPool));
-  if (!match || typeof match.deltaPp !== 'number' || !Number.isFinite(match.deltaPp)) return null;
-  if (match.status !== 'observed') return null;
-  return match.deltaPp;
+  return match && isIsolatedObservation(match) ? match : null;
 }
 
-function quotaProjects(window, records, prompts) {
+export function pickQuotaDelta(quotaList, minutes, provider, modelName) {
+  return pickQuotaObservation(quotaList, minutes, provider, modelName)?.deltaPp ?? null;
+}
+
+function promptForWindow(prompt, pool) {
+  return prompt?.byPool?.[pool] ? { ...prompt, ...prompt.byPool[pool], pool } : prompt;
+}
+
+// A week can begin before the chosen range. Index its prompts only, then look up
+// their short readings in full history. Never repeat one reading across resets.
+function shortReadingsForWeeks(weeks, windows, prompts) {
+  const byPool = new Map();
+  if (!weeks.length) return byPool;
+  for (const week of weeks) {
+    if (!byPool.has(week.pool)) byPool.set(week.pool, new Map());
+    const index = byPool.get(week.pool);
+    for (const { reference, spansWindowReset } of week.records) {
+      if (!prompts.has(reference)) continue;
+      index.set(reference, spansWindowReset || index.has(reference) ? null : { week });
+    }
+  }
+  for (const window of windows) {
+    const index = byPool.get(window.pool);
+    if (!index || window.minutes !== 300) continue;
+    for (const record of window.records) {
+      const entry = index.get(record.reference);
+      if (!entry) continue;
+      const { week } = entry;
+      if (entry.block || record.spansWindowReset || window.start >= week.end || window.end <= week.start ||
+          (week.plan && window.plan && week.plan !== window.plan)) {
+        index.set(record.reference, null);
+      } else entry.block = record;
+    }
+  }
+  return byPool;
+}
+
+function quotaProjects(window, records, prompts, shortByTurn) {
   const short = window.minutes === 300;
   const weekly = short ? window.weekly ?? [] : [{ ...window, records }];
   const weekRecords = weekly.map(part => new Map(part.records.map(row => [row.reference, row])));
   const projects = new Map();
   for (const record of records) {
     const prompt = prompts.get(record.reference);
-    const project = projects.get(prompt.project) ?? new Map();
-    projects.set(prompt.project, project);
-    const chat = project.get(prompt.session) ?? { session: prompt.session, title: prompt.chatTitle, records: [] };
-    project.set(prompt.session, chat);
+    const key = prompt.projectReference ?? prompt.project;
+    if (!projects.has(key)) {
+      projects.set(key, { project: prompt.project, projectReference: prompt.projectReference, chats: new Map() });
+    }
+    const { chats } = projects.get(key);
+    const chat = chats.get(prompt.session) ?? { session: prompt.session, title: prompt.chatTitle, records: [] };
+    chats.set(prompt.session, chat);
     chat.records.push(record);
   }
 
@@ -58,7 +100,7 @@ function quotaProjects(window, records, prompts) {
     const weekParts = weekly.map((part, i) => ({
       resetsAt: new Date(part.time).toISOString(),
       ...summarizeQuotaWindow(part.usedPct, rows.map(r => weekRecords[i].get(r.reference)).filter(Boolean)),
-    })).filter(p => p.measured);
+    })).filter(p => p.activities);
     const week = weekParts.length === 1 ? weekParts[0] : null;
     return {
       prompts: rows.length,
@@ -70,26 +112,28 @@ function quotaProjects(window, records, prompts) {
     };
   };
   const byDrop = (a, b) => (b.drop5h ?? -1) - (a.drop5h ?? -1) || (b.dropWeek ?? -1) - (a.dropWeek ?? -1);
-  return [...projects].map(([project, chats]) => ({
-    project, ...totals([...chats.values()].flatMap(c => c.records)),
+  return [...projects.values()].map(({ project, projectReference, chats }) => ({
+    project, projectReference, ...totals([...chats.values()].flatMap(c => c.records)),
     chats: [...chats.values()].map(({ session, title, records: rows }) => ({
       session, title, ...totals(rows),
       items: rows.map(row => {
-        const prompt = prompts.get(row.reference);
+        const prompt = promptForWindow(prompts.get(row.reference), window.pool);
         const weeks = weekRecords.map((m, i) => ({ impact: m.get(row.reference), period: weekly[i] }))
           .filter(({ impact }) => impact);
-        const measuredWeeks = weeks.filter(({ impact }) => impact.deltaPp !== null);
-        const week = measuredWeeks.length === 1 ? measuredWeeks[0].impact : weeks[0]?.impact;
+        const week = weeks.length === 1 ? weeks[0].impact : null;
+        // Keep the short reading on the prompt only. A weekly total cannot combine independent resets.
+        const block = short ? row : shortByTurn?.get(row.reference)?.block;
         return {
           reference: row.reference,
           at: new Date(prompt.time).toISOString(),
           preview: prompt.preview || 'Prompt sin vista previa',
           model: prompt.model, effort: prompt.effort, steps: prompt.steps, tokens: prompt.tokens,
-          drop5h: short ? row.deltaPp : null,
-          dropWeek: measuredWeeks.length === 1 ? week.deltaPp : null,
-          status5h: short ? row.status : 'unavailable', statusWeek: week?.status ?? 'unavailable',
-          weekDrops: measuredWeeks.length > 1 ? measuredWeeks.map(({ impact, period }) => ({
-            resetsAt: new Date(period.time).toISOString(), deltaPp: impact.deltaPp,
+          durationMs: prompt.durationMs ?? null,
+          drop5h: block?.deltaPp ?? null,
+          dropWeek: week?.deltaPp ?? null,
+          status5h: block?.status ?? 'unavailable', statusWeek: week?.status ?? 'unavailable',
+          weekDrops: weeks.length > 1 ? weeks.map(({ impact, period }) => ({
+            resetsAt: new Date(period.time).toISOString(), status: impact.status, deltaPp: impact.deltaPp,
           })) : undefined,
         };
       }).sort((a, b) => byDrop(a, b) || b.at.localeCompare(a.at)),
@@ -97,22 +141,67 @@ function quotaProjects(window, records, prompts) {
   })).sort((a, b) => byDrop(a, b) || b.prompts - a.prompts);
 }
 
-export function quotaExplorer(windows, prompts, since, until) {
+// A reading span seen by several prompts still represents one increase. Subtract
+// already measured intervals before describing the remainder. Never split it by tokens.
+function coveredQuota(spans) {
+  let end = 0, total = 0;
+  for (const [left, right] of spans.sort((a, b) => a[0] - b[0])) {
+    total += Math.max(0, right - Math.max(left, end));
+    end = Math.max(end, right);
+  }
+  return total;
+}
+
+function unassignedReasons(window, records, rest) {
+  const measured = [], shared = [];
+  let sharedTurns = 0, simultaneousTurns = 0, missingReadings = 0, crossedResets = 0;
+  for (const record of records) {
+    const { impact, deltaPp, status } = record;
+    if (record.spansWindowReset || impact?.crossedReset) crossedResets++;
+    else if (!Number.isFinite(deltaPp)) {
+      if (status === 'shared') {
+        sharedTurns++;
+        if (record.simultaneous) simultaneousTurns++;
+      } else if (status === 'unavailable' || status === 'coverage-incomplete') missingReadings++;
+    }
+    const left = impact?.before?.usedPercent;
+    const right = impact?.after?.usedPercent;
+    if (!(Number.isFinite(left) && Number.isFinite(right) && left >= 0 && right > left && right <= window.usedPct)) continue;
+    if (Number.isFinite(deltaPp)) measured.push([left, right]);
+    else if (status === 'shared' && impact.otherTurns > 0 && !impact.fluctuated && !record.spansWindowReset && !impact.crossedReset)
+      shared.push([left, right]);
+  }
+  const round = n => Number(Math.max(0, n).toFixed(2));
+  // With a non-monotonic meter, quota ranges are not a reliable partition.
+  const samples = window.samples ?? [];
+  const monotonic = samples.every((s, i) => Number.isFinite(s.usedPercent) && s.accountComparable !== false &&
+    (!i || s.usedPercent >= samples[i - 1].usedPercent));
+  const initialPp = monotonic ? round(Math.min(rest, samples[0]?.usedPercent ?? 0)) : 0;
+  const sharedPp = monotonic && shared.length
+    ? round(Math.min(rest - initialPp, coveredQuota([...measured, ...shared]) - coveredQuota(measured))) : 0;
+  return { sharedTurns, simultaneousTurns, missingReadings, crossedResets, initialPp, sharedPp, unknownPp: round(rest - initialPp - sharedPp) };
+}
+
+export function quotaExplorer(windows, prompts, since, until, { includeBlocks = true } = {}) {
   const relevant = windows.filter(w => w.end > since && w.start <= until && (w.usedPct > 0 || w.active));
   const questions = w => w.records.filter(r => prompts.has(r.reference));
   const report = (w, records) => {
     const total = summarizeQuotaWindow(w.usedPct, records);
-    return { ...quotaWindowDates(w), ...total, attributedDropPp: total.deltaPp ?? 0, prompts: records.length };
+    return { ...quotaWindowDates(w), ...total, attributedDropPp: total.deltaPp, prompts: records.length,
+      ...(w.plan ? { plan: w.plan } : {}),
+      ...(total.unassignedPp > 0 ? { unassignedReasons: unassignedReasons(w, records, total.unassignedPp) } : {}) };
   };
-  const weeks = relevant.filter(w => w.minutes === 10080).map(w => {
+  const weekWindows = relevant.filter(w => w.minutes === 10080);
+  const shortByPool = shortReadingsForWeeks(weekWindows, windows, prompts);
+  const weeks = weekWindows.map(w => {
     const records = questions(w);
-    const weeklyProjects = quotaProjects(w, records, prompts);
+    const weeklyProjects = quotaProjects(w, records, prompts, shortByPool.get(w.pool));
     return {
       window: w, records, covered: new Set(),
       data: { ...report(w, records), hasOfficialWeek: true, weeklyProjects, blocks5h: [] },
     };
   });
-  const usedRefs = new Set(weeks.flatMap(w => w.records.map(r => r.reference)));
+  const usedRefs = new Set(weeks.flatMap(w => w.records.map(r => `${w.window.pool}\0${r.reference}`)));
   const fallbackByKey = new Map();
   const fallbackFor = (pool, time) => {
     const date = new Date(time);
@@ -141,13 +230,17 @@ export function quotaExplorer(windows, prompts, since, until) {
     parent.data.blocks5h.push({ ...report(w, records), projects });
     for (const record of records) {
       parent.covered.add(record.reference);
-      usedRefs.add(record.reference);
+      usedRefs.add(`${w.pool}\0${record.reference}`);
     }
   }
   for (const prompt of prompts.values()) {
-    if (usedRefs.has(prompt.reference) || prompt.time <= since || prompt.time > until) continue;
-    const week = fallbackFor(prompt.pool ?? 'sin_grupo', prompt.time);
-    week.records.push({ reference: prompt.reference, deltaPp: null, status: 'unavailable' });
+    if (prompt.time <= since || prompt.time > until) continue;
+    const pools = prompt.byPool ? Object.keys(prompt.byPool) : [prompt.pool ?? 'sin_grupo'];
+    for (const pool of pools) {
+      if (usedRefs.has(`${pool}\0${prompt.reference}`)) continue;
+      const week = fallbackFor(pool, prompt.time);
+      week.records.push({ reference: prompt.reference, deltaPp: null, status: 'unavailable' });
+    }
   }
 
   const quotaHierarchy = weeks
@@ -155,8 +248,9 @@ export function quotaExplorer(windows, prompts, since, until) {
     .map(({ window, data, records, covered }) => ({
       ...data,
       prompts: data.hasOfficialWeek ? data.prompts : data.blocks5h.reduce((sum, b) => sum + b.prompts, records.length),
-      directProjects: quotaProjects(window, records.filter(r => !covered.has(r.reference)), prompts),
+      directProjects: quotaProjects(window, records.filter(r => !covered.has(r.reference)), prompts, shortByPool.get(window.pool)),
     }));
+  if (!includeBlocks) return { quotaHierarchy };
   const quotaBlocks = [300, 10080].map(minutes => {
     const rows = minutes === 300
       ? quotaHierarchy.flatMap(w => w.blocks5h)
@@ -181,7 +275,7 @@ export function rankQuotaWindows(windows, labels, since, until) {
       if (window.minutes !== minutes || window.end <= since || window.start > until) continue;
       const byChat = new Map();
       for (const row of window.records) {
-        const prompt = labels.get(row.reference);
+        const prompt = promptForWindow(labels.get(row.reference), window.pool);
         if (!prompt || !(row.deltaPp > 0) || prompt.time <= since || prompt.time > until) continue;
         const { reference, session, time, preview, project, model, chatTitle } = prompt;
         const { pool } = window;
@@ -224,26 +318,35 @@ export function rankQuotaWindows(windows, labels, since, until) {
 export function promptQuotaProfile(series, groups, impacts, until, provider) {
   const cutoff = until - 30 * 86_400_000;
   const pools = new Map();
-  const codexPlan = series.get(300)?.findLast(sample => sample.source === 'app-server')?.plan
-    ?? series.get(10080)?.findLast(sample => sample.source === 'app-server')?.plan;
+  const latestPlan = new Map();
+  for (const value of series.values()) {
+    const { pool, samples } = Array.isArray(value) ? { pool: 'codex', samples: value } : value;
+    const current = samples.findLast(s => s.time <= until && s.plan && (pool !== 'codex' || s.source === 'app-server'));
+    if (current && current.time > (latestPlan.get(pool)?.time ?? -Infinity)) latestPlan.set(pool, current);
+  }
   const eligible = groups.filter(({ messages, sent, knownEnd, requests, quotaTurn }) =>
     quotaTurn.question && quotaTurn.pool && requests.length && messages.length <= 1 &&
-    Number.isFinite(sent) && sent >= cutoff && knownEnd !== null)
-    .sort((a, b) => b.knownEnd - a.knownEnd);
+    Number.isFinite(sent) && sent >= cutoff && knownEnd !== null && knownEnd <= until)
+    .sort((a, b) => a.knownEnd - b.knownEnd || a.sent - b.sent);
   for (const { quotaTurn: turn, knownEnd } of eligible) {
     const end = Math.max(knownEnd, turn.lastRequest);
     for (const impact of impacts.get(turn.reference) ?? []) {
-      if ((impact.pool ?? 'codex') !== turn.pool || impact.status !== 'observed' || !Number.isFinite(impact.deltaPp)) continue;
-      if (codexPlan && impact.plan !== codexPlan) continue;
-      if (impact.fluctuated || Date.parse(turn.startedAt) - Date.parse(impact.before.at) > 60_000 ||
+      if ((impact.pool ?? 'codex') !== turn.pool || !isIsolatedObservation(impact)) continue;
+      const plan = latestPlan.get(turn.pool)?.plan;
+      if (plan && impact.plan !== plan) continue;
+      if (Date.parse(turn.startedAt) - Date.parse(impact.before.at) > 60_000 ||
           Date.parse(impact.after.at) - end > 60_000) continue;
       if (provider === 'antigravity' && (impact.before.source !== 'agy-cli' || impact.after.source !== 'agy-cli')) continue;
       const key = `${turn.pool}/${impact.minutes}`;
-      const samples = pools.get(key) ?? { pool: turn.pool, minutes: impact.minutes, drops: [], nextStart: Infinity };
+      const samples = pools.get(key) ?? { pool: turn.pool, minutes: impact.minutes, drops: [], lastEnd: -Infinity };
       const before = Date.parse(impact.before.at);
-      if (samples.drops.length >= 60 || Date.parse(impact.after.at) > samples.nextStart) continue;
+      const after = Date.parse(impact.after.at);
+      if (!(before >= samples.lastEnd && after > before && after <= until)) continue;
       samples.drops.push(impact.deltaPp);
-      samples.nextStart = before;
+      samples.lastEnd = after;
+      // Retain at most 60 targets and their 60 predecessors. A later turn can never
+      // retroactively displace an earlier reading from a prediction's training set.
+      if (samples.drops.length > 120) samples.drops.shift();
       pools.set(key, samples);
     }
   }
@@ -253,21 +356,27 @@ export function promptQuotaProfile(series, groups, impacts, until, provider) {
       const low = Math.floor(index);
       return sorted[low] + (sorted[Math.ceil(index)] - sorted[low]) * (index - low);
     };
-    const earlier = [];
-    let checked = 0;
-    let inside = 0;
-    for (const drop of [...drops].reverse()) {
-      if (earlier.length >= 8) {
-        checked++;
-        if (drop >= quantile(earlier, 0.25) && drop <= quantile(earlier, 0.75)) inside++;
-      }
-      earlier.push(drop);
-      earlier.sort((a, b) => a - b);
+    const round = n => Number(n.toFixed(4));
+    const sortedHistory = i => drops.slice(Math.max(0, i - 60), i).sort((a, b) => a - b);
+    let checked = 0, inside = 0, errors = 0, bias = 0, latest;
+    for (let i = Math.max(8, drops.length - 60); i < drops.length; i++) {
+      const prior = sortedHistory(i);
+      const low = quantile(prior, 0.25);
+      if (low <= 0) continue; // No range of remaining prompts was possible at this point.
+      const predicted = quantile(prior, 0.5);
+      const actual = drops[i];
+      checked++;
+      if (actual >= low && actual <= quantile(prior, 0.75)) inside++;
+      errors += Math.abs(actual - predicted);
+      bias += actual - predicted;
+      latest = { predictedPp: round(predicted), actualPp: actual };
     }
+    const recent = sortedHistory(drops.length);
     return {
-      pool, minutes, count: drops.length, typical: quantile(earlier, 0.5),
-      low: quantile(earlier, 0.25), high: quantile(earlier, 0.75),
-      ...(checked ? { validation: { inside, checked } } : {}),
+      pool, minutes, count: recent.length, typical: quantile(recent, 0.5),
+      low: quantile(recent, 0.25), high: quantile(recent, 0.75),
+      ...(checked ? { validation: { inside, checked, meanAbsoluteErrorPp: round(errors / checked),
+        meanActualMinusEstimatePp: round(bias / checked), latest } } : {}),
     };
   });
 }

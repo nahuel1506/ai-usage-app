@@ -108,7 +108,12 @@ internal sealed record QuotaSample(DateTimeOffset At, JsonElement Root, bool Sav
 internal sealed record ChatBlockSelection(
     string Key,
     string Label,
-    int Minutes);
+    int Minutes,
+    DateTimeOffset? Start = null,
+    DateTimeOffset? End = null,
+    bool CalendarWeek = false,
+    string? Pool = null,
+    bool IsCurrent = false);
 
 internal sealed record ProjectOption(string Reference, string Label, string? RawName = null);
 
@@ -117,7 +122,8 @@ internal sealed record SessionOption(
     string Label,
     DateTimeOffset? UpdatedAt,
     bool Partial,
-    string ProjectReference);
+    string ProjectReference,
+    bool RecentlyActive);
 
 internal sealed record InteractionRow(
     string Key,
@@ -133,16 +139,29 @@ internal sealed record InteractionRow(
     double? CostUsd,
     PromptQuotaCell ShortQuota,
     PromptQuotaCell WeeklyQuota,
-    string Calls,
-    string Measurement,
-    string MeasurementHint,
+    bool Weekly,
+    long? DurationMs,
     JsonElement Raw)
 {
+    public PromptQuotaCell Quota => Weekly ? WeeklyQuota : ShortQuota;
+    public string Duration => Formatters.PromptDuration(DurationMs);
+    public string ModelAndEffort => Effort is "" or "—" ? Model : $"{Model} · {Effort}";
+    public string Metadata
+    {
+        get
+        {
+            var parts = new List<string>(3) { ModelAndEffort };
+            if (Count.HasValue) parts.Add(Count == 1 ? "1 llamada" : $"{Formatters.Number(Count)} llamadas");
+            if (TokensShort != "—") parts.Add($"{TokensShort} tokens");
+            return string.Join(" · ", parts);
+        }
+    }
+
     public string? TimeHint => At?.ToLocalTime().ToString("dd/MM HH:mm:ss", Formatters.Locale);
 }
 
-internal sealed record PromptQuotaCell(double? Value, string Text, string Status, string Hint, bool IsShared = false)
+internal sealed record PromptQuotaCell(double? Value, string Text, string Status, string Hint, bool IsShared = false, bool CrossedReset = false)
 {
-    public bool HasDrop => Value is > 0;
-    public bool HasSharedDrop => IsShared && !string.IsNullOrEmpty(Text) && Text != "—";
+    internal bool Complete => Status == "Medida" && Value.HasValue && !IsShared && !CrossedReset;
+    public string DisplayStatus => Status == "Medida" ? "Completa" : Status;
 }

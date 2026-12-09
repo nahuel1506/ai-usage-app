@@ -24,6 +24,8 @@ internal static partial class BenchmarkStore
     private static DateTime cachedWriteUtc;
     private static long cachedLength = -1;
     private static long revision;
+    private static long resultScopesRevision = -1;
+    private static (BenchmarkRun[] Local, BenchmarkRun[] Imported) resultScopes = ([], []);
 
     private static FileStream AcquireFileLock()
     {
@@ -57,6 +59,21 @@ internal static partial class BenchmarkStore
     }
 
     internal static List<BenchmarkRun> Read() => [.. ReadSnapshot().Runs];
+
+    // Captures and records predating the origin field remain in the local history.
+    internal static (BenchmarkRun[] Local, BenchmarkRun[] Imported) ReadResultScopes()
+    {
+        lock (StoreSync)
+        {
+            var (rows, version) = ReadSnapshot();
+            if (resultScopesRevision == version) return resultScopes;
+            var imported = Array.FindAll(rows, row => row.Origin == BenchmarkRun.Imported);
+            var local = imported.Length == 0 ? rows : Array.FindAll(rows, row => row.Origin != BenchmarkRun.Imported);
+            resultScopes = (local, imported);
+            resultScopesRevision = version;
+            return resultScopes;
+        }
+    }
 
     internal static (BenchmarkRun[] Runs, long Revision) ReadSnapshot()
     {
@@ -104,11 +121,7 @@ internal static partial class BenchmarkStore
         {
             using var updateLock = AcquireFileLock();
             var rows = ReadUnlocked();
-            var attempt = run.Attempt;
-            rows.RemoveAll(row => run.RunId is not null
-                ? row.RunId == run.RunId
-                : row.RunId is null && row.Attempt.Provider == attempt.Provider && row.Attempt.Sent == attempt.Sent &&
-                  (row.Attempt.Scope ?? "Prompt") == attempt.Scope && row.Attempt.Pool == attempt.Pool);
+            rows.RemoveAll(row => row.SameEntry(run, includeTask: false));
             rows.Add(run);
             WriteLocked(rows);
         }
@@ -121,12 +134,10 @@ internal static partial class BenchmarkStore
             if (!File.Exists(BenchmarkFile)) return false;
             using var updateLock = AcquireFileLock();
             var rows = ReadUnlocked();
-            var removed = rows.RemoveAll(row => target.RunId is not null
-                ? row.RunId == target.RunId
-                : row.RunId is null && row.Task == target.Task && row.Attempt.Provider == target.Attempt.Provider &&
-                  row.Attempt.Sent == target.Attempt.Sent && (row.Attempt.Scope ?? "Prompt") == (target.Attempt.Scope ?? "Prompt"));
+            var removed = rows.RemoveAll(row => row.SameEntry(target));
             if (removed == 0) return false;
             WriteLocked(rows);
+            if (target.Origin == BenchmarkRun.Imported) return true;
             DeleteAttemptFiles(target.RunId);
             DeleteArtifactDirectorySafe(target.Evaluation?.ArtifactsDir, target.Task, target.BatchId);
             return true;
@@ -153,10 +164,7 @@ internal static partial class BenchmarkStore
             if (!File.Exists(BenchmarkFile)) return false;
             using var updateLock = AcquireFileLock();
             var rows = ReadUnlocked();
-            var idx = rows.FindIndex(row => target.RunId is not null
-                ? row.RunId == target.RunId
-                : row.RunId is null && row.Task == target.Task && row.Attempt.Provider == target.Attempt.Provider &&
-                  row.Attempt.Sent == target.Attempt.Sent);
+            var idx = rows.FindIndex(row => row.SameEntry(target));
             if (idx < 0) return false;
             var current = rows[idx];
             var eval = current.Evaluation ?? new BenchmarkEvaluation("Revisión manual", null, null, null, null);
@@ -170,37 +178,6 @@ internal static partial class BenchmarkStore
             WriteLocked(rows);
             return true;
         }
-    }
-
-    internal static string HumanizeTestName(string raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw)) return "";
-        var name = raw.Trim();
-        if (name.Contains("::", StringComparison.Ordinal))
-            name = name.Split("::").Last();
-        var numMatch = Regex.Match(name, @"^test_(\d+)_(.+)$", RegexOptions.IgnoreCase);
-        if (numMatch.Success)
-        {
-            var body = numMatch.Groups[2].Value.Replace('_', ' ').Trim();
-            if (body.Length > 0) body = char.ToUpper(body[0], Locale) + body[1..];
-            return $"#{numMatch.Groups[1].Value} · {body}";
-        }
-        if (name.StartsWith("test_", StringComparison.OrdinalIgnoreCase))
-            name = name[5..];
-        var clean = name.Replace('_', ' ').Trim();
-        return clean.Length > 0 ? char.ToUpper(clean[0], Locale) + clean[1..] : raw;
-    }
-
-    internal static string[] ExtractFailedTests(BenchmarkEvaluation? eval)
-    {
-        if (eval is null) return [];
-        if (eval.FailedTests is { Length: > 0 } explicitList) return explicitList;
-        if (string.IsNullOrWhiteSpace(eval.Detail)) return [];
-        var marker = "Fallaron:";
-        var idx = eval.Detail.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
-        if (idx < 0) return [];
-        var rest = eval.Detail[(idx + marker.Length)..].Trim();
-        return rest.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
     }
 
     internal static (int? Passed, int? Total, string[] PassedTests, string[] FailedTests) ReadHarborCtrfSummary(string trialDirectory)
@@ -236,8 +213,20 @@ internal static partial class BenchmarkStore
         UpdateCacheLocked(rows);
     }
 
+    private static void CheckExportPath(string outputPath)
+    {
+        var target = Path.GetFullPath(outputPath);
+        if (target.Equals(BenchmarkFile, StringComparison.OrdinalIgnoreCase)
+            || target.Equals(Path.Combine(AppConfig.Current.DataDir, "community.json"), StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException("Elegí otro destino para conservar los datos de Resultados y Comunidad.");
+    }
+
     internal static void ExportCsv(IEnumerable<BenchmarkRun> runs, string outputPath)
     {
+        CheckExportPath(outputPath);
+        static string Quota(BenchmarkReading reading) =>
+            reading.ObservedDrop?.ToString("0.####", CultureInfo.InvariantCulture) ?? reading.Status;
+
         var sb = new StringBuilder();
         sb.AppendLine("Fecha,ID,Proveedor,Plan,Pool,Tarea,Modelo,Esfuerzo,Skills,HashSkills,Modo,CLI,Resultado,Criterios,Evaluacion,Bajo5h,BajoSemanal,Llamadas,Tokens,TokensCache,CacheHitPct,DuracionMs");
         foreach (var run in runs.OrderByDescending(r => r.Attempt.Sent))
@@ -262,8 +251,8 @@ internal static partial class BenchmarkStore
                 res,
                 crit,
                 run.Evaluation?.Method ?? "Registro manual",
-                a.Short.Status == "observed" && a.Short.Drop.HasValue ? a.Short.Drop.Value.ToString("0.####", CultureInfo.InvariantCulture) : a.Short.Status,
-                a.Week.Status == "observed" && a.Week.Drop.HasValue ? a.Week.Drop.Value.ToString("0.####", CultureInfo.InvariantCulture) : a.Week.Status,
+                Quota(a.Measurement(false)),
+                Quota(a.Measurement(true)),
                 a.Calls?.ToString(CultureInfo.InvariantCulture) ?? "",
                 a.TokensTotal?.ToString(CultureInfo.InvariantCulture) ?? "",
                 a.CachedTokens?.ToString(CultureInfo.InvariantCulture) ?? "",
@@ -285,7 +274,7 @@ internal static partial class BenchmarkStore
     internal const string ExportSchemaVersion = "quotalab-benchmarks-v1";
     private const long MaxImportJsonBytes = 32 * 1024 * 1024;
 
-    private sealed record AnonymizedBenchmarkExport(
+    private sealed record DetailedBenchmarkExport(
         string Schema,
         DateTimeOffset ExportedAt,
         BenchmarkRun[] Runs);
@@ -293,8 +282,8 @@ internal static partial class BenchmarkStore
     internal sealed record BenchmarkImportSummary(int Imported, int Duplicates, int Invalid);
 
     /// <summary>
-    /// Strips machine-local paths, process identities, and cache nonces from a run so it can be
-    /// safely shared across teammates and merged into another Leaderboard.
+    /// Legacy v1 removes account and process metadata, but preserves names and free text.
+    /// This detailed format is private. Community exports use a separate schema.
     /// </summary>
     internal static BenchmarkRun AnonymizeForSharing(BenchmarkRun run)
     {
@@ -304,13 +293,23 @@ internal static partial class BenchmarkStore
         var cleanEval = run.Evaluation is { } ev
             ? ev with { ArtifactsDir = null, EntryFile = null }
             : null;
+        static BenchmarkReading Redact(BenchmarkReading? reading) =>
+            reading is null ? BenchmarkReading.Unavailable : reading.Available == null ? reading : reading with { Available = null };
         var cleanAttempt = run.Attempt with
         {
             CacheNonce = null,
+            Short = Redact(run.Attempt.Short),
+            Week = Redact(run.Attempt.Week),
+            ShortReadings = run.Attempt.ShortReadings?.Select(Redact).ToArray(),
+            WeekReadings = run.Attempt.WeekReadings?.Select(Redact).ToArray(),
         };
         return run with
         {
             RunId = stableId,
+            AccountKey = null,
+            Forecast = null,
+            Protocol = null,
+            Origin = null,
             Attempt = cleanAttempt,
             Evaluation = cleanEval,
             Owner = null,
@@ -318,14 +317,18 @@ internal static partial class BenchmarkStore
         };
     }
 
+    internal static BenchmarkRun PrepareImport(BenchmarkRun raw) =>
+        AnonymizeForSharing(raw) with { Origin = BenchmarkRun.Imported };
+
     internal static void ExportAnonymizedJson(IEnumerable<BenchmarkRun> runs, string outputPath)
     {
+        CheckExportPath(outputPath);
         var sanitized = runs
             .Where(r => r.RunStatus != BenchmarkRun.Running)
             .OrderByDescending(r => r.Attempt.Sent)
             .Select(AnonymizeForSharing)
             .ToArray();
-        var envelope = new AnonymizedBenchmarkExport(ExportSchemaVersion, DateTimeOffset.UtcNow, sanitized);
+        var envelope = new DetailedBenchmarkExport(ExportSchemaVersion, DateTimeOffset.UtcNow, sanitized);
         var json = JsonSerializer.Serialize(envelope, new JsonSerializerOptions { WriteIndented = true });
         File.WriteAllText(outputPath, json, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
     }
@@ -354,7 +357,7 @@ internal static partial class BenchmarkStore
             }
             else
             {
-                throw new InvalidDataException("Formato JSON no reconocido. Usá un archivo generado con 'Exportar JSON'.");
+                throw new InvalidDataException("Usá un archivo de «Exportar JSON detallado». Los archivos para compartir se abren en Comunidad.");
             }
         }
 
@@ -385,7 +388,7 @@ internal static partial class BenchmarkStore
                     continue;
                 }
 
-                var clean = AnonymizeForSharing(raw);
+                var clean = PrepareImport(raw);
                 var fp = BuildFallbackRunId(clean);
                 if ((clean.RunId is not null && seenIds.Contains(clean.RunId)) || seenFingerprints.Contains(fp))
                 {
@@ -471,7 +474,7 @@ internal static partial class BenchmarkStore
                         var bytes = File.ReadAllBytes(full);
                         if (bytes.Length > 0 && bytes.Length <= 128 * 1024)
                         {
-                            var hash = Convert.ToHexString(SHA256.HashData(bytes)).ToLowerInvariant()[..10];
+                            var hash = Convert.ToHexString(SHA256.HashData(bytes));
                             var rel = Path.GetRelativePath(rootPath, dir);
                             var parts = rel.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
                             var group = parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[0]) && parts[0] != "."
@@ -517,25 +520,46 @@ internal static partial class BenchmarkStore
         return $"{ordered.Length} skills ({ordered[0].Name}, {ordered[1].Name}, …)";
     }
 
-    internal static (string SkillsLabel, string SkillsHash, string BundleDir) StageSkillsBundle(
+    internal static string SkillsDigest(IEnumerable<SkillOption> skills) => SkillsFullDigest(skills)[..10];
+
+    private static string SkillsFullDigest(IEnumerable<SkillOption> skills)
+    {
+        var input = new StringBuilder();
+        foreach (var skill in skills.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
+            input.Append(skill.Name).Append(':').Append(skill.ContentHash).Append('\n');
+        return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input.ToString()))).ToLowerInvariant();
+    }
+
+    internal static (string SkillsLabel, string SkillsHash, string BundleDir, string FullDigest) StageSkillsBundle(
         IReadOnlyList<SkillOption> selected, string destinationDir, IReadOnlyList<SkillOption>? allDiscovered = null)
     {
-        Directory.CreateDirectory(destinationDir);
-        var ordered = selected.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToArray();
-        var hashInput = new StringBuilder();
-        foreach (var skill in ordered)
+        var bundle = new Dictionary<string, (SkillOption Skill, byte[] Bytes)>(StringComparer.OrdinalIgnoreCase);
+        foreach (var skill in selected.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
         {
-            var safeName = Regex.Replace(skill.Name, @"[^a-zA-Z0-9._-]", "-");
-            if (string.IsNullOrWhiteSpace(safeName)) continue;
-            var targetDir = Path.Combine(destinationDir, safeName);
-            Directory.CreateDirectory(targetDir);
+            var safeName = Regex.Replace(skill.Name, @"[^a-zA-Z0-9._-]", "-").TrimEnd('.');
+            if (safeName.Length == 0)
+                throw new InvalidDataException("Se encontró una skill sin nombre de carpeta válido.");
             var bytes = File.ReadAllBytes(skill.FilePath);
-            File.WriteAllBytes(Path.Combine(targetDir, "SKILL.md"), bytes);
-            hashInput.Append(safeName).Append(':').Append(Convert.ToHexString(SHA256.HashData(bytes))).Append('\n');
+            var hash = Convert.ToHexString(SHA256.HashData(bytes));
+            if (bundle.TryGetValue(safeName, out var other))
+            {
+                if (other.Skill.ContentHash == hash) continue;
+                throw new InvalidDataException($"Hay dos versiones de la skill «{safeName}». Elegí una sola para la prueba.");
+            }
+            bundle.Add(safeName, (skill with { Name = safeName, ContentHash = hash }, bytes));
         }
-        var combinedHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(hashInput.ToString()))).ToLowerInvariant()[..10];
-        var label = FormatSkillsLabel(ordered, allDiscovered);
-        return (label, combinedHash, destinationDir);
+
+        Directory.CreateDirectory(destinationDir);
+        foreach (var (name, item) in bundle)
+        {
+            var targetDir = Path.Combine(destinationDir, name);
+            Directory.CreateDirectory(targetDir);
+            File.WriteAllBytes(Path.Combine(targetDir, "SKILL.md"), item.Bytes);
+        }
+        var staged = bundle.Values.Select(b => b.Skill).ToArray();
+        var combinedHash = SkillsFullDigest(staged);
+        var label = FormatSkillsLabel(staged, allDiscovered);
+        return (label, combinedHash[..10], destinationDir, combinedHash);
     }
 
     internal static BenchmarkUsageTelemetry? ReadSuiteUsage(string trialDirectory)

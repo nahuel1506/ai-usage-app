@@ -23,6 +23,7 @@ internal sealed record BestModelRecommendation(
     string Headline,
     string Detail,
     string TargetProviderTag,
+    string TargetPool,
     string SeverityKey); // "AccentSuccess" | "AccentPrimary" | "AccentAmber" | "AccentDanger"
 
 /// <summary>
@@ -35,7 +36,7 @@ internal static class BestAvailableAdvisor
         IReadOnlyList<LivePoolSnapshot> pools,
         IReadOnlyList<BenchmarkModelHint> benchmarkHints)
     {
-        var usable = pools.Where(p => p.Left5h.HasValue || p.LeftWeek.HasValue).ToArray();
+        var usable = pools.Where(p => !p.IsStale && Bottleneck(p) > 0).ToArray();
         if (usable.Length == 0) return null;
 
         static double EffectiveHeadroom(LivePoolSnapshot p)
@@ -64,8 +65,7 @@ internal static class BestAvailableAdvisor
 
             // Balance quality + availability: never recommend a pool below 15 % if a healthier pool exists
             var qualityBonus = minLeft >= 20 && topHint is not null ? topHint.ScorePct * 0.35 : 0;
-            var stalePenalty = p.IsStale ? -25.0 : 0.0;
-            var rankScore = headroom + qualityBonus + stalePenalty;
+            var rankScore = headroom + qualityBonus;
             return (Pool: p, Headroom: headroom, MinLeft: minLeft, TopHint: topHint, RankScore: rankScore);
         })
         .OrderByDescending(x => x.MinLeft >= 15)
@@ -78,11 +78,6 @@ internal static class BestAvailableAdvisor
             ? p.ProviderLabel
             : $"{p.ProviderLabel} · {p.PoolLabel}";
 
-        var quotaParts = new List<string>(2);
-        if (p.Left5h.HasValue) quotaParts.Add($"{Formatters.Percent(p.Left5h)} (5 h)");
-        if (p.LeftWeek.HasValue) quotaParts.Add($"{Formatters.Percent(p.LeftWeek)} sem.");
-        var quotaSummary = string.Join(" · ", quotaParts);
-
         var severity = best.MinLeft < 15 ? "AccentDanger"
             : best.MinLeft < 30 ? "AccentAmber"
             : "AccentSuccess";
@@ -90,18 +85,19 @@ internal static class BestAvailableAdvisor
         if (best.TopHint is { } hint && best.MinLeft >= 15)
         {
             return new BestModelRecommendation(
-                Headline: $"{hint.Model} ({hint.Effort}) en {label}",
-                Detail: $"Disponible: {quotaSummary} · Score en tus benchmarks: {Formatters.Percent(hint.ScorePct)}",
-                TargetProviderTag: p.ProviderKey,
+                Headline: $"{hint.Model} ({Formatters.EffortLabel(hint.Effort)}) en {label}",
+                Detail: $"{Formatters.Percent(hint.ScorePct)} de éxito en {hint.EvaluatedCount} {(hint.EvaluatedCount == 1 ? "corrida" : "corridas")}",
+                TargetProviderTag: p.ProviderKey, TargetPool: p.PoolKey,
                 SeverityKey: severity);
         }
 
+        if (usable.Length == 1 && best.MinLeft >= 15) return null;
         return new BestModelRecommendation(
             Headline: label,
             Detail: best.MinLeft < 15
-                ? $"Todas las ventanas están ajustadas ({quotaSummary})"
-                : $"Mayor margen disponible ahora: {quotaSummary}",
-            TargetProviderTag: p.ProviderKey,
+                ? "Queda poca cuota en los grupos disponibles."
+                : "El grupo con más margen para seguir trabajando.",
+            TargetProviderTag: p.ProviderKey, TargetPool: p.PoolKey,
             SeverityKey: severity);
     }
 }

@@ -233,22 +233,23 @@ public partial class MainWindow
                 : $"v{readyInfo.Asset.Version} lista para instalar."
             : appUpdateHint ?? $"v{AppUpdates.CurrentVersion} · Comprobación automática cada 30 min";
 
-        // Sidebar button ONLY appears when an update is actively downloading or ready (zero idle noise)
-        var showSidebarShortcut = PortableRuntime.IsPortable && (downloadingUpdate || readyUpdate is not null || applyingUpdate);
-        SidebarUpdateButton.Visibility = showSidebarShortcut ? Visibility.Visible : Visibility.Collapsed;
+        // Only one installation action is visible. Dismissing the banner moves it to the sidebar.
+        var pending = PortableRuntime.IsPortable && (downloadingUpdate || readyUpdate is not null || applyingUpdate);
+        var showBanner = pending && activeVersion is not null && dismissedBannerVersion != activeVersion;
+        var showSidebarShortcut = pending && !showBanner;
+        SidebarUpdateButton.Visibility = VisibleWhen(showSidebarShortcut);
+        updateBtn.Visibility = VisibleWhen(PortableRuntime.IsPortable && !pending);
+        statusText.Visibility = VisibleWhen(PortableRuntime.IsPortable && !pending);
+        SettingsUi.VersionText.Visibility = VisibleWhen(!PortableRuntime.IsPortable || pending);
         if (showSidebarShortcut)
         {
-            SidebarUpdateLabel.Text = applyingUpdate ? "Reiniciando…"
+            SidebarUpdateButton.Content = applyingUpdate ? "Reiniciando…"
                 : downloadingUpdate ? $"Bajando {downloadProgressPercent}%"
                 : $"Actualizar v{readyUpdate!.Asset.Version}";
             SidebarUpdateButton.SetResourceReference(ForegroundProperty, "AccentPrimary");
             SidebarUpdateButton.IsEnabled = updateBtn.IsEnabled;
         }
 
-        var showBanner = PortableRuntime.IsPortable &&
-            activeVersion is not null &&
-            (downloadingUpdate || readyUpdate is not null || applyingUpdate) &&
-            dismissedBannerVersion != activeVersion;
         var wasHidden = UpdateBanner.Visibility != Visibility.Visible;
         UpdateBanner.Visibility = showBanner ? Visibility.Visible : Visibility.Collapsed;
         if (!showBanner) return;
@@ -258,12 +259,12 @@ public partial class MainWindow
         var hasNotes = !string.IsNullOrWhiteSpace(activeAsset?.ReleaseNotes);
         UpdateBanner.NotesButton.Visibility = hasNotes && !applyingUpdate ? Visibility.Visible : Visibility.Collapsed;
 
+        UpdateBanner.ActionButton.Visibility = VisibleWhen(!applyingUpdate && !downloadingUpdate);
         if (applyingUpdate)
         {
             UpdateBanner.StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "AccentPrimary");
             UpdateBanner.TitleText.Text = $"Instalando v{activeVersion}…";
             UpdateBanner.DetailText.Text = "QuotaLab se reiniciará en unos segundos.";
-            UpdateBanner.ActionButton.Content = "Reiniciando…";
             UpdateBanner.ActionButton.IsEnabled = false;
             UpdateBanner.DismissButton.Visibility = Visibility.Collapsed;
         }
@@ -272,7 +273,6 @@ public partial class MainWindow
             UpdateBanner.StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "AccentPrimary");
             UpdateBanner.TitleText.Text = $"Descargando v{activeVersion} ({downloadProgressPercent}%)";
             UpdateBanner.DetailText.Text = $"Versión actual v{AppUpdates.CurrentVersion}.";
-            UpdateBanner.ActionButton.Content = $"{downloadProgressPercent}%";
             UpdateBanner.ActionButton.IsEnabled = false;
             UpdateBanner.DismissButton.Visibility = Visibility.Visible;
         }

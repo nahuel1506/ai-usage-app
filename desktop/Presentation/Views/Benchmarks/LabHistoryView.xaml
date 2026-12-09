@@ -1,0 +1,40 @@
+<UserControl x:Class="QuotaLab.Presentation.Views.Benchmarks.LabHistoryView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:QuotaLab.Presentation.Shared">
+        <StackPanel>
+            <DockPanel Margin="0,0,0,8">
+                <ComboBox x:Name="FilterProject" DockPanel.Dock="Left" Width="205" Margin="0,0,12,0"
+                          VerticalAlignment="Top" AutomationProperties.Name="Filtrar por proyecto"
+                          DisplayMemberPath="Label" ToolTip="{Binding SelectedItem.Source, RelativeSource={RelativeSource Self}}"/>
+                <ComboBox x:Name="FilterCategory" MaxWidth="250" HorizontalAlignment="Left" AutomationProperties.Name="Filtrar por tipo de tarea"/>
+            </DockPanel>
+            <TextBlock x:Name="HistorySummary" Style="{StaticResource Meta}" Margin="0,0,0,10"/>
+            <StackPanel x:Name="Statistics" Margin="0,6,0,18" Visibility="Collapsed">
+                <ContentControl Style="{StaticResource SectionHeading}" Content="Resultados por modelo y esfuerzo"
+                                local:Ui.HeaderIcon="{StaticResource IconBarChartGeo}"/>
+                <TextBlock Text="Solo experimentos evaluados. La nota promedia las propuestas puntuadas." TextWrapping="Wrap" Style="{StaticResource Meta}" Margin="0,4,0,8"/>
+                <DataGrid x:Name="ModelStats" Style="{StaticResource ChatQuotaGrid}" MaxHeight="220" AutomationProperties.Name="Resultados por modelo y esfuerzo"
+                          CanUserSortColumns="True" ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                    <DataGrid.Columns>
+                        <DataGridTextColumn Header="Proyecto" Binding="{Binding Project}" Width="1.4*" MinWidth="105"/>
+                        <DataGridTextColumn Header="Tipo" Binding="{Binding Category}" Width="1.4*" MinWidth="106"/>
+                        <DataGridTextColumn Header="Modalidad" Binding="{Binding Method}" Width="148"/>
+                        <DataGridTextColumn Header="Modelo" Binding="{Binding Model}" Width="2*" MinWidth="156" local:Ui.HeaderIcon="{StaticResource IconModelGeo}"/>
+                        <DataGridTextColumn Header="Esfuerzo" Binding="{Binding Effort}" Width="*" MinWidth="82"/>
+                        <DataGridTemplateColumn Header="Skills" Width="88">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <TextBlock Text="{Binding Skills}" ToolTip="{Binding SkillsHint}" VerticalAlignment="Center"/>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
+                        <DataGridTextColumn Header="Propuestas" Binding="{Binding Runs}" Width="86"/>
+                        <DataGridTextColumn Header="Elegidas" Binding="{Binding Wins}" Width="95" local:Ui.HeaderIcon="{StaticResource IconTrophyGeo}"/>
+                        <DataGridTextColumn Header="Nota / 10" Binding="{Binding Average}" Width="80"/>
+                        <DataGridTextColumn Header="Tiempo medio" Binding="{Binding Duration}" Width="130" local:Ui.HeaderIcon="{StaticResource IconTimerGeo}"/>
+                    </DataGrid.Columns>
+                </DataGrid>
+            </StackPanel>
+        </StackPanel>
+</UserControl>

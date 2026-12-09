@@ -110,6 +110,13 @@ internal static partial class BenchmarkStore
 
         var attempt = run.Attempt;
         var eval = run.Evaluation;
+        object Quota(bool weekly)
+        {
+            var raw = weekly ? attempt.Week : attempt.Short;
+            var reading = attempt.Measurement(weekly);
+            return new { status = reading.Status, dropPp = reading.ObservedDrop, beforeAt = raw.Before, afterAt = raw.After };
+        }
+
         var runMeta = new
         {
             schemaVersion = 1,
@@ -153,8 +160,8 @@ internal static partial class BenchmarkStore
             },
             quota = new
             {
-                short5h = new { status = attempt.Short.Status, dropPp = attempt.Short.Drop, beforeAt = attempt.Short.Before, afterAt = attempt.Short.After },
-                weekly = new { status = attempt.Week.Status, dropPp = attempt.Week.Drop, beforeAt = attempt.Week.Before, afterAt = attempt.Week.After },
+                short5h = Quota(false),
+                weekly = Quota(true),
             },
             usage = new
             {
@@ -187,6 +194,15 @@ internal static partial class BenchmarkStore
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }
 
+    // Batches may contain older run-meta files with a numeric drop even for a shared or partial reading.
+    private static BenchmarkReading ReadArtifactQuota(JsonElement run, bool weekly)
+    {
+        var data = run.Get("quota").Get(weekly ? "weekly" : "short5h");
+        var reading = new BenchmarkReading(data.Text("status") ?? "unavailable", data.Number("dropPp"),
+            data.Date("beforeAt"), data.Date("afterAt"), null);
+        return reading.ForAttempt(run.Date("sent") ?? default, run.Date("ended") ?? default, weekly);
+    }
+
     private static void UpdateBatchSummaryLocked(string runArtifactsDir, string taskId, string? batchId)
     {
         var batchDir = Path.GetDirectoryName(runArtifactsDir);
@@ -206,7 +222,8 @@ internal static partial class BenchmarkStore
                 var r = doc.RootElement;
                 var eval = r.Get("evaluation");
                 var skills = r.Get("skills");
-                var quota = r.Get("quota");
+                var shortQuota = ReadArtifactQuota(r, false);
+                var weeklyQuota = ReadArtifactQuota(r, true);
                 var usage = r.Get("usage");
                 var sec = r.Get("security");
                 var summaryObj = new
@@ -226,9 +243,10 @@ internal static partial class BenchmarkStore
                     scorePct = eval.Number("scorePct"),
                     failedTests = TextArray(eval, "failedTests"),
                     durationSeconds = r.Number("durationSeconds"),
-                    quota5hDropPp = quota.Get("short5h").Number("dropPp"),
-                    quota5hStatus = quota.Get("short5h").Text("status"),
-                    quotaWeekDropPp = quota.Get("weekly").Number("dropPp"),
+                    quota5hDropPp = shortQuota.ObservedDrop,
+                    quota5hStatus = shortQuota.Status,
+                    quotaWeekDropPp = weeklyQuota.ObservedDrop,
+                    quotaWeekStatus = weeklyQuota.Status,
                     tokensTotal = usage.Count("tokensTotal"),
                     cacheHitPct = usage.Number("cacheHitPct"),
                     calls = usage.Count("calls"),

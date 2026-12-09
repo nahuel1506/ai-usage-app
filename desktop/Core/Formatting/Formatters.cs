@@ -134,13 +134,29 @@ internal static class Formatters
         _ => value ?? "—",
     };
 
+    private static long? ElapsedSeconds(long? ms) =>
+        ms >= 0 && ms <= long.MaxValue / TimeSpan.TicksPerMillisecond ? ms / 1000 : null;
+
     internal static string FormatDuration(long? ms, bool longFormat = false)
     {
-        if (ms is not > 0) return "—";
-        var ts = TimeSpan.FromMilliseconds(ms.Value);
-        if (longFormat || ts.TotalHours >= 1)
-            return ts.ToString(@"h\:mm\:ss", Locale);
-        return $"{(int)ts.TotalMinutes}:{ts.Seconds:00}";
+        if (ms is not > 0 || ElapsedSeconds(ms) is not { } seconds) return "—";
+        return longFormat || seconds >= 3600
+            ? $"{seconds / 3600}:{seconds / 60 % 60:00}:{seconds % 60:00}"
+            : $"{seconds / 60}:{seconds % 60:00}";
+    }
+
+    internal static string PromptDuration(long? ms)
+    {
+        if (ElapsedSeconds(ms) is not { } total) return "—";
+        if (total < 60) return $"{total} s";
+        var hours = total / 3600;
+        var minutes = total / 60 % 60;
+        var seconds = total % 60;
+        var parts = new List<string>(3);
+        if (hours > 0) parts.Add($"{hours} h");
+        if (minutes > 0) parts.Add($"{minutes} min");
+        if (seconds > 0) parts.Add($"{seconds} s");
+        return string.Join(" ", parts);
     }
 
     internal static string CompactTokens(long tokens) => $"{ShortNumber(tokens)} tok";
@@ -196,8 +212,7 @@ internal static class Formatters
     }
 
     /// <summary>
-    /// Single source of truth for classifying model names into canonical families
-    /// (used by both benchmark engines and presentation badges).
+    /// Classifies model names into canonical families for analytics and benchmarks.
     /// </summary>
     internal static string? ResolveModelFamily(string? modelName)
     {

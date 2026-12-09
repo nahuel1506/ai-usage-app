@@ -8,7 +8,7 @@ using static QuotaLab.Core.Formatting.Formatters;
 namespace QuotaLab.Presentation.Shared;
 
 /// <summary>
-/// Unified, coherent pagination control shared across every tab (Resumen, Chats y análisis, Benchmarks):
+/// Unified, coherent pagination control shared across every tab (Resumen, Chats, Benchmarks):
 /// - Smart numbered page buttons with ellipsis (never 50 buttons, direct jump to first/last/neighbors)
 /// - Optional page-size selector pills (e.g. 15 | 30 | 50) when item count exceeds the smallest page size
 /// - Auto-hides cleanly when everything fits on one page
@@ -16,7 +16,6 @@ namespace QuotaLab.Presentation.Shared;
 internal static class Paginator
 {
     internal static readonly int[] TableSizes = [15, 30, 50];
-    internal static readonly int[] LargeTableSizes = [20, 50, 100];
     internal static readonly int[] CompactTableSizes = [10, 25, 50];
 
     internal static void RenderBar(

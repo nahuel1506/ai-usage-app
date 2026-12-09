@@ -50,6 +50,29 @@ export function isExclusiveInputProvider(provider) {
   return norm === 'antigravity' || norm === 'claude' || norm === 'claudecode';
 }
 
+// Normalize before adding requests. Codex includes cache reads and writes in input.
+// Output already includes reasoning, even when the provider reports a separate counter.
+export function normalizeTokens(usage, provider) {
+  const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+  const input = count(usage.input_tokens);
+  const cacheRead = count(usage.cached_input_tokens) ?? 0;
+  const cacheWrite = count(usage.cache_write_input_tokens) ?? 0;
+  const output = count(usage.output_tokens);
+  const reasoning = count(usage.reasoning_output_tokens) ?? 0;
+  const exclusive = isExclusiveInputProvider(provider);
+  const context = (input ?? 0) + (exclusive ? cacheRead + cacheWrite : 0);
+  const freshInput = context - cacheRead - cacheWrite;
+  const computed = input !== null && output !== null ? context + output : null;
+  const total = count(usage.total_tokens) ?? computed;
+  // An explicit total is evidence even if its parts are missing or contradictory.
+  const billable = computed !== null && total === computed && freshInput >= 0;
+  const composition = billable && reasoning <= output
+    ? { freshInput, cacheRead, cacheWrite, output: output - reasoning, reasoning, samples: 1 }
+    : null;
+  return { context, observedContext: input === null ? null : context, billable, cacheRead, cacheWrite,
+    freshInput: Math.max(0, freshInput), output, reasoning, total, composition };
+}
+
 let externalCatalog = new Map();
 let externalUpdatedAt = null;
 const tariffCache = new Map();
@@ -130,16 +153,9 @@ export function priceRequest(usage, modelName, options = {}) {
     };
   }
 
-  const rawInput = Number.isFinite(usage.input_tokens) ? Math.max(0, usage.input_tokens) : 0;
-  const cacheRead = Number.isFinite(usage.cached_input_tokens) ? Math.max(0, usage.cached_input_tokens) : 0;
-  const cacheWrite = Number.isFinite(usage.cache_write_input_tokens) ? Math.max(0, usage.cache_write_input_tokens) : 0;
-  // Output tokens already include reasoning_output_tokens in both OpenAI and Antigravity records.
-  const output = Number.isFinite(usage.output_tokens) ? Math.max(0, usage.output_tokens) : 0;
-
-  // OpenAI input_tokens is inclusive of cached_input_tokens; Antigravity SQLite f2 and Anthropic Claude Code input_tokens are already exclusive.
-  const inclusiveInput = !isExclusiveInputProvider(options.provider);
-  const freshInput = inclusiveInput ? Math.max(0, rawInput - cacheRead - cacheWrite) : rawInput;
-  const contextTokens = inclusiveInput ? rawInput : rawInput + cacheRead + cacheWrite;
+  const { context: contextTokens, freshInput, cacheRead, cacheWrite, output, billable } =
+    normalizeTokens(usage, options.provider);
+  if (!billable) return { available: false, sku: tariff.sku, reason: 'missing-usage' };
 
   const isLongContext = Boolean(!options.forceStandardRates && tariff.longContext && contextTokens > tariff.longContext.threshold);
   const rates = isLongContext ? tariff.longContext : tariff.standard;
@@ -160,6 +176,7 @@ export function priceRequest(usage, modelName, options = {}) {
     contextTokens,
     freshInputTokens: freshInput,
     cacheReadTokens: cacheRead,
+    cacheWriteTokens: cacheWrite,
     outputTokens: output,
     usd: Number(usd.toFixed(6)),
     cacheSavingsUsd: Number(cacheSavingsUsd.toFixed(6)),
@@ -182,7 +199,7 @@ export function priceRequest(usage, modelName, options = {}) {
 /**
  * Aggregate API cost across all requests in a turn or period.
  */
-export function aggregateCosts(pricedRequests) {
+export function aggregateCosts(pricedRequests, composition = null) {
   let usd = 0;
   let cacheSavingsUsd = 0;
   let inputUsd = 0;
@@ -192,7 +209,7 @@ export function aggregateCosts(pricedRequests) {
   let pricedCount = 0;
   let longContextCount = 0;
   let maxContextTokens = 0;
-  let totalFreshInput = 0;
+  let totalInputPool = 0;
   let totalCacheRead = 0;
   const sources = new Set();
 
@@ -205,14 +222,18 @@ export function aggregateCosts(pricedRequests) {
     cacheReadUsd += item.breakdown.cacheReadUsd;
     cacheWriteUsd += item.breakdown.cacheWriteUsd;
     outputUsd += item.breakdown.outputUsd;
-    totalFreshInput += item.freshInputTokens ?? 0;
+    totalInputPool += item.contextTokens ?? 0;
     totalCacheRead += item.cacheReadTokens ?? 0;
     if (item.tier === 'long-context') longContextCount++;
     if (item.contextTokens > maxContextTokens) maxContextTokens = item.contextTokens;
     if (item.source) sources.add(item.source);
   }
 
-  const totalInputPool = totalFreshInput + totalCacheRead;
+  // A missing tariff does not erase an observed cache read.
+  if (composition) {
+    totalInputPool = composition.freshInput + composition.cacheRead + composition.cacheWrite;
+    totalCacheRead = composition.cacheRead;
+  }
   const cacheHitRatePct = totalInputPool > 0
     ? Number(((totalCacheRead / totalInputPool) * 100).toFixed(1))
     : null;

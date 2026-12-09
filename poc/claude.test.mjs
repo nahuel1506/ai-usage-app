@@ -169,11 +169,14 @@ test('recentClaudeHistory lee proyectos JSONL de Claude Code, deduplica chunks d
 
     // Verify desktopLean omits dead subtrees while keeping all active desktop analytics
     const lean = analyticsSummary(history, Date.now(), 'claude', claudeQuotaPoints([]), undefined, undefined, { desktopLean: true });
-    assert.equal(lean.periods['24h'].observedRequests, 1);
+    assert.equal(lean.periods['30d'].observedRequests, 1);
+    assert.ok(lean.periods['30d'].apiCost.usd > 0);
+    assert.ok(Array.isArray(lean.periods['30d'].quotaHierarchy));
+    assert.deepEqual(Object.keys(lean.periods['24h']), ['quotaAverages']);
     assert.equal('quotaRankings' in lean.periods['24h'], false);
     assert.equal('topPrompts' in lean.periods['24h'], false);
     assert.equal('topChats' in lean.periods['24h'], false);
-    assert.ok(Array.isArray(lean.periods['24h'].byModelEffort));
+    assert.ok(Array.isArray(lean.periods['30d'].byModelEffort));
 
     // Verify incremental byte-offset append parsing picks up newly appended lines without losing earlier turns
     const workspace = { selected: null, fileCache: new Map() };

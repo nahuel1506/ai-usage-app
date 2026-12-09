@@ -5,6 +5,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
@@ -17,7 +18,6 @@ using QuotaLab.Modules.Updates;
 using QuotaLab.Presentation.Charts;
 using QuotaLab.Presentation.Shared;
 using QuotaLab.Presentation.Views.Activity;
-using QuotaLab.Presentation.Views.Benchmarks;
 using QuotaLab.Presentation.Views.Overview;
 using QuotaLab.Presentation.Views.Settings;
 using QuotaLab.Presentation.Views.Shell;
@@ -31,11 +31,18 @@ public partial class MainWindow : Window
     private ActivityView ActivityUi => ActivityPanel;
     private ActivityAggregateView AggregateUi => ActivityPanel.AggregateView;
     private ActivitySingleChatView ChatUi => ActivityPanel.SingleChatView;
-    private BenchmarksView BenchmarksUi => BenchmarksPanel;
-    private BenchmarkRunTabView RunUi => BenchmarksPanel.RunTab;
-    private BenchmarkResultsTabView ResultsUi => BenchmarksPanel.ResultsTab;
-    private BenchmarkValueTabView ValueUi => BenchmarksPanel.ValueTab;
     private SettingsView SettingsUi => SettingsPanel;
+    private bool SettingsOpen => SettingsUi.Visibility == Visibility.Visible;
+    private IInputElement? settingsReturnFocus;
+
+    public static readonly DependencyProperty IsSidebarCompactProperty =
+        DependencyProperty.Register(nameof(IsSidebarCompact), typeof(bool), typeof(MainWindow), new PropertyMetadata(false));
+
+    public bool IsSidebarCompact
+    {
+        get => (bool)GetValue(IsSidebarCompactProperty);
+        private set => SetValue(IsSidebarCompactProperty, value);
+    }
 
     private readonly Dictionary<ProviderKind, ProviderState> providers = new()
     {
@@ -57,14 +64,9 @@ public partial class MainWindow : Window
     };
 
     private ProviderKind activeProvider = ProviderKind.Codex;
-    private ProviderKind? overviewChartProvider = null; // null = "Todos" (all detected providers)
-    private int overviewAllWindowMinutes = 300;
     private string activePage = "overview";
-    private int chatBlocksGranularity = 300;
-    private string activePeriod = "30d";
-    private string activeAnalyticsMode = "5h";
-    private string lastAnalyticsQuotaWindow = "5h";
-    private bool userPickedAnalyticsMode;
+    private string activityWindowScale = "5h";
+    private bool pickedActivityWindow;
     private long sessionSelectionSequence;
     private long turnDetailSequence;
     private bool isDarkTheme;
@@ -72,25 +74,13 @@ public partial class MainWindow : Window
     private bool closing;
     private bool closeReady;
     private bool updatingSessionPicker;
-    private bool suppressPromptSelection;
-    private string? lastOpenedPromptKey;
-    private ChartRenderer.ChatTimelineBar[] lastChatTimelineBars = [];
-    private bool lastChatTimelineWeekly;
     private string interactionSortColumn = nameof(InteractionRow.At);
     private ListSortDirection interactionSortDirection = ListSortDirection.Descending;
 
-    private int ActiveAnalyticsMinutes => activeAnalyticsMode == "week" || IsWeeklyOnly(Current) ? 10080 : 300;
-    private string ActiveComparisonMetric => activeAnalyticsMode switch
-    {
-        "week" => "dropWeek",
-        "api" => "avgTurn",
-        _ => IsWeeklyOnly(Current) ? "dropWeek" : "drop5h",
-    };
+    private int ActivityWindowMinutes =>
+        activityWindowScale == "week" || (!HasCurrentSession && AggregateWeeklyOnly) ? 10080 : 300;
 
-    private ProviderState Current => providers[activeProvider];
-
-    private static bool IsWeeklyOnly(ProviderState state) =>
-        state.LatestSample is { } sample && sample.IsWeeklyOnly;
+    internal ProviderState Current => providers[activeProvider];
 
     public MainWindow()
     {
@@ -98,7 +88,7 @@ public partial class MainWindow : Window
         ClampWindowToWorkArea();
         WireChildViews();
 
-        SidebarVersionText.Text = $"v{AppUpdates.CurrentVersion}";
+        SettingsUi.VersionText.Text = $"v{AppUpdates.CurrentVersion}" + (System.IO.File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, "build.ps1")) ? " · Local" : "");
         SourceInitialized += (_, _) => TryEnableNativeRoundedCorners();
         StateChanged += (_, _) => SyncWindowChromeState();
         SyncWindowChromeState();
@@ -113,7 +103,7 @@ public partial class MainWindow : Window
         searchDebounce.Tick += (_, _) =>
         {
             searchDebounce.Stop();
-            if (ChatUi.InteractionsGrid is not null && Current.PendingSession is null)
+            if (IsSingleChatSelected() && Current.PendingSession is null)
             {
                 Current.PromptsPager.Reset();
                 RenderInteractions();
@@ -121,13 +111,13 @@ public partial class MainWindow : Window
         };
 
         var savedSettings = AppSettings.Load();
+        InitializeExplorer();
+        SetSidebarCompact(savedSettings.SidebarCollapsed, remember: false);
+        InitializeChatPoolPicker();
         activeThemeId = ThemeManager.Resolve(savedSettings.ThemeId).Id;
-        ApplyTheme(savedSettings.DarkTheme ?? ThemeManager.DetectSystemDarkTheme(), activeThemeId, animate: false);
+        ApplyTheme(savedSettings.DarkTheme ?? ThemeManager.DetectSystemDarkTheme(), activeThemeId);
         InitializeTrayAndPreferences();
         ShowInteractionSort();
-        UpdatePeriodButtons();
-        UpdateAnalyticsModeButtons();
-        UpdateOverviewChartButtons();
         SelectProvider(ProviderKind.Codex, refreshView: false);
         SelectPage("overview", animate: false);
         ApplyProviderAvailability();
@@ -140,6 +130,36 @@ public partial class MainWindow : Window
 
     private void HandleWindowKeyDown(object sender, KeyEventArgs e)
     {
+        if (SettingsOpen)
+        {
+            if (e.Key == Key.Escape && Keyboard.FocusedElement is not ComboBox { IsDropDownOpen: true })
+            {
+                CloseSettings();
+                e.Handled = true;
+            }
+            return;
+        }
+        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.OemComma)
+        {
+            OpenSettings();
+            e.Handled = true;
+            return;
+        }
+        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.K or Key.D1 or Key.D2 or Key.D3)
+        {
+            if (e.Key == Key.K)
+            {
+                CloseInteractionDetail(this, new RoutedEventArgs());
+                FindActivityProject();
+            }
+            else
+            {
+                var target = e.Key switch { Key.D1 => "overview", Key.D3 => "benchmarks", _ => "activity" };
+                if (activePage != target || PromptDetailModal.IsVisible) SelectPage(target);
+            }
+            e.Handled = true;
+            return;
+        }
         if (PromptDetailModal?.Visibility == Visibility.Visible)
         {
             if (e.Key == Key.Escape)
@@ -148,7 +168,7 @@ public partial class MainWindow : Window
                 e.Handled = true;
                 return;
             }
-            if (Keyboard.FocusedElement is not TextBox)
+            if (Keyboard.FocusedElement is not TextBox && !PromptDetailModal.DetailTabs.IsKeyboardFocusWithin)
             {
                 if (e.Key == Key.Left && PromptDetailModal.PrevPromptBtn.IsEnabled && PromptDetailModal.PromptNavGroup.Visibility == Visibility.Visible)
                 {
@@ -164,40 +184,61 @@ public partial class MainWindow : Window
                 }
             }
         }
-        else if (e.Key == Key.Left && (Keyboard.Modifiers & ModifierKeys.Alt) == ModifierKeys.Alt &&
-            activePage == "activity" && IsSingleChatSelected())
+        else if (ProjectExplorer.HasQuery && e.Key == Key.Escape)
         {
-            BackToAllChats(sender, new RoutedEventArgs());
+            CloseExplorerSearch();
+            e.Handled = true;
+        }
+        else if (activePage == "activity")
+        {
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (Keyboard.Modifiers != ModifierKeys.Alt || key is not (Key.Left or Key.Right or Key.Up)) return;
+            CloseExplorerSearch();
+            if (key == Key.Up) NavigateUp();
+            else NavigateHistory(key == Key.Right);
             e.Handled = true;
         }
     }
 
     private void HandleWindowMouseDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.ChangedButton != MouseButton.XButton1) return;
+        if (e.ChangedButton is not (MouseButton.XButton1 or MouseButton.XButton2)) return;
+        if (SettingsOpen)
+        {
+            if (e.ChangedButton == MouseButton.XButton1) CloseSettings();
+            e.Handled = true;
+            return;
+        }
         if (PromptDetailModal?.Visibility == Visibility.Visible)
         {
-            CloseInteractionDetail(sender, new RoutedEventArgs());
+            if (e.ChangedButton == MouseButton.XButton1) CloseInteractionDetail(sender, new RoutedEventArgs());
             e.Handled = true;
         }
-        else if (activePage == "activity" && IsSingleChatSelected())
+        else if (activePage == "activity")
         {
-            BackToAllChats(sender, new RoutedEventArgs());
+            CloseExplorerSearch();
+            NavigateHistory(e.ChangedButton == MouseButton.XButton2);
             e.Handled = true;
         }
     }
 
     private void WireChildViews()
     {
+        BenchmarksPanel.Preparing += WireBenchmarkViews;
         TitleBarUi.RefreshRequested += Refresh;
         TitleBarUi.ToggleRecordingRequested += ToggleRecording;
         TitleBarUi.ToggleThemeRequested += ToggleTheme;
-        TitleBarUi.OpenSettingsRequested += OpenPreferences;
         TitleBarUi.MinimizeRequested += (_, _) => WindowState = WindowState.Minimized;
         TitleBarUi.MaximizeRestoreRequested += (_, _) =>
             WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
         TitleBarUi.CloseRequested += (_, _) => Close();
 
+        SettingsUi.CloseRequested += (_, _) => CloseSettings();
+        SettingsUi.SettingsTabs.SelectionChanged += (_, args) =>
+        {
+            if (SettingsOpen && args.OriginalSource == SettingsUi.SettingsTabs) RefreshSettingsSection();
+        };
+        SettingsUi.PaletteChosen += SelectThemePreset;
         SettingsUi.SelectColorModeRequested += SelectSettingsColorMode;
         SettingsUi.PreferenceChangedRequested += OnSettingsPreferenceChanged;
         SettingsUi.TestNotificationRequested += OnTestNotificationClicked;
@@ -217,6 +258,12 @@ public partial class MainWindow : Window
         UpdateBanner.NotesRequested += ShowUpdateNotes;
         UpdateBanner.DismissRequested += DismissUpdateBanner;
 
+        OverviewUi.OpenPlanValue.Click += (_, _) =>
+        {
+            if (selectedOverviewGroup is { } group) valueProvider = group.Provider;
+            SelectPage("benchmarks");
+            if (BenchmarksUi.BmValueTab.Visibility == Visibility.Visible) BenchmarksUi.BmValueTab.IsSelected = true;
+        };
         OverviewUi.CodexSetupButton.Click += LocateCodex;
         OverviewUi.ProviderLocateCodexButton.Click += LocateCodex;
         OverviewUi.ProviderLocateAgyButton.Click += LocateAgy;
@@ -226,119 +273,26 @@ public partial class MainWindow : Window
         OverviewUi.ClaudeSetupButton.Click += SetupClaude;
         OverviewUi.ClaudeLocateButton.Click += LocateClaude;
         OverviewUi.JumpToProviderActivityRequested += JumpToProviderActivity;
-        OverviewUi.SelectOverviewChartProviderRequested += SelectOverviewChartProvider;
-        OverviewUi.SelectOverviewChartWindowRequested += SelectOverviewChartWindow;
-        OverviewUi.ChartSizeChangedRequested += ChartSizeChanged;
+        WireOverviewInteractions();
 
-        ActivityUi.SwitchProviderRequested += SwitchProvider;
-        ActivityUi.ToggleExplorerPaneRequested += ToggleExplorerPane;
-        ActivityUi.SearchExplorerRequested += SearchExplorer;
+        AgentNavigation.AgentRequested += SwitchProvider;
 
-        AggregateUi.SelectPeriodRequested += SelectPeriod;
-        AggregateUi.ClearProjectScopeRequested += ClearProjectScope;
-        AggregateUi.SelectAnalyticsUnitRequested += SelectAnalyticsUnit;
-        AggregateUi.SelectAnalyticsWindowRequested += SelectAnalyticsWindow;
-        AggregateUi.ChartSizeChangedRequested += ChartSizeChanged;
 
-        ChatUi.BackToAllChatsRequested += BackToAllChats;
-        ChatUi.OpenChatParentProjectRequested += OpenChatParentProject;
-        ChatUi.ClearChatBlockFilterRequested += ClearChatBlockFilter;
+        ChatUi.HistoryRequested += ToggleChatHistory;
+        ChatUi.ChatPeriods.ParentProject.Click += (_, _) => NavigateUp();
         ChatUi.ResetInteractionSortRequested += ResetInteractionSort;
-        ChatUi.SelectChatBlockGranularityRequested += SelectChatBlockGranularity;
         ChatUi.UseBenchmarkChatRequested += UseBenchmarkChat;
-        ChatUi.ExpandAnalyticsSectionRequested += ExpandAnalyticsSection;
-        ChatUi.ClickInteractionRowRequested += ClickInteractionRow;
-        ChatUi.ChangeChatQuotaPoolRequested += ChangeChatQuotaPool;
-        ChatUi.FilterInteractionsRequested += FilterInteractions;
-        ChatUi.SelectInteractionRequested += SelectInteraction;
-        ChatUi.ChartSizeChangedRequested += ChartSizeChanged;
+        ChatUi.PromptRequested += () =>
+        {
+            if (ChatUi.InteractionsGrid.SelectedItem is InteractionRow row) OpenPromptModalFromChatRow(row);
+        };
         ChatUi.SortInteractionsRequested += SortInteractions;
         ChatUi.SearchInteractionsRequested += SearchInteractions;
 
         PromptDetailModal.CloseInteractionDetailRequested += CloseInteractionDetail;
         PromptDetailModal.UseBenchmarkPromptRequested += UseBenchmarkPrompt;
-        PromptDetailModal.OpenParentChatRequested += OpenParentChatFromModal;
         PromptDetailModal.NavigatePrevPromptRequested += NavigatePrevPrompt;
         PromptDetailModal.NavigateNextPromptRequested += NavigateNextPrompt;
-
-        BenchmarksUi.SelectBenchmarkTabRequested += SelectBenchmarkTab;
-
-        RunUi.AddVersusContenderRequested += AddVersusContender;
-        RunUi.SweepBaseModelEffortsRequested += SweepBaseModelEfforts;
-        RunUi.ResetVersusSlotsRequested += ResetVersusSlots;
-        RunUi.SelectGlobalSkillsModeRequested += SelectGlobalSkillsMode;
-        RunUi.SelectBenchmarkTimeoutPresetRequested += SelectBenchmarkTimeoutPreset;
-        RunUi.ToggleBenchmarkSkillsDrawerRequested += ToggleBenchmarkSkillsDrawer;
-        RunUi.StepBenchmarkRoundsRequested += StepBenchmarkRounds;
-        RunUi.EditBenchmarkRoundsRequested += EditBenchmarkRounds;
-        RunUi.CommitBenchmarkRoundsRequested += CommitBenchmarkRounds;
-        RunUi.EditBenchmarkTimeoutRequested += EditBenchmarkTimeout;
-        RunUi.CommitBenchmarkTimeoutRequested += CommitBenchmarkTimeout;
-        RunUi.FilterBenchmarkSkillsRequested += FilterBenchmarkSkills;
-        RunUi.ToggleBenchmarkParallelRequested += ToggleBenchmarkParallel;
-        RunUi.BrowseCustomBaseDirRequested += BrowseCustomBaseDir;
-        RunUi.BrowseCustomEvalDirRequested += BrowseCustomEvalDir;
-        RunUi.CancelBenchmarkAttemptRequested += CancelBenchmarkAttempt;
-        RunUi.ClearBenchmarkSkillsRequested += ClearBenchmarkSkills;
-        RunUi.ClearTaskQueueRequested += ClearTaskQueue;
-        RunUi.CopyBenchmarkTaskRequested += CopyBenchmarkTask;
-        RunUi.ImportBenchmarkResultRequested += ImportBenchmarkResult;
-        RunUi.OpenBenchmarkTaskSourceRequested += OpenBenchmarkTaskSource;
-        RunUi.QueueAllNativeTasksRequested += QueueAllNativeTasks;
-        RunUi.QueueFrontierTasksRequested += QueueFrontierTasks;
-        RunUi.ReloadBenchmarkModelsRequested += ReloadBenchmarkModels;
-        RunUi.ReloadBenchmarkSkillsRequested += ReloadBenchmarkSkills;
-        RunUi.ResumeBenchmarkQuotaWaitRequested += ResumeBenchmarkQuotaWait;
-        RunUi.RunBenchmarkSuiteRequested += RunBenchmarkSuite;
-        RunUi.ResumePendingQueueRequested += ResumePendingQueue;
-        RunUi.DiscardPendingQueueRequested += DiscardPendingQueue;
-        RunUi.InstallMissingDepRequested += OnInstallMissingBenchmarkDepClicked;
-        RunUi.LocateMissingDepRequested += OnLocateMissingBenchmarkDepClicked;
-        RunUi.SaveBenchmarkRequested += SaveBenchmark;
-        RunUi.SelectAllBenchmarkSkillsRequested += SelectAllBenchmarkSkills;
-        RunUi.SelectBenchmarkSkillsFolderRequested += SelectBenchmarkSkillsFolder;
-        RunUi.JumpToBenchmarkResultsTabRequested += JumpToBenchmarkResultsTab;
-        RunUi.TogglePauseAllBenchmarksRequested += TogglePauseAllBenchmarks;
-        RunUi.StopBenchmarkSuiteRequested += StopBenchmarkSuite;
-        RunUi.ToggleBenchmarkQuotaPauseRequested += ToggleBenchmarkQuotaPause;
-        RunUi.ToggleBenchmarkSkillCheckRequested += ToggleBenchmarkSkillCheck;
-        RunUi.SelectBenchmarkQuotaPausePctRequested += SelectBenchmarkQuotaPausePct;
-        RunUi.SelectBenchmarkSkillGroupRequested += SelectBenchmarkSkillGroup;
-        RunUi.SelectBenchmarkTaskRequested += SelectBenchmarkTask;
-        RunUi.SelectCustomEvalModeRequested += SelectCustomEvalMode;
-        RunUi.SelectManualBenchmarkTaskRequested += SelectManualBenchmarkTask;
-        RunUi.SelectVersusRaceRequested += SelectVersusRace;
-
-        ResultsUi.ToggleBenchmarkParetoRequested += ToggleBenchmarkPareto;
-        ResultsUi.ClearAllBenchmarksRequested += ClearAllBenchmarks;
-        ResultsUi.ClearLeaderboardEffortsRequested += ClearLeaderboardEfforts;
-        ResultsUi.ClearLeaderboardModelsRequested += ClearLeaderboardModels;
-        ResultsUi.ExportBenchmarksCsvRequested += ExportBenchmarksCsv;
-        ResultsUi.ExportBenchmarksJsonRequested += ExportBenchmarksJson;
-        ResultsUi.ImportBenchmarksJsonRequested += ImportBenchmarksJson;
-        ResultsUi.JumpToBenchmarkRunTabRequested += JumpToBenchmarkRunTab;
-        ResultsUi.SelectAllLeaderboardEffortsRequested += SelectAllLeaderboardEfforts;
-        ResultsUi.SelectAllLeaderboardModelsRequested += SelectAllLeaderboardModels;
-        ResultsUi.SelectAntigravityLeaderboardModelsRequested += SelectAntigravityLeaderboardModels;
-        ResultsUi.SelectBenchmarkUnitRequested += SelectBenchmarkUnit;
-        ResultsUi.SelectBenchmarkWindowRequested += SelectBenchmarkWindow;
-        ResultsUi.SelectClaudeLeaderboardModelsRequested += SelectClaudeLeaderboardModels;
-        ResultsUi.SelectCodexLeaderboardModelsRequested += SelectCodexLeaderboardModels;
-        ResultsUi.SelectRecentRunsScopeRequested += SelectRecentRunsScope;
-        ResultsUi.SelectHeatmapFilterRequested += SelectHeatmapFilter;
-        ResultsUi.ExpandTestHeatmapRequested += ExpandTestHeatmap;
-        ResultsUi.ClickBenchmarkRunRowRequested += ClickBenchmarkRunRow;
-        ResultsUi.ClickLeaderboardRowRequested += ClickLeaderboardRow;
-        ResultsUi.FilterBenchmarksRequested += FilterBenchmarks;
-        ResultsUi.SelectBenchmarkRunRequested += SelectBenchmarkRun;
-        ResultsUi.SelectLeaderboardEntryRequested += SelectLeaderboardEntry;
-        ResultsUi.ChartSizeChangedRequested += ChartSizeChanged;
-
-        ValueUi.ClickTranslatePresetRequested += ClickTranslatePreset;
-        ValueUi.SelectValueProviderRequested += SelectValueProvider;
-        ValueUi.SelectValueCalibSourceRequested += SelectValueCalibSource;
-        ValueUi.EditBenchmarkValueMonthlyRequested += EditBenchmarkValueMonthly;
-        ValueUi.EditValueTranslateUsdRequested += EditValueTranslateUsd;
     }
 
     private void ClampWindowToWorkArea()
@@ -392,7 +346,7 @@ public partial class MainWindow : Window
 
     private void ToggleTheme(object sender, RoutedEventArgs e)
     {
-        ApplyTheme(!isDarkTheme, activeThemeId, animate: true);
+        ApplyTheme(!isDarkTheme, activeThemeId);
         AppSettings.SaveTheme(isDarkTheme, activeThemeId);
         RefreshAfterThemeChange();
     }
@@ -401,22 +355,21 @@ public partial class MainWindow : Window
     {
         var resolved = ThemeManager.Resolve(themeId).Id;
         if (string.Equals(resolved, activeThemeId, StringComparison.OrdinalIgnoreCase)) return;
-        ApplyTheme(isDarkTheme, resolved, animate: true);
+        ApplyTheme(isDarkTheme, resolved);
         AppSettings.SaveTheme(isDarkTheme, activeThemeId);
         RefreshAfterThemeChange();
     }
 
     private void SelectSettingsColorMode(object sender, RoutedEventArgs e)
     {
-        if (sender is not Button { Tag: string mode }) return;
-        var dark = string.Equals(mode, "dark", StringComparison.OrdinalIgnoreCase);
+        if (sender is not CheckBox { IsChecked: bool dark }) return;
         if (dark == isDarkTheme) return;
-        ApplyTheme(dark, activeThemeId, animate: true);
+        ApplyTheme(dark, activeThemeId);
         AppSettings.SaveTheme(isDarkTheme, activeThemeId);
         RefreshAfterThemeChange();
     }
 
-    private void ApplyTheme(bool dark, string? themeId = null, bool animate = false)
+    private void ApplyTheme(bool dark, string? themeId = null)
     {
         isDarkTheme = dark;
         activeThemeId = ThemeManager.Resolve(themeId ?? activeThemeId).Id;
@@ -426,21 +379,12 @@ public partial class MainWindow : Window
         TitleBarUi.ThemeIcon.SetResourceReference(System.Windows.Shapes.Path.DataProperty, dark ? "IconSunGeo" : "IconMoonGeo");
         TitleBarUi.ThemeButton.ToolTip = dark ? "Cambiar a tema claro" : "Cambiar a tema oscuro";
 
-        // Harmonize titlebar QuotaLab brand squircle with active 2+1 palette
-        var grad = new LinearGradientBrush(
-            Ui.ThemeSolid("BrandStart").Color,
-            Ui.ThemeSolid("BrandEnd").Color,
-            new Point(0, 0),
-            new Point(1, 1));
-        grad.Freeze();
-        TitleBarUi.BrandBadge.Background = grad;
-
-        if (animate) Motion.CrossfadeTheme(WorkspaceHost);
     }
 
     private void RefreshAfterThemeChange()
     {
-        InvalidateLeaderboardFilterMenus();
+        InvalidateLeaderboardFilters();
+        RenderActivityScopeTree(Current);
 
         switch (activePage)
         {
@@ -448,58 +392,43 @@ public partial class MainWindow : Window
                 DrawVisibleCharts();
                 break;
             case "activity":
-                RenderActivityScopeTree(Current);
-                if (IsSingleChatSelected())
-                {
-                    RenderInteractions();
-                    RenderSessionComparison();
-                }
-                else
-                {
-                    RenderCostAnalytics();
-                    RenderAnalyticsPage();
-                }
+                RenderActivityContent();
                 break;
             case "benchmarks":
-                RenderBenchmarks();
-                if (IsVersusVisible) RenderVersus();
-                if (IsValueTabVisible) RenderBenchmarkValueTab();
+                RenderBenchmarkWorkspace();
                 break;
-            case "settings":
-                RenderSettingsPage();
-                break;
+        }
+        if (SettingsOpen)
+        {
+            SettingsUi.ShowAppearance(isDarkTheme, activeThemeId);
+            if (SettingsUi.AgentsTab.IsSelected) RenderProviderDiagnostics();
         }
     }
 
-    private void SwitchProvider(object sender, RoutedEventArgs e)
+    private void SwitchProvider(string tag)
     {
-        var next = ProviderKindExtensions.FromTag((string)((Button)sender).Tag);
+        var next = ProviderKindExtensions.FromTag(tag);
         if (benchmarkSuiteRunning || next == activeProvider || !providers[next].Detected) return;
         SelectProvider(next, refreshView: true);
     }
 
     private void JumpToProviderActivity(object sender, RoutedEventArgs e)
     {
-        if (benchmarkSuiteRunning) return;
-        var next = ProviderKindExtensions.FromTag((string)((Button)sender).Tag);
-        if (!providers[next].Detected) return;
-        if (next != activeProvider)
-        {
-            activeProvider = next;
-            userPickedAnalyticsMode = false;
-            UpdateProviderLabels();
-            if (Current.LatestSample is { } latest) UpdateSourcesView(Current, latest);
-            else ClearProviderView();
-            RenderInteractionIndex(Current, renderContent: false);
-        }
-        SelectPage("activity");
+        if (benchmarkSuiteRunning || sender is not Button button) return;
+        var provider = ProviderKindExtensions.FromTag(button.Tag as string);
+        if (!providers[provider].Detected) return;
+        var pool = button.CommandParameter as string ?? provider.DefaultPool();
+        var limits = providers[provider].QuotaFor(pool);
+        var minutes = limits.HasFiveHours ? 300 : 10080;
+        OpenQuotaWindow(provider, pool, minutes);
     }
 
     private void SelectProvider(ProviderKind kind, bool refreshView)
     {
+        ProjectExplorer.ClearSearch();
         CloseInteractionDetail(this, new RoutedEventArgs());
         activeProvider = kind;
-        userPickedAnalyticsMode = false;
+        pickedActivityWindow = false;
         UpdateProviderLabels();
         UpdateActivityChrome();
         UpdateButtons();
@@ -510,7 +439,7 @@ public partial class MainWindow : Window
         RefreshTopStatus();
         if (state.LatestSample is { } latest)
         {
-            RenderOverviewProvider(state, latest);
+            RefreshOverview();
             UpdateSourcesView(state, latest);
         }
         else
@@ -520,23 +449,13 @@ public partial class MainWindow : Window
         RenderInteractionIndex(state, renderContent: false);
         if (activePage == "activity")
         {
-            if (IsSingleChatSelected())
-            {
-                RenderInteractions();
-                RenderSessionComparison();
-            }
-            else
-            {
-                RenderCostAnalytics();
-                RenderAnalyticsPage();
-            }
+            RenderActivityScopeTree(state, reveal: true);
+            RenderActivityContent();
             _ = Dispatcher.InvokeAsync(RedrawActiveCharts, DispatcherPriority.Loaded);
         }
         else if (activePage == "benchmarks")
         {
-            RenderBenchmarks();
-            if (IsVersusVisible) RenderVersus();
-            if (IsValueTabVisible) RenderBenchmarkValueTab();
+            RenderBenchmarkWorkspace();
         }
     }
 
@@ -545,38 +464,76 @@ public partial class MainWindow : Window
         SyncWindowMode(Current);
     }
 
+    private void OpenSettingsClicked(object sender, RoutedEventArgs e) => OpenSettings();
+
+    private void OpenSettings()
+    {
+        if (SettingsOpen) return;
+        settingsReturnFocus = Keyboard.FocusedElement;
+        SettingsUi.Visibility = Visibility.Visible;
+        RenderSettingsPreferences();
+        SettingsUi.CloseDialogButton.Focus();
+        Motion.RevealView(SettingsUi.DialogSurface, offsetY: 3, durationMs: 120);
+    }
+
+    private void CloseSettings()
+    {
+        if (!SettingsOpen) return;
+        SettingsUi.Visibility = Visibility.Collapsed;
+        if (settingsReturnFocus is UIElement { IsVisible: true, IsEnabled: true, Focusable: true } previous)
+            Keyboard.Focus(previous);
+        else if (SettingsNav.IsVisible) SettingsNav.Focus();
+        else SidebarToggle.Focus();
+        settingsReturnFocus = null;
+    }
+
+    private void SetSidebarCompact(bool compact, bool remember = true)
+    {
+        IsSidebarCompact = compact;
+        WorkspaceSidebar.Width = compact ? 54 : 166;
+        SidebarBrand.Visibility = VisibleWhen(!compact);
+        SidebarToggle.ToolTip = compact ? "Expandir barra lateral" : "Contraer barra lateral";
+        System.Windows.Automation.AutomationProperties.SetName(SidebarToggle, (string)SidebarToggle.ToolTip);
+        if (remember) AppSettings.Update(s => s.SidebarCollapsed = compact);
+    }
+
+    private void ToggleSidebar(object sender, RoutedEventArgs e) => SetSidebarCompact(!IsSidebarCompact);
+
+    private void UpdateChatAgents()
+    {
+        AgentNavigation.Visibility = VisibleWhen(activePage == "activity" && providers.Values.Any(state => state.Detected));
+        foreach (var state in providers.Values)
+            AgentNavigation.For(state.Kind.Tag()).Button.Visibility = VisibleWhen(state.Detected);
+    }
+
     private void Navigate(object sender, RoutedEventArgs e)
     {
         var target = (string)((Button)sender).Tag;
-        if (target == "activity" && activePage == "activity" && IsSingleChatSelected())
-        {
-            BackToAllChats(sender, e);
-            return;
-        }
-        SelectPage(target);
+        CloseExplorerSearch();
+        if (target != "activity" || activePage != target) SelectPage(target);
     }
 
     private void SelectPage(string mode, bool animate = true)
     {
         CloseInteractionDetail(this, new RoutedEventArgs());
         var changed = !string.Equals(activePage, mode, StringComparison.Ordinal);
+        if (mode == "benchmarks") BenchmarksPanel.Open();
         activePage = mode;
-        TitleBarUi.PageTitle.Text = mode switch
-        {
-            "overview" => "Resumen",
-            "activity" => "Chats y análisis",
-            "benchmarks" => "Benchmarks",
-            "settings" => "Configuración",
-            _ => "Resumen",
-        };
+        UpdateBenchmarkBadge();
         OverviewPanel.Visibility = mode == "overview" ? Visibility.Visible : Visibility.Collapsed;
-        ActivityPanel.Visibility = mode == "activity" ? Visibility.Visible : Visibility.Collapsed;
+        ProjectExplorer.Visibility = ActivityPanel.Visibility = VisibleWhen(mode == "activity");
+        UpdateChatAgents();
+        ProjectExplorer.ClearSearch();
+        explorerSearchTimer.Stop();
         BenchmarksPanel.Visibility = mode == "benchmarks" ? Visibility.Visible : Visibility.Collapsed;
-        SettingsPanel.Visibility = mode == "settings" ? Visibility.Visible : Visibility.Collapsed;
-        MainScroll.Visibility = mode == "activity" ? Visibility.Collapsed : Visibility.Visible;
+        MainScroll.Visibility = VisibleWhen(mode == "overview");
 
-        Ui.ApplySegmentedSelection(mode, OverviewNav, ActivityNav, BenchmarksNav, SettingsNav);
-        Ui.SetButtonSelection(TitleBarUi.SettingsButton, mode == "settings");
+        foreach (var destination in new[] { OverviewNav, ActivityNav, BenchmarksNav })
+        {
+            var current = Equals(destination.Tag, mode);
+            Selector.SetIsSelected(destination, current);
+            System.Windows.Automation.AutomationProperties.SetItemStatus(destination, current ? "Página actual" : "");
+        }
         UpdateActivityChrome();
         UpdateButtons();
         RefreshTopStatus();
@@ -587,44 +544,26 @@ public partial class MainWindow : Window
         {
             "activity" => ActivityPanel,
             "benchmarks" => BenchmarksPanel,
-            "settings" => SettingsPanel,
             _ => OverviewPanel,
         };
-        if (animate && changed) Motion.RevealView(activePanel);
+        if (animate && changed) Motion.RevealView(activePanel, offsetY: 2, durationMs: 130);
 
         if (mode == "overview")
         {
-            foreach (var p in providers.Values)
-                if (p.LatestSample is { } s) RenderOverviewProvider(p, s, refreshRollup: false);
-            RenderUnifiedOverviewRollup();
+            RefreshOverview();
             DrawVisibleCharts();
         }
         else if (mode == "activity")
         {
+            RenderActivityScopeTree(Current, reveal: changed);
             SyncWindowMode(Current);
-            RenderActivityScopeTree(Current);
-            if (IsSingleChatSelected())
-            {
-                RenderInteractions();
-                RenderSessionComparison();
-            }
-            else
-            {
-                RenderCostAnalytics();
-                RenderAnalyticsPage();
-            }
+            RenderActivityContent();
             _ = Dispatcher.InvokeAsync(RedrawActiveCharts, DispatcherPriority.Loaded);
         }
         else if (mode == "benchmarks")
         {
-            RenderBenchmarks();
-            if (IsVersusVisible) RenderVersus();
-            if (IsValueTabVisible) RenderBenchmarkValueTab();
+            RenderBenchmarkWorkspace();
             _ = Dispatcher.InvokeAsync(RedrawActiveCharts, DispatcherPriority.Loaded);
-        }
-        else if (mode == "settings")
-        {
-            RenderSettingsPage();
         }
     }
 
@@ -634,74 +573,14 @@ public partial class MainWindow : Window
         resizeDebounce.Start();
     }
 
-    private void ExpandAnalyticsSection(object sender, RoutedEventArgs e)
-    {
-        if (ReferenceEquals(sender, e.OriginalSource))
-            _ = Dispatcher.InvokeAsync(RedrawActiveCharts, DispatcherPriority.Loaded);
-    }
-
     private void RedrawActiveCharts()
     {
-        if (AggregateUi.CostBarChart.IsVisible)
-        {
-            var trendKey = activePeriod == "24h" ? "7d" : activePeriod;
-            var trendPeriod = Current.CurrentAnalytics.Get("periods").Get(trendKey);
-            if (trendPeriod.ValueKind == JsonValueKind.Object)
-                ChartRenderer.DrawCostBarChart(AggregateUi.CostBarChart, AggregateUi.CostBarEmpty, trendPeriod);
-        }
-        if (ActivityPanel.Visibility == Visibility.Visible && AggregateUi.Visibility == Visibility.Visible)
-        {
-            var period = Current.CurrentAnalytics.Get("periods").Get(activePeriod);
-            if (period.ValueKind == JsonValueKind.Object)
-            {
-                var isApi = activeAnalyticsMode == "api" || !Current.QuotaFor().Any;
-                var chartMode = isApi ? "api" : activeAnalyticsMode;
-                if (AggregateUi.QuotaBlocksChart.IsVisible)
-                {
-                    var activeMinutes = ActiveAnalyticsMinutes;
-                    var blocks = GetScopedQuotaBlocks(period, activeMinutes, SelectedProjectFilter());
-                    DrawUsageQuotaChart(blocks, activeMinutes, SelectedProjectFilter() is not null);
-                }
-                if (AggregateUi.ContextImpactChart.IsVisible)
-                    ChartRenderer.DrawContextImpactChart(AggregateUi.ContextImpactChart, AggregateUi.ContextImpactEmpty,
-                        AggregateUi.ContextImpactInsight, period.Rows("contextBuckets"), chartMode);
-                if (AggregateUi.ModelComparisonChart.IsVisible)
-                    ChartRenderer.DrawModelComparisonChart(AggregateUi.ModelComparisonChart, AggregateUi.ModelComparisonEmpty,
-                        SelectedModelEffortScope(period).Rows("byModelEffort"), ActiveComparisonMetric, Current.QuotaFor());
-                if (AggregateUi.TokenCompositionChart is not null && AggregateUi.TokenCompositionChart.IsVisible)
-                    ChartRenderer.DrawTokenCompositionDonut(AggregateUi.TokenCompositionChart, AggregateUi.TokenCompositionLegend, AggregateUi.TokenCompositionEmpty, period);
-            }
-        }
-        if (ChatUi.ChatQuotaBlocksChart is not null && ChatUi.ChatQuotaBlocksChart.IsVisible)
-            RedrawChatQuotaBlocksChart();
-        if (ChatUi.SessionCompChart.IsVisible)
-        {
-            var comp = Current.CurrentInteractions.Rows("sessionModelComparison");
-            var quota = Current.QuotaFor(SelectedChatQuotaPool());
-            ChartRenderer.DrawModelComparisonChart(ChatUi.SessionCompChart, ChatUi.SessionCompEmpty, comp,
-                quota.HasFiveHours ? "drop5h" : "dropWeek", quota);
-        }
-        if (ResultsUi.BenchmarkScatterChart is not null && ResultsUi.BenchmarkScatterChart.IsVisible)
+        if (MountedBenchmarks?.ResultsTab.BenchmarkScatterChart.IsVisible == true)
             RedrawBenchmarkScatter();
         DrawVisibleCharts();
     }
 
-    private void DrawVisibleCharts()
-    {
-        if (OverviewPanel.Visibility != Visibility.Visible) return;
-        if (overviewChartProvider is { } single)
-        {
-            ChartRenderer.DrawQuotaChart(OverviewUi.OverviewChart, OverviewUi.OverviewEmpty,
-                OverviewUi.OverviewMultiLegend, providers[single]);
-        }
-        else
-        {
-            ChartRenderer.DrawMultiProviderQuotaChart(OverviewUi.OverviewChart, OverviewUi.OverviewEmpty,
-                OverviewUi.OverviewMultiLegend, DetectedProviders(), overviewAllWindowMinutes);
-        }
-    }
-
-    internal void NotifyRecoverableError(Exception error)
+    internal void NotifyRecoverableError()
     {
         if (closing || TitleBarUi?.Status is null) return;
         SetStatusDisplay("Se recuperó de un error interno (detalle guardado en crash.log)", ProviderStatusLevel.Warning);

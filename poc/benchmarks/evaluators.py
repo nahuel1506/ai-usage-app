@@ -58,7 +58,9 @@ def extract_eval_error_snippet(output: str) -> str | None:
     return None
 
 
-def parse_test_output(output: str, return_code: int) -> tuple[bool, int | None, int | None, list[str], list[str]]:
+def parse_test_output(
+    output: str, return_code: int, *, name_limit: int | None = 40,
+) -> tuple[bool, int | None, int | None, list[str], list[str]]:
     """Parse Python unittest -v, Node TAP, or pytest output into (passed, passed_count, total_count, passed_names, failed_names)."""
     passed_names: list[str] = []
     failed_names: list[str] = []
@@ -75,7 +77,7 @@ def parse_test_output(output: str, return_code: int) -> tuple[bool, int | None, 
                 passed_names.append(name)
         for m in re.finditer(r"(?m)^not ok\s+\d+\s+-\s+(.+)$", output):
             failed_names.append(m.group(1).strip())
-        return (return_code == 0 and passed == total and total > 0), passed, total, passed_names[:40], failed_names[:40]
+        return (return_code == 0 and passed == total and total > 0), passed, total, passed_names[:name_limit], failed_names[:name_limit]
 
     # 2. Python unittest -v (`test_foo (mod.Cls.test_foo) ... ok` + `Ran N tests in ...` + `FAIL:` / `ERROR:`)
     ran_m = re.search(r"(?m)^Ran\s+(\d+)\s+tests?\s+in\b", output)
@@ -98,12 +100,12 @@ def parse_test_output(output: str, return_code: int) -> tuple[bool, int | None, 
             if bad == 0 and failed_names:
                 bad = len(failed_names)
             passed = max(0, total - bad)
-        return (return_code == 0 and bad == 0 and total > 0), passed, total, passed_names[:40], failed_names[:40]
+        return (return_code == 0 and bad == 0 and total > 0), passed, total, passed_names[:name_limit], failed_names[:name_limit]
 
     # 3. Pytest summary (`14 passed, 2 failed`)
-    pt_pass = re.search(r"(\d+)\s+passed", output)
-    pt_fail = re.search(r"(\d+)\s+failed", output)
-    pt_err = re.search(r"(\d+)\s+errors?", output)
+    pt_pass = re.search(r"(?<!\d)(\d+)\s+passed", output)
+    pt_fail = re.search(r"(?<!\d)(\d+)\s+failed", output)
+    pt_err = re.search(r"(?<!\d)(\d+)\s+errors?", output)
     if pt_pass or pt_fail:
         p = int(pt_pass.group(1)) if pt_pass else 0
         f = (int(pt_fail.group(1)) if pt_fail else 0) + (int(pt_err.group(1)) if pt_err else 0)
@@ -112,9 +114,22 @@ def parse_test_output(output: str, return_code: int) -> tuple[bool, int | None, 
             passed_names.append(m.group(1).strip())
         for m in re.finditer(r"(?m)^FAILED\s+([^\s]+)", output):
             failed_names.append(m.group(1).strip())
-        return (return_code == 0 and f == 0 and total > 0), p, total, passed_names[:40], failed_names[:40]
+        return (return_code == 0 and f == 0 and total > 0), p, total, passed_names[:name_limit], failed_names[:name_limit]
 
     return (return_code == 0), None, None, passed_names, failed_names
+
+
+def _score_required_unittests(stderr: str, return_code: int, required: tuple[str, ...]):
+    """A fixed suite earns points only for explicit successes in one complete verbose report."""
+    total = len(required)
+    rows = re.findall(r"(?m)^(test_\w+) \([\w.]+\.\1\) \.\.\. ([^\r\n]+)\r?$", stderr)
+    counts = re.findall(r"(?m)^Ran (\d+) tests? in\b", stderr)
+    if counts != [str(total)] or sorted(name for name, _ in rows) != sorted(required):
+        return False, 0, total, [], list(required)
+    passed = [name for name, outcome in rows if outcome == "ok"]
+    failed = [name for name, outcome in rows if outcome != "ok"]
+    complete = return_code == 0 and not failed and stderr.rstrip().endswith("\nOK")
+    return complete, len(passed), total, passed, failed
 
 
 def _run_sandboxed_eval(
@@ -132,6 +147,7 @@ def _run_sandboxed_eval(
     timeout_hint: str,
     fallback_summary,
     log_failed_names: bool = False,
+    required_unittests: tuple[str, ...] = (),
 ) -> dict:
     tampered = sanitize_eval_workspace(work_dir)
     if tampered:
@@ -186,7 +202,12 @@ def _run_sandboxed_eval(
         shutil.rmtree(eval_sandbox, ignore_errors=True)
 
     combined_out = (ev_proc.stdout or "") + "\n" + (ev_proc.stderr or "")
-    passed, t_pass, t_total, passed_names, failed_names = parse_test_output(combined_out, ev_proc.returncode)
+    if required_unittests:
+        # unittest writes its own report to stderr. Ignore TAP/pytest-like output from the submission.
+        verdict = _score_required_unittests(ev_proc.stderr or "", ev_proc.returncode, required_unittests)
+    else:
+        verdict = parse_test_output(combined_out, ev_proc.returncode)
+    passed, t_pass, t_total, passed_names, failed_names = verdict
     summary = (
         f"{t_pass}/{t_total} tests aprobados"
         if t_pass is not None and t_total is not None
@@ -250,6 +271,7 @@ def evaluate_attempt(
             timeout_hint="Posible bucle infinito o rendimiento insuficiente en la evaluación.",
             fallback_summary=lambda passed, _rc: "Aprobado" if passed else "Falló la evaluación",
             log_failed_names=True,
+            required_unittests=native_task.required_unittests,
         )
 
     if eval_mode == "auto" and (eval_cmd or eval_dir):

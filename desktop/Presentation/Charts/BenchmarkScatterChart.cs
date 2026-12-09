@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media;
@@ -23,22 +24,18 @@ internal static partial class ChartRenderer
         string? selectedKey,
         string? highlightedSeries,
         string yAxisTitle,
-        Action<LeaderboardEntry> onSelectEntry)
+        Action<LeaderboardEntry> onSelectEntry,
+        Action<string?> onHover)
     {
         canvas.Children.Clear();
         var isApi = axisMode == "api";
         var isWeek = axisMode == "week";
 
-        double? MetricValue(LeaderboardEntry e) => axisMode switch
-        {
-            "week" => e.MedianWeek,
-            "api" => e.MedianApiLow,
-            _ => e.Median5h,
-        };
+        var isTime = axisMode == "time";
+        double? MetricValue(LeaderboardEntry entry) => BenchmarkMatrix.Metric(entry, axisMode);
 
-        string FormatX(double v) => isApi
-            ? "$" + v.ToString(v is > 0 and < 0.1 ? "0.00" : v < 10 ? "0.##" : "0", Formatters.Locale)
-            : $"{v.ToString("0.##", Formatters.Locale)}%";
+        string FormatX(double v) => isApi ? Formatters.MoneyCompact(v)
+            : isTime ? Formatters.Fixed(v, "0.##") : $"{Formatters.Fixed(v, "0.##")} %";
 
         var plotted = entries
             .Select(e => (Entry: e, Cost: MetricValue(e)))
@@ -49,7 +46,7 @@ internal static partial class ChartRenderer
         emptyLabel.Visibility = plotted.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (plotted.Length == 0)
         {
-            var axisNoun = isApi ? "costo API equivalente" : isWeek ? "cuota semanal" : "cuota de 5 h";
+            var axisNoun = isTime ? "duración" : isApi ? "costo API equivalente" : isWeek ? "cuota semanal" : "cuota de 5 h";
             emptyLabel.Text = entries.Count == 0
                 ? "No hay configuraciones visibles con los filtros actuales."
                 : $"Todavía no hay corridas evaluadas con {axisNoun} en este filtro.";
@@ -71,24 +68,23 @@ internal static partial class ChartRenderer
         var primary = Ui.Theme("TextPrimary");
         var success = Ui.ThemeSolid("AccentSuccess");
         var surface = Ui.ThemeSolid("BgSurface");
-        var borderSubtle = Ui.Theme("BorderSubtle");
 
-        const double left = 54, right = 30, top = 28, bottom = 46;
+        const double left = 48, right = 17, top = 18, bottom = 46;
         var plotW = width - left - right;
         var plotH = height - top - bottom;
-        const double xInnerPad = 28;
-        const double xRightPad = 24;
-        const double yTopHeadroom = 30;
+        const double xInnerPad = 20;
+        const double xRightPad = 20;
+        const double yTopHeadroom = 17;
         const double yBottomPad = 14;
         var innerW = Math.Max(40, plotW - xInnerPad - xRightPad);
         var innerH = Math.Max(40, plotH - yTopHeadroom - yBottomPad);
 
         var rawMaxX = plotted.Max(x => x.Cost!.Value);
-        var (maxX, xStep) = ComputeNiceXAxis(rawMaxX, isApi);
+        var (maxX, xStep) = ComputeNiceXAxis(rawMaxX, innerW, isApi);
 
         var minScoreRaw = plotted.Min(x => x.Entry.ScorePct);
         double minScore, yStep;
-        if (minScoreRaw >= 80) { minScore = 60.0; yStep = 10.0; }
+        if (minScoreRaw >= 70) { minScore = 60.0; yStep = 10.0; }
         else if (minScoreRaw >= 55) { minScore = 40.0; yStep = 15.0; }
         else if (minScoreRaw >= 30) { minScore = 20.0; yStep = 20.0; }
         else { minScore = 0.0; yStep = 25.0; }
@@ -97,40 +93,6 @@ internal static partial class ChartRenderer
 
         double X(double value) => left + xInnerPad + Math.Clamp(value / maxX, 0, 1) * innerW;
         double Y(double score) => top + yTopHeadroom + Math.Clamp((maxScore - score) / scoreSpan, 0, 1) * innerH;
-
-        // Subtle "best efficiency" corner wash (top-left = higher score, lower cost)
-        var sweetSpotBrush = new RadialGradientBrush
-        {
-            GradientOrigin = new Point(0.0, 0.0),
-            Center = new Point(0.0, 0.0),
-            RadiusX = 0.52, RadiusY = 0.52,
-            GradientStops =
-            [
-                new GradientStop(Color.FromArgb(ThemeManager.IsDark ? (byte)28 : (byte)20, success.Color.R, success.Color.G, success.Color.B), 0.0),
-                new GradientStop(Color.FromArgb(0, success.Color.R, success.Color.G, success.Color.B), 1.0),
-            ],
-        };
-        sweetSpotBrush.Freeze();
-        var sweetSpot = new Border
-        {
-            Width = plotW, Height = plotH,
-            CornerRadius = new CornerRadius(6),
-            IsHitTestVisible = false,
-            Background = sweetSpotBrush,
-        };
-        Canvas.SetLeft(sweetSpot, left);
-        Canvas.SetTop(sweetSpot, top);
-        canvas.Children.Add(sweetSpot);
-
-        // Plot frame (left & bottom axes only)
-        var frame = new Border
-        {
-            Width = plotW, Height = plotH, BorderBrush = gridBrush,
-            BorderThickness = new Thickness(1, 0, 0, 1), IsHitTestVisible = false,
-        };
-        Canvas.SetLeft(frame, left);
-        Canvas.SetTop(frame, top);
-        canvas.Children.Add(frame);
 
         // Horizontal Y-axis gridlines & labels
         for (var v = minScore; v <= maxScore + 0.01; v += yStep)
@@ -142,8 +104,7 @@ internal static partial class ChartRenderer
             {
                 X1 = left, X2 = left + plotW, Y1 = y, Y2 = y,
                 Stroke = gridBrush, StrokeThickness = 1,
-                Opacity = isEdge ? 0.55 : 0.34,
-                StrokeDashArray = Math.Abs(clamped - minScore) < 0.01 ? null : DashedStroke,
+                Opacity = isEdge ? 0.95 : 0.68,
                 IsHitTestVisible = false,
             });
             var lbl = new TextBlock
@@ -156,18 +117,14 @@ internal static partial class ChartRenderer
             canvas.Children.Add(lbl);
         }
 
-        // Vertical X-axis gridlines & labels
+        // The horizontal guides are sufficient. Keep the comparison area clear.
         var xTickCount = Math.Min(12, (int)Math.Round(maxX / xStep));
         for (var t = 0; t <= xTickCount; t++)
         {
             var v = Math.Round(t * xStep, 4);
             if (v > maxX + 0.0001) break;
             var x = X(v);
-            canvas.Children.Add(new Line
-            {
-                X1 = x, X2 = x, Y1 = top, Y2 = top + plotH,
-                Stroke = gridBrush, StrokeThickness = 1, Opacity = 0.28, IsHitTestVisible = false,
-            });
+
             var lbl = new TextBlock
             {
                 Text = FormatX(v), FontSize = 11, Foreground = muted,
@@ -178,31 +135,19 @@ internal static partial class ChartRenderer
             canvas.Children.Add(lbl);
         }
 
-        // Subtle directional cue in top-left corner so axes are self-explanatory in 1 second
-        var cornerHint = new TextBlock
-        {
-            Text = "↖ Mejor (más score, menos consumo)",
-            FontSize = 10.5,
-            Foreground = FrozenAlphaBrush(success.Color, ThemeManager.IsDark ? (byte)190 : (byte)175),
-            FontWeight = FontWeights.Medium,
-            IsHitTestVisible = false,
-        };
-        Canvas.SetLeft(cornerHint, left + 10);
-        Canvas.SetTop(cornerHint, top + 5);
-        canvas.Children.Add(cornerHint);
-
         // Axis titles
         var yTitle = new TextBlock { Text = yAxisTitle, FontSize = 11, FontWeight = FontWeights.SemiBold, Foreground = muted, IsHitTestVisible = false };
         Canvas.SetLeft(yTitle, left);
         Canvas.SetTop(yTitle, 4);
         canvas.Children.Add(yTitle);
 
-        var anyWeekEst = isWeek && plotted.Any(p => p.Entry.WeekIsEstimated);
-        var xTitleText = isApi
-            ? "Costo API equivalente por corrida (USD · tarifa estándar)"
-            : isWeek
-                ? (anyWeekEst ? "Cuota semanal estimada proporcional a 5 h (%)" : "Uso del límite semanal de la suscripción (%)")
-                : "Uso del límite de 5 horas de la suscripción (%)";
+        var xTitleText = axisMode switch
+        {
+            "api" => "Equivalente API (USD · tarifa estándar)",
+            "time" => "Duración en minutos",
+            "week" => "Cuota semanal consumida",
+            _ => "Cuota de 5 h consumida",
+        };
         var xTitle = new TextBlock
         {
             Text = xTitleText,
@@ -219,37 +164,36 @@ internal static partial class ChartRenderer
 
         SeparateCoincidentNodes(nodes);
 
-        // Pareto efficiency frontier: calm dashed boundary ONLY between non-dominated points (never tangled with effort lines)
+        // Pareto efficiency frontier: solid boundary ONLY between non-dominated points (never tangled with effort lines)
         var paretoKeys = new HashSet<string>(StringComparer.Ordinal);
-        var paretoSegments = new List<(Point A, Point B)>();
         if (nodes.Length >= 1)
         {
             var pareto = new List<ScatterNode>();
             double bestScore = -1;
             foreach (var n in nodes.OrderBy(x => x.Usage).ThenByDescending(x => x.Entry.ScorePct))
             {
-                if (n.Entry.ScorePct > bestScore + 0.05)
+                if (n.Entry.ScorePct > bestScore)
                 {
                     pareto.Add(n);
                     paretoKeys.Add(n.Entry.Key);
                     bestScore = n.Entry.ScorePct;
                 }
+                else if (pareto.Count > 0 && n.Entry.ScorePct == bestScore && n.Usage == pareto[^1].Usage)
+                    paretoKeys.Add(n.Entry.Key);
             }
             if (showPareto && pareto.Count >= 2)
             {
                 var paretoPts = new PointCollection();
                 for (var i = 0; i < pareto.Count; i++)
                 {
-                    var pt = new Point(pareto[i].Cx, pareto[i].Cy);
+                    var pt = new Point(pareto[i].BaseX, pareto[i].BaseY);
                     paretoPts.Add(pt);
-                    if (i > 0) paretoSegments.Add((new Point(pareto[i - 1].Cx, pareto[i - 1].Cy), pt));
                 }
                 paretoPts.Freeze();
                 canvas.Children.Add(new Polyline
                 {
-                    Stroke = FrozenAlphaBrush(success.Color, ThemeManager.IsDark ? (byte)155 : (byte)135),
+                    Stroke = success,
                     StrokeThickness = 1.7,
-                    StrokeDashArray = ParetoDash,
                     StrokeLineJoin = PenLineJoin.Round,
                     IsHitTestVisible = false,
                     Points = paretoPts,
@@ -261,46 +205,37 @@ internal static partial class ChartRenderer
         var hoverVLine = new Line
         {
             Y1 = top, Y2 = top + plotH, Stroke = muted, StrokeThickness = 1,
-            StrokeDashArray = DashedStroke, Opacity = 0.55, Visibility = Visibility.Collapsed, IsHitTestVisible = false,
+            Opacity = 0.55, Visibility = Visibility.Collapsed, IsHitTestVisible = false,
         };
         var hoverHLine = new Line
         {
             X1 = left, X2 = left + plotW, Stroke = muted, StrokeThickness = 1,
-            StrokeDashArray = DashedStroke, Opacity = 0.55, Visibility = Visibility.Collapsed, IsHitTestVisible = false,
+            Opacity = 0.55, Visibility = Visibility.Collapsed, IsHitTestVisible = false,
         };
         var hoverPairLine = new Line
         {
-            Stroke = muted, StrokeThickness = 1.6, StrokeDashArray = SkillTrajectoryDash,
+            Stroke = muted, StrokeThickness = 1.6,
             Opacity = 0.78, Visibility = Visibility.Collapsed, IsHitTestVisible = false,
         };
         canvas.Children.Add(hoverVLine);
         canvas.Children.Add(hoverHLine);
         canvas.Children.Add(hoverPairLine);
 
-        // Index A/B counterparts (same Provider + Model + Effort, opposite HasSkills) for hover-only comparison
+        // A/B deltas need a unique counterpart within the same plan and tested tasks.
         var pairLookup = new Dictionary<string, ScatterNode>(StringComparer.Ordinal);
-        foreach (var n in nodes)
+        foreach (var group in nodes.GroupBy(n => (n.Entry.PlanLabel, n.Entry.Runs[0].Attempt.Pool, n.Entry.Model, n.Entry.Effort, BenchmarkMatrix.Variant(n.Entry))))
         {
-            var counterpart = nodes.FirstOrDefault(other =>
-                !ReferenceEquals(other, n)
-                && string.Equals(other.Entry.Provider, n.Entry.Provider, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(other.Entry.Model, n.Entry.Model, StringComparison.OrdinalIgnoreCase)
-                && string.Equals(other.Entry.Effort, n.Entry.Effort, StringComparison.OrdinalIgnoreCase)
-                && other.Entry.HasSkills != n.Entry.HasSkills);
-            if (counterpart is not null) pairLookup[n.Entry.Key] = counterpart;
+            var pair = group.ToArray();
+            if (pair.Length != 2 || pair[0].Entry.HasSkills == pair[1].Entry.HasSkills) continue;
+            var entriesInPair = pair.Select(n => n.Entry).ToArray();
+            if (BenchmarkLeaderboardEngine.CommonTaskRuns(entriesInPair).Length != entriesInPair.Sum(e => e.TotalRuns))
+                continue;
+            pairLookup[pair[0].Entry.Key] = pair[1];
+            pairLookup[pair[1].Entry.Key] = pair[0];
         }
 
-        var distinctModelCount = nodes.Select(n => n.Entry.Model).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-        var hasMixedSkills = nodes.Any(n => n.Entry.HasSkills) && nodes.Any(n => !n.Entry.HasSkills);
-        var sameModelEffortCounts = nodes
-            .GroupBy(n => (n.Entry.Model, n.Entry.Effort))
-            .ToDictionary(g => g.Key, g => g.Count());
-        var placedRects = nodes.Select(n => new Rect(n.Cx - 14, n.Cy - 14, 28, 28)).ToList();
-        var chipBg = FrozenAlphaBrush(surface.Color, 238);
-
         var orderedNodes = nodes.OrderBy(n => n.Entry.Key == selectedKey ? 1 : 0).ToArray();
-        var nodeVisuals = new List<(ScatterNode Node, UIElement Marker, Border Chip, SolidColorBrush Color, bool IsSel, bool IsPareto)>();
-        var labelSpecs = new List<(ScatterNode Node, UIElement Marker, double Radius, SolidColorBrush Color, bool IsSel, bool IsPareto, bool Dimmed)>();
+        var nodeVisuals = new List<(ScatterNode Node, UIElement Marker, SolidColorBrush Color, bool IsPareto)>();
 
         foreach (var node in orderedNodes)
         {
@@ -311,18 +246,26 @@ internal static partial class ChartRenderer
             var dimmed = highlightedSeries is not null && !string.Equals(highlightedSeries, seriesKey, StringComparison.OrdinalIgnoreCase);
             var color = seriesColors.TryGetValue(seriesKey, out var c) ? c : SeriesBrush(0);
             var radius = isSel ? 8.5 : 7.2;
-
-            // Selection halo or calm Pareto efficiency ring
-            if (isSel || (isPareto && !dimmed))
+            if (node.Cx != node.BaseX || node.Cy != node.BaseY)
             {
-                var ringColor = isSel ? color.Color : success.Color;
-                var ringPad = isSel ? 5.5 : 4.2;
+                canvas.Children.Add(new Line
+                {
+                    X1 = node.BaseX, Y1 = node.BaseY, X2 = node.Cx, Y2 = node.Cy,
+                    Stroke = color, StrokeThickness = 1, Opacity = dimmed ? 0.2 : 0.65, IsHitTestVisible = false,
+                });
+            }
+
+            // Only the active cell gets a ring. The frontier is its own visual channel.
+            if (isSel)
+            {
+                var ringColor = color.Color;
+                const double ringPad = 4;
                 var halo = new Ellipse
                 {
                     Width = (radius + ringPad) * 2, Height = (radius + ringPad) * 2,
-                    Fill = FrozenAlphaBrush(ringColor, isSel ? (byte)44 : (byte)22),
-                    Stroke = FrozenAlphaBrush(ringColor, isSel ? (byte)220 : (byte)115),
-                    StrokeThickness = isSel ? 1.5 : 1.0, IsHitTestVisible = false,
+                    Fill = surface,
+                    Stroke = FrozenAlphaBrush(ringColor, 220),
+                    StrokeThickness = 1.5, IsHitTestVisible = false,
                 };
                 Canvas.SetLeft(halo, node.Cx - radius - ringPad);
                 Canvas.SetTop(halo, node.Cy - radius - ringPad);
@@ -335,167 +278,44 @@ internal static partial class ChartRenderer
                 Width = radius * 2,
                 Height = radius * 2,
                 Fill = entry.HasSkills ? color : surface,
-                Stroke = entry.HasSkills ? (isSel ? primary : surface) : color,
-                StrokeThickness = entry.HasSkills ? (isSel ? 2.4 : 1.8) : (isSel ? 3.2 : 2.6),
+                Stroke = entry.HasSkills ? surface : color,
+                StrokeThickness = entry.HasSkills ? 1.4 : 2,
                 Opacity = dimmed ? 0.2 : 1.0,
                 Cursor = Cursors.Hand,
             };
+            dot.Tag = entry.Key;
+            dot.Focusable = true;
+            AutomationProperties.SetName(dot, $"{entry.Model}, {entry.Effort}, {entry.SkillsLabel}, {Formatters.Percent(entry.ScorePct)}");
             dot.MouseLeftButtonUp += (_, _) => onSelectEntry(entry);
+            dot.KeyDown += (_, e) =>
+            {
+                if (e.Key is not (Key.Enter or Key.Space)) return;
+                e.Handled = true;
+                onSelectEntry(entry);
+            };
             Canvas.SetLeft(dot, node.Cx - radius);
             Canvas.SetTop(dot, node.Cy - radius);
             canvas.Children.Add(dot);
-
-            labelSpecs.Add((node, dot, radius, color, isSel, isPareto, dimmed));
+            nodeVisuals.Add((node, dot, color, isPareto));
         }
 
-        // Compact, scannable static labels (no repeated model name when single-model, no wall of numbers)
-        foreach (var (node, marker, radius, color, isSel, isPareto, dimmed) in labelSpecs)
-        {
-            var entry = node.Entry;
-            var hasPair = sameModelEffortCounts.GetValueOrDefault((entry.Model, entry.Effort)) > 1;
-            var skillTag = hasPair || hasMixedSkills
-                ? (entry.HasSkills ? " + skills" : " (base)")
-                : "";
-            var shortLabel = distinctModelCount == 1
-                ? $"{entry.Effort}{skillTag}"
-                : $"{entry.Model} · {entry.Effort}{skillTag}";
+        AddScatterLabels(canvas, orderedNodes, selectedKey, left, top, plotW, plotH, highlightedSeries, colorByEffort);
 
-            var chipContent = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            chipContent.Children.Add(new Ellipse
-            {
-                Width = 6.5, Height = 6.5,
-                Fill = entry.HasSkills ? color : surface,
-                Stroke = color, StrokeThickness = entry.HasSkills ? 0 : 1.6,
-                Margin = new Thickness(0, 0, 5, 0), VerticalAlignment = VerticalAlignment.Center,
-            });
-            chipContent.Children.Add(new TextBlock
-            {
-                Text = shortLabel,
-                FontSize = 11.0,
-                FontWeight = isSel || isPareto ? FontWeights.SemiBold : FontWeights.Medium,
-                Foreground = primary,
-                VerticalAlignment = VerticalAlignment.Center,
-            });
-            if (isPareto)
-            {
-                chipContent.Children.Add(new TextBlock
-                {
-                    Text = " ★",
-                    FontSize = 10.5,
-                    Foreground = success,
-                    VerticalAlignment = VerticalAlignment.Center,
-                });
-            }
-
-            var chip = new Border
-            {
-                Background = chipBg,
-                BorderBrush = isSel ? color : isPareto ? FrozenAlphaBrush(success.Color, 130) : borderSubtle,
-                BorderThickness = new Thickness(isSel ? 1.4 : 1.0),
-                CornerRadius = new CornerRadius(6),
-                Padding = new Thickness(7, 2.5, 7, 2.5),
-                Opacity = dimmed ? 0.22 : 0.96,
-                Cursor = Cursors.Hand,
-                Child = chipContent,
-            };
-            chip.MouseLeftButtonUp += (_, _) => onSelectEntry(entry);
-            chip.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-            var tw = chip.DesiredSize.Width;
-            var th = chip.DesiredSize.Height;
-
-            var labelMinX = left + 4;
-            var labelMaxX = Math.Max(labelMinX, left + plotW - tw - 4);
-            var labelMinY = top + 20; // keep clear of top-left corner hint
-            var labelMaxY = Math.Max(labelMinY, top + plotH - th - 4);
-
-            var candidates = new[]
-            {
-                new Point(node.Cx - tw / 2, node.Cy + radius + 8),
-                new Point(node.Cx + radius + 9, node.Cy - th / 2),
-                new Point(node.Cx - radius - tw - 9, node.Cy - th / 2),
-                new Point(node.Cx - tw / 2, node.Cy - radius - th - 8),
-                new Point(node.Cx + radius + 8, node.Cy + radius + 6),
-                new Point(node.Cx - radius - tw - 8, node.Cy + radius + 6),
-                new Point(node.Cx + radius + 8, node.Cy - radius - th - 6),
-                new Point(node.Cx - radius - tw - 8, node.Cy - radius - th - 6),
-                new Point(node.Cx - tw / 2, node.Cy + radius + th + 15),
-                new Point(node.Cx - tw / 2, node.Cy - radius - th * 2 - 14),
-            };
-
-            Point chosen = candidates[0];
-            double bestPenalty = double.MaxValue;
-            foreach (var cand in candidates)
-            {
-                var clamped = new Point(Math.Clamp(cand.X, labelMinX, labelMaxX), Math.Clamp(cand.Y, labelMinY, labelMaxY));
-                var rect = new Rect(clamped.X - 4, clamped.Y - 3, tw + 8, th + 6);
-                double overlap = 0;
-                foreach (var placed in placedRects)
-                {
-                    var inter = Rect.Intersect(rect, placed);
-                    if (!inter.IsEmpty) overlap += inter.Width * inter.Height;
-                }
-                var lineCrossings = 0;
-                foreach (var (a, b) in paretoSegments)
-                {
-                    if (SegmentIntersectsRect(a, b, rect)) lineCrossings++;
-                }
-                var cx = clamped.X + tw / 2;
-                var cy = clamped.Y + th / 2;
-                var dist = double.Hypot(cx - node.Cx, cy - node.Cy);
-                var shiftPenalty = Math.Abs(clamped.X - cand.X) + Math.Abs(clamped.Y - cand.Y);
-                var penalty = overlap * 24 + lineCrossings * 120 + shiftPenalty * 0.9 + dist * 0.08;
-                if (penalty < bestPenalty)
-                {
-                    bestPenalty = penalty;
-                    chosen = clamped;
-                    if (overlap == 0 && lineCrossings == 0 && shiftPenalty < 1) break;
-                }
-            }
-
-            placedRects.Add(new Rect(chosen.X - 4, chosen.Y - 3, tw + 8, th + 6));
-
-            var anchorX = Math.Clamp(node.Cx, chosen.X, chosen.X + tw);
-            var anchorY = Math.Clamp(node.Cy, chosen.Y, chosen.Y + th);
-            var gap = double.Hypot(anchorX - node.Cx, anchorY - node.Cy);
-            if (gap > radius + 9)
-            {
-                var dx = anchorX - node.Cx;
-                var dy = anchorY - node.Cy;
-                canvas.Children.Add(new Line
-                {
-                    X1 = node.Cx + (dx / gap) * (radius + 2.5),
-                    Y1 = node.Cy + (dy / gap) * (radius + 2.5),
-                    X2 = anchorX, Y2 = anchorY,
-                    Stroke = isSel ? color : borderSubtle,
-                    StrokeThickness = 1.0, Opacity = dimmed ? 0.16 : 0.72, IsHitTestVisible = false,
-                });
-            }
-
-            Canvas.SetLeft(chip, chosen.X);
-            Canvas.SetTop(chip, chosen.Y);
-            canvas.Children.Add(chip);
-            nodeVisuals.Add((node, marker, chip, color, isSel, isPareto));
-        }
-
-        // Instant ReUI Floating Popover (full detail on demand, zero static clutter)
         var popover = CreateFloatingPopover(out var popoverBody);
         canvas.Children.Add(popover);
 
         void ApplyHoverFocus(ScatterNode? focused, SolidColorBrush? focusColor = null, bool focusPareto = false)
         {
+            onHover(focused?.Entry.Key);
             if (focused is null)
             {
                 hoverVLine.Visibility = hoverHLine.Visibility = hoverPairLine.Visibility = Visibility.Collapsed;
                 popover.Visibility = Visibility.Collapsed;
-                foreach (var nv in nodeVisuals)
-                {
-                    if (!nv.IsSel) nv.Chip.BorderBrush = nv.IsPareto ? FrozenAlphaBrush(success.Color, 130) : borderSubtle;
-                }
                 return;
             }
 
-            hoverVLine.X1 = hoverVLine.X2 = focused.Cx;
-            hoverHLine.Y1 = hoverHLine.Y2 = focused.Cy;
+            hoverVLine.X1 = hoverVLine.X2 = focused.BaseX;
+            hoverHLine.Y1 = hoverHLine.Y2 = focused.BaseY;
             hoverVLine.Visibility = hoverHLine.Visibility = Visibility.Visible;
 
             if (pairLookup.TryGetValue(focused.Entry.Key, out var partner))
@@ -512,13 +332,6 @@ internal static partial class ChartRenderer
                 hoverPairLine.Visibility = Visibility.Collapsed;
             }
 
-            foreach (var nv in nodeVisuals)
-            {
-                var exactNode = ReferenceEquals(nv.Node, focused);
-                if (exactNode) nv.Chip.BorderBrush = nv.Color;
-                else if (!nv.IsSel) nv.Chip.BorderBrush = nv.IsPareto ? FrozenAlphaBrush(success.Color, 130) : borderSubtle;
-            }
-
             var e = focused.Entry;
             popoverBody.Children.Clear();
             popoverBody.Children.Add(new TextBlock
@@ -526,10 +339,10 @@ internal static partial class ChartRenderer
                 Text = $"{e.Model} · {e.Effort} · {(e.HasSkills ? "Con skills" : "Sin skills")}",
                 FontSize = 11.8, FontWeight = FontWeights.SemiBold, Foreground = primary,
             });
-            var subMeta = e.Provider + (focusPareto ? " · ★ Frontera eficiente" : "");
+            var subMeta = e.PlanLabel + (focusPareto ? " · Frontera eficiente" : "");
             popoverBody.Children.Add(new TextBlock
             {
-                Text = subMeta, FontSize = 10.5, Foreground = focusPareto ? success : muted,
+                Text = subMeta, FontSize = 11, Foreground = focusPareto ? success : muted,
                 Margin = new Thickness(0, 1, 0, 4),
             });
 
@@ -538,16 +351,16 @@ internal static partial class ChartRenderer
                 : e.SingleTaskTestTotal is > 0 && e.AvgTestsPassed.HasValue
                     ? $" ({e.AvgTestsPassed.Value.ToString("0.#", Formatters.Locale)}/{e.SingleTaskTestTotal.Value} · n={e.EvaluatedCount})"
                     : $" (n={e.EvaluatedCount})";
-            popoverBody.Children.Add(PopoverMetricRow(focusColor ?? success, "Score", $"{Formatters.Percent(e.ScorePct)}{scoreSuffix}"));
+            popoverBody.Children.Add(PopoverMetricRow(focusColor ?? success, "Aciertos", $"{Formatters.Percent(e.ScorePct)}{scoreSuffix}"));
 
-            var costLabel = isApi ? "Costo API" : isWeek ? (e.WeekIsEstimated ? "Semanal (est.)" : "Cuota semanal") : "Cuota 5 h";
-            var costVal = isApi
-                ? (e.MedianApiCost?.FormatCompact() ?? "—")
-                : isWeek
-                    ? (e.WeekIsSubOnePct ? "< 1 %" : e.WeekIsEstimated ? $"~{Formatters.Percent(e.MedianWeek)}" : Formatters.Percent(e.MedianWeek))
-                    : Formatters.Percent(e.Median5h);
-            popoverBody.Children.Add(PopoverMetricRow(Ui.Theme("AccentPrimary"), costLabel, costVal));
-            popoverBody.Children.Add(PopoverMetricRow(muted, "Tiempo mediano", e.DurationDisplay));
+            if (!isTime)
+            {
+                var costLabel = isApi ? "Equivalente API" : isWeek ? "Cuota semanal" : "Cuota 5 h";
+                var costVal = isApi ? e.MedianApiCost?.FormatCompact() ?? "—" : Formatters.Percent(MetricValue(e));
+                popoverBody.Children.Add(PopoverMetricRow(Ui.Theme("AccentPrimary"), costLabel, costVal));
+            }
+            if (e.MedianDurationMs > 0)
+                popoverBody.Children.Add(PopoverMetricRow(muted, e.TotalRuns == 1 ? "Tiempo" : "Tiempo mediano", e.DurationDisplay));
 
             if (pairLookup.TryGetValue(e.Key, out var abOther))
             {
@@ -556,7 +369,7 @@ internal static partial class ChartRenderer
                 var dScore = skillNode.Entry.ScorePct - baseNode.Entry.ScorePct;
                 var dCost = skillNode.Usage - baseNode.Usage;
                 var scoreSign = Math.Abs(dScore) < 0.05 ? "0 pp" : $"{Formatters.Fixed(dScore, "+0.#;-0.#;0")} pp";
-                var costSign = isApi
+                var costSign = isTime ? $"{Formatters.Fixed(dCost * 60, "+0.#;-0.#;0")} s" : isApi
                     ? (Math.Abs(dCost) < 0.005 ? "$0" : $"{(dCost > 0 ? "+" : "−")}{Formatters.Money(Math.Abs(dCost))}")
                     : (Math.Abs(dCost) < 0.05 ? "0 pp" : $"{Formatters.Fixed(dCost, "+0.##;-0.##;0")} pp");
                 popoverBody.Children.Add(PopoverMetricRow(success, "A/B skills", $"{scoreSign} · {costSign}"));
@@ -564,8 +377,8 @@ internal static partial class ChartRenderer
 
             popoverBody.Children.Add(new TextBlock
             {
-                Text = "Clic para ver las corridas",
-                FontSize = 10, Foreground = muted, Margin = new Thickness(0, 5, 0, 0),
+                Text = e.Key == selectedKey ? "Configuración seleccionada" : "Clic para seleccionar en la matriz",
+                FontSize = 11, Foreground = muted, Margin = new Thickness(0, 5, 0, 0),
             });
 
             popover.Visibility = Visibility.Visible;
@@ -579,32 +392,90 @@ internal static partial class ChartRenderer
             var targetPareto = nv.IsPareto;
             nv.Marker.MouseEnter += (_, _) => ApplyHoverFocus(target, targetColor, targetPareto);
             nv.Marker.MouseLeave += (_, _) => ApplyHoverFocus(null);
-            nv.Chip.MouseEnter += (_, _) => ApplyHoverFocus(target, targetColor, targetPareto);
-            nv.Chip.MouseLeave += (_, _) => ApplyHoverFocus(null);
+            nv.Marker.GotKeyboardFocus += (_, _) => ApplyHoverFocus(target, targetColor, targetPareto);
+            nv.Marker.LostKeyboardFocus += (_, _) => ApplyHoverFocus(null);
+        }
+        ApplyHoverFocus(null);
+    }
+
+    internal static void HighlightBenchmarkPoint(Canvas canvas, string? key)
+    {
+        foreach (var dot in canvas.Children.OfType<Ellipse>().Where(e => e.Tag is string))
+        {
+            dot.RenderTransformOrigin = new Point(0.5, 0.5);
+            dot.RenderTransform = (string)dot.Tag == key ? new ScaleTransform(1.28, 1.28) : Transform.Identity;
         }
     }
 
-    private static (double MaxVal, double Step) ComputeNiceXAxis(double rawMax, bool isApi)
+    private static (double MaxVal, double Step) ComputeNiceXAxis(double rawMax, double width, bool api)
     {
-        if (isApi)
+        if (rawMax <= 0) return (1, 0.25);
+        int intervals = Math.Clamp((int)(width / (api ? 74 : 62)), 2, 9);
+        var unit = rawMax / intervals;
+        var magnitude = Math.Pow(10, Math.Floor(Math.Log10(unit)));
+        var factor = unit / magnitude;
+        var step = (factor <= 1 ? 1 : factor <= 2 ? 2 : factor <= 2.5 ? 2.5 : factor <= 5 ? 5 : 10) * magnitude;
+        step = Math.Max(api ? 0.0001 : 0.01, step);
+        return (Math.Ceiling(rawMax / step) * step, step);
+    }
+
+    private static void AddScatterLabels(Canvas canvas, ScatterNode[] nodes, string? selectedKey,
+        double left, double top, double plotWidth, double plotHeight, string? focusedSeries, bool byEffort)
+    {
+        var plot = new Rect(left, top, plotWidth, plotHeight);
+        var occupied = nodes.Select(n => new Rect(n.Cx - 14, n.Cy - 14, 28, 28)).ToList();
+        var frontier = canvas.Children.OfType<Polyline>().FirstOrDefault()?.Points;
+        bool CrossesFrontier(Rect label)
         {
-            if (rawMax <= 0.20) return (0.25, 0.05);
-            if (rawMax <= 0.45) return (0.50, 0.10);
-            if (rawMax <= 0.90) return (1.00, 0.20);
-            if (rawMax <= 1.80) return (2.00, 0.50);
-            if (rawMax <= 4.50) return (5.00, 1.00);
-            if (rawMax <= 9.00) return (10.00, 2.00);
-            var step = Math.Pow(10, Math.Floor(Math.Log10(rawMax))) / 2.0;
-            var max = Math.Ceiling((rawMax * 1.15) / step) * step;
-            return (max, step);
+            if (frontier is null) return false;
+            for (int i = 1; i < frontier.Count; i++)
+            {
+                var a = frontier[i - 1];
+                var b = frontier[i];
+                if (a.X > label.Right || b.X < label.Left) continue;
+                var slope = (b.Y - a.Y) / Math.Max(0.001, b.X - a.X);
+                var y1 = a.Y + (Math.Max(a.X, label.Left) - a.X) * slope;
+                var y2 = a.Y + (Math.Min(b.X, label.Right) - a.X) * slope;
+                if (Math.Min(y1, y2) < label.Bottom + 1 && Math.Max(y1, y2) > label.Top - 1) return true;
+            }
+            return false;
         }
-        if (rawMax <= 1.5) return (2.0, 0.5);
-        if (rawMax <= 2.5) return (3.0, 0.5);
-        if (rawMax <= 5.0) return (6.0, 1.0);
-        if (rawMax <= 10.0) return (12.0, 2.0);
-        if (rawMax <= 16.0) return (20.0, 5.0);
-        if (rawMax <= 28.0) return (30.0, 5.0);
-        return (Math.Ceiling((rawMax * 1.15) / 10.0) * 10.0, 10.0);
+        foreach (var n in nodes.Reverse().Take(18))
+        {
+            var e = n.Entry;
+            bool chosen = e.Key == selectedKey;
+            if (!chosen && focusedSeries is not null && (byEffort ? e.Effort : e.Model) != focusedSeries) continue;
+            var label = new TextBlock
+            {
+                Text = $"{e.Model} · {e.Effort}" + (e.HasSkills ? " + skills" : ""),
+                FontWeight = chosen ? FontWeights.SemiBold : FontWeights.Normal,
+                Foreground = Ui.Theme(chosen ? "AccentPrimary" : "TextPrimary"), FontSize = 11.5,
+                IsHitTestVisible = false, Padding = new Thickness(2, 0, 2, 0),
+            };
+            label.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
+            var size = label.DesiredSize;
+            var x = n.Cx;
+            var y = n.Cy;
+            Point[] places =
+            [
+                new(x + 17, y - size.Height / 2), new(x - size.Width - 17, y - size.Height / 2),
+                new(x - size.Width / 2, y - size.Height - 16), new(x - size.Width / 2, y + 16),
+                new(x - size.Width - 15, y + 11), new(x + 15, y + 11),
+                new(x - size.Width - 8, y + 20), new(x - size.Width - 8, y - 20 - size.Height),
+                new(x + 8, y + 20), new(x + 8, y - size.Height - 20),
+                new(x - size.Width, y + 32), new(x, y + 32),
+            ];
+            foreach (var point in places)
+            {
+                var bounds = new Rect(point, size);
+                if (!plot.Contains(bounds) || occupied.Any(r => r.IntersectsWith(bounds)) || CrossesFrontier(bounds)) continue;
+                Canvas.SetLeft(label, point.X);
+                Canvas.SetTop(label, point.Y);
+                canvas.Children.Add(label);
+                occupied.Add(bounds);
+                break;
+            }
+        }
     }
 
     private static void SeparateCoincidentNodes(ScatterNode[] nodes)
@@ -649,22 +520,6 @@ internal static partial class ChartRenderer
                 }
             }
         }
-    }
-
-    private static bool SegmentIntersectsRect(Point a, Point b, Rect rect)
-    {
-        if (rect.Contains(a) || rect.Contains(b)) return true;
-        var minX = Math.Min(a.X, b.X);
-        var maxX = Math.Max(a.X, b.X);
-        var minY = Math.Min(a.Y, b.Y);
-        var maxY = Math.Max(a.Y, b.Y);
-        if (maxX < rect.Left || minX > rect.Right || maxY < rect.Top || minY > rect.Bottom) return false;
-        for (var i = 1; i <= 5; i++)
-        {
-            var t = i / 6.0;
-            if (rect.Contains(new Point(a.X + (b.X - a.X) * t, a.Y + (b.Y - a.Y) * t))) return true;
-        }
-        return false;
     }
 
     private sealed class ScatterNode(LeaderboardEntry entry, double usage, double baseX, double baseY)

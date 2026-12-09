@@ -69,23 +69,56 @@ internal static class Motion
     }
 
     /// <summary>
-    /// Subtle brightness lift used on theme switches so Light ↔ Dark and palette changes feel soft instead of flashing.
+    /// Keep the overlay hit-testable until the dismissing gesture has finished.
     /// </summary>
-    internal static void CrossfadeTheme(FrameworkElement element)
+    internal static void DismissView(FrameworkElement element, Action onClosed)
     {
-        if (!Enabled) return;
-        var anim = new DoubleAnimation(0.76, 1.0, new Duration(TimeSpan.FromMilliseconds(160)))
+        if (!Enabled || !element.IsVisible)
         {
-            EasingFunction = EaseOut,
+            onClosed();
+            return;
+        }
+        var anim = new DoubleAnimation(element.Opacity, 0, TimeSpan.FromMilliseconds(100))
+        {
+            EasingFunction = EaseInOut,
             FillBehavior = FillBehavior.Stop,
         };
-        element.Opacity = 1.0;
+        anim.Completed += (_, _) => onClosed();
         element.BeginAnimation(UIElement.OpacityProperty, anim);
     }
 
     /// <summary>
-    /// Smoothly interpolates a ProgressBar value without snapping (240 ms cubic ease-out).
+    /// Move the active underline without shifting the contents of the tab.
     /// </summary>
+    internal static void FollowTabSelection(object sender, SelectionChangedEventArgs e)
+    {
+        if (!Enabled || sender != e.OriginalSource || e.AddedItems.Count != 1 || e.RemovedItems.Count != 1 ||
+            e.AddedItems[0] is not TabItem current || e.RemovedItems[0] is not TabItem prior ||
+            !current.IsVisible || !prior.IsVisible || current.Template?.FindName("ActiveLine", current) is not Border line)
+            return;
+        var offset = prior.TranslatePoint(new Point(), current);
+        if (Math.Abs(offset.Y) <= 1) MoveSelection(line, offset.X);
+    }
+
+    internal static void MoveSelection(FrameworkElement line, double offset)
+    {
+        if (!Enabled || Math.Abs(offset) < 1) return;
+        var slide = new TranslateTransform();
+        line.RenderTransform = slide;
+        slide.BeginAnimation(TranslateTransform.XProperty, new DoubleAnimation(offset, 0, TimeSpan.FromMilliseconds(160))
+            { EasingFunction = EaseOut, FillBehavior = FillBehavior.Stop });
+    }
+
+    internal static void AnimateColumn(FrameworkElement bar, double from, double to)
+    {
+        if (!Enabled || Math.Abs(to - from) < 1 || to < 1) return;
+        var scale = new ScaleTransform();
+        bar.RenderTransformOrigin = new Point(0.5, 1);
+        bar.RenderTransform = scale;
+        scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(Math.Clamp(from / to, 0, 3), 1,
+            TimeSpan.FromMilliseconds(170)) { EasingFunction = EaseOut, FillBehavior = FillBehavior.Stop });
+    }
+
     internal static void AnimateProgress(ProgressBar bar, double targetValue)
     {
         var clamped = Math.Clamp(targetValue, bar.Minimum, bar.Maximum);

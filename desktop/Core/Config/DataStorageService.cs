@@ -15,7 +15,7 @@ internal sealed record StorageStats(
 internal static class DataStorageService
 {
     private static readonly string[] DataSubDirs = ["poc", "benchmark-artifacts", "benchmark-attempts", "benchmark-jobs", "config"];
-    private static readonly string[] DataRootFiles = ["settings.json", "benchmarks.json", "pricing-cache.json", "quota-scope.key", "project-folders.json"];
+    private static readonly string[] DataRootFiles = ["settings.json", "benchmarks.json", "community.json", "pricing-cache.json", "quota-scope.key", "project-folders.json"];
 
     internal static StorageStats ComputeStats(string dataDir)
     {

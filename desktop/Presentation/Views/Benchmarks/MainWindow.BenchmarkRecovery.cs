@@ -43,14 +43,12 @@ public partial class MainWindow
 
             if (changed && activePage == "benchmarks")
             {
-                RenderBenchmarks();
-                if (IsVersusVisible) RenderVersus();
+                RenderBenchmarkWorkspace();
             }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
         {
-            ResultsUi.BenchmarkStatus.Text = "No se pudo recuperar el historial de benchmarks.";
-            ResultsUi.BenchmarkStatus.Visibility = Visibility.Visible;
+            BenchmarksPanel.ReportRecoveryError();
         }
         finally
         {

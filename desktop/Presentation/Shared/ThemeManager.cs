@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Media;
 using QuotaLab.Core.Models;
 using Microsoft.Win32;
 
@@ -9,10 +10,7 @@ internal sealed record ThemePreset(
     string Name,
     string Subtitle,
     string DarkPath,
-    string LightPath,
-    string SwatchBase,
-    string SwatchPrimary,
-    string SwatchAccent);
+    string LightPath);
 
 internal static class ThemeManager
 {
@@ -22,32 +20,28 @@ internal static class ThemeManager
     [
         new(
             "obsidian-cobalt",
-            "Obsidian & Cobalt",
+            "Cobalto",
             "Carbón neutro · cobalto · menta",
             "Presentation/Themes/Dark.xaml",
-            "Presentation/Themes/Light.xaml",
-            "#121720", "#3B82F6", "#10B981"),
+            "Presentation/Themes/Light.xaml"),
         new(
             "sand-terracotta",
-            "Sand & Terracotta",
+            "Terracota",
             "Arena cálida · terracota · oliva",
             "Presentation/Themes/Palettes/SandTerracotta.Dark.xaml",
-            "Presentation/Themes/Palettes/SandTerracotta.Light.xaml",
-            "#231D19", "#D96B43", "#4F9D69"),
+            "Presentation/Themes/Palettes/SandTerracotta.Light.xaml"),
         new(
             "forest-gold",
-            "Forest & Gold",
+            "Bosque",
             "Bosque profundo · esmeralda · oro",
             "Presentation/Themes/Palettes/ForestGold.Dark.xaml",
-            "Presentation/Themes/Palettes/ForestGold.Light.xaml",
-            "#101B16", "#10B981", "#D99B26"),
+            "Presentation/Themes/Palettes/ForestGold.Light.xaml"),
         new(
             "plum-magenta",
-            "Plum & Magenta",
+            "Ciruela",
             "Ciruela · fucsia · cian estudio",
             "Presentation/Themes/Palettes/PlumMagenta.Dark.xaml",
-            "Presentation/Themes/Palettes/PlumMagenta.Light.xaml",
-            "#181122", "#DB2777", "#06B6D4"),
+            "Presentation/Themes/Palettes/PlumMagenta.Light.xaml"),
     ];
 
     private static readonly HashSet<string> AllPalettePaths = new(
@@ -56,6 +50,20 @@ internal static class ThemeManager
 
     internal static string ActiveThemeId { get; private set; } = DefaultThemeId;
     internal static bool IsDark { get; private set; }
+
+    private static readonly Dictionary<string, SolidColorBrush> AccentSamples = new();
+
+    internal static SolidColorBrush Accent(ThemePreset preset, bool dark)
+    {
+        var path = dark ? preset.DarkPath : preset.LightPath;
+        if (AccentSamples.TryGetValue(path, out var accent)) return accent;
+        return AccentSamples[path] = (SolidColorBrush)LoadPalette(path)["AccentPrimary"];
+    }
+
+    private static ResourceDictionary LoadPalette(string path) => new()
+    {
+        Source = new Uri($"/{typeof(ThemeManager).Assembly.GetName().Name};component/{path}", UriKind.Relative),
+    };
 
     internal static ThemePreset Resolve(string? themeId) =>
         Presets.FirstOrDefault(p => string.Equals(p.Id, themeId, StringComparison.OrdinalIgnoreCase))
@@ -95,10 +103,7 @@ internal static class ThemeManager
         if (current?.Source?.OriginalString.EndsWith(path, StringComparison.OrdinalIgnoreCase) == true)
             return;
 
-        var next = new ResourceDictionary
-        {
-            Source = new Uri($"/{typeof(ThemeManager).Assembly.GetName().Name};component/{path}", UriKind.Relative),
-        };
+        var next = LoadPalette(path);
         if (current is not null)
             palettes[palettes.IndexOf(current)] = next;
         else

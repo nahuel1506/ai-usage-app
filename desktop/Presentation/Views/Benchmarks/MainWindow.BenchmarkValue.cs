@@ -51,14 +51,8 @@ public partial class MainWindow
         var next = ProviderKindExtensions.FromTag((string)((Button)sender).Tag);
         if (next == valueProvider || !providers[next].Detected) return;
         valueProvider = next;
-        UpdateValueProviderButtons();
+        BenchmarksUi.SelectValueProvider(valueProvider.Tag());
         RenderBenchmarkValueTab();
-    }
-
-    private void UpdateValueProviderButtons()
-    {
-        if (ValueUi.ValProvCodexBtn is null || ValueUi.ValProvAgBtn is null) return;
-        Ui.ApplySegmentedSelection(valueProvider.Tag(), ValueUi.ValProvCodexBtn, ValueUi.ValProvAgBtn, ValueUi.ValProvClaudeBtn);
     }
 
     private void SelectValueCalibSource(object sender, SelectionChangedEventArgs e)
@@ -110,7 +104,6 @@ public partial class MainWindow
         if (TryParseUserDecimal(raw, out var price) && price >= 0)
         {
             prices[planKey] = price;
-            prices[valueProvider.ToString()] = price;
             ScheduleMonthlyPriceSave(prices);
         }
         else if (string.IsNullOrWhiteSpace(raw))
@@ -131,7 +124,7 @@ public partial class MainWindow
             if (string.IsNullOrWhiteSpace(rawPlan))
             {
                 rawPlan = BenchmarkStore.Read()
-                    .Where(r => string.Equals(r.Attempt.Provider, "Codex", StringComparison.OrdinalIgnoreCase))
+                    .Where(r => r.Attempt.IsProvider(kind) && r.BelongsTo(providers[kind].AccountScope))
                     .OrderByDescending(r => r.Attempt.Sent)
                     .Select(r => r.Attempt.PlanForValue)
                     .FirstOrDefault(p => !string.IsNullOrWhiteSpace(p));
@@ -157,33 +150,28 @@ public partial class MainWindow
             var label = sample is null
                 ? "Antigravity (detectando…)"
                 : $"Antigravity · {AntigravityQuotaLabel(sample)}";
-            var key = weeklyOnly ? "Antigravity|weekly" : "Antigravity|paid";
+            var key = sample is null ? "Antigravity" : weeklyOnly ? "Antigravity|weekly" : "Antigravity|paid";
             return (key, label);
         }
     }
 
-    private double ResolveMonthlyUsd(ProviderKind kind, string? rawPlanOverride = null)
+    private double ResolveMonthlyUsd(ProviderKind kind)
     {
-        var prices = EnsureMonthlyPricesLoaded();
         var (planKey, _) = DetectProviderPlanKeyAndLabel(kind);
-        if (!string.IsNullOrWhiteSpace(rawPlanOverride))
-        {
-            var explicitKey = $"{kind}|{rawPlanOverride.Trim().ToLowerInvariant()}";
-            if (prices.TryGetValue(explicitKey, out var exact)) return exact;
-        }
-        if (prices.TryGetValue(planKey, out var stored)) return stored;
-        if (prices.TryGetValue(kind.ToString(), out var provStored)) return provStored;
         var sample = providers[kind].LatestSample;
-        return AppSettings.DefaultMonthlyUsd(kind, rawPlanOverride ?? sample?.Quota.Text("plan"), sample?.IsWeeklyOnly == true);
+        var fallback = AppSettings.DefaultMonthlyUsd(kind, sample?.Quota.Text("plan") ?? planKey.Split('|').Last(),
+            sample?.IsWeeklyOnly == true);
+        return PlanComparison.MonthlyPrice(EnsureMonthlyPricesLoaded(), planKey, fallback);
     }
 
     private void RenderBenchmarkValueTab()
     {
         if (ValueUi.ValDetectedPlanText is null) return;
-        UpdateValueProviderButtons();
-        var (_, planLabel) = DetectProviderPlanKeyAndLabel(valueProvider);
+        BenchmarksUi.SelectValueProvider(valueProvider.Tag());
+        var (planKey, planLabel) = DetectProviderPlanKeyAndLabel(valueProvider);
+        ValueUi.SetPlanContext(planKey, providers[valueProvider].AccountScope);
         ValueUi.ValDetectedPlanText.Text = planLabel;
-        ValueUi.ValDetectedPlanPill.ToolTip = valueProvider switch
+        ValueUi.ValDetectedPlanText.ToolTip = valueProvider switch
         {
             ProviderKind.Codex => "Plan detectado automáticamente desde tu cuenta de Codex.",
             ProviderKind.ClaudeCode => "Plan detectado automáticamente desde Claude Code.",
@@ -204,7 +192,7 @@ public partial class MainWindow
         if (ValueUi.ValKpiRealizedCard is null) return;
 
         List<BenchmarkRun> allRuns;
-        try { allRuns = BenchmarkStore.Read(); }
+        try { allRuns = BenchmarkStore.Read().Where(IsCurrentBenchmark).ToList(); }
         catch { allRuns = []; }
 
         var cal = PlanValueEngine.ComputeCalibration(
@@ -222,22 +210,25 @@ public partial class MainWindow
         ValueUi.ValueShortCol.Visibility = ValueUi.ValueRunsShortCol.Visibility = VisibleWhen(windows.HasFiveHours);
         ValueUi.ValueWeekCol.Visibility = ValueUi.ValueRunsWeekCol.Visibility = ValueUi.ValuePlanCol.Visibility = VisibleWhen(windows.HasWeekly);
         var monthly = ResolveMonthlyUsd(valueProvider);
-        var (_, planLabel) = DetectProviderPlanKeyAndLabel(valueProvider);
+        ValueUi.Translator.Visibility = VisibleWhen(windows.Any);
 
-        // Hero KPI 1: Realized API-equivalent usage (last 30d)
-        if (cal.Realized30dUsd is > 0)
+        var realized = cal.Realized30d;
+        var realizedCard = ValueUi.ValKpiRealizedCard;
+        realizedCard.Value = MoneyCompact(realized.Usd);
+        realizedCard.Subtitle = realized.CoverageLabel ?? "Cobertura desconocida";
+        if (realized.Usd is { } realizedUsd)
         {
-            ValueUi.ValKpiRealizedCard.Value = MoneyCompact(cal.Realized30dUsd);
-            ValueUi.ValKpiRealizedCard.Subtitle = monthly > 0
-                ? $"{(cal.Realized30dUsd.Value / monthly).ToString("0.0", Locale)}× tu abono de {MoneyCompact(monthly)}"
-                : "Consumo equivalente API (30 d)";
-            ValueUi.ValKpiRealizedCard.ToolTip = $"Equivalente a precio de lista API de tu uso real en los últimos 30 días ({Money(cal.Realized30dUsd)}).";
+            var amountDescription = realized.IsPartial
+                ? "Subtotal de las llamadas tarifadas de los últimos 30 días"
+                : "Equivalente a tarifa API en los últimos 30 días";
+            var comparison = monthly > 0 ? $" · {Fixed(realizedUsd / monthly, "0.0")}× tu abono mensual" : "";
+            realizedCard.ToolTip = $"{amountDescription} · {Money(realizedUsd)}{comparison}";
         }
         else
         {
-            ValueUi.ValKpiRealizedCard.Value = "—";
-            ValueUi.ValKpiRealizedCard.Subtitle = "Sin uso medido en 30 d";
-            ValueUi.ValKpiRealizedCard.ToolTip = null;
+            realizedCard.ToolTip = realized.TotalRequests is > 0
+                ? "Las llamadas registradas no tienen un equivalente API disponible."
+                : null;
         }
 
         // Hero KPI 2: Monthly plan capacity (SemiAnalysis ceiling)
@@ -290,28 +281,23 @@ public partial class MainWindow
         // Visual Plan Break-Even Bar (1.0x reference marker)
         if (ValueUi.ValBreakEvenCard is not null)
         {
-            if (cal.Realized30dUsd is > 0 && monthly > 0)
+            if (realized.IsComplete && realized.Usd is { } amount && monthly > 0)
             {
-                var ceilingMid = cal.Week is { } bw ? bw.Mid * 100.0 * PlanValueEngine.WeeksPerMonth : (double?)null;
-                var scaleMax = Math.Max(Math.Max(cal.Realized30dUsd.Value, monthly * 1.5), ceilingMid ?? 0);
-                var fillPct = Math.Clamp(cal.Realized30dUsd.Value / scaleMax * 100.0, 2.0, 100.0);
-                var breakEvenPct = Math.Clamp(monthly / scaleMax * 100.0, 2.0, 96.0);
-                var mult = cal.Realized30dUsd.Value / monthly;
+                var scaleMax = Math.Max(amount, monthly * 1.5);
+                var fillPct = Math.Clamp(amount / scaleMax * 100.0, 0.0, 100.0);
+                var breakEvenPct = Math.Clamp(monthly / scaleMax * 100.0, 0.0, 100.0);
+                var mult = amount / monthly;
                 var barKey = mult >= 1.0 ? "AccentSecondary" : "AccentPrimary";
 
                 ValueUi.ValBreakEvenCard.Visibility = Visibility.Visible;
-                ValueUi.ValBreakEvenSummary.Text = $"{MoneyCompact(cal.Realized30dUsd)} API / {MoneyCompact(monthly)} abono ({mult.ToString("0.0", Locale)}×)";
-                ValueUi.ValBreakEvenSummary.SetResourceReference(TextBlock.ForegroundProperty, mult >= 1.0 ? "AccentSuccess" : "AccentPrimary");
                 ValueUi.ValBreakEvenBar.SetResourceReference(ProgressBar.ForegroundProperty, barKey);
                 Motion.AnimateProgress(ValueUi.ValBreakEvenBar, fillPct);
 
                 Ui.SetProportionalMarker(ValueUi.ValBreakEvenMarkerTrack, breakEvenPct,
                     $"Punto de equilibrio (1,0× = {MoneyCompact(monthly)}/mes)");
 
-                ValueUi.ValBreakEvenLeftLabel.Text = $"Equilibrio (1,0×): {MoneyCompact(monthly)}";
-                ValueUi.ValBreakEvenRightLabel.Text = ceilingMid is > 0
-                    ? $"Capacidad est.: {MoneyCompact(ceilingMid)}/mes"
-                    : $"Escala: {MoneyCompact(scaleMax)}";
+                ValueUi.ValBreakEvenLeftLabel.Text = "La marca indica el abono mensual";
+                ValueUi.ValBreakEvenRightLabel.Text = MoneyCompact(scaleMax);
             }
             else
             {
@@ -361,7 +347,7 @@ public partial class MainWindow
             {
                 var mult = (bwEff.Mid * 100.0 * PlanValueEngine.WeeksPerMonth) / monthly;
                 ValueUi.ValTransEffUsd.Text = MoneyCompact(refUsd / mult);
-                ValueUi.ValTransEffSub.Text = $"{mult.ToString("0.0", Locale)}× menos que API";
+                ValueUi.ValTransEffSub.Text = $"{mult.ToString("0.0", Locale)}× de valor API por dólar de abono";
             }
             else if (monthly <= 0)
             {
@@ -375,17 +361,14 @@ public partial class MainWindow
             }
         }
 
-        // Collapsible methodology details (clean, out of the way until needed)
-        var lines = new List<string>
-        {
-            $"Plan activo: {planLabel} · abono configurado: {MoneyCompact(monthly)}/mes.",
-        };
+        var lines = new List<string>();
         if (cal.Short5h is { } m5)
-            lines.Add($"• Calibración 5 h: {m5.Format()} por 1 % ({m5.Samples} {(m5.Samples == 1 ? "lectura" : "lecturas")}, {m5.SourceLabel}).");
+            lines.Add($"5 h · {m5.Samples} {(m5.Samples == 1 ? "lectura" : "lecturas")} · {m5.SourceLabel}");
         if (cal.Week is { } mw)
-            lines.Add($"• Calibración semanal: {mw.Format()} por 1 % ({mw.Samples} {(mw.Samples == 1 ? "lectura" : "lecturas")}, {mw.SourceLabel}).");
-        lines.Add("• El traductor convierte costos API externos proporcionalmente a tu plan real; la cifra exacta puede variar según la tasa de caché y el esfuerzo del modelo.");
-        lines.Add("• En la tabla de benchmarks, un asterisco (*) indica proyección preliminar basada en 1–2 lecturas (se estabiliza con 3 o más).");
+            lines.Add($"Semanal · {mw.Samples} {(mw.Samples == 1 ? "lectura" : "lecturas")} · {mw.SourceLabel}");
+        lines.Add("El estimado mensual supone agotar la cuota cada semana. El equivalente API varía según modelo, esfuerzo y caché.");
+        if (cal.Short5h?.Samples is 1 or 2 || cal.Week?.Samples is 1 or 2)
+            lines.Add("* Proyección preliminar con una o dos lecturas.");
         ValueUi.ValMethodologyDetails.Text = string.Join("\n", lines);
     }
 
@@ -437,33 +420,33 @@ public partial class MainWindow
         if (ValueUi.BenchmarkValueGrid is null || !IsValueTabVisible) return;
 
         List<BenchmarkRun> allRuns;
-        try { allRuns = BenchmarkStore.Read(); }
+        try { allRuns = BenchmarkStore.Read().Where(IsCurrentBenchmark).ToList(); }
         catch { allRuns = []; }
         _ = EnsureBenchmarkApiCostsAsync(allRuns);
 
         // Strictly scope to the selected provider — never leak Codex runs under Antigravity!
-        var provName = valueProvider.ToString();
         var scoped = allRuns.Where(r => r.Passed.HasValue && r.RunId is not null
-            && string.Equals(r.Attempt.Provider, provName, StringComparison.OrdinalIgnoreCase)).ToArray();
+            && r.Attempt.IsProvider(valueProvider)).ToArray();
 
         var scopes = scoped
             .GroupBy(run => (
                 run.Task,
+                run.TaskVersion,
+                run.Evaluation?.Total,
                 run.Attempt.Provider,
                 run.Attempt.Model,
                 Effort: EffortLabel(run.Attempt.Effort),
                 Skills: run.Attempt.NormalizedSkills,
-                Plan: run.Attempt.PlanForValue ?? run.Attempt.Provider,
+                run.Attempt.SkillsHash,
+                Plan: run.Attempt.ComparisonPlan is { Length: > 0 } plan ? plan : run.Attempt.Provider,
                 run.Attempt.Pool,
                 run.Attempt.ExecutionMode))
             .OrderByDescending(g => g.Max(r => r.Attempt.Sent))
             .Select(g =>
             {
                 var arr = g.ToArray();
-                var med5h = BenchmarkLeaderboardEngine.MedianObserved(arr.Select(r => r.Attempt.Short));
-                var prov = ProviderKindExtensions.TryParseName(g.Key.Provider, out var parsedProv)
-                    ? parsedProv : ProviderKind.Codex;
-                var planLabel = prov switch
+                var med5h = BenchmarkLeaderboardEngine.MedianObserved(arr, weekly: false);
+                var planLabel = valueProvider switch
                 {
                     ProviderKind.Codex => FormatPlanLabel(g.Key.Plan, false, ProviderKind.Codex),
                     ProviderKind.ClaudeCode => FormatPlanLabel(g.Key.Plan, false, ProviderKind.ClaudeCode),
@@ -499,7 +482,7 @@ public partial class MainWindow
         {
             ValueUi.BenchmarkValueTableFrame.Visibility = Visibility.Collapsed;
             ValueUi.BenchmarkValueEmpty.Visibility = Visibility.Visible;
-            ValueUi.BenchmarkValueEmpty.Text = $"Todavía no corriste benchmarks evaluados con {provName}. Los indicadores de arriba usan tu actividad real en chats.";
+            ValueUi.BenchmarkValueEmpty.Text = $"Todavía no corriste benchmarks evaluados con {valueProvider.DisplayName()}. Los indicadores de arriba usan tu actividad real en chats.";
             ValueUi.BenchmarkValueStatus.Text = "";
             return;
         }
@@ -634,7 +617,7 @@ public partial class MainWindow
                 apiHint,
                 scope.Median5h.HasValue ? Percent(scope.Median5h) : "—",
                 runsPer5h,
-                Percent(BenchmarkLeaderboardEngine.MedianObserved(scope.Runs.Select(run => run.Attempt.Week))),
+                Percent(BenchmarkLeaderboardEngine.MedianObserved(scope.Runs, weekly: true)),
                 runsPerWeek,
                 string.Join("\n", winTipLines),
                 multiple,

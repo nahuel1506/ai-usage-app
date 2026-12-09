@@ -1,0 +1,66 @@
+<UserControl x:Class="QuotaLab.Presentation.Views.Benchmarks.BenchmarkDecisionsView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:QuotaLab.Presentation.Shared"
+             Foreground="{DynamicResource TextPrimary}">
+    <UserControl.Resources>
+        <Style x:Key="ResultText" TargetType="TextBlock">
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="ToolTip" Value="{Binding RelativeSource={RelativeSource Self}, Path=Text}"/>
+        </Style>
+        <Style x:Key="NumberText" TargetType="TextBlock" BasedOn="{StaticResource ResultText}">
+            <Setter Property="TextAlignment" Value="Right"/>
+            <Setter Property="ToolTip" Value="{Binding Note}"/>
+        </Style>
+        <Style x:Key="BudgetText" TargetType="TextBlock" BasedOn="{StaticResource NumberText}">
+            <Setter Property="Foreground" Value="{DynamicResource AccentPrimary}"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="ToolTip" Value="{Binding BudgetNote}"/>
+        </Style>
+    </UserControl.Resources>
+    <StackPanel>
+        <ListBox x:Name="ContextPicker" Style="{StaticResource InlineChoices}"
+                 Margin="0,0,0,8" AutomationProperties.Name="Proveedor, plan y entorno de ejecución"/>
+        <ListBox x:Name="CategoryPicker" Style="{StaticResource InlineChoices}"
+                 Margin="0,0,0,8" AutomationProperties.Name="Categoría del problema"/>
+        <ListBox x:Name="TaskPicker" Style="{StaticResource InlineChoices}"
+                 Margin="0,0,0,8" AutomationProperties.Name="Tareas de la comparación"/>
+        <TextBlock x:Name="Summary" Style="{StaticResource CardTitle}" TextWrapping="Wrap"/>
+        <TextBlock x:Name="Explanation" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,4,0,10"/>
+        <Border x:Name="Table" Style="{StaticResource TableFrame}">
+            <DataGrid x:Name="DecisionGrid" Style="{StaticResource ChatQuotaGrid}" MaxHeight="330"
+                      ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                      AutomationProperties.Name="Rendimiento por cuota en tareas equivalentes">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="Modelo · esfuerzo" Binding="{Binding Model}" Width="1.6*" MinWidth="164"
+                                        local:Ui.HeaderIcon="{StaticResource IconModelGeo}" ElementStyle="{StaticResource ResultText}"/>
+                    <DataGridTextColumn Header="Skills" Binding="{Binding Skills}" Width="1.15*" MinWidth="82"
+                                        local:Ui.HeaderIcon="{StaticResource IconBoltGeo}" ElementStyle="{StaticResource ResultText}"/>
+                    <DataGridTextColumn Header="Corridas" Binding="{Binding Count}" Width="76" MinWidth="74" ElementStyle="{StaticResource NumberText}"/>
+                    <DataGridTextColumn Header="Puntaje" Binding="{Binding Score}" Width="0.9*" MinWidth="71" ElementStyle="{StaticResource NumberText}"/>
+                    <DataGridTextColumn x:Name="ShortColumn" Header="Bajó 5 h" Binding="{Binding Short}" Width="1*" MinWidth="90" ElementStyle="{StaticResource NumberText}"/>
+                    <DataGridTextColumn x:Name="WeekColumn" Header="Bajó semanal" Binding="{Binding Week}" Width="1*" MinWidth="100" ElementStyle="{StaticResource NumberText}"/>
+                    <DataGridTextColumn x:Name="EfficiencyColumn" Header="Puntaje / 1 %" Binding="{Binding Efficiency}" Width="1.3*" MinWidth="142" ElementStyle="{StaticResource NumberText}"/>
+                    <DataGridTextColumn Header="Tareas con saldo" Binding="{Binding Budget}" Width="1.15*" MinWidth="117" ElementStyle="{StaticResource BudgetText}"/>
+                </DataGrid.Columns>
+            </DataGrid>
+        </Border>
+        <TextBlock x:Name="BalanceNote" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,7,0,0"/>
+        <TextBlock x:Name="ChangeTitle" Style="{StaticResource CardTitle}" Margin="0,16,0,6" Text="Al cambiar solo el esfuerzo o las skills"/>
+        <ScrollViewer MaxHeight="184" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <ItemsControl x:Name="Differences">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <Border BorderBrush="{DynamicResource GridLine}" BorderThickness="0,0,0,1" Padding="0,7">
+                            <WrapPanel>
+                                <TextBlock Text="{Binding Name}" Foreground="{DynamicResource TextPrimary}" FontWeight="Medium" Margin="0,0,20,0" TextWrapping="Wrap"/>
+                                <TextBlock Text="{Binding Outcome}" Style="{StaticResource Meta}" TextWrapping="Wrap"/>
+                            </WrapPanel>
+                        </Border>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+        </ScrollViewer>
+    </StackPanel>
+</UserControl>

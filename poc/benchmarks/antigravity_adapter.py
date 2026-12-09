@@ -14,7 +14,7 @@ except ImportError:  # Allows running unit tests without Harbor installed global
     BaseAgent = object
 
 from .config import load_app_config, min_agy_version_tuple, parse_semver
-from .isolation import extract_antigravity_usage_dict, load_skills_bundle
+from .isolation import extract_antigravity_usage_dict, harbor_print_timeout, load_skills_bundle
 
 
 _BENCH_CFG = load_app_config()["benchmarks"]
@@ -88,7 +88,7 @@ def build_agent_definition(skills: list[tuple[str, str]] | None = None) -> str:
     return "\n\n".join(sections) + "\n"
 
 
-def audit_trace(lines, workspace: Path, model: str):
+def audit_trace(lines, workspace: Path, model: str, *, expected_schema=FILE_SCHEMA):
     session = None
     result = None
     for line in lines:
@@ -115,7 +115,7 @@ def audit_trace(lines, workspace: Path, model: str):
             raise RuntimeError("La traza de Antigravity tiene eventos inesperados.")
     if (not result or result.get("conversation_id") != session or result.get("status") != "SUCCESS" or
             result.get("num_turns") != 1 or not result.get("usage", {}).get("total_tokens") or
-            result.get("json_schema") != FILE_SCHEMA):
+            result.get("json_schema") != expected_schema):
         raise RuntimeError("Antigravity no completó una sesión verificable con el formato requerido.")
     return result
 
@@ -249,7 +249,7 @@ class IsolatedAntigravity(BaseAgent):
                 f"Return complete contents for changed or new files. Use paths relative to {target}, "
                 f"such as __init__.py. The evaluator runs separately.\n{json.dumps(before)}"
             )
-            print_timeout_sec = max(60, HARBOR_AGY_TIMEOUT_SEC - 30)
+            print_timeout_sec = harbor_print_timeout(HARBOR_AGY_TIMEOUT_SEC)
             lines = await self.invoke(
                 "--agent", AGENT_NAME, "--model", self.model_name, "--disable-slash-commands",
                 "--settings", settings, "--input-format", "stream-json", "--output-format", "stream-json",

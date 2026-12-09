@@ -11,10 +11,12 @@ from __future__ import annotations
 import argparse
 from contextlib import ExitStack
 import hashlib
+import json
 import logging
 import os
 from pathlib import Path
 import shutil
+import sys
 import time
 
 from .config import load_app_config, resolve_benchmark_work_dir
@@ -113,7 +115,15 @@ def _merge_usage(acc: dict | None, part: dict | None) -> dict | None:
 
 
 def main() -> int:
-    default_timeout = int(load_app_config()["benchmarks"].get("nativeAgentTimeoutSeconds") or 3600)
+    config = load_app_config()["benchmarks"]
+    if sys.argv[1:] == ["--task-digests"]:
+        # Use exactly the inputs used by stage_native_workspace and isolation.prepare_task.
+        digests = {f"native/{key}": task.digest for key, task in NATIVE_TASKS.items()}
+        digests.update({f"terminal/{key}": f"sha256:{digest}" for key, digest in config["harborTaskDigests"].items()})
+        print(json.dumps(digests))
+        return 0
+
+    default_timeout = int(config.get("nativeAgentTimeoutSeconds") or 3600)
     parser = argparse.ArgumentParser()
     parser.add_argument("--provider", required=True, choices=["codex", "antigravity", "claude"])
     parser.add_argument("--binary", required=True)
@@ -121,7 +131,7 @@ def main() -> int:
     parser.add_argument("--effort", default="default")
     parser.add_argument("--task", default="")
     parser.add_argument("--custom-prompt-file", default="")
-    parser.add_argument("--base-dir", default="")
+    parser.add_argument("--base-dir", help=argparse.SUPPRESS)
     parser.add_argument("--eval-dir", default="")
     parser.add_argument("--eval-cmd", default="")
     parser.add_argument("--eval-mode", default="auto", choices=["auto", "visual"])
@@ -138,6 +148,8 @@ def main() -> int:
     parser.add_argument("--result-out", required=True)
     parser.add_argument("--log-out", default="")
     args = parser.parse_args()
+    if args.base_dir is not None:
+        parser.error("Para usar una carpeta de proyecto, creá un experimento en Laboratorio.")
     if not args.log_out:
         return run_attempt(args)
 
@@ -195,11 +207,6 @@ def run_attempt(args: argparse.Namespace) -> int:
                 base_prompt = prompt_file.read_text(encoding="utf-8").strip()
                 if not base_prompt:
                     raise RuntimeError("El prompt personalizado no puede estar vacío.")
-                if args.base_dir:
-                    base_path = Path(args.base_dir)
-                    if not base_path.is_dir():
-                        raise RuntimeError(f"No existe la carpeta base: {args.base_dir}")
-                    copy_tree_clean(base_path, work_dir)
                 task_ref = "sha256:" + hashlib.sha256(base_prompt.encode("utf-8")).hexdigest()
 
             skills_bundle = Path(args.skills_bundle) if args.skills_bundle else None
@@ -365,6 +372,10 @@ def run_attempt(args: argparse.Namespace) -> int:
                     python_bin=python_bin,
                     node_bin=node_bin,
                 )
+                # A timeout can replace the method below. Preserve an independent
+                # indication of evaluator tampering for the protocol audit.
+                if eval_res.get("method") == "Nativo · integridad":
+                    integrity_violations.append("evaluation_workspace")
                 if timed_out:
                     limit_min = max(1, round(args.timeout / 60))
                     base_method = "Nativo" if native_task is not None else "Personalizado"
@@ -396,6 +407,9 @@ def run_attempt(args: argparse.Namespace) -> int:
                 **eval_res,
                 "duration_ms": duration_ms,
                 "task_ref": task_ref,
+                **({"protocol_version": native_task.protocol_digest(
+                    int(load_app_config()["benchmarks"].get("nativeEvalTimeoutSeconds") or 180)
+                )} if native_task is not None else {}),
                 "artifacts_dir": saved_artifacts,
                 "entry_file": entry_file,
                 "usage": usage,

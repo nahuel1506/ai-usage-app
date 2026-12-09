@@ -1,0 +1,49 @@
+using System.Text.Json;
+using QuotaLab.Core.Json;
+using QuotaLab.Core.Models;
+using QuotaLab.Modules.Analytics;
+using QuotaLab.Modules.Collection;
+using static QuotaLab.Core.Formatting.Formatters;
+
+namespace QuotaLab.Presentation.Views.Overview;
+
+internal sealed record BalanceCell(string Text, double? Available, string Reset, string Hint, bool WeeklyOnly = false)
+{
+    public bool Measured => Available.HasValue;
+    public double BarWidth => Available.GetValueOrDefault() * .44;
+    public bool HasReset => Reset.Length > 0;
+
+    internal static BalanceCell From(ProviderState state, string? pool, int minutes, DateTimeOffset now)
+    {
+        var sample = state.AccountBalance;
+        if (sample?.Left(minutes, pool) is not { } left)
+        {
+            bool weeklyOnly = minutes == 300 && state.Kind == ProviderKind.Codex &&
+                sample?.AvailableWindows(pool).WeeklyOnly == true && sample.Window(300, pool).ValueKind == JsonValueKind.Undefined;
+            return weeklyOnly ? new("Solo semanal", null, "", "La cuenta informa únicamente la cuota semanal.", WeeklyOnly: true)
+                : new("Sin lectura", null, "", "El agente todavía no informó el saldo de esta ventana.");
+        }
+        var reset = sample.Window(minutes, pool).Date("resetsAt");
+        string caption = "";
+        var notes = new List<string>();
+        if (reset is { Year: >= 2000 } time)
+        {
+            var local = time.ToLocalTime();
+            string date = local.Date == now.ToLocalTime().Date ? "hoy" : local.ToString("ddd d MMM", Locale);
+            caption = time > now ? $"Reinicia {date} · {local:HH:mm}" : $"Reinicio informado · {local:dd/MM HH:mm}";
+            notes.Add(LocalTime(time));
+        }
+        var estimate = PromptEstimate.For(state, pool, minutes, now);
+        notes.AddRange(new[] { estimate.Value, estimate.Basis, estimate.Detail }.OfType<string>().Where(t => t.Length > 0));
+        if (minutes == 10080 && state.LatestSucceeded && sample.At.AddSeconds(3 * Modules.Collection.Collector.IntervalSeconds) >= now && reset > now &&
+            QuotaPaceService.AssessWeeklyPace(left, reset, sample.At) is { } pace)
+            notes.Add(pace.SummaryText + " · " + pace.DetailTooltip);
+        return new(Percent(left), left, caption, string.Join(Environment.NewLine, notes));
+    }
+}
+
+internal sealed record BalanceRow(ProviderKind Provider, string Name, string Source, BalanceCell Short, BalanceCell Week,
+    string LastRead, string Notice)
+{
+    public string AccessibleName => $"{Name}, {Source}. 5 horas: {Short.Text} {Short.Reset}. Semanal: {Week.Text} {Week.Reset}. Última lectura: {LastRead}.";
+}

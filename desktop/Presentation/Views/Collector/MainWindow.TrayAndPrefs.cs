@@ -44,7 +44,7 @@ public partial class MainWindow
             openPreferencesAction: () => Dispatcher.InvokeAsync(() =>
             {
                 RestoreFromTray();
-                SelectPage("settings");
+                OpenSettings();
             }),
             exitAction: () => Dispatcher.InvokeAsync(ExitApplicationFromTray));
         Closed += (_, _) =>
@@ -155,9 +155,8 @@ public partial class MainWindow
         trayIcon.ShowNotification(title, msg, warning: false);
     }
 
-    private void OpenPreferences(object sender, RoutedEventArgs e) => SelectPage("settings");
 
-    private void RenderSettingsPage()
+    private void RenderSettingsPreferences()
     {
         userPrefs = AppSettings.Load();
         var startupNow = WindowsStartup.IsEnabled();
@@ -165,37 +164,35 @@ public partial class MainWindow
         loadingSettingsUi = true;
         try
         {
-            Ui.ApplySegmentedSelection(isDarkTheme ? "dark" : "light", SettingsUi.ModeDarkBtn, SettingsUi.ModeLightBtn);
-            RenderThemeCards();
+            SettingsUi.ShowAppearance(isDarkTheme, activeThemeId);
 
             SettingsUi.MinimizeToTrayCheck.IsChecked = userPrefs.MinimizeToTray;
-            SettingsUi.StartWithWindowsCheck.IsChecked = startupNow || userPrefs.StartWithWindows;
+            SettingsUi.StartWithWindowsCheck.IsChecked = startupNow;
             SettingsUi.NotifyLowQuotaCheck.IsChecked = userPrefs.NotifyLowQuota;
             SettingsUi.NotifyQuotaResetCheck.IsChecked = userPrefs.NotifyQuotaReset;
             SettingsUi.NotifyBenchmarkDoneCheck.IsChecked = userPrefs.NotifyBenchmarkDone;
 
-            var thresholdTag = userPrefs.LowQuotaThresholdPct.ToString();
-            var matchIdx = 1;
-            for (var i = 0; i < SettingsUi.LowQuotaThresholdBox.Items.Count; i++)
-            {
-                if (SettingsUi.LowQuotaThresholdBox.Items[i] is ComboBoxItem item &&
-                    string.Equals(item.Tag?.ToString(), thresholdTag, StringComparison.Ordinal))
-                {
-                    matchIdx = i;
-                    break;
-                }
-            }
-            SettingsUi.LowQuotaThresholdBox.SelectedIndex = matchIdx;
-            SettingsUi.LowQuotaThresholdBox.IsEnabled = userPrefs.NotifyLowQuota;
+            SettingsUi.SetThreshold(userPrefs.LowQuotaThresholdPct);
 
-            RenderProviderDiagnostics();
-            _ = RefreshRuntimeDiagnosticsAsync(forceRefresh: false);
-            RefreshStorageSectionAsync();
-            UpdateAppUpdateButton();
+            RefreshSettingsSection();
         }
         finally
         {
             loadingSettingsUi = false;
+        }
+    }
+
+    private void RefreshSettingsSection()
+    {
+        if (SettingsUi.AgentsTab.IsSelected)
+        {
+            RenderProviderDiagnostics();
+            _ = RefreshRuntimeDiagnosticsAsync(forceRefresh: false);
+        }
+        else if (SettingsUi.DataTab.IsSelected)
+        {
+            RefreshStorageSectionAsync();
+            UpdateAppUpdateButton();
         }
     }
 
@@ -314,7 +311,11 @@ public partial class MainWindow
             return;
 
         var deleted = await Task.Run(() => DataStorageService.ClearRecordings(AppConfig.Current.DataDir));
-        foreach (var state in providers.Values) state.Samples.Clear();
+        foreach (var state in providers.Values)
+        {
+            state.Samples.Clear();
+            state.Balances = new();
+        }
         DrawVisibleCharts();
         RefreshStorageSectionAsync();
         ShowStorageStatus($"Se eliminaron {Number(deleted)} archivos de grabaciones de cuota.");
@@ -339,7 +340,7 @@ public partial class MainWindow
     {
         if (benchmarkSuiteRunning) return;
         if (MessageBox.Show(
-                "¿Borrar TODO el historial de benchmarks y sus artefactos asociados? Esta acción no se puede deshacer.",
+                "¿Borrar los resultados de benchmarks, sus registros y archivos temporales?\nSe conservan las lecturas de cuota y la configuración. Esta acción no se puede deshacer.",
                 "Borrar historial de benchmarks",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning) != MessageBoxResult.Yes)
@@ -350,8 +351,11 @@ public partial class MainWindow
             BenchmarkStore.ClearAll();
             DataStorageService.ClearBenchmarkArtifacts(AppConfig.Current.DataDir);
         });
-        RenderBenchmarks();
-        if (IsVersusVisible) RenderVersus();
+        if (MountedBenchmarks is not null)
+        {
+            ResetClearedBenchmarkResults();
+            RenderBenchmarkWorkspace();
+        }
         RefreshStorageSectionAsync();
         ShowStorageStatus("Se borró el historial completo de benchmarks.");
     }
@@ -369,120 +373,27 @@ public partial class MainWindow
         ExitApplicationFromTray();
     }
 
-    private void RenderThemeCards()
-    {
-        var panel = SettingsUi.ThemeCardsPanel;
-        panel.Children.Clear();
-
-        var selectedBg = Ui.Theme("BgSelected");
-        var borderSubtle = Ui.Theme("BorderSubtle");
-        var accent = Ui.Theme("AccentPrimary");
-        var textPrimary = Ui.Theme("TextPrimary");
-        var textMuted = Ui.Theme("TextMuted");
-
-        foreach (var preset in ThemeManager.Presets)
-        {
-            var isSelected = string.Equals(preset.Id, activeThemeId, StringComparison.OrdinalIgnoreCase);
-            var swatches = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            foreach (var hex in new[] { preset.SwatchBase, preset.SwatchPrimary, preset.SwatchAccent })
-            {
-                var brush = new SolidColorBrush((Color)ColorConverter.ConvertFromString(hex));
-                brush.Freeze();
-                swatches.Children.Add(new Ellipse
-                {
-                    Width = 13,
-                    Height = 13,
-                    Fill = brush,
-                    Stroke = borderSubtle,
-                    StrokeThickness = 1,
-                    Margin = new Thickness(0, 0, 5, 0),
-                });
-            }
-
-            var headerRow = new DockPanel { Margin = new Thickness(0, 0, 0, 5) };
-            if (isSelected)
-            {
-                var badge = Ui.BuildBadge("Activo");
-                DockPanel.SetDock(badge, Dock.Right);
-                headerRow.Children.Add(badge);
-            }
-            headerRow.Children.Add(swatches);
-
-            var content = new StackPanel();
-            content.Children.Add(headerRow);
-            content.Children.Add(new TextBlock
-            {
-                Text = preset.Name,
-                FontSize = 13,
-                FontWeight = FontWeights.SemiBold,
-                Foreground = textPrimary,
-            });
-            content.Children.Add(new TextBlock
-            {
-                Text = preset.Subtitle,
-                FontSize = 11.5,
-                Foreground = textMuted,
-                Margin = new Thickness(0, 2, 0, 0),
-            });
-
-            var card = new Border
-            {
-                Style = Ui.FindStyle("InteractiveCard"),
-                Padding = new Thickness(14, 11, 14, 11),
-                Margin = new Thickness(6, 0, 6, 10),
-                Child = content,
-            };
-            if (isSelected)
-            {
-                card.Background = selectedBg;
-                card.BorderBrush = accent;
-                card.BorderThickness = new Thickness(1.6);
-            }
-            var id = preset.Id;
-            card.MouseLeftButtonUp += (_, _) => SelectThemePreset(id);
-            panel.Children.Add(card);
-        }
-    }
-
     private void RenderProviderDiagnostics()
     {
-        var host = SettingsUi.ProviderDiagnosticsPanel;
-        host.Children.Clear();
-
-        var surfaceAlt = Ui.Theme("BgSurfaceAlt");
-        var borderSubtle = Ui.Theme("BorderSubtle");
-        var textMuted = Ui.Theme("TextMuted");
-        var success = Ui.Theme("AccentSuccess");
+        SettingsUi.CodexDiagnostics.Child = SettingsUi.AntigravityDiagnostics.Child = SettingsUi.ClaudeDiagnostics.Child = null;
 
         foreach (var diag in GetProviderDiagnostics())
         {
-            var dp = new DockPanel();
-            var actions = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) };
+            var actions = new StackPanel { Orientation = Orientation.Horizontal };
             var kind = diag.Kind;
 
             if (kind == ProviderKind.Antigravity && string.IsNullOrWhiteSpace(diag.CliPath))
             {
-                var installAgyBtn = new Button
-                {
-                    Content = installingAntigravityReader ? "Instalando…" : "Instalar CLI",
-                    Style = Ui.FindStyle("SubtleAccentButton"),
-                    Padding = new Thickness(9, 4, 9, 4),
-                    FontSize = 11.5,
-                    Margin = new Thickness(0, 0, 6, 0),
-                    IsEnabled = !installingAntigravityReader,
-                    ToolTip = "Descarga e instala el CLI oficial de Google Antigravity (agy.exe) con verificación SHA-512.",
-                };
+                var installAgyBtn = DiagnosticAction(installingAntigravityReader ? "Instalando…" : "Instalar CLI", emphasized: true);
+                installAgyBtn.Margin = new Thickness(0, 0, 6, 0);
+                installAgyBtn.IsEnabled = !installingAntigravityReader;
+                installAgyBtn.ToolTip = "Descarga e instala el CLI oficial de Google Antigravity (agy.exe) con verificación SHA-512.";
                 installAgyBtn.Click += (s, e) => SetupAntigravity(s, e);
                 actions.Children.Add(installAgyBtn);
             }
 
-            var locateBtn = new Button
-            {
-                Content = "Ubicar CLI…",
-                Padding = new Thickness(9, 4, 9, 4),
-                FontSize = 11.5,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
+            var locateBtn = DiagnosticAction("Ubicar CLI…");
+            System.Windows.Automation.AutomationProperties.SetName(locateBtn, $"Ubicar CLI de {diag.Name}");
             locateBtn.Click += async (_, _) =>
             {
                 var ok = kind switch
@@ -492,50 +403,24 @@ public partial class MainWindow
                     ProviderKind.ClaudeCode => await LocateClaudeInteractiveAsync(),
                     _ => false,
                 };
-                if (ok && activePage == "settings") RenderProviderDiagnostics();
+                if (ok && SettingsOpen) RenderProviderDiagnostics();
             };
             actions.Children.Add(locateBtn);
-            DockPanel.SetDock(actions, Dock.Right);
-            dp.Children.Add(actions);
 
-            var info = new StackPanel();
-            var statusLabel = diag.Detected ? "Detectado" : "No instalado";
-            info.Children.Add(new TextBlock
-            {
-                Text = $"{diag.Name}  ·  {statusLabel}",
-                FontWeight = FontWeights.SemiBold,
-                FontSize = 12.5,
-                Foreground = diag.Detected ? success : textMuted,
-            });
-            info.Children.Add(new TextBlock
-            {
-                Text = $"CLI: {diag.CliPath ?? "No encontrado"}",
-                Foreground = textMuted,
-                FontSize = 11,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                ToolTip = diag.CliPath ?? "No encontrado",
-                Margin = new Thickness(0, 2, 0, 0),
-            });
-            info.Children.Add(new TextBlock
-            {
-                Text = $"Datos: {diag.HomePath ?? "No encontrado"}",
-                Foreground = textMuted,
-                FontSize = 11,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                ToolTip = diag.HomePath ?? "No encontrado",
-            });
-            dp.Children.Add(info);
+            var missingCli = string.IsNullOrWhiteSpace(diag.CliPath);
+            var statusLabel = !diag.Detected ? "Sin detectar" : missingCli ? "Sin ejecutable" : "Detectado";
+            var (content, details) = DiagnosticRow(diag.Name, statusLabel, diag.Detected && missingCli, actions);
+            if (!missingCli) AddDiagnosticDetail(details, $"Ejecutable · {diag.CliPath}");
+            if (diag.Detected && !string.IsNullOrWhiteSpace(diag.HomePath))
+                AddDiagnosticDetail(details, $"Datos · {diag.HomePath}");
 
-            host.Children.Add(new Border
+            var row = kind switch
             {
-                Background = surfaceAlt,
-                BorderBrush = borderSubtle,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(9),
-                Padding = new Thickness(12, 9, 12, 9),
-                Margin = new Thickness(0, 0, 0, 7),
-                Child = dp,
-            });
+                ProviderKind.Codex => SettingsUi.CodexDiagnostics,
+                ProviderKind.Antigravity => SettingsUi.AntigravityDiagnostics,
+                _ => SettingsUi.ClaudeDiagnostics,
+            };
+            row.Child = content;
         }
     }
 
@@ -548,15 +433,22 @@ public partial class MainWindow
         var nLow = SettingsUi.NotifyLowQuotaCheck.IsChecked == true;
         var nReset = SettingsUi.NotifyQuotaResetCheck.IsChecked == true;
         var nBench = SettingsUi.NotifyBenchmarkDoneCheck.IsChecked == true;
-        var thresh = SettingsUi.LowQuotaThresholdBox.SelectedItem is ComboBoxItem item &&
-            int.TryParse(item.Tag?.ToString(), out var parsed) ? parsed : 15;
-
-        SettingsUi.LowQuotaThresholdBox.IsEnabled = nLow;
-        WindowsStartup.SetEnabled(startWin);
+        var thresh = SettingsUi.LowQuotaThreshold;
+        var startupChanged = sender == SettingsUi.StartWithWindowsCheck;
+        if (startupChanged && !WindowsStartup.SetEnabled(startWin))
+        {
+            loadingSettingsUi = true;
+            try { SettingsUi.StartWithWindowsCheck.IsChecked = WindowsStartup.IsEnabled(); }
+            finally { loadingSettingsUi = false; }
+            prefsSavedTimer.Stop();
+            SettingsUi.PrefsSavedText.Text = "No se pudo cambiar el inicio con Windows.";
+            SettingsUi.PrefsSavedText.Visibility = Visibility.Visible;
+            return;
+        }
         AppSettings.Update(s =>
         {
             s.MinimizeToTray = minTray;
-            s.StartWithWindows = startWin;
+            if (startupChanged) s.StartWithWindows = startWin;
             s.NotifyLowQuota = nLow;
             s.LowQuotaThresholdPct = thresh;
             s.NotifyQuotaReset = nReset;
@@ -564,6 +456,7 @@ public partial class MainWindow
         });
         userPrefs = AppSettings.Load();
 
+        SettingsUi.PrefsSavedText.Text = "Guardado";
         SettingsUi.PrefsSavedText.Visibility = Visibility.Visible;
         prefsSavedTimer.Stop();
         prefsSavedTimer.Start();
@@ -582,7 +475,7 @@ public partial class MainWindow
             Collector.InvalidateClaudePath();
             await DetectProvidersAsync();
             await Task.WhenAll(DetectedProviders().Select(InitializeProviderAsync));
-            if (activePage == "settings") RenderProviderDiagnostics();
+            if (SettingsOpen) RenderProviderDiagnostics();
         }
         finally
         {
@@ -599,7 +492,7 @@ public partial class MainWindow
             var list = await RuntimeManager.InspectAllAsync(forceRefresh);
             if (closing) return;
             cachedRuntimeDiagnostics = list;
-            if (activePage == "settings") RenderRuntimeDiagnostics();
+            if (SettingsOpen) RenderRuntimeDiagnostics();
             UpdateBenchmarkControls();
         }
         catch { /* ignore transient scan errors */ }
@@ -615,21 +508,9 @@ public partial class MainWindow
         var host = SettingsUi.RuntimeDiagnosticsPanel;
         host.Children.Clear();
 
-        var surfaceAlt = Ui.Theme("BgSurfaceAlt");
-        var borderSubtle = Ui.Theme("BorderSubtle");
-        var textMuted = Ui.Theme("TextMuted");
-        var success = Ui.Theme("AccentSuccess");
-        var amber = Ui.Theme("AccentAmber");
-
         if (cachedRuntimeDiagnostics is null)
         {
-            host.Children.Add(new TextBlock
-            {
-                Text = "Escaneando discos y entornos instalados…",
-                Foreground = textMuted,
-                FontSize = 11.5,
-                Margin = new Thickness(2, 2, 0, 4),
-            });
+            AddDiagnosticDetail(host, "Escaneando discos y entornos instalados…");
             return;
         }
 
@@ -639,60 +520,41 @@ public partial class MainWindow
             var needsCodexFix = diag.NeedsCodexPortableFix && codexDetected;
             var isInstallingThis = string.Equals(installingRuntimeId, diag.Id, StringComparison.OrdinalIgnoreCase);
             var anyInstalling = installingRuntimeId is not null;
-            var dp = new DockPanel();
-            var actions = new StackPanel
-            {
-                Orientation = Orientation.Horizontal,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(10, 0, 0, 0),
-            };
+            var actions = new StackPanel { Orientation = Orientation.Horizontal };
 
             if (diag.CanInstallPortable)
             {
-                var needsHighlight = !diag.Detected || needsCodexFix;
-                var installBtn = new Button
-                {
-                    Content = isInstallingThis ? "Instalando…" : needsCodexFix ? "Instalar portable (sandbox)" : diag.Detected ? "Reinstalar portable" : "Instalar portable",
-                    Style = Ui.FindStyle(needsHighlight ? "PrimaryButton" : "SubtleAccentButton"),
-                    Padding = new Thickness(9, 4, 9, 4),
-                    FontSize = 11.5,
-                    Margin = new Thickness(0, 0, 6, 0),
-                    IsEnabled = !anyInstalling && !benchmarkSuiteRunning,
-                    ToolTip = diag.Id == "python"
-                        ? "Instala Python 3.12 standalone oficial (~21 MB, SHA-256) aislado para QuotaLab y compatible con el sandbox de Codex, sin tocar tu Python del sistema."
-                        : diag.Id == "node"
-                            ? "Instala Node.js LTS oficial (~30 MB, SHA-256) aislado para QuotaLab y compatible con el sandbox de Codex."
-                            : "Instala uv / uvx oficial (~15 MB, SHA-256) aislado para QuotaLab.",
-                };
+                var installLabel = isInstallingThis ? "Instalando…" : diag.Detected && !needsCodexFix
+                    ? "Reinstalar portable" : "Instalar portable";
+                var installBtn = DiagnosticAction(installLabel, emphasized: !diag.Detected || needsCodexFix);
+                System.Windows.Automation.AutomationProperties.SetName(installBtn, $"{installLabel} · {diag.Name}");
+                installBtn.Margin = new Thickness(0, 0, 6, 0);
+                installBtn.IsEnabled = !anyInstalling && !benchmarkSuiteRunning;
+                installBtn.ToolTip = diag.Id == "python"
+                    ? "Instala Python 3.12 standalone oficial (~21 MB, SHA-256) aislado para QuotaLab y compatible con el sandbox de Codex, sin tocar tu Python del sistema."
+                    : diag.Id == "node"
+                        ? "Instala Node.js LTS oficial (~30 MB, SHA-256) aislado para QuotaLab y compatible con el sandbox de Codex."
+                        : "Instala uv / uvx oficial (~15 MB, SHA-256) aislado para QuotaLab.";
                 var id = diag.Id;
                 installBtn.Click += async (_, _) => await InstallPortableRuntimeInteractiveAsync(id);
                 actions.Children.Add(installBtn);
             }
 
-            var locateBtn = new Button
-            {
-                Content = "Ubicar…",
-                Padding = new Thickness(9, 4, 9, 4),
-                FontSize = 11.5,
-                IsEnabled = !anyInstalling && !benchmarkSuiteRunning,
-                ToolTip = "Elegí el ejecutable manualmente desde cualquier disco o carpeta.",
-            };
+            var locateBtn = DiagnosticAction("Ubicar…");
+            System.Windows.Automation.AutomationProperties.SetName(locateBtn, $"Ubicar {diag.Name}");
+            locateBtn.IsEnabled = !anyInstalling && !benchmarkSuiteRunning;
+            locateBtn.ToolTip = "Elegí el ejecutable manualmente desde cualquier disco o carpeta.";
             var locId = diag.Id;
             locateBtn.Click += async (_, _) => await LocateRuntimeInteractiveAsync(locId);
             actions.Children.Add(locateBtn);
 
             if (diag.HasManualOverride)
             {
-                var resetBtn = new Button
-                {
-                    Content = "Auto",
-                    Style = Ui.FindStyle("WarningButton"),
-                    Padding = new Thickness(8, 4, 8, 4),
-                    FontSize = 11,
-                    Margin = new Thickness(6, 0, 0, 0),
-                    IsEnabled = !anyInstalling && !benchmarkSuiteRunning,
-                    ToolTip = "Quitar ruta manual y volver a detección automática.",
-                };
+                var resetBtn = DiagnosticAction("Restablecer ruta");
+                System.Windows.Automation.AutomationProperties.SetName(resetBtn, $"Volver a la detección automática de {diag.Name}");
+                resetBtn.Margin = new Thickness(6, 0, 0, 0);
+                resetBtn.IsEnabled = !anyInstalling && !benchmarkSuiteRunning;
+                resetBtn.ToolTip = "Quitar ruta manual y volver a detección automática.";
                 resetBtn.Click += async (_, _) =>
                 {
                     RuntimeManager.ClearManualOverride(locId);
@@ -701,62 +563,75 @@ public partial class MainWindow
                 actions.Children.Add(resetBtn);
             }
 
-            DockPanel.SetDock(actions, Dock.Right);
-            dp.Children.Add(actions);
-
-            var info = new StackPanel();
-            var (badgeText, statusBrush) = diag.Detected
-                ? needsCodexFix
-                    ? ("Restringido en sandbox de Codex", amber)
-                    : ($"Listo · {diag.Source}", success)
-                : (diag.IsOptional ? "Opcional · no encontrado" : "Faltante", diag.IsOptional ? textMuted : amber);
-
-            var headerText = string.IsNullOrWhiteSpace(diag.Version)
-                ? $"{diag.Name}  ·  {badgeText}"
-                : $"{diag.Name} ({diag.Version})  ·  {badgeText}";
-            info.Children.Add(new TextBlock
-            {
-                Text = headerText,
-                FontWeight = FontWeights.SemiBold,
-                FontSize = 12.2,
-                Foreground = statusBrush,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-            });
+            var status = isInstallingThis ? "Instalando"
+                : needsCodexFix ? "Restringido en el sandbox de Codex"
+                : diag.Detected ? $"Listo · {diag.Source}"
+                : diag.IsOptional ? "Opcional · no encontrado" : "Faltante";
+            var title = string.IsNullOrWhiteSpace(diag.Version) ? diag.Name : $"{diag.Name} ({diag.Version})";
+            var needsAttention = !isInstallingThis && (needsCodexFix || !diag.Detected && !diag.IsOptional);
+            var (content, details) = DiagnosticRow(title, status, needsAttention, actions);
 
             var detailLine = isInstallingThis && !string.IsNullOrWhiteSpace(runtimeInstallProgressText)
                 ? runtimeInstallProgressText
                 : needsCodexFix
                     ? $"Ruta actual: {diag.ExecutablePath} (sin permiso de lectura para CodexSandboxUsers)"
                     : diag.ExecutablePath ?? diag.StatusSummary;
-            info.Children.Add(new TextBlock
-            {
-                Text = detailLine,
-                Foreground = textMuted,
-                FontSize = 11,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                ToolTip = diag.ExecutablePath ?? diag.StatusSummary,
-                Margin = new Thickness(0, 2, 0, 0),
-            });
-            dp.Children.Add(info);
+            AddDiagnosticDetail(details, detailLine);
 
             host.Children.Add(new Border
             {
-                Background = surfaceAlt,
-                BorderBrush = needsCodexFix ? amber : borderSubtle,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(9),
-                Padding = new Thickness(12, 9, 12, 9),
-                Margin = new Thickness(0, 0, 0, 7),
-                Child = dp,
+                Style = Ui.FindStyle("FlatGroup"),
+                Padding = new Thickness(0, 8, 0, 8),
+                Child = content,
             });
         }
+    }
+
+    private Button DiagnosticAction(string label, bool emphasized = false) => new()
+    {
+        Content = label,
+        Padding = new Thickness(8, 4, 8, 4),
+        FontSize = 12,
+        Style = emphasized ? (Style)SettingsUi.FindResource("SettingsAction") : Ui.FindStyle("SegmentButton"),
+    };
+
+    private static (DockPanel Content, StackPanel Details) DiagnosticRow(string title, string status, bool needsAttention, Panel actions)
+    {
+        actions.VerticalAlignment = VerticalAlignment.Top;
+        actions.Margin = new Thickness(12, 0, 0, 0);
+        DockPanel.SetDock(actions, Dock.Right);
+
+        var heading = new WrapPanel();
+        var name = new TextBlock { Text = title, FontWeight = FontWeights.SemiBold, FontSize = 13, Margin = new Thickness(0, 0, 8, 0) };
+        name.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
+        heading.Children.Add(name);
+        var state = new TextBlock { Text = status, FontSize = 12, VerticalAlignment = VerticalAlignment.Center, TextWrapping = TextWrapping.Wrap };
+        state.SetResourceReference(TextBlock.ForegroundProperty, needsAttention ? "AccentAmber" : "TextMuted");
+        heading.Children.Add(state);
+
+        var details = new StackPanel();
+        details.Children.Add(heading);
+        return (new DockPanel { Children = { actions, details } }, details);
+    }
+
+    private static void AddDiagnosticDetail(Panel details, string text)
+    {
+        details.Children.Add(new TextBlock
+        {
+            Text = text,
+            Style = Ui.FindStyle("Meta"),
+            TextWrapping = TextWrapping.NoWrap,
+            TextTrimming = TextTrimming.CharacterEllipsis,
+            ToolTip = text,
+            Margin = new Thickness(0, 3, 0, 0),
+        });
     }
 
     private void ShowRuntimeActionStatus(string message, bool isError = false)
     {
         if (SettingsUi?.RuntimeActionStatusText is null) return;
         SettingsUi.RuntimeActionStatusText.Text = message;
-        SettingsUi.RuntimeActionStatusText.SetResourceReference(TextBlock.ForegroundProperty, isError ? "AccentDanger" : "AccentSuccess");
+        SettingsUi.RuntimeActionStatusText.SetResourceReference(TextBlock.ForegroundProperty, isError ? "AccentDanger" : "TextMuted");
         SettingsUi.RuntimeActionStatusText.Visibility = Visibility.Visible;
     }
 
@@ -766,15 +641,15 @@ public partial class MainWindow
             return false;
         installingRuntimeId = runtimeId;
         runtimeInstallProgressText = "Iniciando descarga oficial…";
-        if (activePage == "settings") RenderRuntimeDiagnostics();
+        if (SettingsOpen) RenderRuntimeDiagnostics();
         UpdateBenchmarkControls();
         try
         {
             var progress = new Progress<string>(msg =>
             {
                 runtimeInstallProgressText = msg;
-                if (activePage == "settings") RenderRuntimeDiagnostics();
-                if (RunUi?.BenchmarkDepsBanner?.Visibility == Visibility.Visible && RunUi.BenchmarkDepsDetail is not null)
+                if (SettingsOpen) RenderRuntimeDiagnostics();
+                if (MountedBenchmarks?.RunTab.BenchmarkDepsBanner.Visibility == Visibility.Visible)
                     RunUi.BenchmarkDepsDetail.Text = msg;
             });
             var installed = await RuntimeManager.InstallPortableAsync(runtimeId, progress, lifetime.Token);
@@ -791,7 +666,7 @@ public partial class MainWindow
         {
             App.LogCrash("InstallPortableRuntime:" + runtimeId, error);
             ShowRuntimeActionStatus($"No se pudo instalar {runtimeId}: {error.Message}", isError: true);
-            if (RunUi?.BenchmarkDepsBanner?.Visibility == Visibility.Visible && RunUi.BenchmarkDepsDetail is not null)
+            if (MountedBenchmarks?.RunTab.BenchmarkDepsBanner.Visibility == Visibility.Visible)
                 RunUi.BenchmarkDepsDetail.Text = $"Error al instalar: {error.Message}";
             return false;
         }
@@ -799,7 +674,7 @@ public partial class MainWindow
         {
             installingRuntimeId = null;
             runtimeInstallProgressText = null;
-            if (activePage == "settings") RenderRuntimeDiagnostics();
+            if (SettingsOpen) RenderRuntimeDiagnostics();
             UpdateBenchmarkControls();
         }
     }

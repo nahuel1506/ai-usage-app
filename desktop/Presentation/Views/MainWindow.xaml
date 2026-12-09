@@ -4,18 +4,18 @@
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         xmlns:sh="clr-namespace:QuotaLab.Presentation.Views.Shell"
         xmlns:ov="clr-namespace:QuotaLab.Presentation.Views.Overview"
-        xmlns:act="clr-namespace:QuotaLab.Presentation.Views.Activity"
         xmlns:bm="clr-namespace:QuotaLab.Presentation.Views.Benchmarks"
+        xmlns:act="clr-namespace:QuotaLab.Presentation.Views.Activity"
         xmlns:col="clr-namespace:QuotaLab.Presentation.Views.Collector"
         xmlns:cfg="clr-namespace:QuotaLab.Presentation.Views.Settings"
         Title="QuotaLab" Icon="../../Assets/App.ico" Width="1340" Height="880" MinWidth="840" MinHeight="520"
         WindowStartupLocation="CenterScreen" WindowStyle="SingleBorderWindow"
         Background="{DynamicResource BgCanvas}" Foreground="{DynamicResource TextPrimary}"
-        FontFamily="Segoe UI Variable Text, Segoe UI Variable, Segoe UI" FontSize="13"
+        FontFamily="Segoe UI Variable Text, Segoe UI Variable, Segoe UI" FontSize="13" Typography.NumeralAlignment="Tabular"
         UseLayoutRounding="True" SnapsToDevicePixels="True">
 
     <shell:WindowChrome.WindowChrome>
-        <shell:WindowChrome CaptionHeight="38" ResizeBorderThickness="5" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
+        <shell:WindowChrome CaptionHeight="42" ResizeBorderThickness="5" GlassFrameThickness="0" CornerRadius="0" UseAeroCaptionButtons="False"/>
     </shell:WindowChrome.WindowChrome>
 
     <Border x:Name="WindowChromeBorder" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" Background="{DynamicResource BgCanvas}">
@@ -25,113 +25,91 @@
                 <RowDefinition/>
             </Grid.RowDefinitions>
 
-            <!-- Antigravity-style Integrated Custom Titlebar -->
-            <sh:TitleBarView x:Name="TitleBar" Grid.Row="0"/>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
 
-            <Grid Grid.Row="1">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="192"/>
-                    <ColumnDefinition/>
-                </Grid.ColumnDefinitions>
+            <Border Background="{DynamicResource BgCanvas}" BorderBrush="{DynamicResource BorderSubtle}"
+                    BorderThickness="0,0,1,0" Padding="9,0">
+                <Grid>
+                    <StackPanel x:Name="SidebarBrand" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,0,0">
+                        <Path Width="17" Height="17" Stretch="Uniform" Data="{StaticResource QuotaLabBrandGeo}"
+                              Stroke="{DynamicResource AccentPrimary}" StrokeThickness="1.7" StrokeLineJoin="Round"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                        <TextBlock Text="QuotaLab" Margin="8,0,0,0" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    </StackPanel>
+                    <Button x:Name="SidebarToggle" Style="{StaticResource TitleIconButton}" HorizontalAlignment="Right"
+                            VerticalAlignment="Center" Width="34" Height="32" Click="ToggleSidebar"
+                            shell:WindowChrome.IsHitTestVisibleInChrome="True">
+                        <Path Width="16" Height="16" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                              StrokeThickness="1.4" StrokeLineJoin="Round"
+                              Data="M3,2 H13 Q14.5,2 14.5,3.5 V12.5 Q14.5,14 13,14 H3 Q1.5,14 1.5,12.5 V3.5 Q1.5,2 3,2 Z M6.2,2 V14"/>
+                    </Button>
+                </Grid>
+            </Border>
+            <sh:TitleBarView x:Name="TitleBar" Grid.Column="2"/>
 
-                <!-- Slim Unified Sidebar -->
-                <Border Background="{DynamicResource BgSurface}" Padding="12,14,12,12" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,1,0">
-                    <Grid>
-                        <Grid.RowDefinitions>
-                            <RowDefinition/>
-                            <RowDefinition Height="Auto"/>
-                        </Grid.RowDefinitions>
-                        <StackPanel>
-                            <Button x:Name="OverviewNav" Style="{StaticResource Nav}" Click="Navigate" Tag="overview" AutomationProperties.Name="Resumen">
-                                <StackPanel Orientation="Horizontal">
-                                    <Viewbox Width="15" Height="15" Margin="0,0,10,0" VerticalAlignment="Center">
-                                        <Path Width="16" Height="16" Data="{StaticResource IconNavOverviewGeo}"
-                                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.45"
-                                              StrokeLineJoin="Round"/>
-                                    </Viewbox>
-                                    <TextBlock Text="Resumen" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="ActivityNav" Style="{StaticResource Nav}" Click="Navigate" Tag="activity" AutomationProperties.Name="Chats y análisis">
-                                <StackPanel Orientation="Horizontal">
-                                    <Viewbox Width="15" Height="15" Margin="0,0,10,0" VerticalAlignment="Center">
-                                        <Path Width="16" Height="16" Data="{StaticResource IconNavActivityGeo}"
-                                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.45"
-                                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
-                                    </Viewbox>
-                                    <TextBlock Text="Chats y análisis" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="BenchmarksNav" Style="{StaticResource Nav}" Click="Navigate" Tag="benchmarks" AutomationProperties.Name="Benchmarks">
-                                <DockPanel LastChildFill="True">
-                                    <Ellipse x:Name="BenchmarkNavBadge" DockPanel.Dock="Right" Width="7" Height="7" Fill="{DynamicResource AccentAmber}"
-                                             VerticalAlignment="Center" Margin="6,0,0,0" Visibility="Collapsed" ToolTip="Benchmark en ejecución"/>
-                                    <StackPanel Orientation="Horizontal">
-                                        <Viewbox Width="15" Height="15" Margin="0,0,10,0" VerticalAlignment="Center">
-                                            <Path Width="16" Height="16" Data="{StaticResource IconNavBenchmarksGeo}"
-                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.45"
-                                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
-                                        </Viewbox>
-                                        <TextBlock Text="Benchmarks" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" VerticalAlignment="Center"/>
-                                    </StackPanel>
-                                </DockPanel>
-                            </Button>
-                        </StackPanel>
-
-                        <Border Grid.Row="1" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
-                            <StackPanel>
-                                <Button x:Name="SidebarUpdateButton" Style="{StaticResource Nav}" Click="UpdateApplication" Visibility="Collapsed"
-                                        ToolTipService.ShowOnDisabled="True">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Viewbox Width="15" Height="15" Margin="0,0,10,0" VerticalAlignment="Center">
-                                            <Path Width="16" Height="16" Data="{StaticResource IconDownloadGeo}"
-                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                                  StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
-                                        </Viewbox>
-                                        <TextBlock x:Name="SidebarUpdateLabel" Text="Actualizar" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" VerticalAlignment="Center"/>
-                                    </StackPanel>
-                                </Button>
-                                <Button x:Name="SettingsNav" Style="{StaticResource Nav}" Click="Navigate" Tag="settings" AutomationProperties.Name="Configuración">
-                                    <StackPanel Orientation="Horizontal">
-                                        <Viewbox Width="15" Height="15" Margin="0,0,10,0" VerticalAlignment="Center">
-                                            <Path Width="16" Height="16" Data="{StaticResource IconSettingsGeo}"
-                                                  Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                                                  StrokeThickness="1.45" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
-                                        </Viewbox>
-                                        <TextBlock Text="Configuración" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" VerticalAlignment="Center"/>
-                                    </StackPanel>
-                                </Button>
-                                <TextBlock x:Name="SidebarVersionText" FontSize="11" Foreground="{DynamicResource TextMuted}" Opacity="0.7" Margin="12,4,8,0"/>
-                            </StackPanel>
-                        </Border>
-                    </Grid>
-                </Border>
-
-                <!-- Main Workspace -->
-                <Grid x:Name="WorkspaceHost" Grid.Column="1">
+            <Border x:Name="WorkspaceSidebar" Grid.Row="1" Width="166" Background="{DynamicResource BgCanvas}"
+                    Padding="8,8,8,10" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,1,0">
+                <Grid>
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
                         <RowDefinition Height="*"/>
+                        <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
-
-                    <col:UpdateBannerView x:Name="UpdateBanner" Grid.Row="0" Margin="24,14,24,0"/>
-
-                    <ScrollViewer x:Name="MainScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                        <StackPanel Margin="24,18,24,26">
-                            <!-- Modular Views -->
-                            <ov:OverviewView x:Name="OverviewPanel"/>
-                            <bm:BenchmarksView x:Name="BenchmarksPanel" Visibility="Collapsed"/>
-                            <cfg:SettingsView x:Name="SettingsPanel" Visibility="Collapsed"/>
+                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                        <StackPanel>
+                            <Button x:Name="OverviewNav" Style="{StaticResource Nav}" Click="Navigate" Tag="overview"
+                                    Content="Resumen" CommandParameter="{StaticResource IconNavOverviewGeo}" ToolTip="Resumen · Ctrl+1"/>
+                            <Button x:Name="ActivityNav" Style="{StaticResource Nav}" Click="Navigate" Tag="activity"
+                                    Content="Chats" CommandParameter="{StaticResource IconNavActivityGeo}" ToolTip="Chats · Ctrl+2"/>
+                            <Grid>
+                                <Button x:Name="BenchmarksNav" Style="{StaticResource Nav}" Click="Navigate" Tag="benchmarks"
+                                        Content="Benchmarks" CommandParameter="{StaticResource IconNavBenchmarksGeo}" ToolTip="Benchmarks · Ctrl+3"/>
+                                <Ellipse x:Name="BenchmarkNavBadge" Width="7" Height="7" Fill="{DynamicResource AccentAmber}"
+                                         HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,6,5,0" Visibility="Collapsed"
+                                         IsHitTestVisible="False"/>
+                            </Grid>
+                            <sh:AgentNavigationView x:Name="AgentNavigation" Visibility="Collapsed" Margin="0,6,0,0"/>
                         </StackPanel>
                     </ScrollViewer>
-
-                    <!-- Full-height split workspace for Activity (pinned collapsible explorer + independent scroll) -->
-                    <act:ActivityView x:Name="ActivityPanel" Grid.Row="1" Visibility="Collapsed"/>
+                    <StackPanel Grid.Row="1" Margin="0,9,0,0">
+                        <Button x:Name="SidebarUpdateButton" Style="{StaticResource Nav}" Click="UpdateApplication"
+                                Content="Actualizar" CommandParameter="{StaticResource IconDownloadGeo}" Visibility="Collapsed"
+                                ToolTip="{Binding Content, RelativeSource={RelativeSource Self}}" ToolTipService.ShowOnDisabled="True"/>
+                        <Button x:Name="SettingsNav" Style="{StaticResource Nav}" Click="OpenSettingsClicked"
+                                Content="Configuración" CommandParameter="{StaticResource IconSettingsGeo}" ToolTip="Configuración · Ctrl+,"/>
+                    </StackPanel>
                 </Grid>
+            </Border>
+
+            <act:ActivityExplorerView x:Name="ProjectExplorer" Grid.Column="1" Grid.RowSpan="2" Width="236" Visibility="Collapsed"/>
+
+            <!-- Main Workspace -->
+            <Grid x:Name="WorkspaceHost" Grid.Row="1" Grid.Column="2" Background="{DynamicResource BgCanvas}">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <col:UpdateBannerView x:Name="UpdateBanner" Grid.Row="0" Margin="24,14,24,0"/>
+
+                <ScrollViewer x:Name="MainScroll" Background="{DynamicResource BgSurface}" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="24,18,24,26">
+                        <!-- Modular Views -->
+                        <ov:OverviewView x:Name="OverviewPanel"/>
+                    </StackPanel>
+                </ScrollViewer>
+
+                <!-- Full-height workspaces with independent scrolling -->
+                <bm:BenchmarkHost x:Name="BenchmarksPanel" Grid.Row="1" Margin="24,18,24,10" Visibility="Collapsed"/>
+                <act:ActivityView x:Name="ActivityPanel" Grid.Row="1" Visibility="Collapsed"/>
             </Grid>
 
             <!-- Reusable Prompt Detail Modal Overlay -->
-            <act:PromptDetailModalView x:Name="PromptDetailModal" Grid.Row="1" Visibility="Collapsed"/>
+            <act:PromptDetailModalView x:Name="PromptDetailModal" Grid.Row="1" Grid.ColumnSpan="3" Visibility="Collapsed"/>
+            <cfg:SettingsView x:Name="SettingsPanel" Grid.RowSpan="2" Grid.ColumnSpan="3" Visibility="Collapsed" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
         </Grid>
     </Border>
 </Window>

@@ -143,7 +143,16 @@ export function loadAppConfig() {
   for (const filePath of resolveConfigFiles('app-config.json')) {
     const raw = readJsonSafe(filePath);
     if (!raw) continue;
-    pricing = mergeSection(pricing, raw.pricing);
+    const nextPricing = mergeSection(pricing, raw.pricing);
+    for (const [key, min, max] of [
+      ['syncIntervalHours', 1, 168],
+      ['fetchTimeoutMs', 1000, 60000],
+      ['maxResponseBytes', 64 * 1024, 64 * 1024 * 1024],
+    ]) {
+      const value = nextPricing[key];
+      if (!Number.isInteger(value) || value < min || value > max) nextPricing[key] = pricing[key];
+    }
+    pricing = nextPricing;
     tools = mergeSection(tools, raw.tools);
   }
 

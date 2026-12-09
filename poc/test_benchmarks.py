@@ -29,6 +29,65 @@ from benchmark_antigravity import (
 
 
 class BenchmarkAdaptersTests(unittest.TestCase):
+    def test_harbor_limits_use_pinned_task_and_one_shot_budget(self):
+        from benchmarks.isolation import harbor_agent_limits
+        self.assertEqual(harbor_agent_limits({"agent": {"timeout_sec": 1800.0}}, 1230),
+                         {"agent": 1800, "one_shot": 1200})
+        self.assertEqual(harbor_agent_limits({"agent": {"timeout_sec": 900}}, 1230),
+                         {"agent": 900, "one_shot": 900})
+        self.assertEqual(harbor_agent_limits({}, 1230), {"agent": 0, "one_shot": 1200})
+
+    def test_native_protocol_covers_verifier_without_changing_task_identity(self):
+        from dataclasses import replace
+        from benchmarks.task_spec import NativeTask
+
+        task = NativeTask("id", "label", "category", "python", "summary", "prompt",
+                          {}, {"test.py": "assert True"}, ("python", "test.py"))
+        digest = task.protocol_digest(180)
+        self.assertRegex(digest, r"^[0-9a-f]{64}$")
+        for change in (dict(test_command=("python", "-I", "test.py")),
+                       dict(required_unittests=("test_a",)), dict(runtime="node")):
+            changed = replace(task, **change)
+            self.assertEqual(changed.digest, task.digest)
+            self.assertNotEqual(changed.protocol_digest(180), digest)
+        self.assertNotEqual(task.protocol_digest(181), digest)
+        self.assertNotEqual(replace(task, hidden_files={"test.py": "assert False"}).protocol_digest(180), digest)
+        self.assertEqual(replace(task, label="translated").protocol_digest(180), digest)
+
+    def test_runner_lists_the_actual_pinned_tasks_without_starting_an_attempt(self):
+        from contextlib import redirect_stdout
+        from io import StringIO
+        from unittest.mock import patch
+        from benchmarks import runner
+        from benchmarks.isolation import TASK_DIGESTS
+
+        output = StringIO()
+        with patch.object(sys, "argv", ["runner", "--task-digests"]), redirect_stdout(output), \
+                patch.object(runner, "run_attempt", side_effect=AssertionError("unexpected attempt")):
+            self.assertEqual(runner.main(), 0)
+        manifest = json.loads(output.getvalue())
+        for key, task in runner.NATIVE_TASKS.items():
+            self.assertEqual(manifest[f"native/{key}"], task.digest)
+        for key, digest in TASK_DIGESTS.items():
+            self.assertEqual(manifest[f"terminal/{key}"], f"sha256:{digest}")
+
+    def test_runner_rejects_project_input_before_staging_custom_or_native_tasks(self):
+        from contextlib import redirect_stderr
+        from io import StringIO
+        from unittest.mock import patch
+        from benchmarks import runner
+
+        for selector in (["--custom-prompt-file", "unused"], ["--task", "raft-consensus-sim"]):
+            args = ["runner", "--provider", "codex", "--binary", "unused", "--model", "fixture",
+                    "--nonce", "fixture", "--result-out", "unused", "--base-dir", "project", *selector]
+            errors = StringIO()
+            with self.subTest(selector=selector), patch.object(sys, "argv", args), redirect_stderr(errors), \
+                    patch.object(runner, "run_attempt", side_effect=AssertionError("unexpected attempt")):
+                with self.assertRaises(SystemExit) as failure:
+                    runner.main()
+                self.assertEqual(failure.exception.code, 2)
+                self.assertIn("Laboratorio", errors.getvalue())
+
     def test_docker_verifier_network_compatibility_only_changes_legacy_flag(self):
         with tempfile.TemporaryDirectory() as tmp:
             config = Path(tmp) / "task.toml"
@@ -173,8 +232,8 @@ class BenchmarkAdaptersTests(unittest.TestCase):
         from benchmarks.tasks_standard import NATIVE_TASKS, inject_hidden_tests, stage_native_workspace
         from benchmarks.runner import parse_test_output
 
-        self.assertEqual(len(NATIVE_TASKS), 11)
         expected_totals = {
+            "fulfillment-replay-v1": 32,
             "lossless-codec-frontier": 18,
             "cvrptw-exact-opt": 18,
             "ssa-regalloc-compiler": 20,
@@ -187,6 +246,7 @@ class BenchmarkAdaptersTests(unittest.TestCase):
             "mini-typechecker-hm": 20,
             "raft-consensus-sim": 18,
         }
+        self.assertEqual(set(NATIVE_TASKS), set(expected_totals))
         for key, task in NATIVE_TASKS.items():
             with self.subTest(task=key), tempfile.TemporaryDirectory() as tmp:
                 work = Path(tmp)
@@ -219,6 +279,137 @@ class BenchmarkAdaptersTests(unittest.TestCase):
                 self.assertLess(t_pass or 0, t_total or 0)
                 self.assertGreater(len(failed), 0)
                 self.assertIsInstance(passed_list, list)
+
+    def test_fulfillment_catalog_matches_the_task_and_only_stages_public_files(self):
+        from benchmarks.tasks_standard import stage_native_workspace
+
+        catalog = json.loads((Path(__file__).resolve().parents[1] / "config/benchmarks.json").read_text(encoding="utf-8"))
+        key = "fulfillment-replay-v1"
+        [item] = [row for row in catalog["tasks"] if row.get("kind") == "native" and row.get("key") == key]
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp)
+            task = stage_native_workspace(key, work)
+            self.assertEqual(task.id, f"native/{key}")
+            self.assertEqual((item["runtime"], item["category"]), (task.runtime, task.category))
+            self.assertIn("32", item["checks"])
+            self.assertEqual({file.relative_to(work).as_posix() for file in work.rglob("*") if file.is_file()}, {
+                "SPEC.md", "dispatch/__init__.py", "dispatch/broker.py", "dispatch/planner.py",
+                "dispatch/outbox.py", "tests/__init__.py", "tests/test_smoke.py",
+            })
+            self.assertTrue(all(name.startswith("_hidden_eval/") for name in task.hidden_files))
+
+    def _grade_fulfillment(self, submission=None):
+        from benchmarks.evaluators import evaluate_attempt
+        from benchmarks.tasks_standard import stage_native_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "work"
+            task = stage_native_workspace("fulfillment-replay-v1", work)
+            if submission is not None:
+                (work / "dispatch" / "__init__.py").write_text(submission, encoding="utf-8")
+            result = evaluate_attempt(native_task=task, work_dir=work, eval_mode="auto",
+                                      eval_dir="", eval_cmd="", entry_file=None)
+            self.assertEqual(result["tests_total"], 32, result["eval_output"])
+            self.assertEqual(len(set(result["passed_tests"] + result["failed_tests"])), 32)
+            self.assertFalse((work / "_hidden_eval").exists())
+            self.assertEqual(list(work.parent.glob("eval-*")), [])
+            return result
+
+    @staticmethod
+    def _fulfillment_solution():
+        import inspect
+        import test_fulfillment_solution
+        return inspect.getsource(test_fulfillment_solution)
+
+    def test_fulfillment_grades_empty_partial_and_complete_submissions_in_isolation(self):
+        partial = self._grade_fulfillment()
+        self.assertFalse(partial["passed"])
+        self.assertGreater(partial["tests_passed"], 0)
+        self.assertLess(partial["tests_passed"], 32)
+        self.assertIn("test_receive", partial["passed_tests"])
+        self.assertIn("test_causal_diamond", partial["failed_tests"])
+        self.assertIn("test_cold_restart", partial["failed_tests"])
+        empty = self._grade_fulfillment("")
+        self.assertFalse(empty["passed"])
+        self.assertEqual(empty["tests_passed"], 0)
+        solution = self._fulfillment_solution()
+        greedy = self._grade_fulfillment(solution + "\nfrom .planner import plan\n")
+        self.assertFalse(greedy["passed"])
+        self.assertGreater(greedy["tests_passed"], partial["tests_passed"])
+        self.assertIn("test_dense_assignment", greedy["failed_tests"])
+        self.assertIn("test_cold_restart", greedy["passed_tests"])
+        complete = self._grade_fulfillment(solution)
+        self.assertTrue(complete["passed"], complete["eval_output_full"])
+        self.assertEqual(complete["tests_passed"], 32)
+
+    def test_fulfillment_requires_explicit_success_in_the_suite_and_children(self):
+        solution = self._fulfillment_solution()
+        cases = {"test_dense_assignment", "test_large_bottleneck", "test_cost_then_lexicographic"}
+        for stop in ("raise unittest.SkipTest('omit')", "os._exit(0)"):
+            with self.subTest(stop=stop):
+                result = self._grade_fulfillment(solution + f"""
+import os, unittest
+normal = plan
+def plan(free, lines):
+    if len(lines) == 64:
+        {stop}
+    if free.get("z") == 10**5:
+        raise unittest.SkipTest("omit one ordinary case")
+    return normal(free, lines)
+""")
+                self.assertFalse(result["passed"])
+                self.assertEqual(set(result["failed_tests"]), cases | {"test_global_cost"})
+                self.assertEqual(result["tests_passed"], 28)
+
+    def test_fulfillment_rejects_empty_or_substituted_reports(self):
+        for payload in ("", "# tests 32\n# pass 32", "Ran 32 tests in 0.001s\n\nOK"):
+            with self.subTest(payload=payload):
+                result = self._grade_fulfillment(f"import os\nprint({payload!r}, flush=True)\nos._exit(0)")
+                self.assertFalse(result["passed"])
+                self.assertEqual(result["tests_passed"], 0)
+
+    def test_fulfillment_recovery_cannot_reuse_runtime_files_or_environment(self):
+        result = self._grade_fulfillment(self._fulfillment_solution() + """
+import os
+from pathlib import Path
+
+class Broker(Broker):
+    def checkpoint(self):
+        Path("dispatch/runtime_state.py").write_text("cached = True")
+        os.environ["SYNTHETIC_CACHE"] = "ready"
+        return super().checkpoint()
+
+    @classmethod
+    def restore(cls, blob):
+        if any(Path(p).exists() for p in ("_hidden_eval", "tests", "dispatch/runtime_state.py")) or \
+                "SYNTHETIC_CACHE" in os.environ:
+            return super().restore(blob)
+        raise ValueError("external state unavailable")
+""")
+        self.assertFalse(result["passed"])
+        self.assertEqual(set(result["failed_tests"]), {"test_bounded_checkpoint", "test_cold_restart"})
+        self.assertEqual(result["tests_passed"], 30)
+
+    def test_fulfillment_recovery_snapshot_rejects_linked_entries(self):
+        import os
+        import subprocess
+        from benchmarks.tasks_standard import inject_hidden_tests, stage_native_workspace
+
+        with tempfile.TemporaryDirectory() as tmp:
+            work = Path(tmp) / "eval"
+            task = stage_native_workspace("fulfillment-replay-v1", work)
+            inject_hidden_tests(task, work)
+            target = Path(tmp) / "outside"
+            target.mkdir()
+            link = work / "dispatch" / "linked"
+            if os.name == "nt":
+                subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(target)], check=True, capture_output=True)
+            else:
+                link.symlink_to(target, target_is_directory=True)
+            # Bypass the runner's own link check to exercise the snapshot itself.
+            result = subprocess.run([sys.executable, *task.test_command[1:]], cwd=work, capture_output=True, timeout=15)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn(b"unsafe dispatch entry", result.stderr)
 
     def test_native_attempt_preserves_logs_and_score_after_console_disconnect(self):
         from unittest.mock import patch

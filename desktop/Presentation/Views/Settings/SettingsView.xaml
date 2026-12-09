@@ -1,259 +1,193 @@
 <UserControl x:Class="QuotaLab.Presentation.Views.Settings.SettingsView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
-             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
-    <StackPanel>
-        <!-- Card 1: Appearance & Multi-Theme Picker -->
-        <Border Style="{StaticResource Card}" Margin="0,0,0,14">
-            <StackPanel>
-                <DockPanel Margin="0,0,0,14">
-                    <Border DockPanel.Dock="Right" Style="{StaticResource SegmentedGroupBorder}" VerticalAlignment="Center">
-                        <StackPanel Orientation="Horizontal">
-                            <Button x:Name="ModeDarkBtn" Style="{StaticResource SegmentButton}" Tag="dark" Click="SelectColorMode" Padding="11,5">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Path Width="12.5" Height="12.5" Stretch="Uniform" Margin="0,0,6,0" Data="{StaticResource IconMoonGeo}"
-                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6"
-                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                    <TextBlock Text="Oscuro" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </Button>
-                            <Button x:Name="ModeLightBtn" Style="{StaticResource SegmentButton}" Tag="light" Click="SelectColorMode" Padding="11,5">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Path Width="12.5" Height="12.5" Stretch="Uniform" Margin="0,0,6,0" Data="{StaticResource IconSunGeo}"
-                                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6"
-                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
-                                    <TextBlock Text="Claro" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </Button>
-                        </StackPanel>
-                    </Border>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Viewbox Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
-                            <Path Width="16" Height="16" Stroke="{DynamicResource AccentPrimary}" StrokeThickness="1.6"
-                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" Data="{StaticResource IconPaletteGeo}"/>
-                        </Viewbox>
-                        <TextBlock Text="Apariencia y paleta" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
-                    </StackPanel>
-                </DockPanel>
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:QuotaLab.Presentation.Shared">
+    <UserControl.Resources>
+        <ResourceDictionary Source="SettingsStyles.xaml"/>
+    </UserControl.Resources>
+    <Grid KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.ControlTabNavigation="Cycle" AutomationProperties.Name="Configuración">
+        <Button x:Name="Backdrop" Focusable="False" IsTabStop="False" Click="RequestClose" AutomationProperties.Name="Cerrar haciendo clic fuera">
+            <Button.Template><ControlTemplate TargetType="Button"><Border Background="#68080B12"/></ControlTemplate></Button.Template>
+        </Button>
+        <Border x:Name="DialogSurface" MaxWidth="1020" MaxHeight="690" Margin="28,24"
+                Background="{DynamicResource BgSurface}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
+                CornerRadius="15" Effect="{DynamicResource PopupElevationShadow}"
+                KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.ControlTabNavigation="Cycle">
+            <Grid>
+                <TabControl x:Name="SettingsTabs" TabStripPlacement="Left" SelectedIndex="0"
+                            ItemContainerStyle="{StaticResource SettingsCategory}" Template="{StaticResource SettingsLayout}"
+                            AutomationProperties.Name="Secciones de configuración">
+            <TabItem x:Name="PreferencesTab" Header="General" local:Ui.HeaderIcon="{StaticResource IconSettingsGeo}">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Foreground="{DynamicResource TextPrimary}" FontWeight="Normal">
+                    <StackPanel Margin="0,2,10,12">
+                        <TextBlock Text="Apariencia" Style="{StaticResource SettingsHeading}"/>
+                        <CheckBox x:Name="DarkModeCheck" Content="Modo oscuro" Style="{StaticResource SettingsSwitch}" Click="SelectColorMode"/>
+                        <TextBlock Text="Paleta" Margin="0,8,0,5"/>
+                        <ListBox x:Name="PaletteChoices" Width="380" HorizontalAlignment="Left" Margin="-6,0,0,0" Padding="0" Background="Transparent" BorderThickness="0"
+                                 ItemContainerStyle="{StaticResource PaletteOption}" SelectedValuePath="Id" SelectionChanged="PaletteChanged"
+                                 AutomationProperties.Name="Paleta de colores" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="2"/></ItemsPanelTemplate></ListBox.ItemsPanel>
+                        </ListBox>
 
-                <UniformGrid x:Name="ThemeCardsPanel" Columns="4" Margin="-6,0,-6,0"/>
-            </StackPanel>
+                        <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Margin="0,18,0,0" Padding="0,15,0,0">
+                            <StackPanel>
+                                <TextBlock Text="Inicio y cierre" Style="{StaticResource SettingsHeading}"/>
+                                <CheckBox x:Name="StartWithWindowsCheck" Content="Iniciar minimizada con Windows" Style="{StaticResource SettingsSwitch}"
+                                          Checked="PreferenceChanged" Unchecked="PreferenceChanged"/>
+                                <CheckBox x:Name="MinimizeToTrayCheck" Content="Minimizar a la bandeja al cerrar" Style="{StaticResource SettingsSwitch}"
+                                          Checked="PreferenceChanged" Unchecked="PreferenceChanged"/>
+                            </StackPanel>
+                        </Border>
+
+                        <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Margin="0,14,0,0" Padding="0,15,0,0">
+                            <StackPanel>
+                                <DockPanel>
+                                    <Button Content="Probar aviso" Click="TestNotification" Style="{StaticResource SettingsAction}" DockPanel.Dock="Right"/>
+                                    <TextBlock Text="Notificaciones" Style="{StaticResource SettingsHeading}" VerticalAlignment="Center" Margin="0"/>
+                                </DockPanel>
+                                <CheckBox x:Name="NotifyLowQuotaCheck" Content="Avisar cuando quede poco saldo" Style="{StaticResource SettingsSwitch}"
+                                          Checked="PreferenceChanged" Unchecked="PreferenceChanged"/>
+                                <DockPanel x:Name="ThresholdRow" Margin="0,0,0,4" LastChildFill="True">
+                                    <DockPanel.Style><Style TargetType="DockPanel"><Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsChecked, ElementName=NotifyLowQuotaCheck}" Value="False"><Setter Property="Visibility" Value="Collapsed"/></DataTrigger>
+                                    </Style.Triggers></Style></DockPanel.Style>
+                                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                                        <Button x:Name="ThresholdDown" Content="−" Style="{StaticResource SettingsAction}" Width="30" Click="LowerThreshold"
+                                                AutomationProperties.Name="Bajar umbral de aviso" ToolTip="Bajar 5 puntos"/>
+                                        <TextBlock x:Name="ThresholdValue" MinWidth="44" VerticalAlignment="Center" TextAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                                        <Button x:Name="ThresholdUp" Content="+" Style="{StaticResource SettingsAction}" Width="30" Click="RaiseThreshold"
+                                                AutomationProperties.Name="Subir umbral de aviso" ToolTip="Subir 5 puntos"/>
+                                    </StackPanel>
+                                    <TextBlock Text="Umbral de aviso" Style="{StaticResource Meta}" Margin="12,0,0,0" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <CheckBox x:Name="NotifyQuotaResetCheck" Content="Avisar al restablecerse la cuota" Style="{StaticResource SettingsSwitch}"
+                                          Checked="PreferenceChanged" Unchecked="PreferenceChanged"/>
+                                <CheckBox x:Name="NotifyBenchmarkDoneCheck" Content="Avisar al terminar las pruebas" Style="{StaticResource SettingsSwitch}"
+                                          Checked="PreferenceChanged" Unchecked="PreferenceChanged"/>
+                            </StackPanel>
+                        </Border>
+                        <TextBlock x:Name="PrefsSavedText" Text="Guardado" Style="{StaticResource Meta}" Margin="0,8,0,0"
+                                   AutomationProperties.LiveSetting="Polite" Visibility="Collapsed"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+            <TabItem x:Name="AgentsTab" Header="Agentes" local:Ui.HeaderIcon="{StaticResource IconModelGeo}">
+                <ScrollViewer Foreground="{DynamicResource TextPrimary}" FontWeight="Normal" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="0,6,12,16">
+                        <DockPanel Margin="0,0,0,8">
+                            <Button x:Name="RescanProvidersButton" DockPanel.Dock="Right" Content="Reescanear" Click="RescanProviders"
+                                    Style="{StaticResource SettingsAction}" ContentTemplate="{StaticResource ActionCaption}"
+                                    local:Ui.HeaderIcon="{StaticResource IconRefreshGeo}"
+                                    AutomationProperties.Name="Reescanear agentes"/>
+                            <TextBlock Style="{StaticResource SettingsHeading}" Text="Detección de agentes" VerticalAlignment="Center" Margin="0"/>
+                        </DockPanel>
+                        <Border x:Name="CodexDiagnostics" Style="{StaticResource FlatGroup}" Padding="0,8"/>
+                        <StackPanel x:Name="CodexSourceCard" Visibility="Collapsed" Margin="0,0,0,8">
+                            <TextBlock x:Name="CodexSourceStatus" Style="{StaticResource Meta}"/>
+                            <TextBlock x:Name="CodexSourceDetail" Style="{StaticResource Meta}" Margin="0,3,0,0"/>
+                        </StackPanel>
+                        <Border x:Name="AntigravityDiagnostics" Style="{StaticResource FlatGroup}" Padding="0,8"/>
+                        <StackPanel x:Name="AntigravitySourceCard" Visibility="Collapsed" Margin="0,0,0,8">
+                            <TextBlock x:Name="AntigravitySourceStatus" Style="{StaticResource Meta}"/>
+                            <TextBlock x:Name="AgSourceDetail" Style="{StaticResource Meta}" Margin="0,3,0,0"/>
+                        </StackPanel>
+                        <Border x:Name="ClaudeDiagnostics" Style="{StaticResource FlatGroup}" Padding="0,8"/>
+                        <StackPanel x:Name="ClaudeSourceCard" Visibility="Collapsed" Margin="0,0,0,8">
+                            <TextBlock x:Name="ClaudeSourceStatus" Style="{StaticResource Meta}"/>
+                            <TextBlock x:Name="ClaudeSourceDetail" Style="{StaticResource Meta}" Margin="0,3,0,0"/>
+                        </StackPanel>
+                        <TextBlock x:Name="PricingSourceDetail" Text="Tarifas oficiales integradas · Sincronización cada 24 h." Style="{StaticResource Meta}" Margin="0,4,0,0"/>
+
+                        <DockPanel Margin="0,22,0,5">
+                            <Button x:Name="RescanRuntimesButton" DockPanel.Dock="Right" Content="Reescanear discos" Click="RescanRuntimes"
+                                    Style="{StaticResource SettingsAction}" ContentTemplate="{StaticResource ActionCaption}"
+                                    local:Ui.HeaderIcon="{StaticResource IconSearchGeo}"
+                                    ToolTip="Busca Python, Node.js, uv y Docker en todos los discos y fuentes del sistema."/>
+                            <TextBlock Style="{StaticResource SettingsHeading}" Text="Herramientas para ejecutar pruebas"
+                                       VerticalAlignment="Center" TextWrapping="Wrap" Margin="0"/>
+                        </DockPanel>
+                        <TextBlock Text="Las instalaciones portables se verifican con SHA-256 y se guardan por separado." Style="{StaticResource Meta}" Margin="0,0,0,8"/>
+                        <StackPanel x:Name="RuntimeDiagnosticsPanel"/>
+                        <TextBlock x:Name="RuntimeActionStatusText" Style="{StaticResource Meta}" Margin="0,6,0,0"
+                                   Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+            <TabItem x:Name="DataTab" Header="Datos" local:Ui.HeaderIcon="{StaticResource IconStorageGeo}">
+                <ScrollViewer Foreground="{DynamicResource TextPrimary}" FontWeight="Normal" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel Margin="0,2,10,12">
+                        <DockPanel>
+                            <Button x:Name="AppUpdateButton" DockPanel.Dock="Right" Content="Buscar actualización" Click="UpdateApplication"
+                                    Style="{StaticResource SettingsAction}" Visibility="Collapsed" ToolTipService.ShowOnDisabled="True"/>
+                            <TextBlock Text="Actualizaciones" Style="{StaticResource SettingsHeading}" VerticalAlignment="Center" Margin="0"/>
+                        </DockPanel>
+                        <StackPanel Orientation="Horizontal" Margin="0,6,0,2">
+                            <TextBlock Text="QuotaLab" Margin="0,0,7,0"/>
+                            <TextBlock x:Name="VersionText" Style="{StaticResource Meta}" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <TextBlock x:Name="AppUpdateStatusText" Style="{StaticResource Meta}" Visibility="Collapsed" TextWrapping="Wrap"/>
+
+                        <Border Margin="0,18,0,0" Padding="0,16,0,0" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0">
+                            <StackPanel>
+                                <DockPanel>
+                                    <Button x:Name="OpenRecordingsButton" DockPanel.Dock="Right" Content="Abrir carpeta" Click="OpenRecordings"
+                                            Style="{StaticResource SettingsAction}" ContentTemplate="{StaticResource ActionCaption}" local:Ui.HeaderIcon="{StaticResource IconFolderGeo}"/>
+                                    <TextBlock Text="Carpeta de datos" Style="{StaticResource SettingsHeading}" Margin="0" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <TextBlock x:Name="DataDirPathText" Text="—" Style="{StaticResource Meta}" Margin="0,4,0,8"
+                                           TextWrapping="Wrap" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+                                <WrapPanel Margin="-9,0,0,4">
+                                    <Button x:Name="ChangeDataDirBtn" Content="Cambiar ubicación…" Click="ChangeDataDirectory" Style="{StaticResource SettingsAction}"
+                                            ToolTip="Elegí la carpeta para guardar grabaciones, configuración y benchmarks."/>
+                                    <Button x:Name="ResetDataDirBtn" Content="Restaurar ubicación" Click="ResetDataDirectory" Style="{StaticResource SettingsAction}"
+                                            ToolTip="Volver a la carpeta de datos predeterminada."/>
+                                </WrapPanel>
+                                <DockPanel Margin="0,6,0,0">
+                                    <Button x:Name="ExportBackupBtn" DockPanel.Dock="Right" Content="Exportar ZIP" Click="ExportDataBackup" Style="{StaticResource SettingsAction}"
+                                            ContentTemplate="{StaticResource ActionCaption}" local:Ui.HeaderIcon="{StaticResource IconDownloadGeo}"
+                                            ToolTip="Exportar la configuración, las grabaciones y el historial de benchmarks."/>
+                                    <TextBlock Text="Copia de respaldo" VerticalAlignment="Center"/>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+
+                        <Border Margin="0,16,0,0" Padding="0,16,0,0" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0">
+                            <StackPanel>
+                                <TextBlock Text="Almacenamiento" Style="{StaticResource SettingsHeading}"/>
+                                <Grid>
+                                    <Grid.ColumnDefinitions><ColumnDefinition Width="1.2*"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                    <Grid.RowDefinitions><RowDefinition MinHeight="35"/><RowDefinition MinHeight="35"/><RowDefinition MinHeight="35"/></Grid.RowDefinitions>
+                                    <TextBlock Text="Grabaciones de cuota" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="StorageRecordingsStat" Grid.Column="1" Text="Calculando…" Style="{StaticResource Meta}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                    <Button x:Name="ClearRecordingsBtn" Grid.Column="2" Content="Limpiar" Click="ClearQuotaRecordings" Style="{StaticResource SettingsAction}"
+                                            AutomationProperties.Name="Limpiar grabaciones de cuota" ToolTip="Eliminar el historial de grabaciones de cuota."/>
+                                    <TextBlock Grid.Row="1" Text="Artefactos y registros" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="StorageArtifactsStat" Grid.Row="1" Grid.Column="1" Text="Calculando…" Style="{StaticResource Meta}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                    <Button x:Name="ClearArtifactsBtn" Grid.Row="1" Grid.Column="2" Content="Limpiar" Click="ClearBenchmarkArtifacts" Style="{StaticResource SettingsAction}"
+                                            AutomationProperties.Name="Limpiar artefactos y registros" ToolTip="Liberar copias de código y registros temporales conservando los puntajes."/>
+                                    <TextBlock Grid.Row="2" Text="Historial de benchmarks" VerticalAlignment="Center"/>
+                                    <TextBlock x:Name="StorageBenchmarksStat" Grid.Row="2" Grid.Column="1" Text="Calculando…" Style="{StaticResource Meta}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                    <Button x:Name="ClearBenchmarksBtn" Grid.Row="2" Grid.Column="2" Content="Borrar…" Click="ClearBenchmarkHistory" Style="{StaticResource SettingsAction}"
+                                            AutomationProperties.Name="Borrar historial de benchmarks" ToolTip="Eliminar las corridas guardadas y sus artefactos."/>
+                                </Grid>
+                                <DockPanel x:Name="StorageActionBanner" Visibility="Collapsed" Margin="0,8,0,0">
+                                    <Button x:Name="RestartAppBtn" DockPanel.Dock="Right" Content="Reiniciar ahora" Click="RestartApplication"
+                                            Style="{StaticResource SettingsAction}" Visibility="Collapsed"/>
+                                    <TextBlock x:Name="StorageActionStatusText" Style="{StaticResource Meta}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                                </DockPanel>
+                            </StackPanel>
+                        </Border>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+                </TabControl>
+                <Button x:Name="CloseDialogButton" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,15,14,0"
+                        Width="32" Height="32" Style="{StaticResource TitleIconButton}" Click="RequestClose"
+                        AutomationProperties.Name="Cerrar configuración" ToolTip="Cerrar configuración (Esc)">
+                    <Path Data="{StaticResource IconWinCloseGeo}" Stretch="Uniform" Width="12" Height="12"
+                          Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                </Button>
+            </Grid>
         </Border>
-
-        <!-- Card 2: System Tray, Startup & Notifications -->
-        <Border Style="{StaticResource Card}" Margin="0,0,0,14">
-            <StackPanel>
-                <DockPanel Margin="0,0,0,12">
-                    <TextBlock x:Name="PrefsSavedText" DockPanel.Dock="Right" Text="Guardado" FontSize="11.5" FontWeight="SemiBold"
-                               Foreground="{DynamicResource AccentSuccess}" VerticalAlignment="Center" Visibility="Collapsed"/>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Viewbox Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
-                            <Path Width="16" Height="16" Stroke="{DynamicResource AccentSecondary}" StrokeThickness="1.6"
-                                  StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconPulseGeo}"/>
-                        </Viewbox>
-                        <TextBlock Text="Bandeja, inicio y notificaciones" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
-                    </StackPanel>
-                </DockPanel>
-
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition/>
-                        <ColumnDefinition Width="20"/>
-                        <ColumnDefinition/>
-                    </Grid.ColumnDefinitions>
-
-                    <StackPanel>
-                        <TextBlock Text="COMPORTAMIENTO" Style="{StaticResource SectionKicker}" Margin="0,0,0,8"/>
-                        <CheckBox x:Name="MinimizeToTrayCheck" Content="Minimizar a la bandeja al cerrar" Margin="0,0,0,10"
-                                  Checked="PreferenceChanged" Unchecked="PreferenceChanged"/>
-                        <CheckBox x:Name="StartWithWindowsCheck" Content="Iniciar minimizada con Windows" Margin="0,0,0,4"
-                                  Checked="PreferenceChanged" Unchecked="PreferenceChanged"/>
-                    </StackPanel>
-
-                    <StackPanel Grid.Column="2">
-                        <TextBlock Text="AVISOS DE WINDOWS" Style="{StaticResource SectionKicker}" Margin="0,0,0,8"/>
-                        <StackPanel Orientation="Horizontal" Margin="0,0,0,9" VerticalAlignment="Center">
-                            <CheckBox x:Name="NotifyLowQuotaCheck" Content="Cuota baja debajo de" Margin="0,0,8,0"
-                                      VerticalAlignment="Center" Checked="PreferenceChanged" Unchecked="PreferenceChanged"/>
-                            <ComboBox x:Name="LowQuotaThresholdBox" Width="76" MinHeight="28" Padding="6,2" SelectionChanged="ThresholdChanged">
-                                <ComboBoxItem Content="10 %" Tag="10"/>
-                                <ComboBoxItem Content="15 %" Tag="15"/>
-                                <ComboBoxItem Content="20 %" Tag="20"/>
-                                <ComboBoxItem Content="25 %" Tag="25"/>
-                                <ComboBoxItem Content="30 %" Tag="30"/>
-                            </ComboBox>
-                        </StackPanel>
-                        <CheckBox x:Name="NotifyQuotaResetCheck" Content="Ventana reiniciada al 100 %" Margin="0,0,0,9"
-                                  Checked="PreferenceChanged" Unchecked="PreferenceChanged"/>
-                        <CheckBox x:Name="NotifyBenchmarkDoneCheck" Content="Serie de benchmarks finalizada" Margin="0,0,0,10"
-                                  Checked="PreferenceChanged" Unchecked="PreferenceChanged"/>
-                        <Button Content="Probar notificación" Click="TestNotification" HorizontalAlignment="Left" Padding="10,4" FontSize="11.5"/>
-                    </StackPanel>
-                </Grid>
-            </StackPanel>
-        </Border>
-
-        <!-- Card 3: Data & Storage Management -->
-        <Border Style="{StaticResource Card}" Margin="0,0,0,14">
-            <StackPanel>
-                <DockPanel Margin="0,0,0,12">
-                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                        <Button x:Name="ExportBackupBtn" Content="Exportar respaldo (.zip)" Click="ExportDataBackup"
-                                Style="{StaticResource SubtleAccentButton}" Padding="10,4.5" FontSize="11.5" Margin="0,0,6,0"
-                                ToolTip="Exporta configuración, grabaciones de cuota e historial de benchmarks en un archivo ZIP."/>
-                        <Button x:Name="AppUpdateButton" Content="Buscar actualización" Click="UpdateApplication"
-                                Padding="10,4.5" FontSize="11.5" Visibility="Collapsed" ToolTipService.ShowOnDisabled="True"/>
-                    </StackPanel>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Viewbox Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
-                            <Path Width="16" Height="16" Stroke="{DynamicResource AccentPrimary}" StrokeThickness="1.6"
-                                  StrokeLineJoin="Round" Data="{StaticResource IconFolderGeo}"/>
-                        </Viewbox>
-                        <TextBlock Text="Datos y almacenamiento" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
-                        <TextBlock x:Name="AppUpdateStatusText" Style="{StaticResource Meta}" FontSize="11.5" Margin="10,0,0,0" VerticalAlignment="Center"/>
-                    </StackPanel>
-                </DockPanel>
-
-                <!-- Data Folder Row -->
-                <Border Style="{StaticResource SubCard}" Padding="12,10" Margin="0,0,0,10">
-                    <DockPanel>
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
-                            <Button x:Name="OpenRecordingsButton" Content="Abrir carpeta" Click="OpenRecordings"
-                                    Style="{StaticResource SubtleAccentButton}" Padding="9,4" FontSize="11.5" Margin="0,0,6,0"/>
-                            <Button x:Name="ChangeDataDirBtn" Content="Cambiar…" Click="ChangeDataDirectory"
-                                    Padding="9,4" FontSize="11.5" Margin="0,0,6,0"
-                                    ToolTip="Elegí otra carpeta donde guardar grabaciones, configuración y benchmarks."/>
-                            <Button x:Name="ResetDataDirBtn" Content="Restaurar" Click="ResetDataDirectory"
-                                    Style="{StaticResource WarningButton}" Padding="9,4" FontSize="11.5" Margin="8,0,0,0" Visibility="Collapsed"
-                                    ToolTip="Volver a la carpeta por defecto en AppData\Local\QuotaLab."/>
-                        </StackPanel>
-                        <StackPanel VerticalAlignment="Center">
-                            <TextBlock Text="Carpeta de datos" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource TextMuted}"/>
-                            <TextBlock x:Name="DataDirPathText" Text="—" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,2,0,0"/>
-                        </StackPanel>
-                    </DockPanel>
-                </Border>
-
-                <!-- Live Storage Breakdown + Cleanup Actions -->
-                <UniformGrid Columns="3" Margin="-5,0,-5,8">
-                    <Border Style="{StaticResource SubCard}" Padding="12,10" Margin="5,0">
-                        <StackPanel>
-                            <TextBlock Text="Grabaciones de cuota" FontSize="11.5" Foreground="{DynamicResource TextMuted}"/>
-                            <TextBlock x:Name="StorageRecordingsStat" Text="Calculando…" FontSize="15" FontWeight="SemiBold" Margin="0,3,0,8"/>
-                            <Button x:Name="ClearRecordingsBtn" Content="Limpiar grabaciones" Click="ClearQuotaRecordings"
-                                    Style="{StaticResource WarningButton}" Padding="9,4" FontSize="11" HorizontalAlignment="Left"
-                                    ToolTip="Elimina los archivos locales de historial de cuota (mantiene configuración y benchmarks)."/>
-                        </StackPanel>
-                    </Border>
-                    <Border Style="{StaticResource SubCard}" Padding="12,10" Margin="5,0">
-                        <StackPanel>
-                            <TextBlock Text="Artefactos y registros" FontSize="11.5" Foreground="{DynamicResource TextMuted}"/>
-                            <TextBlock x:Name="StorageArtifactsStat" Text="Calculando…" FontSize="15" FontWeight="SemiBold" Margin="0,3,0,8"/>
-                            <Button x:Name="ClearArtifactsBtn" Content="Limpiar artefactos" Click="ClearBenchmarkArtifacts"
-                                    Padding="9,4" FontSize="11" HorizontalAlignment="Left"
-                                    ToolTip="Libera espacio borrando copias de código y logs temporales (conserva todos los puntajes y rankings)."/>
-                        </StackPanel>
-                    </Border>
-                    <Border Style="{StaticResource SubCard}" Padding="12,10" Margin="5,0">
-                        <StackPanel>
-                            <TextBlock Text="Historial de benchmarks" FontSize="11.5" Foreground="{DynamicResource TextMuted}"/>
-                            <TextBlock x:Name="StorageBenchmarksStat" Text="Calculando…" FontSize="15" FontWeight="SemiBold" Margin="0,3,0,8"/>
-                            <Button x:Name="ClearBenchmarksBtn" Content="Borrar historial" Click="ClearBenchmarkHistory"
-                                    Style="{StaticResource DangerButton}" Padding="9,4" FontSize="11" HorizontalAlignment="Left"
-                                    ToolTip="Elimina todas las corridas guardadas y sus artefactos asociados."/>
-                        </StackPanel>
-                    </Border>
-                </UniformGrid>
-
-                <DockPanel x:Name="StorageActionBanner" Visibility="Collapsed" Margin="2,4,2,0">
-                    <Button x:Name="RestartAppBtn" DockPanel.Dock="Right" Content="Reiniciar ahora" Click="RestartApplication"
-                            Style="{StaticResource PrimaryButton}" Padding="10,4" FontSize="11.5" Visibility="Collapsed" Margin="10,0,0,0"/>
-                    <TextBlock x:Name="StorageActionStatusText" Style="{StaticResource Meta}" FontSize="11.5" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                </DockPanel>
-            </StackPanel>
-        </Border>
-
-        <!-- Card 4: Provider Detection & Diagnostics -->
-        <Border Style="{StaticResource Card}" Margin="0,0,0,14">
-            <StackPanel>
-                <DockPanel Margin="0,0,0,12">
-                    <Button x:Name="RescanProvidersButton" DockPanel.Dock="Right" Content="Reescanear" Click="RescanProviders"
-                            Padding="10,4" FontSize="11.5" VerticalAlignment="Center"/>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Viewbox Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
-                            <Path Width="16" Height="16" Stroke="{DynamicResource AccentPrimary}" StrokeThickness="1.6"
-                                  StrokeStartLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconModelGeo}"/>
-                        </Viewbox>
-                        <TextBlock Text="Agentes y rutas locales" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
-                    </StackPanel>
-                </DockPanel>
-                <StackPanel x:Name="ProviderDiagnosticsPanel"/>
-            </StackPanel>
-        </Border>
-
-        <!-- Card 4b: Benchmark Runtimes & Dependencies (Multi-drive + 1-click Portable Installers) -->
-        <Border Style="{StaticResource Card}" Margin="0,0,0,14">
-            <StackPanel>
-                <DockPanel Margin="0,0,0,6">
-                    <Button x:Name="RescanRuntimesButton" DockPanel.Dock="Right" Content="Reescanear discos" Click="RescanRuntimes"
-                            Padding="10,4" FontSize="11.5" VerticalAlignment="Center"
-                            ToolTip="Busca Python, Node.js, uv y Docker en todos los discos y fuentes del sistema."/>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Viewbox Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
-                            <Path Width="16" Height="16" Stroke="{DynamicResource AccentPurple}" StrokeThickness="1.6"
-                                  StrokeStartLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconLayersGeo}"/>
-                        </Viewbox>
-                        <TextBlock Text="Entornos y dependencias" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
-                    </StackPanel>
-                </DockPanel>
-                <TextBlock Text="Detecta instalaciones en cualquier disco y fuente. Los entornos portables se instalan aislados con verificación SHA-256 sin tocar tus instalaciones del sistema."
-                           Style="{StaticResource Meta}" FontSize="11.5" Margin="0,0,0,12"/>
-                <StackPanel x:Name="RuntimeDiagnosticsPanel"/>
-                <TextBlock x:Name="RuntimeActionStatusText" Style="{StaticResource Meta}" FontSize="11.5" Margin="2,4,2,0"
-                           Visibility="Collapsed" TextWrapping="Wrap"/>
-            </StackPanel>
-        </Border>
-
-        <!-- Card 5: Data Sources & Privacy -->
-        <Border Style="{StaticResource Card}">
-            <StackPanel>
-                <StackPanel Orientation="Horizontal" Margin="0,0,0,12" VerticalAlignment="Center">
-                    <Viewbox Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
-                        <Path Width="16" Height="16" Stroke="{DynamicResource AccentSuccess}" StrokeThickness="1.6"
-                              StrokeStartLineCap="Round" StrokeLineJoin="Round" Data="{StaticResource IconCheckGeo}"/>
-                    </Viewbox>
-                    <TextBlock Text="Fuentes de datos y privacidad" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
-                </StackPanel>
-
-                <UniformGrid Columns="2" Margin="-6,0,-6,8">
-                    <Border x:Name="CodexSourceCard" Style="{StaticResource SubCard}" Padding="13" Margin="6,0,6,10" Visibility="Collapsed">
-                        <StackPanel>
-                            <TextBlock Text="Codex" FontWeight="SemiBold" FontSize="12.5"/>
-                            <TextBlock x:Name="CodexSourceDetail" Text="Esperando primera lectura." Style="{StaticResource Meta}" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                        </StackPanel>
-                    </Border>
-                    <Border x:Name="AntigravitySourceCard" Style="{StaticResource SubCard}" Padding="13" Margin="6,0,6,10" Visibility="Collapsed">
-                        <StackPanel>
-                            <TextBlock Text="Antigravity" FontWeight="SemiBold" FontSize="12.5"/>
-                            <TextBlock x:Name="AgSourceDetail" Text="Esperando primera lectura." Style="{StaticResource Meta}" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                        </StackPanel>
-                    </Border>
-                    <Border x:Name="ClaudeSourceCard" Style="{StaticResource SubCard}" Padding="13" Margin="6,0,6,10" Visibility="Collapsed">
-                        <StackPanel>
-                            <TextBlock Text="Claude Code" FontWeight="SemiBold" FontSize="12.5"/>
-                            <TextBlock x:Name="ClaudeSourceDetail" Text="Esperando primera lectura." Style="{StaticResource Meta}" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                        </StackPanel>
-                    </Border>
-                    <Border Style="{StaticResource SubCard}" Padding="13" Margin="6,0,6,10">
-                        <StackPanel>
-                            <TextBlock Text="Tarifas API" FontWeight="SemiBold" FontSize="12.5"/>
-                            <TextBlock x:Name="PricingSourceDetail" Text="Tarifas oficiales integradas + sincronización cada 24 h." Style="{StaticResource Meta}" FontSize="11.5" Margin="0,4,0,0" TextWrapping="Wrap"/>
-                        </StackPanel>
-                    </Border>
-                </UniformGrid>
-
-                <TextBlock Text="Lectura pasiva y local: no se leen credenciales privadas ni se escriben vistas previas de prompts en disco."
-                           Style="{StaticResource Meta}" FontSize="11.5" TextWrapping="Wrap"/>
-            </StackPanel>
-        </Border>
-    </StackPanel>
+    </Grid>
 </UserControl>

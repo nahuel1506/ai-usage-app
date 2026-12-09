@@ -1,11 +1,14 @@
-using System.ComponentModel;
 using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using QuotaLab.Core.Config;
+using QuotaLab.Core.Json;
+using QuotaLab.Modules.Benchmarks.Storage;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
+using QuotaLab.Modules.Benchmarks.Execution;
 using QuotaLab.Presentation.Shared;
+using QuotaLab.Presentation.Views.Benchmarks;
 using static QuotaLab.Core.Formatting.Formatters;
 using SkillMode = QuotaLab.Modules.Benchmarks.Domain.BenchmarkSkillMode;
 
@@ -18,28 +21,6 @@ namespace QuotaLab;
 /// </summary>
 public partial class MainWindow
 {
-    private sealed class QueuedTaskItem(TaskTemplate task, bool isSelected) : INotifyPropertyChanged
-    {
-        private bool isSelected = isSelected;
-        public TaskTemplate Task { get; } = task;
-        public string Category { get; } = task.Label.StartsWith("[Frontera", StringComparison.OrdinalIgnoreCase)
-            ? "Frontera · Nativo"
-            : task.UsesDocker ? "Docker · Harbor" : "Extrema · Nativo";
-        public string ShortLabel { get; } = VersusEngine.ShortTaskName(task.Id);
-        public string Tooltip { get; } = task.TooltipText;
-        public bool IsSelected
-        {
-            get => isSelected;
-            set
-            {
-                if (isSelected == value) return;
-                isSelected = value;
-                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSelected)));
-            }
-        }
-        public event PropertyChangedEventHandler? PropertyChanged;
-    }
-
     private sealed class LiveTrialTracker(int index, string letter, string model, string effort, bool withSkills)
     {
         public int Index { get; } = index;
@@ -58,12 +39,9 @@ public partial class MainWindow
     private bool stopBenchmarkSuite;
     private volatile bool benchmarkAllPaused;
     private CancellationTokenSource? benchmarkCancelCts;
-    private TaskCompletionSource? resumeQuotaWaitTcs;
+    private readonly HashSet<TaskCompletionSource> quotaWaits = [];
     private string? benchmarkSkillsFolder;
     private SkillCheckItem[] benchmarkSkillItems = [];
-    private QueuedTaskItem[] benchmarkQueueItems = [];
-    private bool benchmarkSkillsDrawerOpen;
-    private bool updatingSkillGroupPicker;
     private bool restoringBenchmarkPrefs;
     private bool benchmarkPrefsRestored;
     private bool versusSlotsRestored;
@@ -122,23 +100,13 @@ public partial class MainWindow
             if (RunUi.BenchmarkQuotaPauseCheck is not null)
                 RunUi.BenchmarkQuotaPauseCheck.IsChecked = bm.QuotaPauseEnabled;
 
-            if (RunUi.BenchmarkQuotaPausePct is not null)
-            {
-                foreach (var item in RunUi.BenchmarkQuotaPausePct.Items.OfType<ComboBoxItem>())
-                {
-                    if (item.Tag is string raw && int.TryParse(raw, out var pct) && pct == bm.QuotaPauseThresholdPct)
-                    {
-                        RunUi.BenchmarkQuotaPausePct.SelectedItem = item;
-                        break;
-                    }
-                }
-            }
+            TrySelectPreset(RunUi.BenchmarkQuotaPausePct, bm.QuotaPauseThresholdPct.ToString(CultureInfo.InvariantCulture));
 
             if (bm.LeaderboardSkillIndex is >= 0 and <= 2 && ResultsUi.BenchmarkFilterSkill is not null)
                 ResultsUi.BenchmarkFilterSkill.SelectedIndex = bm.LeaderboardSkillIndex.Value;
             if (bm.LeaderboardMinRunsIndex is >= 0 and <= 1 && ResultsUi.BenchmarkFilterMinRuns is not null)
                 ResultsUi.BenchmarkFilterMinRuns.SelectedIndex = bm.LeaderboardMinRunsIndex.Value;
-            if (bm.LeaderboardAxis is "5h" or "week" or "api")
+            if (bm.LeaderboardAxis is "5h" or "week" or "api" or "time")
             {
                 benchmarkAxisMode = bm.LeaderboardAxis;
                 if (benchmarkAxisMode is "5h" or "week") lastBenchmarkQuotaWindow = benchmarkAxisMode;
@@ -160,7 +128,7 @@ public partial class MainWindow
     {
         if (restoringBenchmarkPrefs || !IsLoaded) return;
         var taskId = (RunUi.BenchmarkTaskPicker?.SelectedItem as TaskTemplate)?.Id;
-        var queuedIds = benchmarkQueueItems.Where(i => i.IsSelected).Select(i => i.Task.Id).ToArray();
+        var queuedIds = RunUi.MultipleTasks ? SelectedExecutionTasks().Select(t => t.Id).ToArray() : [];
         var timeoutSec = SelectedNativeTimeoutSeconds();
         var rounds = SelectedRounds();
         var skillIdx = versusSlots.Count > 0 ? (int)versusSlots[0].SkillMode : 0;
@@ -202,7 +170,8 @@ public partial class MainWindow
         var matched = new List<VersusSlotState>();
         foreach (var entry in saved)
         {
-            var key = $"{entry.Provider}|{entry.ModelId}|{NormalizeEffortKey(entry.EffortRaw)}";
+            if (!ProviderKindExtensions.TryParseName(entry.Provider, out var provider)) continue;
+            var key = $"{provider}|{entry.ModelId}|{VersusEngine.NormalizeEffortKey(entry.EffortRaw)}";
             var opt = available.FirstOrDefault(o => o.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
             if (opt is not null && matched.All(m => !string.Equals(m.OptionKey, opt.Key, StringComparison.OrdinalIgnoreCase)))
             {
@@ -236,12 +205,17 @@ public partial class MainWindow
 
     private void ResumeBenchmarkQuotaWait(object sender, RoutedEventArgs e)
     {
-        resumeQuotaWaitTcs?.TrySetResult();
+        ResumeQuotaWaits();
+    }
+
+    private void ResumeQuotaWaits()
+    {
+        foreach (var wait in quotaWaits) wait.TrySetResult();
     }
 
     private int SelectedQuotaPauseThresholdPct()
     {
-        if (RunUi.BenchmarkQuotaPausePct?.SelectedItem is ComboBoxItem { Tag: string raw }
+        if (RunUi.BenchmarkQuotaPausePct?.SelectedValue is string raw
             && int.TryParse(raw, out var pct) && pct is >= 5 and <= 50)
             return pct;
         return 15;
@@ -249,11 +223,12 @@ public partial class MainWindow
 
     private async void ReloadBenchmarkModels(object sender, RoutedEventArgs e)
     {
+        digestRuntime = null;
         try { await EnsureVersusCatalogsAsync(reload: true); }
         catch (Exception error)
         {
             App.LogCrash("ReloadBenchmarkModels", error);
-            NotifyRecoverableError(error);
+            NotifyRecoverableError();
         }
     }
 
@@ -290,26 +265,24 @@ public partial class MainWindow
         SaveBenchmarkPreferences();
     }
 
+    private static bool TrySelectPreset(ComboBox picker, string tag)
+    {
+        // Un valor antiguo o desconocido no debe vaciar la selección inicial.
+        if (!picker.Items.OfType<ComboBoxItem>().Any(item => Equals(item.Tag, tag))) return false;
+        picker.SelectedValue = tag;
+        return true;
+    }
+
     private bool SelectTimeoutPresetByTag(string tag)
     {
-        if (RunUi.BenchmarkTimeoutPreset is null) return false;
-        foreach (var item in RunUi.BenchmarkTimeoutPreset.Items.OfType<ComboBoxItem>())
-        {
-            if (string.Equals(item.Tag?.ToString(), tag, StringComparison.OrdinalIgnoreCase))
-            {
-                RunUi.BenchmarkTimeoutPreset.SelectedItem = item;
-                if (RunUi.BenchmarkTimeoutCustomBox is not null)
-                    RunUi.BenchmarkTimeoutCustomBox.Visibility = VisibleWhen(tag == "custom");
-                return true;
-            }
-        }
-        return false;
+        if (!TrySelectPreset(RunUi.BenchmarkTimeoutPreset, tag)) return false;
+        RunUi.BenchmarkTimeoutCustomBox.Visibility = VisibleWhen(tag == "custom");
+        return true;
     }
 
     private void SelectBenchmarkTimeoutPreset(object sender, SelectionChangedEventArgs e)
     {
-        if (restoringBenchmarkPrefs || RunUi.BenchmarkTimeoutPreset?.SelectedItem is not ComboBoxItem item) return;
-        var tag = item.Tag?.ToString() ?? "3600";
+        if (restoringBenchmarkPrefs || RunUi.BenchmarkTimeoutPreset?.SelectedValue is not string tag) return;
         var isCustom = tag == "custom";
         if (RunUi.BenchmarkTimeoutCustomBox is not null)
             RunUi.BenchmarkTimeoutCustomBox.Visibility = VisibleWhen(isCustom);
@@ -329,7 +302,7 @@ public partial class MainWindow
 
     private int SelectedNativeTimeoutSeconds()
     {
-        var tag = (RunUi.BenchmarkTimeoutPreset?.SelectedItem as ComboBoxItem)?.Tag?.ToString();
+        var tag = RunUi.BenchmarkTimeoutPreset?.SelectedValue as string;
         if (tag == "0") return 0;
         if (tag != "custom" && int.TryParse(tag, out var presetSec) && presetSec >= 300)
             return presetSec;
@@ -360,17 +333,21 @@ public partial class MainWindow
         UpdateBenchmarkControls();
     }
 
+    private static bool CanParallelizeBenchmark(TaskTemplate[] tasks, IEnumerable<VersusOption> options) =>
+        tasks.Length > 0 && !tasks.Any(t => t.UsesDocker) &&
+        options.Select(o => (o.Provider, o.QuotaPool.ToLowerInvariant())).Distinct().Skip(1).Any();
+
     private void UpdateBenchmarkControls()
     {
         UpdateAppUpdateButton();
-        if (RunUi.BenchmarkRunButton is null || RunUi.BenchmarkPlanText is null || RunUi.VersusParallelCheck is null) return;
+        if (MountedBenchmarks is null) return;
         var tasks = SelectedExecutionTasks();
         var primaryTask = tasks.FirstOrDefault();
         var anyDocker = tasks.Any(t => t.UsesDocker);
         var allDocker = tasks.Length > 0 && tasks.All(t => t.UsesDocker);
         var slots = ConfiguredVersusSlots();
         var options = slots.Select(s => s.Option).ToArray();
-        var ready = slots.Length == versusSlots.Count && options.All(option => CanRunProvider(option.Provider));
+        var ready = slots.Length > 0 && slots.Length == versusSlots.Count && options.All(option => CanRunProvider(option.Provider));
         var unique = options.DistinctBy(option => option.Key, StringComparer.OrdinalIgnoreCase).Count() == options.Length;
         var includesAntigravity = options.Any(o => o.Provider == ProviderKind.Antigravity);
         var includesClaude = options.Any(o => o.Provider == ProviderKind.ClaudeCode);
@@ -378,71 +355,150 @@ public partial class MainWindow
             (!includesAntigravity || t.SupportsAntigravity) &&
             (!includesClaude || !t.UsesDocker));
         var needsSkills = slots.Any(s => s.SkillMode != SkillMode.Without);
-        var hasSkills = !needsSkills || GetSelectedBenchmarkSkills().Length > 0;
+        var selectedSkills = needsSkills ? GetSelectedBenchmarkSkills().Select(s => s.Name).ToArray() : [];
+        var hasSkills = !needsSkills || selectedSkills.Length > 0;
         var rounds = SelectedRounds();
-        var perTaskCount = slots.Sum(s => s.SkillMode == SkillMode.Compare ? 2 : 1) * rounds;
-        var totalCount = perTaskCount * Math.Max(1, tasks.Length);
 
-        if (RunUi.VersusContenderCountText is not null)
-            RunUi.VersusContenderCountText.Text = versusSlots.Count == 1
-                ? "1 modelo"
-                : $"{versusSlots.Count} competidores";
         RunUi.BenchmarkReload.IsEnabled = !loadingVersusCatalogs && !benchmarkSuiteRunning;
         if (RunUi.BenchmarkTimeoutPreset is not null)
         {
             RunUi.BenchmarkTimeoutPreset.IsEnabled = !benchmarkSuiteRunning && !allDocker;
             RunUi.BenchmarkTimeoutPreset.ToolTip = allDocker
                 ? $"Las tareas Docker usan su propio límite local de {AppConfig.Current.Benchmarks.HarborAttemptTimeout.TotalHours:0.#} h."
-                : "Tiempo máximo por corrida nativa. Elegí un preset, Sin límite o Personalizado.";
+                : "Tiempo máximo por corrida nativa. El límite personalizado admite de 5 a 360 minutos.";
         }
         if (RunUi.BenchmarkTimeoutInput is not null)
             RunUi.BenchmarkTimeoutInput.IsEnabled = !benchmarkSuiteRunning && !allDocker;
-        var timeoutSec = SelectedNativeTimeoutSeconds();
-        var timeoutLabel = timeoutSec == 0 ? "Sin límite de tiempo" : $"Límite {Math.Max(5, timeoutSec / 60)} min";
-        var independentPools = options.Select(option => (option.Provider, option.QuotaPool.ToLowerInvariant())).Distinct().Count();
-        var canParallel = !anyDocker && independentPools > 1;
+        var canParallel = CanParallelizeBenchmark(tasks, options);
+        var parallel = canParallel && RunUi.VersusParallelCheck.IsChecked == true;
+        var guide = BenchmarkGuideSummary.Create(tasks, slots, selectedSkills.Length, rounds, parallel,
+            SelectedNativeTimeoutSeconds(), AppConfig.Current.Benchmarks.HarborAttemptTimeout.TotalHours);
+        var totalCount = guide.Total;
+        RunUi.UpdateGuide(guide, selectedSkills, benchmarkSkillItems.Length, slots.Any(s => s.SkillMode == SkillMode.Compare));
+        RunUi.GuideIsolation.Text = parallel
+            ? "Cada grupo de cuota se ejecuta por separado. Las corridas que comparten cuota van en serie."
+            : "Cada corrida usa un entorno aislado. En serie es más fácil medir la cuota de cada intento.";
         RunUi.VersusParallelCheck.Visibility = canParallel ? Visibility.Visible : Visibility.Collapsed;
         RunUi.VersusParallelCheck.IsEnabled = !benchmarkSuiteRunning;
-        if (RunUi.BenchmarkQuotaPauseCheck is not null)
-            RunUi.BenchmarkQuotaPauseCheck.IsEnabled = !benchmarkSuiteRunning;
+        var windows = CombineWindows(options.Select(option => providers[option.Provider].QuotaFor(option.QuotaPool)));
+        var limit = windows.Both ? "cualquier cuota" : windows.WeeklyOnly ? "cuota semanal" : "cuota de 5 h";
+        RunUi.QuotaPausePanel.Visibility = VisibleWhen(windows.Any);
+        RunUi.BenchmarkQuotaPauseCheck.Content = $"Pausar si {limit} <";
+        RunUi.BenchmarkQuotaPauseCheck.IsEnabled = !benchmarkSuiteRunning && windows.Any;
         if (RunUi.BenchmarkQuotaPausePct is not null)
-            RunUi.BenchmarkQuotaPausePct.IsEnabled = !benchmarkSuiteRunning && RunUi.BenchmarkQuotaPauseCheck?.IsChecked == true;
+            RunUi.BenchmarkQuotaPausePct.IsEnabled = !benchmarkSuiteRunning && windows.Any && RunUi.BenchmarkQuotaPauseCheck?.IsChecked == true;
 
         RunUi.BenchmarkRunButton.IsEnabled = !benchmarkSuiteRunning && !loadingVersusCatalogs && !applyingUpdate && !closing
             && tasks.Length > 0 && tasks.All(t => t.CanRunIsolated) && ready && unique && supportsModels && hasSkills;
-        RunUi.BenchmarkRunButton.Content = tasks.Length > 1 && ready && unique
-            ? $"Ejecutar {totalCount} corridas ({tasks.Length} tareas)"
-            : totalCount > 1 && ready && unique
-                ? $"Ejecutar {totalCount} corridas"
-                : "Ejecutar prueba";
-
-        var pauseHint = RunUi.BenchmarkQuotaPauseCheck?.IsChecked == true
-            ? $" · pausa si 5 h < {SelectedQuotaPauseThresholdPct()} %"
-            : "";
+        RunUi.NativeTimeLimit.Visibility = VisibleWhen(!allDocker);
+        RunUi.ExecutionMode.Content = allDocker
+            ? $"Docker · {AppConfig.Current.Benchmarks.HarborAttemptTimeout.TotalHours:0.#} h por corrida"
+            : totalCount <= 1 || canParallel ? "Ejecución" : "Ejecución en serie";
+        RunUi.BenchmarkRunButton.Content = totalCount > 1 ? "Ejecutar lote" : "Ejecutar prueba";
+        var estimate = ready && unique && supportsModels && hasSkills && !benchmarkSuiteRunning && !loadingVersusCatalogs
+            ? EstimateBenchmarkUsage(slots, tasks, rounds, windows)
+            : null;
+        RunUi.BenchmarkUsageEstimate.Text = estimate ?? "";
+        RunUi.BenchmarkUsageEstimate.Visibility = VisibleWhen(estimate is not null);
 
         UpdateBenchmarkDepsBanner(tasks, options);
 
         RunUi.BenchmarkPlanText.Text = loadingVersusCatalogs ? "Buscando modelos disponibles…"
+            : tasks.Length == 0 ? RunUi.MultipleTasks ? "Marcá al menos una tarea para empezar." : "Elegí una tarea para comenzar."
             : !agyAvailable && providers[ProviderKind.Antigravity].Detected && !providers[ProviderKind.Codex].Detected && !providers[ProviderKind.ClaudeCode].Detected
                 ? "Instalá el lector de Antigravity desde Resumen para ejecutar pruebas."
             : !ready ? "Elegí un modelo disponible por configuración. Si falta, actualizá los modelos."
             : !unique ? "Elegí un modelo o esfuerzo distinto para cada competidor."
             : !supportsModels ? (includesClaude && anyDocker ? "Claude Code requiere tareas [Nativo] o [Personalizado] (sin Docker)." : "Esta tarea requiere Codex.")
-            : !hasSkills ? "Marcá al menos una skill en «Elegir skills»."
+            : !hasSkills && benchmarkSkillItems.Length == 0 ? "Elegí una carpeta con archivos SKILL.md."
+            : !hasSkills ? "Marcá al menos una skill para esta prueba."
             : primaryTask?.UsesDocker == true && tasks.Length == 1 && includesAntigravity
                 ? options.Any(option => option.Provider == ProviderKind.Codex)
                     ? "Docker · Antigravity entrega código en una respuesta. Codex trabaja en el contenedor."
                     : "Docker · Antigravity entrega código en una respuesta."
-            : allDocker ? $"Docker · límite local de {AppConfig.Current.Benchmarks.HarborAttemptTimeout.TotalHours:0.#} h por corrida"
-            : totalCount > 1 ? canParallel && RunUi.VersusParallelCheck.IsChecked == true
-                ? $"{timeoutLabel} · en serie dentro de cada grupo de cuota{pauseHint}."
-                : $"{timeoutLabel} · en serie para aislar las lecturas de cuota{pauseHint}."
-            : $"{timeoutLabel} por corrida{pauseHint}.";
+            : anyDocker && !allDocker ? "Las tareas de Docker usan su propio límite de tiempo."
+            : "";
+        RunUi.BenchmarkPlanText.Visibility = VisibleWhen(RunUi.BenchmarkPlanText.Text.Length > 0);
+    }
+
+    private BenchmarkRun[] estimateHistory = [];
+    private ILookup<string, BenchmarkRun>? estimateByTask;
+    private string? digestRuntime;
+    private int digestRequest;
+    private IReadOnlyDictionary<string, string>? taskDigests;
+
+    private async Task RefreshTaskDigestsAsync(string python)
+    {
+        digestRuntime = python;
+        var request = ++digestRequest;
+        taskDigests = null;
+        var token = lifetime.Token;
+        IReadOnlyDictionary<string, string> digests;
+        try
+        {
+            digests = await Task.Run(() => BenchmarkExecutionService.ReadTaskDigestsAsync(python, token), token);
+        }
+        catch (Exception error) when (error is System.IO.IOException or UnauthorizedAccessException or System.Text.Json.JsonException
+            or System.ComponentModel.Win32Exception or InvalidOperationException or OperationCanceledException)
+        {
+            // A missing runtime, timeout or unreadable manifest must not select a historical version.
+            digests = new Dictionary<string, string>();
+        }
+        if (closing || token.IsCancellationRequested || request != digestRequest || digestRuntime != python) return;
+        taskDigests = digests;
+        UpdateBenchmarkControls();
+    }
+
+    private string? EstimateBenchmarkUsage((VersusOption Option, SkillMode SkillMode)[] slots,
+        TaskTemplate[] tasks, int rounds, QuotaAvailability windows)
+    {
+        if (!windows.Any || slots.Length == 0 || tasks.Length == 0) return null;
+        const string noBasis = "Sin estimación de cuota · faltan lecturas comparables.";
+        if (tasks.Any(t => t.IsCustom)) return "Sin estimación previa para tareas personalizadas.";
+        if (estimateHistory.Length < 3) return noBasis;
+        var python = cachedRuntimeDiagnostics?.FirstOrDefault(runtime => runtime.Id == "python")?.ExecutablePath;
+        if (string.IsNullOrWhiteSpace(python)) return noBasis;
+        if (digestRuntime != python) _ = RefreshTaskDigestsAsync(python);
+        if (taskDigests is null) return "Comprobando las versiones de las tareas…";
+        if (taskDigests.Count == 0) return "Sin estimación de cuota · no se pudo comprobar la versión de las tareas.";
+        var skillsHash = slots.Any(slot => slot.SkillMode != SkillMode.Without)
+            ? BenchmarkStore.SkillsDigest(GetSelectedBenchmarkSkills()) : null;
+        var byTask = estimateByTask ??= estimateHistory.ToLookup(run => run.Task, StringComparer.OrdinalIgnoreCase);
+        var groups = VersusEngine.BuildSchedule(slots, 1)
+            .GroupBy(t => (t.Option.Provider, t.Option.QuotaPool)).ToArray();
+        var parts = new List<string>();
+        foreach (var group in groups)
+        {
+            var (provider, pool) = group.Key;
+            var state = providers[provider];
+            var limits = state.QuotaFor(pool);
+            var plan = CurrentBenchmarkPlan(provider, pool);
+            var label = groups.Length == 1 ? "" : (provider == ProviderKind.Antigravity ? Ui.PoolLabel(pool) : provider.DisplayName()) + " · ";
+            if (string.IsNullOrWhiteSpace(plan) || !limits.Any)
+            {
+                parts.Add(label + "sin lecturas de cuota");
+                continue;
+            }
+            // Cada grupo tiene su propio saldo. Una configuración sin muestra invalida el total de ese límite.
+            var asOf = DateTimeOffset.UtcNow;
+            var estimates = tasks.SelectMany(task => group.Select(trial =>
+                BenchmarkUsageEstimate.ForTrial(byTask[task.Id], task.Id,
+                    task.DigestKey is { } key ? taskDigests.GetValueOrDefault(key) : null, trial, plan, skillsHash, state.AccountScope, asOf))).ToArray();
+            var totals = new List<string>();
+            if (limits.HasFiveHours)
+                totals.Add(estimates.All(e => e.FiveHours.HasValue)
+                    ? $"{Percent(rounds * estimates.Sum(e => e.FiveHours!.Value))} de 5 h" : "5 h sin estimación");
+            if (limits.HasWeekly)
+                totals.Add(estimates.All(e => e.Week.HasValue)
+                    ? $"{Percent(rounds * estimates.Sum(e => e.Week!.Value))} semanal" : "semanal sin estimación");
+            parts.Add(label + string.Join(" · ", totals));
+        }
+        return $"Cuota estimada · {string.Join("   /   ", parts)}";
     }
 
     private void UpdateBenchmarkDepsBanner(TaskTemplate[] tasks, VersusOption[] options)
     {
-        if (RunUi?.BenchmarkDepsBanner is null) return;
+        if (MountedBenchmarks is null) return;
         if (cachedRuntimeDiagnostics is null)
         {
             RunUi.BenchmarkDepsBanner.Visibility = Visibility.Collapsed;
