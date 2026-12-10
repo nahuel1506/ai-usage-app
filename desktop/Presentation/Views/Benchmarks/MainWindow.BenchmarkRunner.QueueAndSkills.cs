@@ -51,7 +51,6 @@ public partial class MainWindow
             : benchmarkQueueItems.Where(i => i.IsSelected).Select(i => i.Task.Id).ToArray();
         var selected = previous.ToHashSet(StringComparer.OrdinalIgnoreCase);
         benchmarkQueueItems = eligible.Select(t => new QueuedTaskItem(t, selected.Contains(t.Id), OnQueueSelectionChanged)).ToArray();
-        RunUi.TaskMode.Visibility = VisibleWhen(eligible.Length > 0);
         if (initial || eligible.Length == 0)
             RunUi.TaskMode.SelectedIndex = benchmarkQueueItems.Any(i => i.IsSelected) ? 1 : 0;
         FilterTaskQueue();
@@ -81,8 +80,6 @@ public partial class MainWindow
         RunUi.QueuePlaceholder.Visibility = VisibleWhen(RunUi.QueueSearch.Text.Length == 0);
         RunUi.ClearQueueSearch.Visibility = VisibleWhen(RunUi.QueueSearch.Text.Length > 0);
         RunUi.QueuePresets.Visibility = VisibleWhen(query.Length == 0 && !selectedOnly);
-        RunUi.SingleSearchEmpty.Visibility = VisibleWhen(query.Length > 0 &&
-            !RunUi.BenchmarkTaskPicker.Items.OfType<TaskTemplate>().Any(t => GuideTask.Matches(t, query)));
         visibleQueueItems = benchmarkQueueItems.Where(i => (!selectedOnly || i.IsSelected)
             && (GuideTask.Matches(i.Task, query) || i.Category.Contains(query, StringComparison.CurrentCultureIgnoreCase))).ToArray();
         RunUi.BenchmarkQueueGroupsPanel.ItemsSource = visibleQueueItems.GroupBy(i => i.Category)

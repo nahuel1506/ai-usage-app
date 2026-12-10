@@ -91,7 +91,7 @@ public partial class MainWindow
                     ItemsSource = new[] { "Sin skills", "Con skills", "A/B" },
                     SelectedIndex = (int)slot.SkillMode,
                     IsEnabled = !benchmarkSuiteRunning,
-                    ToolTip = "Configuración de skills solo para este modelo.",
+                    ToolTip = "Elegí si este modelo usa las skills compartidas o se compara con y sin ellas.",
                 };
                 slotSkillPicker.SelectionChanged += (_, args) =>
                 {
@@ -108,13 +108,13 @@ public partial class MainWindow
             }
 
             Button? removeBtn = null;
-            if (versusSlots.Count > 1 && index > 0)
+            if (versusSlots.Count > 1)
             {
                 removeBtn = new Button
                 {
-                    Content = $"Quitar {letter}",
+                    Content = "×",
                     Style = Ui.FindStyle("SegmentButton"),
-                    Padding = new Thickness(5, 3, 5, 3),
+                    Width = 30, Height = 30, FontSize = 16, Padding = new Thickness(0),
                     VerticalAlignment = VerticalAlignment.Center,
                     IsEnabled = !benchmarkSuiteRunning,
                     ToolTip = $"Quitar configuración {letter}",

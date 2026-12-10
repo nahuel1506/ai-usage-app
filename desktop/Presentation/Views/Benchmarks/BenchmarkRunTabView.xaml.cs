@@ -8,11 +8,9 @@ public partial class BenchmarkRunTabView : UserControl
     public BenchmarkRunTabView()
     {
         InitializeComponent();
-        GuideSteps.StepRequested += ShowStep;
-        GuideSource.SwitchRequested += () => ProjectRequested?.Invoke();
         CustomTaskIdBox.TextChanged += (_, _) => RefreshCustomSummary();
         CustomEvalModePicker.SelectionChanged += (_, _) => RefreshCustomSummary();
-        ShowStep(0);
+        ShowPreparation();
     }
 
     internal bool MultipleTasks => TaskMode.SelectedIndex == 1;
@@ -28,7 +26,7 @@ public partial class BenchmarkRunTabView : UserControl
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.1, GridUnitType.Star), MinWidth = 100 });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star), MinWidth = 112 });
         row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2.6, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(reserveRemove ? 72 : 0) });
+        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(reserveRemove ? 36 : 0) });
 
         StackPanel AddField(int column, string label, Control field)
         {
@@ -63,7 +61,7 @@ public partial class BenchmarkRunTabView : UserControl
             skills.Margin = new Thickness(0, 5, 0, 4);
             row.Children.Add(skills);
         }
-        // Keep every effort reachable beside the summary, including at the minimum window width.
+        // A full-width effort selector keeps each level reachable on narrower windows.
         void Layout(bool narrow)
         {
             row.ColumnDefinitions[3].Width = narrow ? new GridLength(0) : new GridLength(2.6, GridUnitType.Star);
@@ -71,7 +69,6 @@ public partial class BenchmarkRunTabView : UserControl
             Grid.SetColumn(levels, narrow ? 1 : 3);
             Grid.SetColumnSpan(levels, narrow ? 4 : 1);
             levels.Margin = new Thickness(0, narrow ? 6 : 0, 8, 0);
-            if (showHeaders) levels.Children[0].Visibility = Visible(!narrow);
         }
         const int compactWidth = 800;
         bool compact = VersusPickersGrid.ActualWidth < compactWidth;

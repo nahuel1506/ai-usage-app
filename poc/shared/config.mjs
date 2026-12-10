@@ -49,8 +49,10 @@ const DEFAULTS = {
 export function expandEnvPath(template) {
   if (!template || typeof template !== 'string') return '';
   return template.replace(/%([^%]+)%/g, (_, key) => {
-    if (key.toUpperCase() === 'USERPROFILE') return process.env.USERPROFILE || homedir();
-    if (key.toUpperCase() === 'LOCALAPPDATA') return process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local');
+    const upper = key.toUpperCase();
+    if (upper === 'USERPROFILE') return process.env.USERPROFILE || homedir();
+    if (upper === 'LOCALAPPDATA') return process.env.LOCALAPPDATA || join(homedir(), 'AppData', 'Local');
+    if (upper === 'APPDATA') return process.env.APPDATA || join(homedir(), 'AppData', 'Roaming');
     return process.env[key] ?? '';
   });
 }

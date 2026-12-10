@@ -1,3 +1,4 @@
+using System.Windows;
 using System.Windows.Controls;
 using QuotaLab.Modules.Benchmarks.Execution;
 
@@ -13,11 +14,13 @@ internal sealed partial class LabEditorController
     private async void CheckEnvironment(bool force = false)
     {
         var image = view.DockerImage.Text.Trim();
-        if (!view.ReviewStep.IsVisible)
+        var hasProject = !string.IsNullOrWhiteSpace(view.SourceBox.Text);
+        view.DockerPanel.Visibility = hasProject ? Visibility.Visible : Visibility.Collapsed;
+        if (!view.Editor.IsVisible || !hasProject)
         {
             checking?.Cancel();
             checking = null;
-            pendingImage = null;
+            checkedImage = pendingImage = null;
             return;
         }
         if (!force && (pendingImage == image || IsImageReady))

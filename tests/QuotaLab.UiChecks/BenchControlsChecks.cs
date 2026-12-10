@@ -52,9 +52,16 @@ internal static class BenchControlsChecks
             ];
             run.BenchmarkTaskPicker.ItemsSource = tasks;
             run.BenchmarkTaskPicker.SelectedIndex = 2;
+            run.CustomTaskIdBox.Text = "busqueda-v2";
+            run.CustomPromptBox.Text = "Encontrá los clientes de la lista.";
+            run.CustomEvalModePicker.SelectedIndex = 1;
+            if (run.BenchmarkCustomPanel.Visibility != Visibility.Visible || run.CustomEvalAutoPanel.Visibility != Visibility.Collapsed ||
+                run.GuideTaskTitle.Text != "busqueda-v2" || run.GuideTaskDetail.Text != "Evaluación visual")
+                throw new InvalidOperationException("La tarea personalizada debe reflejar el ID y su evaluación elegida.");
             window.SyncBenchmarkQueueList(tasks);
             run.TaskMode.SelectedIndex = 1;
-            if (window.SelectedExecutionTasks().Length != 0 || run.BenchmarkRunButton.IsEnabled ||
+            run.ShowPreparation();
+            if (!run.BenchmarkQueuePanel.IsExpanded || window.SelectedExecutionTasks().Length != 0 || run.BenchmarkRunButton.IsEnabled ||
                 run.BenchmarkQueuePanel.Visibility != Visibility.Visible || run.SingleTaskPanel.Visibility != Visibility.Collapsed)
                 throw new InvalidOperationException("Una lista vacía intentó ejecutar la tarea individual.");
             run.QueueNativeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -64,7 +71,8 @@ internal static class BenchControlsChecks
                 throw new InvalidOperationException("Buscar en la lista cambió las tareas elegidas.");
             run.TaskMode.SelectedIndex = 0;
             window.SyncBenchmarkQueueList([tasks[0] with { EmpiricalSummary = "Actualizado" }, tasks[1], tasks[2]]);
-            if (run.SingleTaskPanel.Visibility != Visibility.Visible || !window.SelectedExecutionTasks().SequenceEqual([tasks[2]]))
+            if (run.SingleTaskPanel.Visibility != Visibility.Visible || !window.SelectedExecutionTasks().SequenceEqual([tasks[2]]) ||
+                run.CustomPromptBox.Text != "Encontrá los clientes de la lista." || run.GuideTaskTitle.Text != "busqueda-v2")
                 throw new InvalidOperationException("Una cola oculta tiene prioridad sobre la tarea individual.");
             run.TaskMode.SelectedIndex = 1;
             if (window.SelectedExecutionTasks() is not [{ Id: "native", EmpiricalSummary: "Actualizado" }])

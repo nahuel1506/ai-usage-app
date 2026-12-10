@@ -6,6 +6,8 @@ namespace QuotaLab.Presentation.Views.Benchmarks;
 
 public partial class BenchmarksView : UserControl
 {
+    private bool running;
+
     public BenchmarksView()
     {
         InitializeComponent();
@@ -17,11 +19,11 @@ public partial class BenchmarksView : UserControl
         SyncNavigation();
     }
 
-    internal event Action? NewRequested;
     internal event Action? TrackingRequested;
     internal event Action? FilesRequested;
     internal event Action? CompareRequested;
 
+    private void OpenLibrary(object sender, RoutedEventArgs e) => BmLibraryTab.IsSelected = true;
     private void OpenJournal(object sender, RoutedEventArgs e) => BmJournalTab.IsSelected = true;
     private void OpenResults(object sender, RoutedEventArgs e)
     {
@@ -39,20 +41,25 @@ public partial class BenchmarksView : UserControl
 
     private void OpenCommunity(object sender, RoutedEventArgs e) => BmCommunityTab.IsSelected = true;
     private void OpenPlan(object sender, RoutedEventArgs e) => BmValueTab.IsSelected = true;
-    private void Start(object sender, RoutedEventArgs e) => NewRequested?.Invoke();
     private void Track(object sender, RoutedEventArgs e) => TrackingRequested?.Invoke();
     private void OpenFiles(object sender, RoutedEventArgs e) => FilesRequested?.Invoke();
 
     internal void SetRunning(bool active, bool lab)
     {
-        NewButton.Visibility = active || BmLabTab.IsSelected || BmRunTab.IsSelected ? Visibility.Collapsed : Visibility.Visible;
+        running = active;
         TrackingButton.Visibility = active && !(lab ? BmLabTab : BmRunTab).IsSelected ? Visibility.Visible : Visibility.Collapsed;
         Journal.RepeatButton.IsEnabled = !active;
+        SyncNavigation();
     }
 
     private void SyncNavigation()
     {
         var comparing = BmResultsTab.IsSelected || BmCommunityTab.IsSelected;
+        var library = BmLibraryTab.IsSelected;
+        Grid.SetRow(Navigation, library ? 2 : 0);
+        Navigation.BorderThickness = library ? new Thickness(0, 1, 0, 0) : new Thickness(0, 0, 0, 1);
+        LibraryButton.Visibility = library ? Visibility.Collapsed : Visibility.Visible;
+        Navigation.Visibility = (BmLabTab.IsSelected || BmRunTab.IsSelected) && !running ? Visibility.Collapsed : Visibility.Visible;
         Sources.Visibility = comparing ? Visibility.Visible : Visibility.Collapsed;
         JournalFooter.Visibility = BmJournalTab.IsSelected ? Visibility.Visible : Visibility.Collapsed;
         Ui.SetButtonSelection(JournalButton, BmJournalTab.IsSelected);

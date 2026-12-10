@@ -371,7 +371,7 @@ public partial class MainWindow
             RunUi.BenchmarkTimeoutInput.IsEnabled = !benchmarkSuiteRunning && !allDocker;
         var canParallel = CanParallelizeBenchmark(tasks, options);
         var parallel = canParallel && RunUi.VersusParallelCheck.IsChecked == true;
-        var guide = BenchmarkGuideSummary.Create(tasks, slots, selectedSkills.Length, rounds, parallel,
+        var guide = BenchmarkGuideSummary.Create(tasks, slots, rounds, parallel,
             SelectedNativeTimeoutSeconds(), AppConfig.Current.Benchmarks.HarborAttemptTimeout.TotalHours);
         var totalCount = guide.Total;
         RunUi.UpdateGuide(guide, selectedSkills, benchmarkSkillItems.Length, slots.Any(s => s.SkillMode == SkillMode.Compare));
@@ -394,7 +394,6 @@ public partial class MainWindow
         RunUi.ExecutionMode.Content = allDocker
             ? $"Docker · {AppConfig.Current.Benchmarks.HarborAttemptTimeout.TotalHours:0.#} h por corrida"
             : totalCount <= 1 || canParallel ? "Ejecución" : "Ejecución en serie";
-        RunUi.BenchmarkRunButton.Content = totalCount > 1 ? "Ejecutar lote" : "Ejecutar prueba";
         var estimate = ready && unique && supportsModels && hasSkills && !benchmarkSuiteRunning && !loadingVersusCatalogs
             ? EstimateBenchmarkUsage(slots, tasks, rounds, windows)
             : null;

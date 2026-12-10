@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import {
   parseClaudeAuthStatus,
   parseClaudeRateLimits,
+  readClaudeAuthStatus,
   readClaudeModels,
   readClaudeStatusLineQuota,
   STATUSLINE_QUOTA_FILENAME,
@@ -197,6 +198,81 @@ test('recentClaudeHistory lee proyectos JSONL de Claude Code, deduplica chunks d
     await writeFile(join(projDir, 'sess-abc.jsonl'), jsonl + '\n' + appendedLine, 'utf8');
     const pass2 = await recentClaudeHistory(root, salt, true, workspace);
     assert.equal(pass2.requests.size, 2);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('parseClaudeAuthStatus soporta JSON multilínea con avisos/ANSI, salida --text y no confunde ayuda con sesión cerrada', () => {
+  const noisy = '\x1b[33mUpdate available: 2.1.400\x1b[0m\n{\n  "loggedIn": true,\n  "authMethod": "claude.ai",\n  "subscriptionType": "pro",\n  "configDirectory": "C:\\\\Users\\\\demo\\\\AppData\\\\Roaming\\\\claude"\n}\n';
+  const parsed = parseClaudeAuthStatus(noisy);
+  assert.ok(parsed);
+  assert.equal(parsed.loggedIn, true);
+  assert.equal(parsed.plan, 'pro');
+  assert.equal(parsed.authMethod, 'claude.ai');
+  assert.equal(parsed.configDirectory, 'C:\\Users\\demo\\AppData\\Roaming\\claude');
+
+  const textOutput = 'Logged in: yes\nAuth method: claude.ai\nSubscription: Max 20x\nConfig directory: C:\\Users\\demo\\.claude\n';
+  const parsedText = parseClaudeAuthStatus(textOutput);
+  assert.ok(parsedText);
+  assert.equal(parsedText.loggedIn, true);
+  assert.equal(parsedText.plan, 'max20x');
+  assert.equal(parsedText.configDirectory, 'C:\\Users\\demo\\.claude');
+
+  const helpOutput = 'Usage: claude [options] [command]\n  auth login   Sign in to your Anthropic account\n';
+  assert.equal(parseClaudeAuthStatus(helpOutput), null);
+});
+
+test('readClaudeAuthStatus maneja .cmd con espacios, reintenta con CLAUDE_CONFIG_DIR y evita falsos positivos de ayuda', async () => {
+  if (process.platform !== 'win32') return;
+  const root = await mkdtemp(join(tmpdir(), 'claude cli test '));
+  const homeDir = join(root, 'custom home');
+  const dataDir = join(root, 'data');
+  await mkdir(homeDir, { recursive: true });
+  await mkdir(dataDir, { recursive: true });
+  try {
+    // 1) CLI .cmd inside path with spaces that only authenticates when CLAUDE_CONFIG_DIR points to homeDir
+    const authCmd = join(root, 'claude.cmd');
+    await writeFile(
+      authCmd,
+      `@echo off\r\nif "%CLAUDE_CONFIG_DIR%"=="${homeDir}" (\r\n  echo {"loggedIn":true,"authMethod":"claude.ai","subscriptionType":"pro"}\r\n  exit /b 0\r\n)\r\necho {"loggedIn":false,"authMethod":"none","configDirectory":"C:\\\\other\\\\.claude"}\r\nexit /b 1\r\n`,
+      'utf8',
+    );
+    const status = await readClaudeAuthStatus(authCmd, 10000, { claudeHome: homeDir, explicitHome: false });
+    assert.equal(status.ok, true);
+    assert.equal(status.loggedIn, true);
+    assert.equal(status.plan, 'pro');
+
+    // 2) Older CLI printing help text mentioning "Sign in" must NOT be flagged as claude-sign-in-required
+    const helpCmd = join(root, 'claude-help.cmd');
+    await writeFile(
+      helpCmd,
+      '@echo off\r\necho Usage: claude [options] 1>&2\r\necho   login  Sign in to your account 1>&2\r\nexit /b 1\r\n',
+      'utf8',
+    );
+    const helpStatus = await readClaudeAuthStatus(helpCmd, 10000);
+    assert.equal(helpStatus.ok, false);
+    assert.equal(helpStatus.reason, 'claude-auth-unsupported');
+
+    // 3) claude-poc.mjs --quota-only must not block with claude-sign-in-required when .credentials.json exists in homeDir
+    const falseNegCmd = join(root, 'claude-falseneg.cmd');
+    await writeFile(
+      falseNegCmd,
+      '@echo off\r\necho {"loggedIn":false,"authMethod":"none"}\r\nexit /b 1\r\n',
+      'utf8',
+    );
+    await writeFile(join(homeDir, '.credentials.json'), '{}', 'utf8');
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      ['poc/claude-poc.mjs', '--quota-only', '--home', homeDir, '--claude', falseNegCmd],
+      {
+        windowsHide: true,
+        timeout: 15000,
+        env: { ...process.env, QUOTALAB_DATA_DIR: dataDir },
+      },
+    );
+    const frame = JSON.parse(stdout);
+    assert.equal(frame.reason, 'claude-statusline-required');
   } finally {
     await rm(root, { recursive: true, force: true });
   }

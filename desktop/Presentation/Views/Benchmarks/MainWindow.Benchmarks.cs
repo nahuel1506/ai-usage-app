@@ -302,7 +302,7 @@ public partial class MainWindow
         ResetBenchmarkEvaluation();
         SelectPage("benchmarks");
         BenchmarksUi.BenchmarksTabControl.SelectedItem = BenchmarksUi.BmRunTab;
-        RunUi.ShowStep(0);
+        RunUi.ShowPreparation();
         _ = Dispatcher.InvokeAsync(RunUi.BenchmarkCapture.BringIntoView, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 

@@ -38,18 +38,7 @@ public partial class MainWindow
 
     private void StartDraft(ExperimentDraft draft)
     {
-        if (benchmarkSuiteRunning) { OpenTracking(); return; }
-        BeginCatalogBenchmark();
-        var task = RunUi.BenchmarkTaskPicker.Items.OfType<TaskTemplate>().FirstOrDefault(t => t.Id == draft.TaskId);
-        if (task is not { CanRunIsolated: true, IsCustom: false })
-        {
-            DraftNotice("Esta tarea ya no está disponible en el catálogo para los agentes instalados.");
-            return;
-        }
-        RunUi.QueueSearch.Clear();
-        RunUi.TaskMode.SelectedIndex = 0;
-        RunUi.BenchmarkTaskPicker.SelectedItem = task;
-        RunUi.ShowStep(1);
+        if (!PrepareSingleTask(draft.TaskId, allowCustom: false)) return;
         preparedExperiment = draft;
         RenderVersus();
     }
@@ -102,7 +91,6 @@ public partial class MainWindow
             DraftNotice("Se recuperaron los modelos. Las skills actuales no coinciden con las de la prueba. Revisá la selección antes de continuar.");
         else
         {
-            RunUi.ShowStep(2);
             if (!task.UsesDocker && draft.Timeout is int limit && limit != SelectedNativeTimeoutSeconds())
                 DraftNotice("El tiempo del intento anterior difiere del límite actual. Revisalo antes de ejecutar.");
         }

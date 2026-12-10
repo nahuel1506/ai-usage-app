@@ -72,7 +72,7 @@ internal sealed partial class LabEditorController
     internal void BeginEditor()
     {
         if (IsRunning) return;
-        view.ShowStep(0);
+        view.EditorScroll.ScrollToTop();
         ShowEditor();
     }
 

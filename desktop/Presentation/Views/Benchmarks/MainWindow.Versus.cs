@@ -264,7 +264,7 @@ public partial class MainWindow
             RunUi.VersusRaceEmptyHint.Visibility = selectedRace is null ? Visibility.Visible : Visibility.Collapsed;
             RunUi.VersusRaceEmptyHint.Text = preparingBatch
                 ? "Preparando la prueba…"
-                : "Todavía no hay pruebas ejecutadas. Configurá una arriba y tocá Ejecutar.";
+                : "Todavía no hay lotes ejecutados.";
         }
         finally { updatingVersusFilters = false; }
 

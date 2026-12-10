@@ -8,6 +8,7 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
   findClaudeExecutable,
+  hasLocalClaudeCredentials,
   readClaudeAuthStatus,
   readClaudeModels,
   readClaudeStatusLineQuota,
@@ -114,8 +115,12 @@ async function main() {
   let lastAuthCheckMs = 0;
 
   async function resolveAuthAndScope() {
-    if (!cachedAuth || Date.now() - lastAuthCheckMs > 60_000) {
-      cachedAuth = await readClaudeAuthStatus(executable);
+    // Only cache positive auth for 60s; always re-check after a failure so manual Refresh picks up a fresh login immediately.
+    if (!cachedAuth || !cachedAuth.ok || Date.now() - lastAuthCheckMs > 60_000) {
+      cachedAuth = await readClaudeAuthStatus(executable, undefined, {
+        claudeHome,
+        explicitHome: Boolean(values.home),
+      });
       lastAuthCheckMs = Date.now();
       if (!values.home && cachedAuth.configDirectory) {
         claudeHome = cachedAuth.configDirectory;
@@ -124,6 +129,15 @@ async function main() {
     const rawIdentity = cachedAuth.accountId || `claude-home:${resolve(claudeHome).toLowerCase()}`;
     const accountScope = await recordingScope(dataFolder, rawIdentity);
     return { auth: cachedAuth, accountScope };
+  }
+
+  async function hasLocalActiveSession(history) {
+    if (await hasLocalClaudeCredentials(claudeHome)) return true;
+    const cutoff = Date.now() - 24 * 3600 * 1000;
+    return Boolean(history?.sessionCatalog?.some(s => {
+      const ts = s?.updatedAt ? Date.parse(s.updatedAt) : NaN;
+      return Number.isFinite(ts) && ts >= cutoff;
+    }));
   }
 
   async function readQuota(history = null, preloaded = null) {
@@ -136,9 +150,14 @@ async function main() {
     if (quota) {
       return { quota, auth, accountScope, frame: quotaReadingFrame('claude', quota, accountScope) };
     }
-    const reason = !auth.ok && auth.reason
+    let reason = !auth.ok && auth.reason
       ? auth.reason
       : 'claude-statusline-required';
+    if (reason === 'claude-auth-unsupported') {
+      reason = 'claude-statusline-required';
+    } else if ((reason === 'claude-sign-in-required' || reason === 'claude-unavailable') && await hasLocalActiveSession(history)) {
+      reason = 'claude-statusline-required';
+    }
     const frame = { ...quotaReadingFrame('claude', null, accountScope), reason, plan };
     return { quota: null, auth, accountScope, frame };
   }

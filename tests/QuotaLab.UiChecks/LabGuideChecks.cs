@@ -2,6 +2,8 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Media;
 using QuotaLab.Core.Config;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
@@ -17,22 +19,21 @@ internal static class LabGuideChecks
         var results = new LabResultsView();
         var statistics = new LabHistoryView();
         var editor = new LabEditorController(lab, service, results) { Statistics = statistics };
+        var skillA = new SkillOption("Diseñar", "a/SKILL.md", "hash-a", "Local", "Diseño");
+        var skillB = new SkillOption("Revisar", "b/SKILL.md", "hash-b", "Local", "Código");
         editor.LoadCatalog = _ => Task.FromResult<(VersusOption[], SkillOption[])>(([
             new("a", ProviderKind.Codex, "gpt", "GPT", "Ejemplo", "low", "Bajo", "modelo"),
-            new("b", ProviderKind.Codex, "gpt", "GPT", "Ejemplo", "medium", "Medio", "modelo")], []));
+            new("b", ProviderKind.Codex, "gpt", "GPT", "Ejemplo", "medium", "Medio", "modelo")], [skillA, skillB]));
         T Find<T>(string name) where T : FrameworkElement => lab.FindName(name) as T
             ?? throw new Exception($"Falta {name} en el asistente de proyectos.");
         void Click(string name) => Find<Button>(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        void CheckStep(int step)
-        {
-            var pages = new[] { "ProjectStep", "ModelsStep", "ReviewStep" };
-            for (var index = 0; index < pages.Length; index++)
-                if ((Find<FrameworkElement>(pages[index]).Visibility == Visibility.Visible) != (index == step))
-                    throw new Exception($"El asistente no separó los pasos de {pages[step]}.");
-            if ((lab.StartButton.Visibility == Visibility.Visible) != (step == 2))
-                throw new Exception("La ejecución del proyecto debe ofrecerse solo después de revisar la configuración.");
-        }
-        CheckStep(0);
+        if (lab.StartButton.Content as string != "Iniciar prueba" || lab.StartButton.Visibility != Visibility.Visible ||
+            lab.ExitButton.Content as string != "Volver a la biblioteca" || lab.StartButton.IsEnabled)
+            throw new Exception("El formulario debe ofrecer iniciar la prueba y volver a la biblioteca desde la primera vista.");
+        foreach (var element in new FrameworkElement[] { lab.SourceBox, lab.Prompt, lab.CandidatesPanel, lab.StartButton })
+            for (FrameworkElement? parent = element; parent != null; parent = parent.Parent as FrameworkElement)
+                if (parent.Visibility != Visibility.Visible || parent is Expander { IsExpanded: false })
+                    throw new Exception($"El formulario de proyecto oculta {element.Name} en otro paso.");
         if (Find<Expander>("AutomatedChecks").IsExpanded || !lab.EvaluationHint.Text.Contains("tu entorno"))
             throw new Exception("La guía debe priorizar que el usuario pruebe las copias en su entorno.");
         if (lab.Blind.IsChecked != true || lab.UseCriteria.IsChecked == true || lab.ProjectTests.IsChecked == true ||
@@ -44,10 +45,13 @@ internal static class LabGuideChecks
             if (lab.ProjectTests.IsChecked == true || lab.Interactive.IsChecked == true || lab.Npm.IsChecked == true)
                 throw new Exception("El perfil de entorno activó verificaciones o descargas sin pedirlas.");
         }
-        Click("NextButton");
-        CheckStep(0);
-        if (lab.Message.Visibility != Visibility.Visible) throw new Exception("El asistente omitió los datos requeridos.");
+        Click("ReloadButton");
+        Click("SaveButton");
+        if (lab.Message.Visibility != Visibility.Visible || !lab.Message.Text.Contains("carpeta"))
+            throw new Exception("El formulario omitió la carpeta requerida.");
         lab.SourceBox.Text = "proyecto";
+        Click("SaveButton");
+        if (!lab.Message.Text.Contains("modelos")) throw new Exception("El formulario omitió la consigna requerida.");
         lab.Prompt.Text = new string('a', 50) + " " + new string('z', 40);
         if (lab.ExperimentName.Text != new string('a', 50) + "…") throw new Exception("El título automático recortó una palabra por la mitad.");
         lab.Prompt.Text = "Reordenar los filtros";
@@ -57,41 +61,25 @@ internal static class LabGuideChecks
         lab.Prompt.Text = "Ajustá el orden";
         lab.Prompt.Text = "Reordenar los filtros";
         if (lab.ExperimentName.Text != "Ejemplo") throw new Exception("Una edición de la consigna pisó el nombre elegido.");
-        Click("NextButton");
-        CheckStep(1);
-        Click("NextButton");
-        CheckStep(1);
-        Click("PreviousButton");
-        CheckStep(0);
-        if (lab.Prompt.Text != "Reordenar los filtros" || lab.BasePicker.SelectedIndex != 1)
-            throw new Exception("Se perdió la consigna o la copia elegida al volver.");
-        Click("ReloadButton");
         lab.Hidden.IsChecked = true;
         lab.HiddenFolder.Text = "pruebas";
         foreach (var command in new[] { "npm test", "pytest _hidden_eval_copia" })
         {
             lab.HiddenCommand.Text = command;
-            Click("NextButton");
-            CheckStep(0);
+            Click("SaveButton");
             if (lab.StartButton.IsEnabled || !lab.Message.Text.Contains("_hidden_eval") || !lab.Message.Text.Contains("/lab"))
                 throw new Exception("El comando de pruebas ocultas debe indicar la ruta a la carpeta inyectada desde /lab.");
         }
         lab.HiddenCommand.Text = "python3 -m unittest discover -s _hidden_eval";
-        Click("NextButton");
-        CheckStep(1);
-        Click("NextButton");
-        CheckStep(2);
-        if (lab.StartButton.IsEnabled || !lab.SummaryCount.Text.Contains("2 propuestas"))
+        if (lab.StartButton.IsEnabled || !lab.SummaryCount.Text.Contains("2 copias"))
             throw new Exception("Para iniciar hace falta validar Docker y contar las propuestas del catálogo.");
         var delivery = Find<ListBox>("Delivery");
         var mode = Find<ListBox>("Protocol");
         var steps = Find<TextBox>("MaxStepsBox");
         if (delivery.SelectedIndex != 0 || mode.SelectedIndex != 0 || !lab.SummaryEvaluation.Text.Contains("Voto"))
             throw new Exception("La comparación controlada debe estar disponible sin pruebas obligatorias.");
-        Click("PreviousButton");
         if (mode.Visibility != Visibility.Visible) throw new Exception("Falta elegir el protocolo para los modelos de Codex.");
         mode.SelectedIndex = 1;
-        Click("PreviousButton");
         lab.ProjectTests.IsChecked = lab.Hidden.IsChecked = lab.Timed.IsChecked = lab.Interactive.IsChecked = true;
         lab.Tests.Text = "deliberadamente sin usar";
         lab.Performance.Text = "no ejecutar";
@@ -101,10 +89,6 @@ internal static class LabGuideChecks
         if (!lab.SummaryEvaluation.Text.Contains("informe", StringComparison.OrdinalIgnoreCase) ||
             lab.SummaryEvaluation.Text.Contains("Rendimiento"))
             throw new Exception("Un informe de solo lectura heredó la evaluación del código.");
-        Click("NextButton");
-        CheckStep(1);
-        Click("NextButton");
-        CheckStep(2);
         var templates = Path.Combine(AppConfig.Current.DataDir, "laboratory", "templates.json");
         if (File.Exists(templates)) throw new Exception("La prueba requiere un directorio de datos vacío.");
         try
@@ -126,16 +110,15 @@ internal static class LabGuideChecks
             Click("LoadButton");
             if (delivery.SelectedIndex != 1 || mode.SelectedIndex != 1 || steps.Text != "128" || lab.UseCriteria.IsChecked == true)
                 throw new Exception("La plantilla no restauró el tipo de entrega y el protocolo.");
+            CheckCandidateRows(lab, editor, service, saved, skillA, skillB);
         }
         finally { File.Delete(templates); }
-        var catalog = false;
         var cancel = false;
-        lab.CatalogRequested += () => catalog = true;
         lab.CancelRequested += () => cancel = true;
-        lab.GuideSource.Catalog.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Click("ExitButton");
-        if (!catalog || !cancel || lab.Prompt.Text != "Reordenar los filtros")
-            throw new Exception("No se puede volver al catálogo o a la bitácora sin perder el borrador.");
+        editor.BeginEditor();
+        if (!cancel || lab.Prompt.Text != "Reordenar los filtros" || lab.BasePicker.SelectedIndex != 1)
+            throw new Exception("Volver a la biblioteca perdió los datos del proyecto.");
         lab.Tests.Text = "npm run smoke";
         lab.Preview.Text = "npm run preview";
         lab.Recipe.SelectedIndex = 3;
@@ -198,8 +181,99 @@ internal static class LabGuideChecks
         if (statistics.ModelStats.Items.Count != 6)
             throw new Exception("El historial no debe promediar las revisiones con las ediciones ni mezclar los protocolos.");
         CheckManualReview(example);
-        Console.WriteLine("OK · Laboratorio, asistente de proyecto y revisión a ciegas");
+        Console.WriteLine("OK · Laboratorio, proyecto en una vista y revisión a ciegas");
     }
+
+    private static void CheckCandidateRows(LabView view, LabEditorController editor, LabService service, LabSpec saved,
+        SkillOption skillA, SkillOption skillB)
+    {
+        var baseline = new LabCandidate("Codex", "modelo", "low", "codex", []);
+        var candidates = new[] { baseline, baseline with { Skills = [skillA.FilePath] }, baseline with { Skills = [skillB.FilePath] } };
+        editor.ImportProject(saved with { Candidates = candidates });
+        void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        void AssertCandidates(LabCandidate[] expected)
+        {
+            Click(view.SaveButton);
+            var actual = service.Templates().Single().Candidates;
+            if (actual.Length != expected.Length || !actual.Zip(expected).All(pair =>
+                pair.First.Provider == pair.Second.Provider && pair.First.Model == pair.Second.Model &&
+                pair.First.Effort == pair.Second.Effort && (pair.First.Skills ?? []).SequenceEqual(pair.Second.Skills ?? [])))
+                throw new Exception($"El borrador mezcló configuraciones o skills de distintas filas. {view.Message.Text}");
+        }
+        AssertCandidates(candidates);
+        Click(view.LoadButton);
+        Click(view.ReloadButton);
+        AssertCandidates(candidates);
+        Click(view.AddButton);
+        if (view.CandidatesPanel.Items.Count != 4) throw new Exception("No se agregó una fila al proyecto.");
+        void Layout(double width)
+        {
+            view.Measure(new Size(width, 700));
+            view.Arrange(new Rect(0, 0, width, 700));
+            view.UpdateLayout();
+        }
+        LabCandidateRow Row(int i) => Descendants<LabCandidateRow>(view.CandidatesPanel).ElementAt(i);
+        foreach (var width in new[] { 560, 1000 })
+        {
+            Layout(width);
+            var compact = width == 560;
+            var first = Row(0);
+            if ((view.CandidateHeaders.Visibility == Visibility.Collapsed) != compact ||
+                (Grid.GetRow(first.SkillsField) > Grid.GetRow(first.EffortField)) != compact || first.SkillSearch.ActualWidth < 80 ||
+                first.ModelPicker.ActualWidth < 80 || first.EffortField.Children.OfType<ListBox>().Single().Items.Count != 2)
+                throw new Exception($"No se pueden configurar modelo, esfuerzo y skills a {width}px.");
+        }
+        var firstRow = Row(0);
+        firstRow.SkillSearch.Text = "Diseñar";
+        Layout(1000);
+        if (firstRow.Suggestions.Items.Count != 1 || Row(1).Matches.Visibility != Visibility.Collapsed)
+            throw new Exception("Buscar una skill modificó otra fila o mostró resultados sin filtrar.");
+        var suggestion = (ListBoxItem)firstRow.Suggestions.ItemContainerGenerator.ContainerFromIndex(0);
+        firstRow.Suggestions.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
+            { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent, Source = suggestion });
+        Click(view.SaveButton);
+        if (!view.Message.Text.Contains("idénticas")) throw new Exception("La skill seleccionada no se asignó a su configuración.");
+        Layout(1000);
+        Click(Descendants<Button>(firstRow).Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Quitar skill Diseñar"));
+        AssertCandidates([..candidates, baseline with { Effort = "medium" }]);
+        Click(Row(1).RemoveButton);
+        if (view.CandidatesPanel.Items.Count != 3) throw new Exception("No se quitó la fila seleccionada.");
+        AssertCandidates([candidates[0], candidates[2], baseline with { Effort = "medium" }]);
+        editor.ImportProject(saved with { Candidates = [baseline, baseline] });
+        Click(view.SaveButton);
+        if (!view.Message.Text.Contains("idénticas") || service.Templates().Single().Candidates.Length != 3)
+            throw new Exception("Se aceptaron dos configuraciones idénticas.");
+        editor.ImportProject(saved with { Candidates = candidates });
+        var catalog = editor.LoadCatalog;
+        editor.LoadCatalog = async reload => ((await catalog(reload)).Options, [skillB]);
+        Click(view.ReloadButton);
+        Click(view.SaveButton);
+        if (!view.Message.Text.Contains("no están disponibles"))
+            throw new Exception("Se perdió de forma silenciosa una skill del borrador al cambiar el catálogo.");
+        editor.LoadCatalog = catalog;
+        Click(view.ReloadButton);
+        AssertCandidates(candidates);
+        while (view.CandidatesPanel.Items.Count > 0)
+        {
+            Layout(1000);
+            Click(Row(0).RemoveButton);
+        }
+        Click(view.ReloadButton);
+        if (view.StartButton.IsEnabled || view.CandidatesPanel.Items.Count != 0 || !view.AddButton.IsEnabled)
+            throw new Exception("Quitar la última configuración debe permitir elegir otra antes de iniciar.");
+        editor.ImportProject(saved);
+    }
+
+    private static IEnumerable<T> Descendants<T>(DependencyObject element) where T : DependencyObject
+    {
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(element); index++)
+        {
+            var child = VisualTreeHelper.GetChild(element, index);
+            if (child is T item) yield return item;
+            foreach (var descendant in Descendants<T>(child)) yield return descendant;
+        }
+    }
+
     private static void CheckManualReview(LabExperiment example)
     {
         var view = new LabResultsView();

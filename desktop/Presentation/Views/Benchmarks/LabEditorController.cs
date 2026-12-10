@@ -43,7 +43,6 @@ internal sealed partial class LabEditorController
         view.AddButton.Click += AddCandidate;
         view.ReloadButton.Click += Reload;
         view.RemoveRequested += RemoveCandidate;
-        view.SkillsToggled += SkillsChanged;
         view.HiddenButton.Click += ChooseHidden;
         view.CriterionButton.Click += AddCriterion;
         view.RubricTools.Expanded += (_, _) => RefreshRubrics();
@@ -51,7 +50,6 @@ internal sealed partial class LabEditorController
         view.SaveRubric.Click += SaveRubric;
         view.RubricName.TextChanged += (_, _) => RefreshRubricButton();
         view.Recipe.SelectionChanged += RecipeChanged;
-        view.ReviewStep.IsVisibleChanged += (_, _) => CheckEnvironment();
         view.CheckDocker.Click += (_, _) => { InspectSource(); CheckEnvironment(force: true); };
         view.DockerImage.TextChanged += (_, _) => CheckEnvironment();
         view.DockerImage.LostKeyboardFocus += (_, _) => CheckEnvironment();
@@ -63,11 +61,12 @@ internal sealed partial class LabEditorController
         view.Category.SelectedIndex = 0;
         view.Recipe.SelectedIndex = 0;
         SetCriteria([]);
-        InitializeGuide();
+        InitializeForm();
     }
 
     private async void OnEditorVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        CheckEnvironment();
         if (!view.Editor.IsVisible)
         {
             inspecting?.Cancel();
@@ -126,7 +125,7 @@ internal sealed partial class LabEditorController
         UpdateSummary();
         view.BasePicker.Visibility = id.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         view.BaseHint.Text = id.Length == 0
-            ? "Cada propuesta trabaja en su propia copia. El original queda intacto."
+            ? "Cada modelo trabaja en una copia aislada del proyecto."
             : $"Continuás desde la propuesta {slot}. Elegí otra carpeta para cambiar de base.";
     }
 
@@ -151,7 +150,7 @@ internal sealed partial class LabEditorController
         if (view.Npm.Visibility != Visibility.Visible) view.Npm.IsChecked = false;
         if (profile > 0) view.DockerImage.Text = profile == 3 ? "python:3.12" : "node:22-bookworm";
 
-        // The last step may suggest defaults, but cannot replace an edited or enabled command.
+        // Profiles suggest defaults only for an untouched, disabled command.
         var before = CommandsFor(e.RemovedItems.Count > 0 ? view.Recipe.Items.IndexOf(e.RemovedItems[0]) : 0);
         var after = CommandsFor(profile);
         static void Update(CheckBox option, TextBox field, string previous, string next)
@@ -236,20 +235,33 @@ internal sealed partial class LabEditorController
         return chosen.Select(c => c with { Weight = c.Weight / total * 100 }).ToArray();
     }
 
+    private static void Reveal(FrameworkElement field)
+    {
+        for (DependencyObject? parent = field; parent != null; parent = LogicalTreeHelper.GetParent(parent))
+            if (parent is Expander expander) expander.IsExpanded = true;
+        field.BringIntoView();
+        field.Focus();
+    }
+
     private static string Required(TextBox field, string reason)
     {
         if (!string.IsNullOrWhiteSpace(field.Text)) return field.Text.Trim();
-        field.BringIntoView();
-        field.Focus();
+        Reveal(field);
         throw new InvalidOperationException(reason);
     }
 
     private LabSpec ReadSpec()
     {
         if (!int.TryParse(view.MaxStepsBox.Text, out var steps) || steps is < 1 or > 240)
+        {
+            Reveal(view.MaxStepsBox);
             throw new InvalidOperationException("Elegí entre 1 y 240 pasos por propuesta.");
+        }
         if (!int.TryParse(view.TimeoutBox.Text, out var timeout) || timeout is < 30 or > 7200)
+        {
+            Reveal(view.TimeoutBox);
             throw new InvalidOperationException("Usá un tiempo límite entre 30 y 7200 segundos por modelo.");
+        }
         return ReadProject() with
         {
             Candidates = ReadCandidates(),
@@ -331,7 +343,7 @@ internal sealed partial class LabEditorController
             var spec = ReadSpec();
             service.SaveTemplate(spec);
             RefreshTemplates(spec.Name);
-            ShowMessage("Plantilla guardada en este equipo.");
+            ShowMessage("Borrador guardado en este equipo.");
         }
         catch (Exception ex) { ShowMessage(ex.Message, true); }
     }
@@ -343,7 +355,7 @@ internal sealed partial class LabEditorController
 
     private async void Start(object sender, RoutedEventArgs e)
     {
-        if (IsRunning || view.Step != 2 || !CanStart) return;
+        if (IsRunning || !CanStart) return;
         if (GetBlocker() is { } blocker) { ShowMessage(blocker, true); return; }
         LabSpec spec;
         try { spec = ReadSpec(); }

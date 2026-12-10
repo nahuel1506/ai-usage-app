@@ -16,7 +16,8 @@ internal sealed partial class LabEditorController
     private void RefreshHiddenValidation()
     {
         view.StartButton.IsEnabled = CanStart;
-        if (HiddenCommandValid && view.Message.Text == HiddenPathError) ShowMessage();
+        if (!HiddenCommandValid && view.HiddenCommand.Text.Trim().Length > 0) ShowMessage(HiddenPathError, true);
+        else if (view.Message.Text == HiddenPathError) ShowMessage();
     }
 
     private void SuggestName()
@@ -33,19 +34,12 @@ internal sealed partial class LabEditorController
         }
         suggestedName = line.ToString() + (line.Length < view.Prompt.Text.Trim().Length ? "…" : "");
         if (automatic) view.ExperimentName.Text = suggestedName;
-        UpdatePromptPreview();
+        UpdateSummary();
     }
 
-    private void UpdatePromptPreview() =>
-        view.PromptPreview.Visibility = view.ExperimentName.Text == suggestedName ? Visibility.Collapsed : Visibility.Visible;
-
-    private void InitializeGuide()
+    private void InitializeForm()
     {
-        view.GuideSteps.StepRequested += MoveTo;
         view.Prompt.TextChanged += (_, _) => SuggestName();
-        view.ExperimentName.TextChanged += (_, _) => UpdatePromptPreview();
-        view.NextButton.Click += (_, _) => MoveTo(view.Step + 1);
-        view.PreviousButton.Click += (_, _) => MoveTo(view.Step - 1);
         view.BasePicker.SelectionChanged += (_, _) => { UpdateSummary(); InspectSource(); };
         view.InspectAgain.Click += (_, _) => InspectSource(force: true);
         view.Tests.TextChanged += (_, _) => ShowSuggestion(view.SuggestTests, view.Tests, inspection?.SuggestedTests);
@@ -58,40 +52,13 @@ internal sealed partial class LabEditorController
         view.Category.SelectionChanged += (_, _) => UpdateSummary();
         view.Protocol.SelectionChanged += (_, _) => UpdateSummary();
         view.HiddenCommand.TextChanged += (_, _) => RefreshHiddenValidation();
-        view.SourceBox.TextChanged += (_, _) => UpdateSummary();
+        view.SourceBox.TextChanged += (_, _) => { UpdateSummary(); CheckEnvironment(); };
         foreach (var option in new[] { view.ProjectTests, view.Hidden, view.Timed, view.Blind, view.UseCriteria, view.Interactive })
         {
             option.Checked += (_, _) => UpdateSummary();
             option.Unchecked += (_, _) => UpdateSummary();
         }
-        view.ShowStep(0);
         UpdateSummary();
-    }
-
-    private void MoveTo(int step)
-    {
-        if (IsRunning || step is < 0 or > 2 || view.Step == step) return;
-        ShowMessage();
-        if (step > view.Step)
-        {
-            if (view.Step == 0)
-            {
-                try { ReadProject(); }
-                catch (InvalidOperationException ex) { ShowMessage(ex.Message, true); return; }
-            }
-            if (step == 2)
-            {
-                try { ReadCandidates(); }
-                catch (InvalidOperationException ex)
-                {
-                    view.ShowStep(1);
-                    ShowMessage(ex.Message, true);
-                    return;
-                }
-            }
-        }
-        UpdateSummary();
-        view.ShowStep(step);
     }
 
     private bool ReviewOnly => view.Delivery.SelectedIndex == 1;
@@ -107,14 +74,12 @@ internal sealed partial class LabEditorController
         var port = 3000;
         if (preview && (!int.TryParse(view.Port.Text, out port) || port is < 1 or > 65535))
         {
-            view.AutomatedChecks.IsExpanded = true;
+            Reveal(view.Port);
             throw new InvalidOperationException("Revisá el puerto de la vista previa.");
         }
         if (!HiddenCommandValid)
         {
-            view.AutomatedChecks.IsExpanded = true;
-            view.HiddenCommand.BringIntoView();
-            view.HiddenCommand.Focus();
+            Reveal(view.HiddenCommand);
             throw new InvalidOperationException(HiddenPathError);
         }
         var spec = new LabSpec
@@ -136,6 +101,7 @@ internal sealed partial class LabEditorController
         try { return spec with { Criteria = ReadCriteria() }; }
         catch (InvalidOperationException)
         {
+            view.Advanced.IsExpanded = true;
             view.CriteriaEditor.BringIntoView();
             throw;
         }
@@ -144,22 +110,20 @@ internal sealed partial class LabEditorController
     private void UpdateSummary()
     {
         RefreshHiddenValidation();
-        var source = view.SourceBox.Text;
-        view.SummarySource.Text = string.IsNullOrWhiteSpace(source) ? "Sin elegir" : ProjectName(source);
-        view.SummarySource.ToolTip = source;
-        view.SummaryBase.Text = parentId.Length > 0 ? $"Desde la propuesta {parentSlot}"
-            : view.BasePicker.SelectedIndex == 1 ? "Archivos actuales" : "Último commit";
-        view.SummaryCount.Text = CountProposals switch
+        var source = view.SourceBox.Text.Trim();
+        view.ProjectButton.Content = source.Length == 0 ? "Elegir carpeta" : "Cambiar";
+        var copies = participants.Count == 1 ? "1 copia independiente" : $"{participants.Count} copias independientes";
+        view.SummaryCount.Text = participants.Count switch
         {
-            0 => "Sin modelos",
-            1 => "1 propuesta",
-            var count => $"{count} propuestas"
+            0 when ready && !loading => "Agregá un modelo para iniciar la prueba.",
+            0 => "",
+            _ => source.Length == 0 ? copies : $"{copies} de {ProjectName(source)}",
         };
-        view.SummaryModels.Text = string.Join("\n", participants.Select(p =>
-        {
-            var mode = p.SkillMode switch { 2 => " · con y sin skills", 1 => " · con skills", _ => "" };
-            return p.Effort == null ? "Falta elegir modelo" : $"{p.Effort.Model} · {p.Effort.EffortLabel}{mode}";
-        }));
+        var issue = CandidateError;
+        if (view.CandidateWarning.Text.Length > 0 && view.Message.Text == view.CandidateWarning.Text && view.Message.Text != issue)
+            ShowMessage();
+        view.CandidateWarning.Text = issue ?? "";
+        view.CandidateWarning.Visibility = ready && !loading && participants.Count > 0 && issue != null ? Visibility.Visible : Visibility.Collapsed;
         view.AutomatedChecks.Visibility = ReviewOnly ? Visibility.Collapsed : Visibility.Visible;
         view.Protocol.Visibility = CodexOnly || Session ? Visibility.Visible : Visibility.Collapsed;
         view.ProtocolHint.Text = Session
@@ -189,9 +153,5 @@ internal sealed partial class LabEditorController
                 _ => "Cada propuesta parte de la misma base. Al terminar vas a ver el tiempo, los tokens y la cuota observada."
             };
         view.SummaryEvaluation.Text = string.Join(" · ", evaluation);
-        view.SummaryBlind.Text = (view.Blind.IsChecked == true ? "A ciegas" : "Modelos visibles") +
-            (Session ? " · Sesión de Codex" : " · Controlado");
-        view.FinalSummary.Text = $"{view.SummarySource.Text} · {view.SummaryBase.Text} · {view.SummaryCount.Text} · {view.SummaryBlind.Text}\n" +
-            $"{view.SummaryModels.Text}\n{view.SummaryEvaluation.Text}";
     }
 }

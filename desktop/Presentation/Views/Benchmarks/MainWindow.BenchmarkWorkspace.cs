@@ -66,7 +66,7 @@ public partial class MainWindow
         SyncBenchmarkProviders(view);
         InitializeLaboratory(view);
         community = new CommunityController(view.CommunityTab, new CommunityStore(AppConfig.Current.DataDir),
-            () => providers.ToDictionary(p => p.Key, p => p.Value.AccountScope), BeginCatalogBenchmark);
+            () => providers.ToDictionary(p => p.Key, p => p.Value.AccountScope), OpenBenchmarkLibrary);
         WireExperimentJournal(view);
         view.SelectBenchmarkTabRequested += SelectBenchmarkTab;
 

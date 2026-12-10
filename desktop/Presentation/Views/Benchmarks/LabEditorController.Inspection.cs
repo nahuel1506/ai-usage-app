@@ -10,8 +10,9 @@ internal sealed partial class LabEditorController
     private CancellationTokenSource? inspecting;
     private string inspectionError = "";
 
-    private bool CanStart => ready && !loading && IsImageReady && HiddenCommandValid && inspection is
-        { Hash.Length: > 0, Level: "ready" or "partial" or "review" } && (!Session || CodexOnly);
+    private bool CanStart => ready && !loading && participants.Count > 0 && CandidateError == null &&
+        !string.IsNullOrWhiteSpace(view.Prompt.Text) && IsImageReady && HiddenCommandValid && inspection is
+        { Hash.Length: > 0, Level: "ready" or "partial" or "review" };
 
     // Never read files or run project scripts from the editor. The worker inspects a temporary copy.
     private async void InspectSource(bool force = false)

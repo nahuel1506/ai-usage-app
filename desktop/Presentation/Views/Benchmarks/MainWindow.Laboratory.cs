@@ -14,6 +14,7 @@ public partial class MainWindow
 
     internal void BeginProjectBenchmark()
     {
+        if (benchmarkSuiteRunning) { OpenTracking(); return; }
         var workspace = BenchmarksUi;
         labEditor.BeginEditor();
         workspace.BenchmarksTabControl.SelectedItem = workspace.BmLabTab;

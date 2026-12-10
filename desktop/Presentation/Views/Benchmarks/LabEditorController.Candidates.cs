@@ -1,69 +1,110 @@
 using System.Collections.ObjectModel;
 using System.ComponentModel;
 using System.Windows;
+using QuotaLab.Core.Formatting;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
 
 namespace QuotaLab.Presentation.Views.Benchmarks;
 
-internal sealed partial class LabEditorController
+internal sealed record LabModelChoice(string Label, VersusOption[] Efforts, VersusOption Default);
+internal sealed record LabAssignedSkill(string FilePath, SkillOption? Option)
 {
-    private sealed record LabModelChoice(string Label, VersusOption[] Efforts);
+    private string Label => Option?.Name ?? $"{FilePath} (no disponible)";
+    public string Caption => $"{Label} ×";
+    public string RemoveLabel => $"Quitar skill {Label}";
+    public string Hint => Option?.DetailHint ?? FilePath;
+}
 
-    private sealed class Participant(LabModelChoice[] models, VersusOption? option, int mode, Action update) : INotifyPropertyChanged
+internal sealed class LabParticipant : INotifyPropertyChanged
+{
+    private readonly SkillOption[] available;
+    private readonly Action changed;
+    private readonly LabCandidate original;
+    private LabModelChoice? selected;
+    private VersusOption? effort;
+
+    internal LabParticipant(LabModelChoice[] models, SkillOption[] available, LabCandidate candidate, Action changed)
     {
-        private LabModelChoice? selected = models.FirstOrDefault(m => option is not null && m.Efforts.Contains(option));
-        private int skillMode = mode;
+        Models = models;
+        this.available = available;
+        this.changed = changed;
+        original = candidate;
+        bool Matches(VersusOption o) => Provider(o) == candidate.Provider && o.VariantId == candidate.Model && o.EffortRaw == candidate.Effort;
+        selected = models.FirstOrDefault(m => m.Efforts.Any(Matches));
+        effort = selected?.Efforts.FirstOrDefault(Matches);
+        foreach (var path in (candidate.Skills ?? []).Distinct(StringComparer.OrdinalIgnoreCase))
+            AssignedSkills.Add(new(path, available.FirstOrDefault(s => string.Equals(s.FilePath, path, StringComparison.OrdinalIgnoreCase))));
+    }
 
-        public event PropertyChangedEventHandler? PropertyChanged;
-        public LabModelChoice[] Models => models;
-        public VersusOption? Effort
+    public event PropertyChangedEventHandler? PropertyChanged;
+    public LabModelChoice[] Models { get; }
+    public ObservableCollection<LabAssignedSkill> AssignedSkills { get; } = [];
+    public VersusOption[] Efforts => selected?.Efforts ?? [];
+    public VersusOption? Effort
+    {
+        get => effort;
+        set
         {
-            get;
-            set
-            {
-                if (field == value) return;
-                field = value;
-                update();
-            }
-        } = option;
-        public VersusOption[] Efforts => Selected?.Efforts ?? [];
-        public LabModelChoice? Selected
-        {
-            get => selected;
-            set
-            {
-                if (selected == value) return;
-                var previous = Effort?.EffortRaw;
-                selected = value;
-                PropertyChanged?.Invoke(this, new(nameof(Efforts)));
-                Effort = Efforts.FirstOrDefault(o => o.EffortRaw == previous) ?? Efforts.FirstOrDefault();
-                PropertyChanged?.Invoke(this, new(nameof(Effort)));
-            }
+            if (effort == value) return;
+            effort = value;
+            changed();
         }
-
-        public int SkillMode
+    }
+    public LabModelChoice? Selected
+    {
+        get => selected;
+        set
         {
-            get => skillMode;
-            set
-            {
-                if (skillMode == value || value < 0) return;
-                skillMode = value;
-                update();
-            }
+            if (selected == value) return;
+            var prior = Effort?.EffortRaw;
+            selected = value;
+            PropertyChanged?.Invoke(this, new(nameof(Efforts)));
+            Effort = Efforts.FirstOrDefault(o => o.EffortRaw == prior) ?? selected?.Default;
+            PropertyChanged?.Invoke(this, new(nameof(Effort)));
         }
     }
 
-    private const int MaxProposals = 8;
-    private readonly ObservableCollection<Participant> participants = [];
-    private LabModelChoice[] models = [];
-    private SkillCheckItem[] skills = [];
-    private VersusOption[] options = [];
-    private bool loading;
-    private int CountProposals => participants.Sum(p => p.SkillMode == 2 ? 2 : 1);
-
     private static string Provider(VersusOption option) =>
         option.Provider == ProviderKind.ClaudeCode ? "Claude" : option.Provider.ToString();
+
+    internal static LabCandidate CandidateFor(VersusOption option) =>
+        new(Provider(option), option.VariantId!, option.EffortRaw, option.QuotaPool);
+
+    internal LabCandidate Candidate => (Effort is { } option ? CandidateFor(option) : original) with
+        { Skills = AssignedSkills.Select(s => s.FilePath).ToArray() };
+
+    internal SkillOption[] FindSkills(string query)
+    {
+        var selectedPaths = AssignedSkills.Select(s => s.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return available.Where(s => !selectedPaths.Contains(s.FilePath) && (s.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+            s.Group.Contains(query, StringComparison.OrdinalIgnoreCase) || s.SourceLabel.Contains(query, StringComparison.OrdinalIgnoreCase))).ToArray();
+    }
+
+    internal void AddSkill(SkillOption skill)
+    {
+        if (AssignedSkills.Any(s => string.Equals(s.FilePath, skill.FilePath, StringComparison.OrdinalIgnoreCase))) return;
+        AssignedSkills.Add(new(skill.FilePath, skill));
+        changed();
+    }
+
+    internal void RemoveSkill(LabAssignedSkill skill)
+    {
+        if (AssignedSkills.Remove(skill)) changed();
+    }
+}
+
+internal sealed partial class LabEditorController
+{
+    private const int MaxProposals = 8;
+    private readonly ObservableCollection<LabParticipant> participants = [];
+    private LabModelChoice[] models = [];
+    private SkillOption[] skills = [];
+    private VersusOption[] options = [];
+    private bool loading, initializedRows;
+    private string? candidateIssue;
+    private string? CandidateError => candidateIssue ?? (Session && !CodexOnly
+        ? "La sesión de Codex requiere propuestas de Codex. Elegí Controlado para mezclar proveedores." : null);
 
     private async void Reload(object sender, RoutedEventArgs e) => await RefreshCatalog(true);
 
@@ -74,32 +115,31 @@ internal sealed partial class LabEditorController
         view.CatalogHint.Visibility = Visibility.Visible;
         view.CatalogHint.Text = "Buscando modelos disponibles…";
         view.StartButton.IsEnabled = view.SaveButton.IsEnabled = view.ReloadButton.IsEnabled = view.AddButton.IsEnabled = false;
-        view.CandidatesPanel.IsEnabled = view.SkillsPanel.IsEnabled = view.LoadButton.IsEnabled = false;
+        view.CandidatesPanel.IsEnabled = view.LoadButton.IsEnabled = false;
         try
         {
             var catalog = await LoadCatalog(reload);
             options = catalog.Options;
             models = options.GroupBy(o => (o.Provider, o.Model))
-                .Select(group => new LabModelChoice($"{group.Key.Provider.DisplayName()} · {group.Key.Model}", [.. group]))
-                .ToArray();
-            var chosen = skills.Where(s => s.IsSelected).Select(s => s.Skill.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-            skills = catalog.Skills.Select(s => new SkillCheckItem(s, chosen.Contains(s.FilePath))).ToArray();
-            view.SkillsList.ItemsSource = skills;
-            var prior = participants.Select(p => (p.Effort, p.SkillMode)).ToArray();
-            participants.Clear();
+                .Select(g => new LabModelChoice($"{g.Key.Provider.DisplayName()} · {g.Key.Model}",
+                    g.OrderBy(o => Formatters.EffortRank(o.EffortRaw)).ToArray(), g.First())).ToArray();
+            skills = catalog.Skills;
+            ready = options.Length > 0;
             view.CandidatesPanel.ItemsSource = participants;
-            foreach (var (option, mode) in prior)
-                participants.Add(new(models, options.FirstOrDefault(o => o.Key == option?.Key && o.VariantId == option.VariantId), mode, UpdateParticipants));
-            if (participants.Count == 0 && options.Length > 0)
+            if (pendingCandidates is { } imported && ready)
+            {
+                pendingCandidates = null;
+                RestoreCandidates(imported);
+            }
+            else if (!initializedRows && ready)
             {
                 AddParticipant();
                 if (options.Length > 1) AddParticipant();
             }
-            ready = options.Length > 0;
+            else RestoreCandidates(participants.Select(p => p.Candidate).ToArray());
+            initializedRows |= ready;
             view.CatalogHint.Text = ready ? "" : "No hay modelos disponibles. Revisá la conexión del proveedor y actualizá los modelos.";
             view.CatalogHint.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
-            if (participants.Any(p => p.Effort is null) || chosen.Count != skills.Count(s => s.IsSelected))
-                ShowMessage("Cambió el catálogo. Revisá los modelos y las skills antes de continuar.", true);
         }
         catch (Exception ex)
         {
@@ -109,29 +149,15 @@ internal sealed partial class LabEditorController
         finally
         {
             loading = false;
-            view.CandidatesPanel.IsEnabled = view.SkillsPanel.IsEnabled = view.ReloadButton.IsEnabled = view.LoadButton.IsEnabled = true;
+            view.CandidatesPanel.IsEnabled = view.ReloadButton.IsEnabled = view.LoadButton.IsEnabled = true;
             UpdateParticipants();
-            if (pendingCandidates is { } candidates && ready)
-            {
-                pendingCandidates = null;
-                RestoreCandidates(candidates);
-            }
         }
     }
 
     private void RestoreCandidates(LabCandidate[] candidates)
     {
-        var selected = candidates.SelectMany(c => c.Skills ?? []).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        foreach (var item in skills) item.IsSelected = selected.Contains(item.Skill.FilePath);
-        view.SkillsList.RefreshSelection();
         participants.Clear();
-        foreach (var c in candidates)
-        {
-            var option = options.FirstOrDefault(o => Provider(o) == c.Provider && o.VariantId == c.Model && o.EffortRaw == c.Effort);
-            participants.Add(new(models, option, c.Skills is { Length: > 0 } ? 1 : 0, UpdateParticipants));
-        }
-        if (participants.Any(p => p.Effort is null) || selected.Count != skills.Count(s => s.IsSelected))
-            ShowMessage("Hay modelos o skills que ya no están disponibles. Revisá los competidores antes de ejecutar.", true);
+        foreach (var candidate in candidates) participants.Add(new(models, skills, candidate, UpdateParticipants));
         UpdateParticipants();
     }
 
@@ -139,52 +165,50 @@ internal sealed partial class LabEditorController
 
     private void AddParticipant()
     {
-        if (options.Length == 0 || CountProposals >= MaxProposals) return;
-        var used = participants.Select(p => p.Effort).ToHashSet();
-        var next = options.FirstOrDefault(o => !used.Contains(o)) ?? options[0];
-        participants.Add(new(models, next, used.Contains(next) ? 1 : 0, UpdateParticipants));
+        if (options.Length == 0 || participants.Count >= MaxProposals) return;
+        var next = options.FirstOrDefault(o => participants.All(p => p.Effort?.Provider != o.Provider || p.Effort.Model != o.Model))
+            ?? options.FirstOrDefault(o => participants.All(p => p.Effort != o)) ?? options[0];
+        participants.Add(new(models, skills, LabParticipant.CandidateFor(next), UpdateParticipants));
         UpdateParticipants();
     }
 
     private void RemoveCandidate(object sender, RoutedEventArgs e)
     {
-        if (sender is not FrameworkElement { DataContext: Participant p }) return;
-        if (participants.Count <= 1) { ShowMessage("El experimento necesita al menos un modelo."); return; }
-        participants.Remove(p);
+        if (sender is not FrameworkElement { DataContext: LabParticipant row }) return;
+        participants.Remove(row);
         UpdateParticipants();
     }
 
-    private void SkillsChanged(object sender, RoutedEventArgs e) => UpdateParticipants();
+    private string? CandidateIssue()
+    {
+        if (participants.Count is 0 or > MaxProposals) return $"Elegí entre 1 y {MaxProposals} configuraciones.";
+        if (participants.Any(p => p.Effort is null)) return "Elegí un modelo y esfuerzo disponibles para cada fila.";
+        if (participants.Any(p => p.AssignedSkills.Any(s => s.Option is null)))
+            return "Hay skills que ya no están disponibles. Quitalas de sus filas o actualizá el catálogo.";
+        var candidates = participants.Select(p => p.Candidate).ToArray();
+        for (var i = 1; i < candidates.Length; i++)
+        {
+            var candidate = candidates[i];
+            var paths = candidate.Skills!.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (candidates.Take(i).Any(c => c.Provider == candidate.Provider && c.Model == candidate.Model &&
+                    c.Effort == candidate.Effort && paths.SetEquals(c.Skills!)))
+                return "Hay dos configuraciones idénticas. Cambiá el modelo, el esfuerzo o las skills.";
+        }
+        return null;
+    }
 
     private void UpdateParticipants()
     {
-        UpdateSummary();
-        var useSkills = participants.Any(p => p.SkillMode > 0);
-        view.SkillsPanel.Visibility = useSkills ? Visibility.Visible : Visibility.Collapsed;
-        view.SkillsList.Visibility = skills.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        view.SkillsTitle.Text = skills.Length > 0
-            ? $"Skills compartidas · {skills.Count(s => s.IsSelected)} de {skills.Length}"
-            : "No se encontraron skills instaladas";
-        view.AddButton.IsEnabled = ready && !loading && CountProposals < MaxProposals;
+        candidateIssue = CandidateIssue();
+        view.AddButton.IsEnabled = ready && !loading && participants.Count < MaxProposals;
         view.SaveButton.IsEnabled = ready && !loading;
-        view.StartButton.IsEnabled = CanStart;
-        view.StartButton.Content = CountProposals > 1 ? $"Iniciar · {CountProposals} propuestas" : "Iniciar experimento";
+        UpdateSummary();
     }
 
     private LabCandidate[] ReadCandidates()
     {
-        if (!ready || participants.Count == 0 || CountProposals > MaxProposals)
-            throw new InvalidOperationException($"Elegí entre 1 y {MaxProposals} propuestas, incluyendo los pares A/B.");
-        if (Session && !CodexOnly) throw new InvalidOperationException("La sesión de Codex requiere propuestas de Codex. Elegí Controlado para mezclar proveedores.");
-        var selected = skills.Where(s => s.IsSelected).Select(s => s.Skill.FilePath).ToArray();
-        var slots = participants.Select(p => (p.Effort ?? throw new InvalidOperationException("Elegí un modelo y esfuerzo para cada competidor."),
-                                              (BenchmarkSkillMode)p.SkillMode)).ToArray();
-        var trials = VersusEngine.BuildSchedule(slots, 1);
-        if (trials.Any(t => t.WithSkills) && selected.Length == 0)
-            throw new InvalidOperationException("Seleccioná al menos una skill o elegí «Sin skills».");
-        if (trials.DistinctBy(t => (t.Option.Provider, t.Option.VariantId, t.Option.EffortRaw, t.WithSkills)).Count() != trials.Length)
-            throw new InvalidOperationException("Hay dos propuestas idénticas. Cambiá el modelo, el esfuerzo o las skills.");
-        return trials.Select(t => new LabCandidate(Provider(t.Option), t.Option.VariantId!, t.Option.EffortRaw,
-            t.Option.QuotaPool, t.WithSkills ? selected : [])).ToArray();
+        if (!ready || loading) throw new InvalidOperationException("Actualizá los modelos disponibles.");
+        if (CandidateError is { } reason) throw new InvalidOperationException(reason);
+        return participants.Select(p => p.Candidate).ToArray();
     }
 }

@@ -82,14 +82,14 @@ internal static class Program
         Source = new Uri($"pack://application:,,,/QuotaLab;component/Presentation/Themes/{name}.xaml"),
     };
 
-    private static void Layout(FrameworkElement element, double width, double height)
+    internal static void Layout(FrameworkElement element, double width, double height)
     {
         element.Measure(new Size(width, height));
         element.Arrange(new Rect(0, 0, width, height));
         element.UpdateLayout();
     }
 
-    private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
+    internal static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
     {
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
         {
@@ -192,8 +192,13 @@ internal static class Program
                 if (!tab.IsSelected || tabs.SelectedContent is not FrameworkElement { ActualHeight: > 0, ActualWidth: > 0 })
                     throw new InvalidOperationException($"Pestaña sin contenido a {width}px");
                 var bounds = new List<Rect>();
-                var headers = new List<Button> { view.JournalButton, view.CompareButton };
-                if (view.NewButton.Visibility == Visibility.Visible) headers.Add(view.NewButton);
+                var headers = new List<Button>();
+                if (view.Navigation.Visibility == Visibility.Visible)
+                {
+                    headers.AddRange([view.JournalButton, view.CompareButton]);
+                    if (view.LibraryButton.Visibility == Visibility.Visible) headers.Add(view.LibraryButton);
+                }
+                if (tab == view.BmLibraryTab) headers.Add(view.Library.ProjectButton);
                 if (tab == view.BmResultsTab || tab == view.BmCommunityTab)
                     headers.AddRange([view.LocalButton, view.CommunityButton]);
                 if (tab == view.BmJournalTab) headers.AddRange([view.PlanButton, view.FilesButton]);

@@ -133,7 +133,7 @@ public partial class MainWindow
             {
                 RunUi.BenchmarkSetupError.Visibility = Visibility.Visible;
                 RunUi.BenchmarkSetupError.Text = error.Message;
-                RunUi.ShowStep(0);
+                RunUi.ShowPreparation();
                 return;
             }
         }

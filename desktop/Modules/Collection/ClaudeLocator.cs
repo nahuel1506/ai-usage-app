@@ -164,6 +164,23 @@ internal static class ClaudeLocator
             }
         }
 
+        // Check Claude Desktop embedded Claude Code binaries only if local Claude Code data already exists
+        var desktopCodeRoot = Path.Combine(roaming, "Claude", "claude-code");
+        if (Directory.Exists(desktopCodeRoot) && FindClaudeHome() is not null)
+        {
+            try
+            {
+                var versionDirs = Directory.EnumerateDirectories(desktopCodeRoot)
+                    .OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase);
+                foreach (var versionDir in versionDirs)
+                {
+                    var probe = Path.Combine(versionDir, "claude.exe");
+                    if (File.Exists(probe)) return probe;
+                }
+            }
+            catch { }
+        }
+
         // Check VS Code / Cursor / Windsurf bundled Claude Code extension binaries
         foreach (var ideFolder in new[] { ".vscode", ".cursor", ".windsurf", ".vscode-insiders" })
         {
@@ -213,6 +230,15 @@ internal static class ClaudeLocator
         var defaultHome = AppConfig.Current.ResolveClaudeHome();
         if (HasClaudeData(defaultHome)) return defaultHome;
 
+        var roamingClaude = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "claude");
+        if (!string.Equals(roamingClaude, defaultHome, StringComparison.OrdinalIgnoreCase) && HasClaudeData(roamingClaude))
+            return roamingClaude;
+
+        // Also accept ~/.claude when the user has ~/.claude.json (initial sign-in before first project chat)
+        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        if (Directory.Exists(defaultHome) && File.Exists(Path.Combine(profile, ".claude.json")))
+            return defaultHome;
+
         return null;
     }
 
@@ -222,6 +248,7 @@ internal static class ClaudeLocator
         try
         {
             if (File.Exists(Path.Combine(dir, ".credentials.json"))) return true;
+            if (File.Exists(Path.Combine(dir, "settings.json"))) return true;
             var projects = Path.Combine(dir, "projects");
             return Directory.Exists(projects) && Directory.EnumerateFiles(projects, "*.jsonl", SearchOption.AllDirectories).Any();
         }

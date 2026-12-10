@@ -1,9 +1,19 @@
 using System.Globalization;
-using System.Windows;
 using System.Windows.Data;
 using QuotaLab.Modules.Benchmarks.Domain;
 
 namespace QuotaLab.Presentation.Views.Benchmarks;
+
+internal sealed class LibraryTask(TaskTemplate task)
+{
+    public string Name { get; } = GuideTask.Describe(task).Name;
+    public string Hint => task.TooltipText;
+    internal string Id => task.Id;
+    internal bool IsNative => task.NativeTask != null;
+    internal bool CanQueue => !task.IsCustom;
+    internal string Group => task.UsesDocker ? "Terminal-Bench" : task.Category;
+    internal bool Matches(string query) => GuideTask.Matches(task, query);
+}
 
 internal sealed record GuideTask(string Name, string Detail, string Difficulty, string Verification)
 {
@@ -29,24 +39,14 @@ internal sealed record GuideTask(string Name, string Detail, string Difficulty, 
             tech.Length == 0 ? detail : $"{tech} · {detail}", difficulty, verification);
     }
 
-    internal static bool Matches(TaskTemplate task, string query) =>
-        query.Length == 0 || task.Label.Contains(query, StringComparison.CurrentCultureIgnoreCase)
-        || task.QueueLabel?.Contains(query, StringComparison.CurrentCultureIgnoreCase) == true
-        || task.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
-        || task.Category.Contains(query, StringComparison.CurrentCultureIgnoreCase)
-        || task.RequiredRuntime.Contains(query, StringComparison.OrdinalIgnoreCase)
-        || task.DifficultyLabel.Contains(query, StringComparison.CurrentCultureIgnoreCase);
-}
-
-// Hide non-matches without removing the selected task from the selector or its source.
-internal sealed class GuideTaskVisibility : IMultiValueConverter
-{
-    public object Convert(object[] values, Type targetType, object parameter, CultureInfo culture) =>
-        values is [TaskTemplate task, string query] && !GuideTask.Matches(task, query.Trim())
-            ? Visibility.Collapsed : Visibility.Visible;
-
-    public object[] ConvertBack(object value, Type[] targetTypes, object parameter, CultureInfo culture)
-        => throw new NotSupportedException();
+    internal static bool Matches(TaskTemplate task, string query)
+    {
+        bool Contains(string? value) => value != null && CultureInfo.CurrentCulture.CompareInfo.IndexOf(
+            value, query, CompareOptions.IgnoreCase | CompareOptions.IgnoreNonSpace) >= 0;
+        return query.Length == 0 || Contains(task.QueueLabel) || Contains(task.Category) || Contains(task.Label)
+            || Contains(task.Id) || Contains(task.RequiredRuntime) || Contains(task.DifficultyLabel)
+            || task.UsesDocker && Contains("Terminal-Bench");
+    }
 }
 
 internal sealed class GuideTaskDescription : IValueConverter

@@ -25,29 +25,30 @@
             <RowDefinition/>
             <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
-        <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,0,1" Padding="14,9">
-            <DockPanel>
-                <Button x:Name="NewButton" DockPanel.Dock="Right" Content="Nueva prueba" Style="{StaticResource PrimaryButton}"
-                        local:Ui.HeaderIcon="{StaticResource IconLabGeo}" ContentTemplate="{StaticResource ActionCaption}" Click="Start"/>
-                <WrapPanel VerticalAlignment="Center">
-                    <Button x:Name="JournalButton" Content="Experimentos" Style="{StaticResource BenchmarkLink}"
-                            local:Ui.HeaderIcon="{StaticResource IconListGeo}" Click="OpenJournal"/>
-                    <Button x:Name="CompareButton" Content="Comparar" Style="{StaticResource BenchmarkLink}" Margin="5,0,0,0"
-                            local:Ui.HeaderIcon="{StaticResource IconCompareGeo}" Click="OpenResults"/>
-                    <Button x:Name="TrackingButton" Content="En curso" Style="{StaticResource BenchmarkLink}" Margin="6,0,0,0"
-                            local:Ui.HeaderIcon="{StaticResource IconPulseGeo}" Click="Track" Visibility="Collapsed"/>
-                    <StackPanel x:Name="Sources" Orientation="Horizontal" Visibility="Collapsed">
-                        <Border Width="1" Background="{DynamicResource BorderSubtle}" Margin="11,6"/>
-                        <Button x:Name="LocalButton" Content="Análisis detallado" Style="{StaticResource BenchmarkLink}"
-                                local:Ui.HeaderIcon="{StaticResource IconBarChartGeo}" Click="OpenAnalysis"/>
-                        <Button x:Name="CommunityButton" Content="Comunidad" Style="{StaticResource BenchmarkLink}" Margin="4,0,0,0"
-                                local:Ui.HeaderIcon="{StaticResource IconCommunityGeo}" Click="OpenCommunity"/>
-                    </StackPanel>
-                </WrapPanel>
-            </DockPanel>
+        <Border x:Name="Navigation" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,0,1" Padding="14,7">
+            <WrapPanel VerticalAlignment="Center">
+                <Button x:Name="LibraryButton" Content="Biblioteca" Style="{StaticResource BenchmarkLink}"
+                        local:Ui.HeaderIcon="{StaticResource IconLayersGeo}" Click="OpenLibrary"/>
+                <Button x:Name="JournalButton" Content="Experimentos" Style="{StaticResource BenchmarkLink}"
+                        local:Ui.HeaderIcon="{StaticResource IconListGeo}" Click="OpenJournal"/>
+                <Button x:Name="CompareButton" Content="Comparar" Style="{StaticResource BenchmarkLink}" Margin="5,0,0,0"
+                        local:Ui.HeaderIcon="{StaticResource IconCompareGeo}" Click="OpenResults"/>
+                <Button x:Name="TrackingButton" Content="En curso" Style="{StaticResource BenchmarkLink}" Margin="6,0,0,0"
+                        local:Ui.HeaderIcon="{StaticResource IconPulseGeo}" Click="Track" Visibility="Collapsed"/>
+                <StackPanel x:Name="Sources" Orientation="Horizontal" Visibility="Collapsed">
+                    <Border Width="1" Background="{DynamicResource BorderSubtle}" Margin="11,6"/>
+                    <Button x:Name="LocalButton" Content="Análisis detallado" Style="{StaticResource BenchmarkLink}"
+                            local:Ui.HeaderIcon="{StaticResource IconBarChartGeo}" Click="OpenAnalysis"/>
+                    <Button x:Name="CommunityButton" Content="Comunidad" Style="{StaticResource BenchmarkLink}" Margin="4,0,0,0"
+                            local:Ui.HeaderIcon="{StaticResource IconCommunityGeo}" Click="OpenCommunity"/>
+                </StackPanel>
+            </WrapPanel>
         </Border>
         <TabControl x:Name="BenchmarksTabControl" Grid.Row="1" SelectionChanged="SelectBenchmarkTab" SelectedIndex="0"
                     Template="{StaticResource SinglePane}">
+            <TabItem x:Name="BmLibraryTab" Header="Biblioteca">
+                <bm:BenchmarkLibraryView x:Name="Library"/>
+            </TabItem>
             <TabItem x:Name="BmJournalTab" Header="Experimentos">
                 <bm:ExperimentJournalView x:Name="Journal"/>
             </TabItem>

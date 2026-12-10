@@ -34,8 +34,11 @@ internal static class ExperimentChecks
             File.WriteAllText(file, JsonSerializer.Serialize(new[] { local, second, captured, imported }));
             ShellChecks.Navigate(window, "BenchmarksNav");
             var view = window.BenchmarksPanel.Open();
-            if (view.BenchmarksTabControl.SelectedItem is not TabItem { Name: "BmJournalTab" })
-                throw new InvalidOperationException("Benchmarks tiene que abrir la Bitácora.");
+            if (view.BenchmarksTabControl.SelectedItem is not TabItem { Name: "BmLibraryTab" })
+                throw new InvalidOperationException("Al entrar a Benchmarks debe verse la Biblioteca.");
+            CheckLibrary(view);
+            Click(view.JournalButton);
+            ShellChecks.Navigate(window, "BenchmarksNav");
             var journal = view.Journal;
             var entries = journal.Experiments;
             var runs = journal.Attempts;
@@ -61,10 +64,15 @@ internal static class ExperimentChecks
             if (!view.ResultsTab.MatrixTab.IsSelected) throw new InvalidOperationException("Comparar no vuelve a la matriz.");
             Click(view.CommunityButton);
             if (!view.BmCommunityTab.IsSelected) throw new InvalidOperationException("Falta el acceso a Comunidad.");
-            Click(view.NewButton);
-            if (!view.BmRunTab.IsSelected) throw new InvalidOperationException("Nueva prueba no abre la preparación.");
+            Click(view.LibraryButton);
+            if (!view.BmLibraryTab.IsSelected) throw new InvalidOperationException("No se puede volver a la Biblioteca.");
             Click(view.JournalButton);
-            if (view.BenchmarksTabControl.SelectedIndex != 0) throw new InvalidOperationException("No se puede volver a la Bitácora.");
+            if (!view.BmJournalTab.IsSelected) throw new InvalidOperationException("No se puede volver a la Bitácora.");
+            typeof(MainWindow).GetMethod("PrepareMatrixRun", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .Invoke(window, ["tarea-retirada", "Codex", "modelo", "Alto", null]);
+            if (!view.BmLibraryTab.IsSelected || view.Library.Notice.Visibility != Visibility.Visible)
+                throw new InvalidOperationException("Una tarea histórica ausente no debe preparar otra tarea por defecto.");
+            Click(view.JournalButton);
             CheckDraft(window, view, local, file);
             CheckProjectResult(window, view);
         }
@@ -75,6 +83,45 @@ internal static class ExperimentChecks
             else File.WriteAllBytes(file, original);
         }
     }
+
+    private static void CheckLibrary(BenchmarksView view)
+    {
+        var library = view.Library;
+        static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        library.Search.Text = "depuracion";
+        Program.Layout(library, 900, 620);
+        var buttons = Program.Descendants<Button>(library.NativeGroups).ToArray();
+        if (buttons is not [var sql] || !Equals(sql.Content, "Depuración de SQL") || library.GroupColumns != 2)
+            throw new InvalidOperationException("La Biblioteca debe encontrar la tarea por nombre, incluso sin tilde.");
+        Click(sql);
+        if (!view.BmRunTab.IsSelected || view.RunTab.MultipleTasks ||
+            view.RunTab.BenchmarkTaskPicker.SelectedItem is not TaskTemplate { NativeTask: "sql-engine-forensics" })
+            throw new InvalidOperationException("Una tarea de la Biblioteca debe abrir su propia configuración.");
+        Click(view.RunTab.BackToLibrary);
+        if (!view.BmLibraryTab.IsSelected || library.Search.Text != "depuracion")
+            throw new InvalidOperationException("Volver desde la preparación debe conservar la búsqueda.");
+        library.Search.Text = "nada que coincida";
+        if (library.Notice.Visibility != Visibility.Visible || library.NativeGroups.Items.Count != 0)
+            throw new InvalidOperationException("Una búsqueda sin resultados dejó tareas de la consulta anterior.");
+        library.Search.Clear();
+        Program.Layout(library, 560, 600);
+        if (library.GroupColumns != 1 || library.NativeGroups.Items.Count < 2)
+            throw new InvalidOperationException("La Biblioteca angosta debe mostrar los temas en una columna.");
+        Click(library.QueueButton);
+        if (!view.BmRunTab.IsSelected || !view.RunTab.MultipleTasks)
+            throw new InvalidOperationException("Preparar lote debe abrir la selección de varias tareas.");
+        Click(view.RunTab.BackToLibrary);
+        Click(library.ProjectButton);
+        if (!view.BmLabTab.IsSelected) throw new InvalidOperationException("Usar mi proyecto no abrió el formulario.");
+        view.LabTab.Prompt.Text = "Consigna en edición";
+        Click(view.LabTab.ExitButton);
+        if (!view.BmLibraryTab.IsSelected) throw new InvalidOperationException("Falta la vuelta desde el proyecto a la biblioteca.");
+        Click(library.ProjectButton);
+        if (!view.BmLabTab.IsSelected || view.LabTab.Prompt.Text != "Consigna en edición")
+            throw new InvalidOperationException("Se perdió la consigna del proyecto al volver a la Biblioteca.");
+        Click(view.LabTab.ExitButton);
+    }
+
     private static void CheckDraft(MainWindow window, BenchmarksView view, BenchmarkRun sample, string file)
     {
         // Supply an offline catalog before enabling the provider. No process or account is used.
@@ -85,6 +132,10 @@ internal static class ExperimentChecks
         providers[ProviderKind.Codex].Detected = true;
         var catalogs = (Dictionary<ProviderKind, BenchmarkModelOption[]>)Field("versusLiveCatalogs").GetValue(window)!;
         catalogs[ProviderKind.Codex] = [new("sample", "Modelo de prueba", "codex", [new("low", "low-id"), new("high", "high-id")])];
+        var testSkills = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(file)!, "skills-de-prueba"));
+        var skill = testSkills.CreateSubdirectory("verificar");
+        File.WriteAllText(Path.Combine(skill.FullName, "SKILL.md"), "# Verificar");
+        Field("benchmarkSkillsFolder").SetValue(window, testSkills.FullName);
         var task = BenchmarkCatalog.Tasks.First(t => t.NativeTask != null);
         var run = sample with { Task = task.Id, Trial = new(0, 1, 2, false),
             Protocol = new(new string('a', 64), "high-id", 900, null, true),
@@ -96,12 +147,16 @@ internal static class ExperimentChecks
         var editor = view.RunTab;
         editor.QueueSearch.Text = "no coincide";
         view.Journal.RepeatButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        if (!view.BmRunTab.IsSelected || editor.ReviewStep.Visibility != Visibility.Visible
+        Program.Layout(editor, 1040, 740);
+        var effort = Program.Descendants<ListBox>(editor.VersusPickersGrid)
+            .FirstOrDefault(list => System.Windows.Automation.AutomationProperties.GetName(list) == "Esfuerzo de A")?.SelectedItem as VersusOption;
+        if (!view.BmRunTab.IsSelected || editor.BenchmarkSetup.Visibility != Visibility.Visible
             || editor.GuideTotal.Text != "2" || editor.QueueSearch.Text != ""
             || editor.BenchmarkTaskPicker.SelectedItem is not TaskTemplate selected || selected.Id != task.Id
-            || !editor.ReviewModels.Text.Contains("Alto") || editor.TrackingPanel.Visibility != Visibility.Collapsed
+            || effort?.VariantId != "high-id" || editor.TrackingPanel.Visibility != Visibility.Collapsed
             || BenchmarkStore.ReadResultScopes().Local.Length != 1)
-            throw new InvalidOperationException($"Repetir debe recuperar el modelo por variante, las rondas y la tarea sin ejecutar. {editor.ReviewModels.Text} · {editor.BenchmarkSetupError.Text}");
+            throw new InvalidOperationException($"Repetir debe recuperar el modelo por variante, las rondas y la tarea sin ejecutar. {effort?.VariantId} · {editor.BenchmarkSetupError.Text}");
+        BenchmarkGuideChecks.CheckModelEditing(editor);
     }
     private static void CheckProjectResult(MainWindow window, BenchmarksView view)
     {

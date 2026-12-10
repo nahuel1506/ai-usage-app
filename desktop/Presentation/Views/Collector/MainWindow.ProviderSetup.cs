@@ -381,13 +381,13 @@ public partial class MainWindow
         var waitingFirstTurn = statusLinePending && claudeStatusLineBridgeInstalled;
         var offer = detected && (missing || signIn || needsBridge || waitingFirstTurn || claudeSetupError is not null);
         OverviewUi.ClaudeSetupRow.Visibility = VisibleWhen(offer);
-        OverviewUi.ClaudeLocateButton.Visibility = VisibleWhen(missing);
+        OverviewUi.ClaudeLocateButton.Visibility = VisibleWhen(missing || signIn);
         OverviewUi.ClaudeSetupButton.Visibility = VisibleWhen(!missing && !waitingFirstTurn);
         OverviewUi.ClaudeSetupButton.Content = signIn ? "Abrir Claude Code" : "Activar lector oficial (statusLine)";
         OverviewUi.ClaudeSetupHint.Text = claudeSetupError ?? (missing
             ? "No se encontró claude.exe automáticamente. Ubicalo manualmente."
             : signIn
-                ? "Iniciá sesión en Claude Code (`claude`) y volvé a consultar."
+                ? "Claude Code informó sesión cerrada. Iniciá sesión en `claude` (o ubicá el ejecutable correcto) y volvé a consultar."
                 : waitingFirstTurn
                     ? "Puente statusLine activo · la cuota aparecerá tras tu próxima respuesta en Claude Code."
                     : "Chats y costos locales activos. Activá el puente oficial statusLine para leer la cuota 5 h y semanal.");

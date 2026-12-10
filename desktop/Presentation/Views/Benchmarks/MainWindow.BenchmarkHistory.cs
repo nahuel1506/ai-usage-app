@@ -85,7 +85,7 @@ public partial class MainWindow
 
     private void JumpToBenchmarkRunTab(object sender, RoutedEventArgs e)
     {
-        BeginCatalogBenchmark();
+        OpenBenchmarkLibrary();
     }
 
     private void SelectRecentRunsScope(object sender, RoutedEventArgs e)
@@ -281,6 +281,7 @@ public partial class MainWindow
             estimateHistory = [];
             estimateByTask = null;
             lastLeaderboardEntries = [];
+            if (BenchmarksUi.BmLibraryTab.IsSelected) BenchmarksUi.Library.ShowNotice("No se pudo leer el historial local de benchmarks.");
             if (BenchmarksUi.BmJournalTab.IsSelected) RenderExperimentJournal([], "No se pudo leer el historial de pruebas.");
             ResultsUi.BenchmarkStatus.Text = "No se pudo leer el registro local de benchmarks.";
             ResultsUi.BenchmarkStatus.Visibility = Visibility.Visible;
@@ -326,6 +327,7 @@ public partial class MainWindow
             {
                 RunUi.BenchmarkTaskPicker.ItemsSource = updatedTasks;
                 RunUi.BenchmarkTaskPicker.SelectedItem = updatedTasks.FirstOrDefault(t => t.Id == currentTaskId) ?? updatedTasks.FirstOrDefault();
+                BenchmarksUi.Library.SetTasks(updatedTasks.Select(task => new LibraryTask(task)).ToArray());
             }
             else if (providerChanged && RunUi.BenchmarkTaskPicker.SelectedIndex < 0 && updatedTasks.Length > 0)
             {
@@ -357,6 +359,7 @@ public partial class MainWindow
             RenderExperimentJournal(local);
             return;
         }
+        if (BenchmarksUi.BmLibraryTab.IsSelected) return;
         _ = EnsureBenchmarkApiCostsAsync(local);
         if (isResultsTab)
         {

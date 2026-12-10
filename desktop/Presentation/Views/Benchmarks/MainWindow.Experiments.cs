@@ -13,8 +13,9 @@ public partial class MainWindow
     private void WireExperimentJournal(BenchmarksView view)
     {
         var journal = view.Journal;
-        void Back() => view.BmJournalTab.IsSelected = true;
-        view.NewRequested += BeginCatalogBenchmark;
+        view.Library.TaskRequested += id => PrepareSingleTask(id, allowCustom: true);
+        view.Library.QueueRequested += PrepareLibraryQueue;
+        view.Library.ProjectRequested += BeginProjectBenchmark;
         view.TrackingRequested += OpenTracking;
         view.CompareRequested += () =>
         {
@@ -25,11 +26,9 @@ public partial class MainWindow
             view.BmResultsTab.IsSelected = true;
             view.ResultsTab.OpenResultFiles();
         };
-        view.RunTab.ProjectRequested += BeginProjectBenchmark;
-        view.RunTab.CancelRequested += Back;
-        view.LabTab.CatalogRequested += BeginCatalogBenchmark;
-        view.LabTab.CancelRequested += Back;
-        journal.NewRequested += BeginCatalogBenchmark;
+        view.RunTab.CancelRequested += OpenBenchmarkLibrary;
+        view.LabTab.CancelRequested += OpenBenchmarkLibrary;
+        journal.NewRequested += OpenBenchmarkLibrary;
         journal.TrackingRequested += OpenTracking;
         journal.ExperimentSelected += RenderExperiment;
         journal.AttemptSelected += RenderExperimentAttempt;
@@ -37,13 +36,38 @@ public partial class MainWindow
         LabJournalChanged += RefreshVisibleJournal;
     }
 
-    private void BeginCatalogBenchmark()
+    private void OpenBenchmarkLibrary() => BenchmarksUi.BmLibraryTab.IsSelected = true;
+
+    private bool PrepareSingleTask(string id, bool allowCustom)
+    {
+        if (benchmarkSuiteRunning) { OpenTracking(); return false; }
+        var task = RunUi.BenchmarkTaskPicker.Items.OfType<TaskTemplate>().FirstOrDefault(item => item.Id == id);
+        if (task == null || task.IsCustom && !allowCustom)
+        {
+            OpenBenchmarkLibrary();
+            BenchmarksUi.Library.ShowNotice("La tarea ya no está disponible para los agentes detectados.");
+            return false;
+        }
+        RunUi.QueueSearch.Clear();
+        RunUi.TaskMode.SelectedIndex = 0;
+        RunUi.BenchmarkTaskPicker.SelectedItem = task;
+        OpenCatalogPreparation();
+        return true;
+    }
+
+    private void PrepareLibraryQueue()
     {
         if (benchmarkSuiteRunning) { OpenTracking(); return; }
+        RunUi.TaskMode.SelectedIndex = 1;
+        OpenCatalogPreparation();
+    }
+
+    private void OpenCatalogPreparation()
+    {
         preparedExperiment = null;
         BenchmarksUi.BmRunTab.IsSelected = true;
         RunUi.BenchmarkSetupError.Visibility = Visibility.Collapsed;
-        RunUi.ShowStep(0);
+        RunUi.ShowPreparation();
     }
 
     private void OpenTracking()
