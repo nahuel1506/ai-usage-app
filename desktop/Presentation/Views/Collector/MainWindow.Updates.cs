@@ -212,7 +212,7 @@ public partial class MainWindow
         }
         else if (readyUpdate is { } ready)
         {
-            updateBtn.Content = $"Actualizar a v{ready.Asset.Version}";
+            updateBtn.Content = $"Instalar v{ready.Asset.Version}";
         }
         else if (recentManualUpToDate)
         {
@@ -230,17 +230,19 @@ public partial class MainWindow
         updateBtn.ToolTip = readyUpdate is { } readyInfo
             ? busyWithOtherOp
                 ? $"v{readyInfo.Asset.Version} lista. Podés aplicarla cuando termine la tarea en curso."
-                : $"v{readyInfo.Asset.Version} lista para instalar."
+                : $"v{readyInfo.Asset.Version} lista para instalar y reiniciar."
             : appUpdateHint ?? $"v{AppUpdates.CurrentVersion} · Comprobación automática cada 30 min";
 
-        // Only one installation action is visible. Dismissing the banner moves it to the sidebar.
+        // Keep Settings update button always accessible in portable builds (whether checking, downloading, or ready).
         var pending = PortableRuntime.IsPortable && (downloadingUpdate || readyUpdate is not null || applyingUpdate);
         var showBanner = pending && activeVersion is not null && dismissedBannerVersion != activeVersion;
         var showSidebarShortcut = pending && !showBanner;
         SidebarUpdateButton.Visibility = VisibleWhen(showSidebarShortcut);
-        updateBtn.Visibility = VisibleWhen(PortableRuntime.IsPortable && !pending);
-        statusText.Visibility = VisibleWhen(PortableRuntime.IsPortable && !pending);
-        SettingsUi.VersionText.Visibility = VisibleWhen(!PortableRuntime.IsPortable || pending);
+        updateBtn.Visibility = VisibleWhen(PortableRuntime.IsPortable);
+        statusText.Visibility = VisibleWhen(PortableRuntime.IsPortable);
+        SettingsUi.VersionText.Visibility = Visibility.Visible;
+        if (TryFindResource(readyUpdate is not null ? "IconDownloadGeo" : "IconRefreshGeo") is System.Windows.Media.Geometry iconGeo)
+            Presentation.Shared.Ui.SetHeaderIcon(updateBtn, iconGeo);
         if (showSidebarShortcut)
         {
             SidebarUpdateButton.Content = applyingUpdate ? "Reiniciando…"

@@ -137,6 +137,31 @@
                      AutomationProperties.Name="Saldos por cuenta y grupo" ItemContainerStyle="{StaticResource AccountItem}"
                      SelectionMode="Single"/>
         </StackPanel>
+        <Border x:Name="CodexSetupRow" Style="{StaticResource AlertBanner}" Margin="0,12,0,0" Visibility="Collapsed">
+            <DockPanel>
+                <Button x:Name="CodexSetupButton" DockPanel.Dock="Right" Margin="12,0,0,0" VerticalAlignment="Center"
+                        Style="{StaticResource SubtleAccentButton}" Content="Ubicar codex.exe…" Padding="11,5"/>
+                <TextBlock x:Name="CodexSetupHint" Style="{StaticResource Meta}" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+            </DockPanel>
+        </Border>
+        <Border x:Name="AntigravitySetupRow" Style="{StaticResource AlertBanner}" Margin="0,12,0,0" Visibility="Collapsed">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <Button x:Name="AntigravityLocateButton" Style="{StaticResource SegmentButton}" Content="Ubicar agy.exe…" Padding="9,5" Margin="0,0,6,0"/>
+                    <Button x:Name="AntigravitySetupButton" Style="{StaticResource SubtleAccentButton}" Padding="11,5"/>
+                </StackPanel>
+                <TextBlock x:Name="AntigravitySetupHint" Style="{StaticResource Meta}" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+            </DockPanel>
+        </Border>
+        <Border x:Name="ClaudeSetupRow" Style="{StaticResource AlertBanner}" Margin="0,12,0,0" Visibility="Collapsed">
+            <DockPanel>
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
+                    <Button x:Name="ClaudeLocateButton" Style="{StaticResource SegmentButton}" Content="Ubicar claude.exe…" Padding="9,5" Margin="0,0,6,0"/>
+                    <Button x:Name="ClaudeSetupButton" Style="{StaticResource SubtleAccentButton}" Content="Activar lector de cuota (statusLine)" Padding="11,5"/>
+                </StackPanel>
+                <TextBlock x:Name="ClaudeSetupHint" Style="{StaticResource Meta}" Foreground="{DynamicResource TextPrimary}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+            </DockPanel>
+        </Border>
         <StackPanel x:Name="HistoryArea" Margin="0,22,0,0" Visibility="Collapsed">
             <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,0,1" Padding="0,0,0,9">
                 <DockPanel>
@@ -170,24 +195,5 @@
                     </DockPanel>
                 </Border>
         </StackPanel>
-        <DockPanel x:Name="CodexSetupRow" Margin="8,5,8,10" Visibility="Collapsed">
-                        <Button x:Name="CodexSetupButton" DockPanel.Dock="Right" Margin="10,0,0,0" VerticalAlignment="Center"
-                                Style="{StaticResource SegmentButton}" Content="Ubicar codex.exe…" Padding="10,4"/>
-                        <TextBlock x:Name="CodexSetupHint" Style="{StaticResource Meta}" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                    </DockPanel>
-<DockPanel x:Name="AntigravitySetupRow" Margin="8,5,8,10" Visibility="Collapsed">
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
-                            <Button x:Name="AntigravityLocateButton" Style="{StaticResource SegmentButton}" Content="Ubicar agy.exe…" Padding="9,4" Margin="0,0,6,0"/>
-                            <Button x:Name="AntigravitySetupButton" Style="{StaticResource SegmentButton}" Padding="10,4"/>
-                        </StackPanel>
-                        <TextBlock x:Name="AntigravitySetupHint" Style="{StaticResource Meta}" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                    </DockPanel>
-<DockPanel x:Name="ClaudeSetupRow" Margin="8,5,8,10" Visibility="Collapsed">
-                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
-                            <Button x:Name="ClaudeLocateButton" Style="{StaticResource SegmentButton}" Content="Ubicar claude.exe…" Padding="9,4" Margin="0,0,6,0"/>
-                            <Button x:Name="ClaudeSetupButton" Style="{StaticResource SegmentButton}" Content="Activar lector de cuota" Padding="10,4"/>
-                        </StackPanel>
-                        <TextBlock x:Name="ClaudeSetupHint" Style="{StaticResource Meta}" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                    </DockPanel>
     </StackPanel>
 </UserControl>

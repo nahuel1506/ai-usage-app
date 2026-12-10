@@ -2,7 +2,7 @@
 // Strictly read-only & credential-free (never reads .credentials.json or OAuth tokens).
 
 import { execFile } from 'node:child_process';
-import { access, readFile } from 'node:fs/promises';
+import { access, open, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 import { expandEnvPath, loadAppConfig } from '../../shared/config.mjs';
@@ -347,25 +347,232 @@ export async function readClaudeStatusLineQuota(dataFolder, fallbackPlan = 'Clau
   }
 }
 
+const CLAUDE_TIER_ORDER = { opus: 0, sonnet: 1, fable: 2, haiku: 3 };
+const KNOWN_CLAUDE_MODEL_RE = /^claude-(opus|sonnet|fable|haiku)-(\d+)(?:[.-](\d+))?$/i;
+const LOCAL_CLAUDE_MODEL_RE = /^claude-([a-z][a-z0-9]*)-(\d+)(?:[.-](\d+))?$/i;
+const SESSION_MODEL_TAIL_BYTES = 64 * 1024;
+const SESSION_MODEL_MAX_FILES = 8;
+
+function parseClaudeModelId(rawId, { allowCustomTier = false } = {}) {
+  if (typeof rawId !== 'string') return null;
+  let cleaned = rawId.trim().toLowerCase();
+  if (!cleaned || cleaned.includes('<') || cleaned.includes('preview')) return null;
+  cleaned = cleaned
+    .replace(/^(?:anthropic|claude-code|vertex_ai|bedrock)\//, '')
+    .replace(/@.+$/, '')
+    .replace(/-v\d+:\d+$/, '')
+    .replace(/-20\d{6}$/, '');
+
+  const match = (allowCustomTier ? LOCAL_CLAUDE_MODEL_RE : KNOWN_CLAUDE_MODEL_RE).exec(cleaned);
+  if (!match) return null;
+
+  const tier = match[1].toLowerCase();
+  if (tier === 'mythos') return null;
+  const major = Number(match[2]);
+  const hasMinor = match[3] !== undefined;
+  const minor = hasMinor ? Number(match[3]) : 0;
+  if (!Number.isInteger(major) || !Number.isInteger(minor)) return null;
+  // Filter out obsolete pre-4.5 Claude generations (e.g. 3.x, 4.0, 4.1)
+  if (major < 4 || (major === 4 && minor < 5)) return null;
+
+  const id = hasMinor ? `claude-${tier}-${major}-${minor}` : `claude-${tier}-${major}`;
+  const tierLabel = tier.charAt(0).toUpperCase() + tier.slice(1);
+  const label = hasMinor ? `Claude ${tierLabel} ${major}.${minor}` : `Claude ${tierLabel} ${major}`;
+  const efforts = tier === 'haiku' ? ['low', 'medium', 'high'] : ['low', 'medium', 'high', 'max'];
+  return { id, label, tier, major, minor, pool: 'claude', efforts };
+}
+
+function compareClaudeVersion(a, b) {
+  if (a.major !== b.major) return a.major - b.major;
+  return a.minor - b.minor;
+}
+
+function normalizeModelEntry(entry) {
+  if (!entry || typeof entry.id !== 'string' || !entry.id.trim()) return null;
+  const id = entry.id.trim();
+  const parsed = parseClaudeModelId(id, { allowCustomTier: true });
+  const rawEfforts = Array.isArray(entry.efforts) && entry.efforts.length > 0
+    ? entry.efforts
+    : (parsed?.efforts ?? ['low', 'medium', 'high']);
+  const efforts = rawEfforts.map(e => (
+    typeof e === 'string'
+      ? { id: e, variant: id }
+      : { id: e.id || 'default', variant: e.variant || id }
+  ));
+  return {
+    id,
+    label: typeof entry.label === 'string' && entry.label.trim() ? entry.label.trim() : (parsed?.label ?? id),
+    pool: typeof entry.pool === 'string' && entry.pool.trim() ? entry.pool.trim() : 'claude',
+    efforts,
+  };
+}
+
+function sortClaudeModels(models) {
+  return [...models].sort((a, b) => {
+    const pa = parseClaudeModelId(a.id, { allowCustomTier: true });
+    const pb = parseClaudeModelId(b.id, { allowCustomTier: true });
+    if (pa && pb) {
+      if (pa.major !== pb.major) return pb.major - pa.major;
+      const ta = CLAUDE_TIER_ORDER[pa.tier] ?? 50;
+      const tb = CLAUDE_TIER_ORDER[pb.tier] ?? 50;
+      if (ta !== tb) return ta - tb;
+      if (pa.minor !== pb.minor) return pb.minor - pa.minor;
+    } else if (pa || pb) {
+      return pa ? -1 : 1;
+    }
+    return a.label.localeCompare(b.label, 'en');
+  });
+}
+
+async function readTailUtf8(filePath, maxBytes = SESSION_MODEL_TAIL_BYTES) {
+  let handle = null;
+  try {
+    handle = await open(filePath, 'r');
+    const info = await handle.stat();
+    if (!info.isFile() || info.size <= 0) return '';
+    const length = Math.min(info.size, maxBytes);
+    const offset = Math.max(0, info.size - length);
+    const buffer = Buffer.allocUnsafe(length);
+    const { bytesRead } = await handle.read(buffer, 0, length, offset);
+    return buffer.subarray(0, bytesRead).toString('utf8');
+  } catch {
+    return '';
+  } finally {
+    await handle?.close().catch(() => {});
+  }
+}
+
+async function discoverPricingCacheClaudeModels(dataFolder, baselineByTier) {
+  if (!dataFolder || typeof dataFolder !== 'string') return [];
+  let raw;
+  try {
+    raw = JSON.parse(await readFile(join(dataFolder, 'pricing-cache.json'), 'utf8'));
+  } catch {
+    return [];
+  }
+  const models = raw?.models;
+  if (!models || typeof models !== 'object') return [];
+
+  const parsedByTier = new Map();
+  for (const key of Object.keys(models)) {
+    const parsed = parseClaudeModelId(key, { allowCustomTier: false });
+    if (!parsed) continue;
+    const list = parsedByTier.get(parsed.tier) ?? [];
+    if (!list.some(item => item.id === parsed.id)) list.push(parsed);
+    parsedByTier.set(parsed.tier, list);
+  }
+
+  const discovered = [];
+  for (const [tier, list] of parsedByTier) {
+    list.sort((a, b) => compareClaudeVersion(b, a));
+    const newest = list[0];
+    if (!newest) continue;
+    discovered.push(newest);
+    const baselineMax = baselineByTier.get(tier) ?? null;
+    for (const candidate of list.slice(1)) {
+      if (baselineMax && compareClaudeVersion(candidate, baselineMax) > 0) {
+        discovered.push(candidate);
+      }
+    }
+  }
+  return discovered;
+}
+
+async function discoverLocalClaudeModels(claudeHome, env = process.env) {
+  const rawCandidates = [];
+  if (typeof env?.ANTHROPIC_MODEL === 'string' && env.ANTHROPIC_MODEL.trim()) {
+    rawCandidates.push(env.ANTHROPIC_MODEL.trim());
+  }
+
+  if (claudeHome && typeof claudeHome === 'string') {
+    try {
+      const settings = JSON.parse(await readFile(join(claudeHome, 'settings.json'), 'utf8'));
+      if (typeof settings?.model === 'string' && settings.model.trim()) {
+        rawCandidates.push(settings.model.trim());
+      }
+    } catch { /* missing or unreadable settings.json */ }
+
+    try {
+      const projectsRoot = join(claudeHome, 'projects');
+      const projectEntries = await readdir(projectsRoot, { withFileTypes: true });
+      const files = [];
+      for (const entry of projectEntries.slice(0, 32)) {
+        if (!entry.isDirectory()) continue;
+        const projPath = join(projectsRoot, entry.name);
+        let children;
+        try { children = await readdir(projPath, { withFileTypes: true }); } catch { continue; }
+        for (const child of children) {
+          if (!child.isFile() || !child.name.endsWith('.jsonl')) continue;
+          const full = join(projPath, child.name);
+          try {
+            const info = await stat(full);
+            files.push({ full, mtimeMs: info.mtimeMs });
+          } catch { /* ignore disappearing files */ }
+        }
+      }
+      files.sort((a, b) => b.mtimeMs - a.mtimeMs);
+      const modelRe = /"model"\s*:\s*"([^"\r\n]{3,90})"/g;
+      for (const file of files.slice(0, SESSION_MODEL_MAX_FILES)) {
+        const tail = await readTailUtf8(file.full);
+        if (!tail) continue;
+        modelRe.lastIndex = 0;
+        let match;
+        while ((match = modelRe.exec(tail)) !== null) {
+          rawCandidates.push(match[1]);
+        }
+      }
+    } catch { /* no local Claude projects folder yet */ }
+  }
+
+  const unique = new Map();
+  for (const raw of rawCandidates) {
+    const parsed = parseClaudeModelId(raw, { allowCustomTier: true });
+    if (parsed && !unique.has(parsed.id)) unique.set(parsed.id, parsed);
+  }
+  return [...unique.values()];
+}
+
 export function readClaudeModels() {
   const configured = loadAppConfig().tools?.claudeModels;
   const fallback = [
+    { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', pool: 'claude', efforts: ['low', 'medium', 'high', 'max'] },
+    { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', pool: 'claude', efforts: ['low', 'medium', 'high', 'max'] },
+    { id: 'claude-fable-5-2', label: 'Claude Fable 5.2', pool: 'claude', efforts: ['low', 'medium', 'high', 'max'] },
+    { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', pool: 'claude', efforts: ['low', 'medium', 'high'] },
     { id: 'claude-opus-4-6', label: 'Claude Opus 4.6', pool: 'claude', efforts: ['low', 'medium', 'high', 'max'] },
     { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', pool: 'claude', efforts: ['low', 'medium', 'high', 'max'] },
     { id: 'claude-haiku-4-5', label: 'Claude Haiku 4.5', pool: 'claude', efforts: ['low', 'medium', 'high'] },
   ];
   const source = Array.isArray(configured) && configured.length > 0 ? configured : fallback;
-  return source
-    .filter(m => m && typeof m.id === 'string' && m.id.trim())
-    .map(m => {
-      const id = m.id.trim();
-      const efforts = (Array.isArray(m.efforts) && m.efforts.length > 0 ? m.efforts : ['low', 'medium', 'high'])
-        .map(e => (typeof e === 'string' ? { id: e, variant: id } : { id: e.id || 'default', variant: e.variant || id }));
-      return {
-        id,
-        label: typeof m.label === 'string' && m.label.trim() ? m.label.trim() : id,
-        pool: typeof m.pool === 'string' && m.pool.trim() ? m.pool.trim() : 'claude',
-        efforts,
-      };
-    });
+  return sortClaudeModels(source.map(normalizeModelEntry).filter(Boolean));
+}
+
+export async function discoverClaudeModels({ dataFolder = null, claudeHome = null, env = process.env } = {}) {
+  const byId = new Map();
+  const baselineByTier = new Map();
+
+  for (const entry of readClaudeModels()) {
+    const key = entry.id.toLowerCase();
+    byId.set(key, entry);
+    const parsed = parseClaudeModelId(entry.id, { allowCustomTier: true });
+    if (parsed) {
+      const prev = baselineByTier.get(parsed.tier);
+      if (!prev || compareClaudeVersion(parsed, prev) > 0) baselineByTier.set(parsed.tier, parsed);
+    }
+  }
+
+  const [fromPricing, fromLocal] = await Promise.all([
+    discoverPricingCacheClaudeModels(dataFolder, baselineByTier),
+    discoverLocalClaudeModels(claudeHome, env),
+  ]);
+
+  for (const candidate of [...fromPricing, ...fromLocal]) {
+    const key = candidate.id.toLowerCase();
+    if (!byId.has(key)) {
+      const normalized = normalizeModelEntry(candidate);
+      if (normalized) byId.set(key, normalized);
+    }
+  }
+
+  return sortClaudeModels([...byId.values()]);
 }

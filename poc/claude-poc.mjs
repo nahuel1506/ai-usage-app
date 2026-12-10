@@ -7,10 +7,10 @@ import { appendFile, mkdir } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import {
+  discoverClaudeModels,
   findClaudeExecutable,
   hasLocalClaudeCredentials,
   readClaudeAuthStatus,
-  readClaudeModels,
   readClaudeStatusLineQuota,
 } from './providers/claude/cli.mjs';
 import { recentClaudeHistory } from './providers/claude/sessions.mjs';
@@ -106,7 +106,11 @@ async function main() {
   const executable = await findClaudeExecutable(values.claude);
 
   if (values['benchmark-models']) {
-    console.log(JSON.stringify({ models: readClaudeModels() }));
+    const models = await discoverClaudeModels({
+      dataFolder,
+      claudeHome: resolveClaudeHome(values.home),
+    });
+    console.log(JSON.stringify({ models }));
     return;
   }
 

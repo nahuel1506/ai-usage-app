@@ -141,6 +141,13 @@
       "longContext": { "threshold": 200000, "input": 4.0, "cacheRead": 0.4, "cacheWrite": 0, "output": 18.0 }
     },
     {
+      "sku": "claude-fable-5-2",
+      "match": "^claude[\\s_-]*(?:fable|mythos)[\\s_-]*5[._-][12]",
+      "source": "platform.claude.com/pricing",
+      "standard": { "input": 8.0, "cacheRead": 0.4, "cacheWrite": 10.0, "output": 40.0 },
+      "longContext": null
+    },
+    {
       "sku": "claude-opus-5-5",
       "match": "^claude[\\s_-]*opus[\\s_-]*5[._-]5",
       "source": "platform.claude.com/pricing",
@@ -152,6 +159,13 @@
       "match": "^claude[\\s_-]*sonnet[\\s_-]*5[._-]5",
       "source": "platform.claude.com/pricing",
       "standard": { "input": 2.0, "cacheRead": 0.1, "cacheWrite": 2.5, "output": 10.0 },
+      "longContext": null
+    },
+    {
+      "sku": "claude-haiku-5-5",
+      "match": "^claude[\\s_-]*haiku[\\s_-]*5[._-]5",
+      "source": "platform.claude.com/pricing",
+      "standard": { "input": 0.1, "cacheRead": 0.01, "cacheWrite": 0.125, "output": 0.5 },
       "longContext": null
     },
     {

@@ -184,6 +184,8 @@ internal static class VersusEngine
         IReadOnlyDictionary<ProviderKind, BenchmarkModelOption[]>? liveCatalogs = null)
     {
         var map = new Dictionary<string, VersusOption>(StringComparer.OrdinalIgnoreCase);
+        var catalogOrder = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        var nextCatalogRank = 0;
 
         void Add(ProviderKind provider, string model, string effortRaw, string? variantId = null, string? pool = null)
         {
@@ -204,13 +206,16 @@ internal static class VersusEngine
             }
         }
 
-        // 1. Live provider catalogs first (ensures runnable VariantId & Pool are populated)
+        // 1. Live provider catalogs first (ensures runnable VariantId, Pool & curated newest-first model order)
         if (liveCatalogs is not null)
         {
             foreach (var (kind, catalog) in liveCatalogs)
             {
                 foreach (var m in catalog)
                 {
+                    var rankKey = $"{kind}|{m.Label}";
+                    if (!catalogOrder.ContainsKey(rankKey))
+                        catalogOrder[rankKey] = nextCatalogRank++;
                     foreach (var eff in m.Efforts)
                         Add(kind, m.Label, eff.Id, eff.Variant, m.Pool);
                 }
@@ -239,6 +244,7 @@ internal static class VersusEngine
         return map.Values
             .OrderBy(o => o.Provider)
             .ThenBy(o => ModelFamilyOrder(o.Model))
+            .ThenBy(o => catalogOrder.TryGetValue($"{o.Provider}|{o.Model}", out var rank) ? rank : int.MaxValue)
             .ThenBy(o => o.Model, TextOrder)
             .ThenBy(o => EffortOrder(o.EffortRaw) ?? 99)
             .ToArray();

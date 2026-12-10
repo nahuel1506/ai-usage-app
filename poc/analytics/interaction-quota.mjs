@@ -176,13 +176,26 @@ function hasCoverageGap(coverage, from) {
 const RESET_JITTER_MS = 2000;
 const AGY_REPLICA_JITTER_PP = 1.0;
 const PREMATURE_SWITCH_MS = 120_000;
+const WEEKLY_RESET_JITTER_MS = 15 * 60_000;
+const STALE_ROLLOUT_ECHO_SPAN_MS = 15 * 60_000;
+const STALE_ROLLOUT_ECHO_MAX_BURST = 20;
 const CROSS_RESET_MAX_BLIND_MS = 120_000;
 const CROSS_RESET_EXACT_GAP_MS = 95_000;
 
+function periodResetJitterMs(minutes) {
+  return minutes >= 1440 ? WEEKLY_RESET_JITTER_MS : PREMATURE_SWITCH_MS;
+}
+
+function samePlan(a, b) {
+  if (!a || !b) return true;
+  return String(a).toLowerCase() === String(b).toLowerCase();
+}
+
 function isPrematureResetJump(prevReset, prevUsed, nextReset, nextUsed, nextTime, minutes) {
   if (!Number.isFinite(prevReset) || !Number.isFinite(nextReset)) return false;
-  if (!(prevReset > nextTime + PREMATURE_SWITCH_MS)) return false;
-  if (Math.abs(nextReset - prevReset) <= PREMATURE_SWITCH_MS) return false;
+  const jitterMs = periodResetJitterMs(minutes);
+  if (!(prevReset > nextTime + jitterMs)) return false;
+  if (Math.abs(nextReset - prevReset) <= jitterMs) return false;
   // Idle 5h windows slide forward while usedPercent === 0; only flag when active usage existed.
   if (minutes === 300) return prevUsed > 0 && nextUsed > 0;
   return prevUsed > 0;
@@ -364,12 +377,51 @@ export function interactionQuota(series, turn, history) {
       : turn.pool === value.pool ? measureWindow(value.minutes, value.samples, turn, turnIndex, value.pool) : null).filter(Boolean);
 }
 
+function dropStaleRolloutEchoes(rawReadings, jitterMs) {
+  if (rawReadings.length < 3) return rawReadings;
+  const cleaned = [];
+  for (let i = 0; i < rawReadings.length; i++) {
+    const item = rawReadings[i];
+    const prev = cleaned.at(-1);
+    if (prev && item.sample.source === 'rollout'
+        && item.reset < prev.reset - jitterMs
+        && samePlan(item.sample.plan, prev.sample.plan)) {
+      // Look ahead past a short interleaved burst of stale rollout echoes from an older open session.
+      let j = i + 1;
+      while (j < rawReadings.length && j - i < STALE_ROLLOUT_ECHO_MAX_BURST
+          && rawReadings[j].sample.source === 'rollout'
+          && rawReadings[j].reset < prev.reset - jitterMs) {
+        j++;
+      }
+      const after = rawReadings[j];
+      if (after && Math.abs(after.reset - prev.reset) <= jitterMs
+          && (after.sample.time - prev.sample.time) <= STALE_ROLLOUT_ECHO_SPAN_MS
+          && samePlan(after.sample.plan, prev.sample.plan)) {
+        i = j - 1;
+        continue;
+      }
+    }
+    cleaned.push(item);
+  }
+  return cleaned;
+}
+
+function findPeriodForReset(periods, reset, jitterMs) {
+  if (!periods.length) return null;
+  let idx = lowerBound(periods, reset - jitterMs);
+  if (idx > 0 && reset <= periods[idx - 1].maxReset + jitterMs) idx--;
+  const period = periods[idx];
+  if (period && reset >= period.time - jitterMs && reset <= period.maxReset + jitterMs) return period;
+  return null;
+}
+
 function quotaPeriods(samples, minutes) {
   const duration = minutes * 60_000;
-  const rawReadings = samples.flatMap(sample => {
+  const jitterMs = periodResetJitterMs(minutes);
+  const rawReadings = dropStaleRolloutEchoes(samples.flatMap(sample => {
     const reset = Date.parse(sample.resetsAt);
-    return sample.time >= reset - duration - RESET_JITTER_MS && sample.time < reset ? [{ sample, reset }] : [];
-  });
+    return sample.time >= reset - duration - jitterMs && sample.time < reset ? [{ sample, reset }] : [];
+  }), jitterMs);
 
   // Tag chronological regimes so premature reset jumps (e.g., switching accounts back and forth)
   // never merge disjoint episodes that happen to share a future resetsAt timestamp.
@@ -380,7 +432,7 @@ function quotaPeriods(samples, minutes) {
   const readings = [];
   for (const item of rawReadings) {
     const { sample, reset } = item;
-    if ((sample.plan && lastPlan && sample.plan !== lastPlan)
+    if (!samePlan(sample.plan, lastPlan)
         || isPrematureResetJump(lastActiveReset, lastActiveUsed, reset, sample.usedPercent, sample.time, minutes)) {
       regime++;
     }
@@ -406,13 +458,18 @@ function quotaPeriods(samples, minutes) {
       .map(({ reset }) => reset))].sort((a, b) => a - b);
     const periods = [];
     for (const reset of resets) {
-      if (reset - (periods.at(-1)?.time ?? -Infinity) > RESET_JITTER_MS)
-        periods.push({ time: reset, start: reset - duration, end: reset, samples: [], regimeId });
+      const last = periods.at(-1);
+      if (!last || reset - last.maxReset > jitterMs) {
+        periods.push({ time: reset, maxReset: reset, start: reset - duration, end: reset, samples: [], regimeId });
+      } else {
+        last.maxReset = Math.max(last.maxReset, reset);
+      }
     }
     for (const { sample, reset } of group) {
-      const period = periods[lowerBound(periods, reset - RESET_JITTER_MS)];
-      if (period && period.time <= reset + RESET_JITTER_MS && sample.time >= period.start) {
+      const period = findPeriodForReset(periods, reset, jitterMs);
+      if (period && sample.time >= period.start - jitterMs) {
         period.samples.push(sample);
+        period.start = Math.min(period.start, sample.time);
         period.end = Math.max(period.end, reset);
       }
     }
@@ -444,7 +501,7 @@ function quotaPeriods(samples, minutes) {
       const segments = [];
       for (const sample of period.samples) {
         let active = segments.at(-1);
-        if (!active || (sample.plan && active.plan && sample.plan !== active.plan)) {
+        if (!active || !samePlan(sample.plan, active.plan)) {
           if (active) active.end = sample.time;
           active = {
             ...period, episode: regimeId > 0 ? `${regimeId}-${segments.length}` : segments.length, plan: sample.plan,
@@ -515,7 +572,7 @@ function measurePeriod(period, turns, turnIndex, from = period.start, to = perio
           period.pool === 'codex' ? null : period.pool) > 0,
       // This flag is evidence of a boundary, never a delta across two counters.
       spansWindowReset: (turn.start < period.previousReset && period.previousReset <= turn.end) ||
-        (turn.start < period.time && period.time <= turn.end && Math.abs(period.end - period.time) <= RESET_JITTER_MS),
+        (turn.start < period.time && period.time <= turn.end && Math.abs(period.end - (period.maxReset ?? period.time)) <= periodResetJitterMs(period.minutes)),
     };
   });
 }
@@ -564,7 +621,8 @@ export function quotaWindowHistory(series, quotaTurns, history, until) {
       const active = period === current;
       const usedPct = active ? latest.usedPercent : period.samples.reduce((peak, s) => Math.max(peak, s.usedPercent), 0);
       const window = { ...period, pool, minutes, active, usedPct: Math.max(0, Math.min(100, usedPct)) };
-      if (previous && Math.abs(previous.end - previous.time) <= RESET_JITTER_MS &&
+      const jitterMs = periodResetJitterMs(minutes);
+      if (previous && Math.abs(previous.end - (previous.maxReset ?? previous.time)) <= jitterMs &&
           previous.time <= period.samples[0].time) window.previousReset = previous.time;
       window.records = measurePeriod(window, eligible, turnIndex);
       windows.push(window);
@@ -619,8 +677,10 @@ export function turnQuotaLedger(series, turns, history, windows) {
       }
       const after = Date.parse(impact.after?.at);
       const reset = Date.parse(impact.resetsAt);
+      const jitterMs = periodResetJitterMs(impact.minutes);
       const match = entries.find(({ window }) => window.minutes === impact.minutes && window.pool === (impact.pool ?? 'codex')
-        && Math.abs(window.time - reset) <= 2000 && window.start <= after && after < window.end);
+        && reset >= window.time - jitterMs && reset <= (window.maxReset ?? window.time) + jitterMs
+        && window.start <= after && after < window.end);
       if (match) return { ...match.record.impact, windowId: quotaWindowId(match.window) };
       // Idle readings can support an observed zero without a confirmed period.
       return impact.deltaPp === 0 ? impact : { ...impact, status: 'discontinuity', deltaPp: null };

@@ -448,3 +448,17 @@ test('los límites inválidos de precios conservan el último valor válido por 
     for (const key of Object.keys(valid)) assert.equal(resolved[key], valid[key]);
   }
 });
+
+test('resuelve tarifas oficiales para Claude Fable 5.2 y Claude Haiku 5.5', () => {
+  const fable = resolveTariff('claude-fable-5-2');
+  assert.ok(fable);
+  assert.equal(fable.sku, 'claude-fable-5-2');
+  assert.equal(fable.standard.input, 8);
+  assert.equal(fable.standard.output, 40);
+
+  const haiku = resolveTariff('claude-haiku-5-5');
+  assert.ok(haiku);
+  assert.equal(haiku.sku, 'claude-haiku-5-5');
+  assert.equal(haiku.standard.input, 0.1);
+  assert.equal(haiku.standard.output, 0.5);
+});

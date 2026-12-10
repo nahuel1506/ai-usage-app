@@ -34,14 +34,14 @@
     <ControlTemplate x:Key="SettingsLayout" TargetType="TabControl">
         <Grid>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="160"/>
+                <ColumnDefinition Width="184"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
             <Border Background="{DynamicResource BgCanvas}" CornerRadius="14,0,0,14"
                     BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,1,0" Padding="10,24,10,14">
                 <DockPanel>
                     <TextBlock DockPanel.Dock="Top" Text="Configuración" Margin="9,0,0,17" FontSize="14" FontWeight="SemiBold"/>
-                    <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                    <StackPanel IsItemsHost="True" Margin="0,0,0,104" KeyboardNavigation.DirectionalNavigation="Cycle"/>
                 </DockPanel>
             </Border>
             <Grid Grid.Column="1" Margin="24,19,16,12">

@@ -1546,3 +1546,41 @@ test('estimateBenchmarkValue incluye corridas observadas con 0 % semanal para ev
   assert.equal(summary.week.low, 100);
   assert.equal(summary.week.attempts, 200);
 });
+
+test('deriva de resetsAt y ecos viejos de rollout no fragmentan una semana de Codex en barras repetidas del mismo día', () => {
+  const time = seconds => Date.parse(at(seconds));
+  const turn = (key, s, e) => ({
+    key, session: 'chat-wk', composer: true, scope: 'same',
+    started: time(s), ended: time(e), first: time(s + 1), last: time(e - 1),
+  });
+  const turns = [
+    turn('w-1', 100, 120),
+    turn('w-2', 400, 420),
+  ];
+  const baseResetSec = 604800; // 7d ahead
+  const stalePrevWeekSec = 300000; // Older open tab emitting stale previous-week resets_at
+  const snapshots = [
+    // Drift of +4s, +18s, +45s, +4 min at 99%->100% must stay ONE single weekly period
+    [95, 99, baseResetSec, 'rollout'],
+    [125, 100, baseResetSec + 4, 'rollout'],
+    [200, 100, baseResetSec + 18, 'rollout'],
+    // Interleaved stale rollout echo burst from an older open session within 15 min
+    [240, 100, stalePrevWeekSec, 'rollout'],
+    [250, 100, stalePrevWeekSec, 'rollout'],
+    [260, 100, baseResetSec + 45, 'rollout'],
+    [395, 100, baseResetSec + 240, 'rollout'],
+    [425, 100, baseResetSec + 300, 'app-server'],
+  ].map(([t, used, resetSec, source]) => ({
+    pool: 'codex', minutes: 10080, usedPercent: used, resetsAt: at(resetSec),
+    time: time(t), scope: 'same', source, plan: 'plus',
+  }));
+  const history = {
+    selectedSession: 'chat-wk', sessionCatalog: [{ reference: 'chat-wk' }],
+    snapshots,
+    turns: new Map(turns.map(t => [t.key, t])),
+    requests: new Map(turns.map(t => [t.key, { turn: t.key, time: t.last, scope: 'same', model: 'gpt-6.2-sol', usage: { input_tokens: 1 } }])),
+  };
+  const res = interactionSummary(history, 0, time(500), [], true, { buckets: [{ pool: 'codex', minutes: 10080 }] });
+  assert.equal(res.sessionQuotaHistory.weeks.length, 1);
+  assert.equal(res.sessionQuotaHistory.weeks[0].usedPct, 100);
+});

@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 import {
+  discoverClaudeModels,
   parseClaudeAuthStatus,
   parseClaudeRateLimits,
   readClaudeAuthStatus,
@@ -278,14 +279,69 @@ test('readClaudeAuthStatus maneja .cmd con espacios, reintenta con CLAUDE_CONFIG
   }
 });
 
-test('claude-poc.mjs --benchmark-models expone el catálogo de modelos de Claude Code', async () => {
+test('claude-poc.mjs --benchmark-models expone el catálogo actualizado y descubre modelos nuevos automáticamente', async () => {
   const models = readClaudeModels();
+  assert.ok(models.some(m => m.id === 'claude-opus-5-5'));
+  assert.ok(models.some(m => m.id === 'claude-sonnet-5-5'));
+  assert.ok(models.some(m => m.id === 'claude-fable-5-2'));
+  assert.ok(models.some(m => m.id === 'claude-haiku-5-5'));
   assert.ok(models.some(m => m.id === 'claude-opus-4-6'));
   assert.ok(models.some(m => m.id === 'claude-sonnet-4-6'));
-  const { stdout } = await execFileAsync(process.execPath, ['poc/claude-poc.mjs', '--benchmark-models'], {
-    windowsHide: true,
-    timeout: 10000,
-  });
-  const parsed = JSON.parse(stdout);
-  assert.ok(Array.isArray(parsed.models) && parsed.models.length >= 3);
+  assert.equal(models[0].id, 'claude-opus-5-5');
+
+  const root = await mkdtemp(join(tmpdir(), 'claude-models-'));
+  try {
+    const dataDir = join(root, 'data');
+    const claudeHome = join(root, 'claude-home');
+    const projDir = join(claudeHome, 'projects', 'demo-proj');
+    await mkdir(dataDir, { recursive: true });
+    await mkdir(projDir, { recursive: true });
+
+    // Simulated synced LiteLLM pricing cache with a future generation + legacy/dated clutter
+    await writeFile(join(dataDir, 'pricing-cache.json'), JSON.stringify({
+      updatedAt: new Date().toISOString(),
+      models: {
+        'claude-3-5-sonnet': { standard: { input: 3, output: 15 } },
+        'claude-opus-4-5-20251101': { standard: { input: 5, output: 25 } },
+        'claude-opus-6-0': { standard: { input: 4, output: 20 } },
+        'claude-opus-6-0@default': { standard: { input: 4, output: 20 } },
+        'claude-mythos-preview': { standard: { input: 8, output: 40 } },
+      },
+    }), 'utf8');
+
+    // Local settings.json + recent JSONL session with brand-new user-active models
+    await writeFile(join(claudeHome, 'settings.json'), JSON.stringify({
+      model: 'claude-sonnet-6-0-20270115',
+    }), 'utf8');
+    await writeFile(join(projDir, 'recent.jsonl'), [
+      JSON.stringify({ type: 'assistant', message: { model: 'claude-haiku-6-0' } }),
+      JSON.stringify({ type: 'assistant', message: { model: '<synthetic>' } }),
+    ].join('\n'), 'utf8');
+
+    const discovered = await discoverClaudeModels({ dataFolder: dataDir, claudeHome, env: {} });
+    assert.ok(discovered.some(m => m.id === 'claude-opus-6-0' && m.label === 'Claude Opus 6.0'));
+    assert.ok(discovered.some(m => m.id === 'claude-sonnet-6-0' && m.label === 'Claude Sonnet 6.0'));
+    assert.ok(discovered.some(m => m.id === 'claude-haiku-6-0' && m.label === 'Claude Haiku 6.0'));
+    // Must filter legacy 3.x, preview codenames, and duplicate dated/vertex tags
+    assert.equal(discovered.some(m => m.id.includes('3-5')), false);
+    assert.equal(discovered.some(m => m.id.includes('mythos')), false);
+    assert.equal(discovered.some(m => m.id.includes('@default')), false);
+    // Newest generation sorts first
+    assert.equal(discovered[0].id, 'claude-opus-6-0');
+
+    const { stdout } = await execFileAsync(
+      process.execPath,
+      ['poc/claude-poc.mjs', '--benchmark-models', '--home', claudeHome],
+      {
+        windowsHide: true,
+        timeout: 10000,
+        env: { ...process.env, QUOTALAB_DATA_DIR: dataDir },
+      },
+    );
+    const parsed = JSON.parse(stdout);
+    assert.ok(Array.isArray(parsed.models) && parsed.models.some(m => m.id === 'claude-opus-6-0'));
+    assert.ok(parsed.models.some(m => m.id === 'claude-sonnet-6-0'));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });

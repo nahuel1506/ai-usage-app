@@ -102,8 +102,9 @@ internal static class ClaudeSetup
             """;
         File.WriteAllText(bridgePath, bridgeScript, Utf8NoBom);
 
-        var nodeExe = AppConfig.Current.ResolveNode();
-        var command = $"\"{nodeExe}\" \"{bridgePath}\"";
+        var nodeExe = AppConfig.Current.ResolveNode().Replace('\\', '/');
+        var bridgeArg = bridgePath.Replace('\\', '/');
+        var command = $"\"{nodeExe}\" \"{bridgeArg}\"";
         settingsObj["statusLine"] = new JsonObject
         {
             ["type"] = "command",
@@ -113,5 +114,32 @@ internal static class ClaudeSetup
         var tmpSettings = settingsPath + ".tmp";
         File.WriteAllText(tmpSettings, settingsObj.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), Utf8NoBom);
         File.Move(tmpSettings, settingsPath, overwrite: true);
+    }
+
+    /// <summary>
+    /// Keeps the installed statusLine bridge pointing to the current portable Node.js path
+    /// (and forward-slash quoting safe for Git Bash on Windows) after QuotaLab updates.
+    /// </summary>
+    internal static void RefreshStatusLineBridgeIfStale(string? claudeHome = null)
+    {
+        var home = claudeHome ?? ClaudeLocator.FindClaudeHome() ?? AppConfig.Current.ResolveClaudeHome();
+        var settingsPath = Path.Combine(home, "settings.json");
+        if (!File.Exists(settingsPath)) return;
+        try
+        {
+            var raw = File.ReadAllText(settingsPath);
+            if (!raw.Contains(BridgeFileName, StringComparison.OrdinalIgnoreCase)) return;
+            var expectedNode = AppConfig.Current.ResolveNode().Replace('\\', '/');
+            var expectedBridge = Path.Combine(AppConfig.Current.DataDir, BridgeFileName).Replace('\\', '/');
+            var expectedCommand = $"\"{expectedNode}\" \"{expectedBridge}\"";
+            var settingsObj = JsonNode.Parse(raw) as JsonObject;
+            var currentCommand = settingsObj?["statusLine"]?["command"]?.GetValue<string>();
+            if (!string.Equals(currentCommand, expectedCommand, StringComparison.Ordinal) ||
+                !File.Exists(Path.Combine(AppConfig.Current.DataDir, BridgeFileName)))
+            {
+                InstallStatusLineBridge(home);
+            }
+        }
+        catch { }
     }
 }

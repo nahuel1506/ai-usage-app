@@ -67,11 +67,16 @@ public partial class MainWindow
             var agyTask = Collector.GetAgyPathAsync();
             var claudeTask = Collector.GetClaudePathAsync();
             var agDesktopTask = Task.Run(AntigravityLocator.FindDesktop);
-            var homesTask = Task.Run(() => (
-                Codex: HasLocalCodexHome(),
-                Antigravity: HasLocalAntigravityHome(),
-                Claude: HasLocalClaudeHome(),
-                ClaudeBridge: ClaudeSetup.IsStatusLineBridgeInstalled()));
+            var homesTask = Task.Run(() =>
+            {
+                var bridge = ClaudeSetup.IsStatusLineBridgeInstalled();
+                if (bridge) ClaudeSetup.RefreshStatusLineBridgeIfStale();
+                return (
+                    Codex: HasLocalCodexHome(),
+                    Antigravity: HasLocalAntigravityHome(),
+                    Claude: HasLocalClaudeHome(),
+                    ClaudeBridge: bridge);
+            });
 
             await Task.WhenAll(codexTask, agyTask, claudeTask, agDesktopTask, homesTask);
             var codexPath = codexTask.Result;
@@ -395,18 +400,37 @@ public partial class MainWindow
 
     private async void SetupClaude(object sender, RoutedEventArgs e)
     {
-        claudeSetupError = null;
-        try
+        if (claudeQuotaFailure == "claude-sign-in-required" && await Collector.GetClaudePathAsync() is { } cli)
         {
-            if (claudeQuotaFailure == "claude-sign-in-required" && await Collector.GetClaudePathAsync() is { } cli)
+            claudeSetupError = null;
+            try
             {
                 Process.Start(new ProcessStartInfo(cli) { UseShellExecute = true })?.Dispose();
                 SetProviderStatus(providers[ProviderKind.ClaudeCode], "Volvé a consultar tras iniciar sesión", ProviderStatusLevel.Neutral);
                 return;
             }
+            catch (Exception error) when (error is IOException or UnauthorizedAccessException or Win32Exception)
+            {
+                App.LogCrash("SetupClaude", error);
+                claudeSetupError = "No se pudo abrir Claude Code. Ejecutá `claude` desde PowerShell para iniciar sesión.";
+                UpdateClaudeSetup();
+                return;
+            }
+        }
+        await InstallClaudeStatusLineAsync();
+    }
+
+    private async void InstallClaudeStatusLine(object sender, RoutedEventArgs e) => await InstallClaudeStatusLineAsync();
+
+    private async Task InstallClaudeStatusLineAsync()
+    {
+        claudeSetupError = null;
+        try
+        {
             await Task.Run(() => ClaudeSetup.InstallStatusLineBridge());
             claudeStatusLineBridgeInstalled = true;
             UpdateClaudeSetup();
+            if (SettingsOpen) RenderProviderDiagnostics();
             SetProviderStatus(providers[ProviderKind.ClaudeCode], "Lector statusLine listo · esperando turno", ProviderStatusLevel.Neutral);
             await RefreshProviderAsync(providers[ProviderKind.ClaudeCode]);
         }
@@ -415,6 +439,7 @@ public partial class MainWindow
             App.LogCrash("SetupClaude", error);
             claudeSetupError = "No se pudo configurar el puente statusLine en ~/.claude/settings.json.";
             UpdateClaudeSetup();
+            if (SettingsOpen) RenderProviderDiagnostics();
         }
     }
 }

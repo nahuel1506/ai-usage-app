@@ -131,8 +131,8 @@ public partial class MainWindow
             .Where(week => week.Text("pool") == pool);
         var windows = weekly ? weeks.Where(week => week.Get("hasOfficialWeek").ValueKind == JsonValueKind.True)
             : weeks.SelectMany(week => week.Rows("blocks5h"));
-        // The report groups readings with two seconds of reset jitter. Separate episodes can share that reset.
-        var resetJitter = TimeSpan.FromSeconds(2);
+        // Allow up to 15 min jitter on weekly windows and 2 min on 5h windows (matches interaction-quota.mjs).
+        var resetJitter = weekly ? TimeSpan.FromMinutes(15) : TimeSpan.FromMinutes(2);
         var matches = windows.Where(window => window.Text("pool") == pool && window.Count("minutes") == drop.Minutes &&
                 window.Date("startsAt") <= drop.BeforeAt && drop.At < window.Date("endsAt") &&
                 window.Date("resetsAt") is { } reset && (reset - drop.BeforeReset).Duration() <= resetJitter &&

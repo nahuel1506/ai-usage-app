@@ -391,6 +391,16 @@ public partial class MainWindow
                 installAgyBtn.Click += (s, e) => SetupAntigravity(s, e);
                 actions.Children.Add(installAgyBtn);
             }
+            if (kind == ProviderKind.ClaudeCode && diag.Detected)
+            {
+                var slBtn = DiagnosticAction(
+                    claudeStatusLineBridgeInstalled ? "Reinstalar statusLine" : "Activar statusLine",
+                    emphasized: !claudeStatusLineBridgeInstalled);
+                slBtn.Margin = new Thickness(0, 0, 6, 0);
+                slBtn.ToolTip = "Configura el puente oficial statusLine en ~/.claude/settings.json para leer la cuota 5 h y semanal sin tocar credenciales.";
+                slBtn.Click += (s, e) => InstallClaudeStatusLine(s, e);
+                actions.Children.Add(slBtn);
+            }
 
             var locateBtn = DiagnosticAction("Ubicar CLI…");
             System.Windows.Automation.AutomationProperties.SetName(locateBtn, $"Ubicar CLI de {diag.Name}");
@@ -413,6 +423,10 @@ public partial class MainWindow
             if (!missingCli) AddDiagnosticDetail(details, $"Ejecutable · {diag.CliPath}");
             if (diag.Detected && !string.IsNullOrWhiteSpace(diag.HomePath))
                 AddDiagnosticDetail(details, $"Datos · {diag.HomePath}");
+            if (kind == ProviderKind.ClaudeCode && diag.Detected)
+                AddDiagnosticDetail(details, claudeStatusLineBridgeInstalled
+                    ? "Puente statusLine · Activo (la cuota se actualiza con cada turno de Claude Code)"
+                    : "Puente statusLine · Inactivo (activalo para leer cuota 5 h y semanal)");
 
             var row = kind switch
             {
