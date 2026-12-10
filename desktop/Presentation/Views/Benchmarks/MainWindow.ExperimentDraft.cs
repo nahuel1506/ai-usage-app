@@ -49,7 +49,10 @@ public partial class MainWindow
         if (preparedExperiment is not { } draft) return;
         preparedExperiment = null;
         if (benchmarkSuiteRunning || RunUi.BenchmarkTaskPicker.SelectedItem is not TaskTemplate task || task.Id != draft.TaskId) return;
+        var needsSkills = draft.Slots.Any(s => s.Mode != SkillMode.Without);
+        var availableSkills = needsSkills ? AvailableBenchmarkSkills() : [];
         var restored = new List<VersusSlotState>();
+        var reviewSkills = false;
         foreach (var slot in draft.Slots)
         {
             var option = available.FirstOrDefault(o => o.Provider.ToString().Equals(slot.Provider, StringComparison.OrdinalIgnoreCase)
@@ -62,19 +65,29 @@ public partial class MainWindow
                 DraftNotice($"Revisá los modelos. No se pudo recuperar la configuración de {slot.Model} ({slot.Effort}).");
                 return;
             }
-            restored.Add(new() { OptionKey = option.Key, SkillMode = slot.Mode });
+            var entry = new VersusSlotState { OptionKey = option.Key };
+            if (slot.Mode != SkillMode.Without)
+            {
+                if (availableSkills.Length > 0 && !string.IsNullOrWhiteSpace(slot.SkillsHash))
+                {
+                    var exact = availableSkills.FirstOrDefault(sk =>
+                        string.Equals(BenchmarkStore.SkillsDigest([sk]), slot.SkillsHash, StringComparison.OrdinalIgnoreCase));
+                    if (exact is not null)
+                        entry.SetSkills([exact.FilePath], compareAB: slot.Mode == SkillMode.Compare);
+                    else
+                        reviewSkills = true;
+                }
+                else
+                {
+                    reviewSkills = true;
+                }
+            }
+            restored.Add(entry);
         }
 
-        var needsSkills = draft.Slots.Where(s => s.Mode != SkillMode.Without).ToArray();
-        if (needsSkills.Length > 0) LoadBenchmarkSkills();
-        var digest = needsSkills.Length > 0 ? BenchmarkStore.SkillsDigest(GetSelectedBenchmarkSkills()) : null;
-        var reviewSkills = needsSkills.Any(s => string.IsNullOrWhiteSpace(s.SkillsHash)
-            || !string.Equals(s.SkillsHash, digest, StringComparison.OrdinalIgnoreCase));
         versusSlotsRestored = true;
         versusSlots.Clear();
         versusSlots.AddRange(restored);
-        globalSkillsMode = restored.Select(s => s.SkillMode).Distinct().Count() > 1 ? "per_model"
-            : restored[0].SkillMode switch { SkillMode.With => "on", SkillMode.Compare => "ab", _ => "off" };
         benchmarkRoundsValue = Math.Clamp(draft.Rounds, 1, 20);
         RunUi.BenchmarkRoundsInput.Text = benchmarkRoundsValue.ToString(CultureInfo.InvariantCulture);
         if (!task.UsesDocker && draft.Timeout is int seconds && seconds is 0 or >= 300 and <= 21600 && seconds % 60 == 0)
@@ -88,7 +101,7 @@ public partial class MainWindow
         }
         RunUi.VersusParallelCheck.IsChecked = false;
         if (reviewSkills)
-            DraftNotice("Se recuperaron los modelos. Las skills actuales no coinciden con las de la prueba. Revisá la selección antes de continuar.");
+            DraftNotice("Se recuperaron los modelos. Volvé a elegir las skills por modelo antes de ejecutar.");
         else
         {
             if (!task.UsesDocker && draft.Timeout is int limit && limit != SelectedNativeTimeoutSeconds())

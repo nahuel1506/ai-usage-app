@@ -42,6 +42,7 @@ def run_antigravity_native(
     audit_warnings: list[str] | None = None,
     unexpected_skills: list[str] | None = None,
     should_pause=None,
+    final_text_out: list[str] | None = None,
 ) -> tuple[int, dict, str]:
     bm_cfg = load_app_config()["benchmarks"]
     cli_ver_timeout = int(bm_cfg.get("cliVersionTimeoutSeconds") or 15)
@@ -157,6 +158,10 @@ def run_antigravity_native(
                 log_line(f"[PASO] {st}")
         elif kind == "result":
             result_obj = ev.get("result") if isinstance(ev.get("result"), dict) else ev
+            if final_text_out is not None and isinstance(result_obj, dict):
+                txt = result_obj.get("response") or result_obj.get("text") or result_obj.get("output")
+                if isinstance(txt, str) and txt.strip():
+                    final_text_out.append(txt.strip())
         elif "status" in ev and "usage" in ev and result_obj is None:
             result_obj = ev
 

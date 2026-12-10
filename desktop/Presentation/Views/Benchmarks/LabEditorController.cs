@@ -3,6 +3,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
+using QuotaLab.Core.Config;
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Modules.Benchmarks.Execution;
 
@@ -25,7 +26,8 @@ internal sealed partial class LabEditorController
     private bool ready;
     private LabCandidate[]? pendingCandidates;
 
-    internal Func<bool, Task<(VersusOption[] Options, SkillOption[] Skills)>> LoadCatalog { get; set; } = null!;
+    internal Func<bool, string?, Task<(VersusOption[] Options, SkillOption[] Skills)>> LoadCatalog { get; set; } = null!;
+    internal Func<string?, Task<SkillOption[]>>? DiscoverProjectSkills { get; set; }
     internal Func<string?> GetBlocker { get; set; } = null!;
     internal event Action<bool>? RunningChanged;
     internal bool IsRunning => cancellation is not null;
@@ -40,9 +42,13 @@ internal sealed partial class LabEditorController
         view.Editor.IsVisibleChanged += OnEditorVisibilityChanged;
         view.LoadButton.Click += LoadTemplate;
         view.ProjectButton.Click += ChooseProject;
+        view.CopiesDirButton.Click += ChooseCopiesDirectory;
         view.AddButton.Click += AddCandidate;
         view.ReloadButton.Click += Reload;
         view.RemoveRequested += RemoveCandidate;
+        view.DuplicateRequested += DuplicateCandidate;
+        view.CopyFromFirstRequested += CopySkillsFromFirst;
+        view.ApplySkillsToAllRequested += ApplySkillsToAll;
         view.HiddenButton.Click += ChooseHidden;
         view.CriterionButton.Click += AddCriterion;
         view.RubricTools.Expanded += (_, _) => RefreshRubrics();
@@ -53,6 +59,8 @@ internal sealed partial class LabEditorController
         view.CheckDocker.Click += (_, _) => { InspectSource(); CheckEnvironment(force: true); };
         view.DockerImage.TextChanged += (_, _) => CheckEnvironment();
         view.DockerImage.LostKeyboardFocus += (_, _) => CheckEnvironment();
+        view.UseDocker.Checked += (_, _) => { UpdateSummary(); CheckEnvironment(); };
+        view.UseDocker.Unchecked += (_, _) => { UpdateSummary(); CheckEnvironment(); };
         view.StartButton.Click += Start;
         view.SaveButton.Click += SaveTemplate;
         view.CancelButton.Click += Stop;
@@ -60,6 +68,8 @@ internal sealed partial class LabEditorController
         view.Category.ItemsSource = Categories;
         view.Category.SelectedIndex = 0;
         view.Recipe.SelectedIndex = 0;
+        var savedCopiesDir = AppSettings.Load().Benchmarks.LastLabCopiesDir;
+        view.CopiesDirBox.Text = !string.IsNullOrWhiteSpace(savedCopiesDir) ? savedCopiesDir : service.DefaultCopiesBaseDir;
         SetCriteria([]);
         InitializeForm();
     }
@@ -117,6 +127,15 @@ internal sealed partial class LabEditorController
         else view.BasePicker.SelectedIndex = index;
     }
 
+    private void ChooseCopiesDirectory(object sender, RoutedEventArgs e)
+    {
+        if (SelectFolder("Elegí la carpeta donde guardar las copias de cada modelo") is not { } folder) return;
+        view.CopiesDirBox.Text = folder;
+        AppSettings.Update(s => s.Benchmarks.LastLabCopiesDir = folder);
+        ShowMessage();
+        UpdateSummary();
+    }
+
     private void SetSource(string source, string id, string slot)
     {
         parentId = id;
@@ -125,8 +144,9 @@ internal sealed partial class LabEditorController
         UpdateSummary();
         view.BasePicker.Visibility = id.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         view.BaseHint.Text = id.Length == 0
-            ? "Cada modelo trabaja en una copia aislada del proyecto."
+            ? "Al terminar, se crea una subcarpeta separada por propuesta (A, B, …)."
             : $"Continuás desde la propuesta {slot}. Elegí otra carpeta para cambiar de base.";
+        _ = RefreshProjectSkillsAsync(source);
     }
 
     private void ChooseHidden(object sender, RoutedEventArgs e)
@@ -235,15 +255,18 @@ internal sealed partial class LabEditorController
         return chosen.Select(c => c with { Weight = c.Weight / total * 100 }).ToArray();
     }
 
-    private static void Reveal(FrameworkElement field)
+    private void Reveal(FrameworkElement field)
     {
         for (DependencyObject? parent = field; parent != null; parent = LogicalTreeHelper.GetParent(parent))
+        {
             if (parent is Expander expander) expander.IsExpanded = true;
+            if (parent == view.SettingsPopup) view.SettingsPopup.IsOpen = true;
+        }
         field.BringIntoView();
         field.Focus();
     }
 
-    private static string Required(TextBox field, string reason)
+    private string Required(TextBox field, string reason)
     {
         if (!string.IsNullOrWhiteSpace(field.Text)) return field.Text.Trim();
         Reveal(field);
@@ -252,7 +275,9 @@ internal sealed partial class LabEditorController
 
     private LabSpec ReadSpec()
     {
-        if (!int.TryParse(view.MaxStepsBox.Text, out var steps) || steps is < 1 or > 240)
+        var useDocker = UseDockerMode;
+        var steps = 60;
+        if (useDocker && (!int.TryParse(view.MaxStepsBox.Text, out steps) || steps is < 1 or > 240))
         {
             Reveal(view.MaxStepsBox);
             throw new InvalidOperationException("Elegí entre 1 y 240 pasos por propuesta.");
@@ -262,12 +287,16 @@ internal sealed partial class LabEditorController
             Reveal(view.TimeoutBox);
             throw new InvalidOperationException("Usá un tiempo límite entre 30 y 7200 segundos por modelo.");
         }
+        var copiesDir = view.CopiesDirBox.Text.Trim();
+        var defaultCopies = service.DefaultCopiesBaseDir;
+        var effectiveCopiesDir = string.Equals(copiesDir, defaultCopies, StringComparison.OrdinalIgnoreCase) ? "" : copiesDir;
         return ReadProject() with
         {
+            CopiesDir = effectiveCopiesDir,
             Candidates = ReadCandidates(),
-            Image = Required(view.DockerImage, "Indicá una imagen Linux instalada en Docker."),
-            Npm = !ReviewOnly && view.Npm.IsChecked == true,
-            Setup = ReviewOnly ? "" : view.Setup.Text.Trim(),
+            Image = useDocker ? Required(view.DockerImage, "Indicá una imagen Linux instalada en Docker.") : "",
+            Npm = useDocker && !ReviewOnly && view.Npm.IsChecked == true,
+            Setup = useDocker && !ReviewOnly ? view.Setup.Text.Trim() : "",
             InspectedHash = inspection?.Hash ?? "",
             Timeout = timeout, MaxSteps = steps,
         };
@@ -278,6 +307,12 @@ internal sealed partial class LabEditorController
         BeginEditor();
         suggestedName = "";
         view.ExperimentName.Text = spec.Name;
+        var isDockerSpec = !string.Equals(spec.Mode, "native", StringComparison.OrdinalIgnoreCase);
+        view.UseDocker.IsChecked = isDockerSpec;
+        view.DockerSection.IsExpanded = isDockerSpec;
+        view.CopiesDirBox.Text = !string.IsNullOrWhiteSpace(spec.CopiesDir)
+            ? spec.CopiesDir
+            : AppSettings.Load().Benchmarks.LastLabCopiesDir ?? service.DefaultCopiesBaseDir;
         SetSource(spec.Source, spec.ParentId, spec.ParentSlot);
         if (view.BasePicker.SelectedIndex == (spec.Working ? 1 : 0)) InspectSource();
         else view.BasePicker.SelectedIndex = spec.Working ? 1 : 0;
@@ -289,7 +324,7 @@ internal sealed partial class LabEditorController
         view.Recipe.SelectedIndex = 0;
         view.Blind.IsChecked = spec.Blind;
         view.Npm.IsChecked = spec.Npm;
-        view.DockerImage.Text = spec.Image;
+        view.DockerImage.Text = string.IsNullOrWhiteSpace(spec.Image) ? "node:22-bookworm" : spec.Image;
         view.Setup.Text = spec.Setup;
         view.Tests.Text = spec.Tests;
         view.ProjectTests.IsChecked = spec.Tests.Length > 0;
@@ -301,7 +336,7 @@ internal sealed partial class LabEditorController
         view.Preview.Text = spec.Preview;
         view.Interactive.IsChecked = spec.Preview.Length > 0;
         view.Port.Text = spec.Port.ToString();
-        view.AutomatedChecks.IsExpanded = !spec.ReviewOnly && (spec.Npm || spec.Setup.Length > 0 ||
+        view.AutomatedChecks.IsExpanded = isDockerSpec && !spec.ReviewOnly && (spec.Npm || spec.Setup.Length > 0 ||
             view.ProjectTests.IsChecked == true || view.Hidden.IsChecked == true ||
             view.Timed.IsChecked == true || view.Interactive.IsChecked == true);
         view.TimeoutBox.Text = spec.Timeout.ToString();
@@ -315,6 +350,7 @@ internal sealed partial class LabEditorController
             else RestoreCandidates(spec.Candidates);
         }
         UpdateSummary();
+        CheckEnvironment();
         view.EditorScroll.ScrollToTop();
     }
 
@@ -374,7 +410,10 @@ internal sealed partial class LabEditorController
             InvalidateJournal();
             view.RunningName.Text = spec.Name;
             view.RunLog.Clear();
-            view.Phase.Text = "Verificando el aislamiento y preparando la copia…";
+            view.SettingsPopup.IsOpen = false;
+            view.Phase.Text = string.Equals(spec.Mode, "native", StringComparison.OrdinalIgnoreCase)
+                ? "Preparando las copias aisladas del proyecto…"
+                : "Verificando el aislamiento y preparando la copia…";
             view.CancelButton.IsEnabled = true;
             view.Editor.Visibility = Visibility.Collapsed;
             view.Running.Visibility = Visibility.Visible;

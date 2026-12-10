@@ -321,7 +321,7 @@ public partial class MainWindow
             RestoreBenchmarkPreferences();
             var savedBm = AppSettings.Load().Benchmarks;
             var currentTaskId = (RunUi.BenchmarkTaskPicker.SelectedItem as TaskTemplate)?.Id ?? savedBm.LastTaskId;
-            var updatedTasks = BenchmarkCatalog.GetEnriched(local.Where(IsCurrentBenchmark), task => task.CanRunIsolated &&
+            var updatedTasks = BenchmarkCatalog.GetEnriched(local.Where(IsCurrentBenchmark), task => task.CanRunIsolated && !task.IsCustom &&
                 (providers[ProviderKind.Codex].Detected || providers[ProviderKind.ClaudeCode].Detected && !task.UsesDocker || task.SupportsAntigravity));
             if (RunUi.BenchmarkTaskPicker.ItemsSource is not TaskTemplate[] existingTasks || !existingTasks.SequenceEqual(updatedTasks))
             {

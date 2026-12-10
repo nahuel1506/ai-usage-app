@@ -139,9 +139,13 @@ public partial class MainWindow
         }
 
         SaveBenchmarkPreferences();
-        var slots = ConfiguredVersusSlots();
-        var anyUsesSkills = slots.Any(s => s.SkillMode != SkillMode.Without);
-        var selectedSkills = anyUsesSkills ? GetSelectedBenchmarkSkills() : [];
+        var slotEntries = ConfiguredVersusSlotEntries();
+        var slots = slotEntries.Select(e => (e.Option, e.Slot.SkillMode)).ToArray();
+        var slotSkillsByIndex = slotEntries.Select(e => ResolveSlotSkills(e.Slot)).ToArray();
+        var allSelectedSkills = slotSkillsByIndex
+            .SelectMany(list => list)
+            .DistinctBy(s => s.FilePath, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
         var rounds = SelectedRounds();
         var nativeTimeoutSeconds = SelectedNativeTimeoutSeconds();
         var quotaPauseEnabled = RunUi.QuotaPausePanel.Visibility == Visibility.Visible && RunUi.BenchmarkQuotaPauseCheck.IsChecked == true;
@@ -158,6 +162,9 @@ public partial class MainWindow
             for (var idx = 0; idx < schedule.Length; idx++)
             {
                 var trial = schedule[idx];
+                var itemSkillPaths = trial.WithSkills
+                    ? slotSkillsByIndex[trial.Slot].Select(s => s.FilePath).ToArray()
+                    : [];
                 queueItems.Add(new PersistedQueueItem(
                     ItemId: $"{template.Id}|{idx}|{Guid.NewGuid():N}",
                     TaskId: template.Id,
@@ -172,7 +179,8 @@ public partial class MainWindow
                     VariantId: trial.Option.VariantId!,
                     WithSkills: trial.WithSkills,
                     SlotComparesSkills: slots[trial.Slot].SkillMode == SkillMode.Compare,
-                    Status: "pending"));
+                    Status: "pending",
+                    SkillPaths: itemSkillPaths));
             }
         }
 
@@ -184,13 +192,13 @@ public partial class MainWindow
             QuotaPauseEnabled: quotaPauseEnabled,
             QuotaPauseThresholdPct: quotaPauseThreshold,
             Parallel: parallel,
-            SelectedSkillPaths: selectedSkills.Select(s => s.FilePath).ToArray(),
+            SelectedSkillPaths: allSelectedSkills.Select(s => s.FilePath).ToArray(),
             Items: queueItems.ToArray());
 
         if (customSpec is null)
             BenchmarkQueueStore.Save(persistedQueue);
 
-        await ExecutePersistedQueueAsync(persistedQueue, customSpec, selectedSkills);
+        await ExecutePersistedQueueAsync(persistedQueue, customSpec, allSelectedSkills);
     }
 
     private void RefreshPendingQueueBanner()
@@ -233,13 +241,11 @@ public partial class MainWindow
             RefreshPendingQueueBanner();
             return;
         }
-        if (pending.SelectedSkillPaths.Length > 0 && benchmarkSkillItems.Length == 0)
-            LoadBenchmarkSkills();
-        var pathSet = new HashSet<string>(pending.SelectedSkillPaths, StringComparer.OrdinalIgnoreCase);
-        var selectedSkills = benchmarkSkillItems
-            .Select(i => i.Skill)
-            .Where(s => pathSet.Contains(s.FilePath))
+        var neededPaths = pending.SelectedSkillPaths
+            .Concat(pending.Items.SelectMany(i => i.SkillPaths ?? []))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();
+        var selectedSkills = neededPaths.Length > 0 ? ResolveSkillPaths(neededPaths) : [];
         await ExecutePersistedQueueAsync(pending, customSpec: null, selectedSkills);
     }
 
@@ -289,17 +295,42 @@ public partial class MainWindow
         try
         {
             Directory.CreateDirectory(stagedRoot);
-            string? skillsDir = null, skillsLabel = null, skillsHash = null, skillsDigest = null;
-            if (selectedSkills.Length > 0)
+            var catalogSkills = benchmarkSkillItems.Select(i => i.Skill).ToArray();
+            var skillsByPath = selectedSkills
+                .Concat(catalogSkills)
+                .DistinctBy(s => s.FilePath, StringComparer.OrdinalIgnoreCase)
+                .ToDictionary(s => s.FilePath, StringComparer.OrdinalIgnoreCase);
+            var stagedBundles = new Dictionary<string, (string SkillsLabel, string SkillsHash, string BundleDir, string FullDigest)>(StringComparer.OrdinalIgnoreCase);
+            var nextBundleIndex = 0;
+
+            (string SkillsLabel, string SkillsHash, string BundleDir, string FullDigest)? ResolveBundleForItem(PersistedQueueItem item)
             {
-                var staged = BenchmarkStore.StageSkillsBundle(selectedSkills, Path.Combine(stagedRoot, "skills-bundle"),
-                    benchmarkSkillItems.Select(i => i.Skill).ToArray());
-                skillsDir = staged.BundleDir;
-                skillsLabel = staged.SkillsLabel;
-                skillsHash = staged.SkillsHash;
-                skillsDigest = staged.FullDigest;
-                AppendBenchmarkLog($"Skills seleccionadas: {skillsLabel} (#{skillsHash})");
+                if (!item.WithSkills) return null;
+                var rawPaths = item.SkillPaths is { Length: > 0 } ? item.SkillPaths : queue.SelectedSkillPaths;
+                var resolved = rawPaths
+                    .Where(p => !string.IsNullOrWhiteSpace(p))
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
+                    .OrderBy(p => p, StringComparer.OrdinalIgnoreCase)
+                    .Select(p => skillsByPath.GetValueOrDefault(p))
+                    .Where(s => s is not null)
+                    .Cast<SkillOption>()
+                    .ToArray();
+                if (resolved.Length == 0) return null;
+                var cacheKey = string.Join("|", resolved.Select(s => s.FilePath));
+                if (!stagedBundles.TryGetValue(cacheKey, out var staged))
+                {
+                    staged = BenchmarkStore.StageSkillsBundle(
+                        resolved,
+                        Path.Combine(stagedRoot, $"skills-bundle-{nextBundleIndex++}"),
+                        catalogSkills);
+                    stagedBundles[cacheKey] = staged;
+                    AppendBenchmarkLog($"Skills preparadas: {staged.SkillsLabel} (#{staged.SkillsHash})");
+                }
+                return staged;
             }
+
+            // Pre-stage all distinct skill bundles before launching parallel lanes.
+            foreach (var pendingItem in pendingItems) ResolveBundleForItem(pendingItem);
 
             var requiredProviders = pendingItems.Select(i => i.Kind).ToHashSet();
             var needsCodex = requiredProviders.Contains(ProviderKind.Codex);
@@ -401,11 +432,12 @@ public partial class MainWindow
                             tracker.State = "running";
                             await Dispatcher.InvokeAsync(RenderLiveProgressStrip);
 
+                            var itemBundle = ResolveBundleForItem(item);
                             var ctx = new BenchmarkAttemptContext(
                                 provKind, item.QuotaPool, item.Model, item.EffortRaw, item.EffortLabel, item.VariantId,
                                 distinctModelCount == 1 ? "Suite" : "Versus",
-                                template, taskCustomSpec, item.WithSkills ? skillsDir : null,
-                                item.WithSkills ? skillsLabel ?? skillTag : skillTag, item.WithSkills ? skillsHash : null,
+                                template, taskCustomSpec, itemBundle?.BundleDir,
+                                itemBundle?.SkillsLabel ?? skillTag, itemBundle?.SkillsHash,
                                 $"bm-{Guid.NewGuid():N}", $"{stepTag} · {skillTag}", taskStage,
                                 prereqs.HarborTaskDir, prereqs.HarborTaskRef, prereqs.UvxPath,
                                 prereqs.CodexBinary, prereqs.CodexAuthPath, prereqs.AgyBinary, prereqs.AgyVersion, prereqs.ClaudeBinary,
@@ -413,7 +445,7 @@ public partial class MainWindow
                                 queue.NativeTimeoutSeconds, tracker.PauseFlagPath, prereqs.PythonBinary, prereqs.NodeBinary,
                                 prereqs.CodexVersion, prereqs.ClaudeVersion, codexHostSkillsCachePath,
                                 digest is null ? null : new BenchmarkForecastBasis(previous[template.Id], digest, trials[trialIndex]),
-                                item.WithSkills ? skillsDigest : null);
+                                itemBundle?.FullDigest);
 
                             var result = await BenchmarkExecutionService.ExecuteSingleAttemptAsync(ctx, hooks, token);
                             if (persistUpdates)
@@ -558,7 +590,6 @@ public partial class MainWindow
             RunUi.BenchmarkTimeoutPreset.IsEnabled = !running && !SelectedExecutionTasks().All(t => t.UsesDocker);
         if (RunUi.BenchmarkTimeoutInput is not null)
             RunUi.BenchmarkTimeoutInput.IsEnabled = !running && !SelectedExecutionTasks().All(t => t.UsesDocker);
-        RunUi.BenchmarkSkillsPanel.IsEnabled = !running;
         AgentNavigation.IsEnabled = !running;
         RunUi.BenchmarkPauseAllButton.IsEnabled = RunUi.BenchmarkStopButton.IsEnabled = RunUi.BenchmarkCancelButton.IsEnabled = running;
         RunUi.BenchmarkPauseAllButton.Visibility = RunUi.BenchmarkStopButton.Visibility = RunUi.BenchmarkCancelButton.Visibility = running ? Visibility.Visible : Visibility.Collapsed;

@@ -37,7 +37,7 @@ public partial class BenchmarkRunTabView
     private void TrackRuns(object sender, RoutedEventArgs e) => ShowTracking();
     private void ReturnFromTracking(object sender, RoutedEventArgs e) => ShowPreparation();
 
-    internal void UpdateGuide(BenchmarkGuideSummary summary, string[] selectedSkills, int availableSkills, bool withComparison)
+    internal void UpdateGuide(BenchmarkGuideSummary summary, string settingsSummary, bool hasCustomSettings = false)
     {
         GuideTaskTitle.Text = summary.TaskTitle;
         GuideTaskDetail.Text = summary.TaskDetail;
@@ -45,14 +45,8 @@ public partial class BenchmarkRunTabView
         GuideTotal.Text = summary.Total.ToString();
         GuideTotalLabel.Text = summary.Total == 1 ? "corrida" : "corridas";
         BenchmarkSelectionSummary.Text = summary.Formula;
-        GuideExecution.Text = summary.Execution;
-        SkillsGuidance.Visibility = Visible(withComparison);
-        SkillSelectionCount.Text = $"{selectedSkills.Length} de {availableSkills} skills seleccionadas";
-        var names = string.Join(" · ", selectedSkills.Take(4));
-        SkillSelectionNames.Text = selectedSkills.Length > 4 ? $"{names} y {selectedSkills.Length - 4} más" : names;
-        SkillSelectionNames.Visibility = Visible(selectedSkills.Length > 0);
-        if (selectedSkills.Length == 0 && BenchmarkSkillsPanel.Visibility == Visibility.Visible)
-            BenchmarkSkillsPanel.IsExpanded = true;
+        GuideExecution.Text = string.IsNullOrWhiteSpace(settingsSummary) ? summary.Execution : settingsSummary;
+        SettingsToggle.Content = hasCustomSettings ? "Ajustes •" : "Ajustes";
     }
 
     private void RefreshCustomSummary()

@@ -18,7 +18,9 @@ internal static partial class BenchmarkStore
     internal static readonly string BenchmarkArtifacts = Path.Combine(AppConfig.Current.DataDir, "benchmark-artifacts");
 
     private static readonly Regex SemverPattern = new(@"(\d+)\.(\d+)\.(\d+)", RegexOptions.Compiled);
-    private static readonly Regex SafeSkillDirPattern = new(@"^[a-zA-Z0-9][a-zA-Z0-9._-]{0,79}$", RegexOptions.Compiled);
+    private static readonly Regex SafeSkillDirPattern = new(@"^[\p{L}\p{N}][\p{L}\p{N}._\- ]{0,79}$", RegexOptions.Compiled);
+    private const int MaxDiscoveredSkills = 300;
+    private const int MaxSkillFileBytes = 256 * 1024;
     private static readonly object StoreSync = new();
     private static BenchmarkRun[]? cachedRuns;
     private static DateTime cachedWriteUtc;
@@ -415,12 +417,37 @@ internal static partial class BenchmarkStore
         return "shared-" + hash[..24];
     }
 
-    internal static SkillOption[] DiscoverSkills(string? customFolder = null)
+    internal static SkillOption[] DiscoverSkills(string? customFolder = null, string? projectFolder = null)
     {
-        var roots = new List<(string Path, string Label)>();
+        var roots = new List<(string Path, string Label, bool IncludeMarkdownCommands, int MaxDepth)>();
+        var addedRoots = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        void AddRoot(string? path, string label, bool includeCommands = false, int maxDepth = 4)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return;
+            try
+            {
+                var full = Path.GetFullPath(path);
+                if (Directory.Exists(full) && addedRoots.Add(full))
+                    roots.Add((full, label, includeCommands, maxDepth));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
+        }
+
+        // 1. Project-local skills & commands always come first when a project is selected.
+        if (!string.IsNullOrWhiteSpace(projectFolder) && Directory.Exists(projectFolder))
+        {
+            AddRoot(Path.Combine(projectFolder, ".claude", "skills"), "Proyecto · Claude", maxDepth: 5);
+            AddRoot(Path.Combine(projectFolder, ".claude", "commands"), "Proyecto · Comandos", includeCommands: true, maxDepth: 3);
+            AddRoot(Path.Combine(projectFolder, ".agents", "skills"), "Proyecto", maxDepth: 5);
+            AddRoot(Path.Combine(projectFolder, ".codex", "skills"), "Proyecto · Codex", maxDepth: 5);
+            AddRoot(Path.Combine(projectFolder, ".cursor", "skills"), "Proyecto", maxDepth: 4);
+            AddRoot(Path.Combine(projectFolder, ".gemini", "skills"), "Proyecto", maxDepth: 4);
+            AddRoot(Path.Combine(projectFolder, "skills"), "Proyecto", maxDepth: 4);
+        }
+
         if (!string.IsNullOrWhiteSpace(customFolder) && Directory.Exists(customFolder))
         {
-            roots.Add((customFolder, "Carpeta elegida"));
+            AddRoot(customFolder, "Carpeta elegida", includeCommands: false, maxDepth: 5);
         }
         else
         {
@@ -428,70 +455,109 @@ internal static partial class BenchmarkStore
             for (DirectoryInfo? dir = new(AppContext.BaseDirectory); dir != null; dir = dir.Parent)
             {
                 var nested = Path.Combine(dir.FullName, "skills", "skills");
-                if (Directory.Exists(nested)) { roots.Add((nested, "Local")); break; }
+                if (Directory.Exists(nested)) { AddRoot(nested, "Local", maxDepth: 4); break; }
                 var direct = Path.Combine(dir.FullName, "skills");
-                if (Directory.Exists(direct) && File.Exists(Path.Combine(direct, "README.md"))) { roots.Add((direct, "Local")); break; }
+                if (Directory.Exists(direct) && File.Exists(Path.Combine(direct, "README.md"))) { AddRoot(direct, "Local", maxDepth: 4); break; }
             }
             var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            foreach (var (sub, label) in new[]
-            {
-                (Path.Combine(profile, ".agents", "skills"), "Agentes"),
-                (Path.Combine(profile, ".codex", "skills"), "Codex"),
-                (Path.Combine(profile, ".gemini", "antigravity", "skills"), "Antigravity"),
-                (Path.Combine(profile, ".claude", "skills"), "Claude Code"),
-            })
-            {
-                if (Directory.Exists(sub)) roots.Add((sub, label));
-            }
+            var claudeHome = AppConfig.Current.ResolveClaudeHome();
+            AddRoot(Path.Combine(claudeHome, "skills"), "Claude Code", maxDepth: 5);
+            AddRoot(Path.Combine(claudeHome, "commands"), "Claude · Comandos", includeCommands: true, maxDepth: 3);
+            AddRoot(Path.Combine(claudeHome, "plugins", "cache"), "Claude · Plugins", maxDepth: 6);
+            AddRoot(Path.Combine(profile, ".claude", "skills"), "Claude Code", maxDepth: 5);
+            AddRoot(Path.Combine(profile, ".claude", "commands"), "Claude · Comandos", includeCommands: true, maxDepth: 3);
+            AddRoot(Path.Combine(profile, ".claude", "plugins", "cache"), "Claude · Plugins", maxDepth: 6);
+            AddRoot(Path.Combine(profile, ".agents", "skills"), "Agentes", maxDepth: 5);
+            AddRoot(Path.Combine(profile, ".codex", "skills"), "Codex", maxDepth: 5);
+            AddRoot(Path.Combine(profile, ".gemini", "antigravity", "skills"), "Antigravity", maxDepth: 5);
         }
 
         var found = new List<SkillOption>();
         var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var (rootPath, sourceLabel) in roots)
+        var seenIdentity = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (rootPath, sourceLabel, includeCommands, maxDepth) in roots)
         {
-            ScanSkillsDirectory(rootPath, rootPath, sourceLabel, depth: 0, found, seenPaths);
-            if (found.Count >= 100) break;
+            var visitedDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            ScanSkillsDirectory(rootPath, rootPath, sourceLabel, includeCommands, depth: 0, maxDepth, found, seenPaths, seenIdentity, visitedDirs);
+            if (found.Count >= MaxDiscoveredSkills) break;
         }
-        return found.OrderBy(s => s.Group, TextOrder).ThenBy(s => s.Name, TextOrder).ToArray();
+        return found
+            .OrderByDescending(s => s.SourceLabel.StartsWith("Proyecto", StringComparison.Ordinal))
+            .ThenBy(s => s.Group, TextOrder)
+            .ThenBy(s => s.Name, TextOrder)
+            .ToArray();
     }
 
-    private static void ScanSkillsDirectory(string rootPath, string dir, string sourceLabel, int depth, List<SkillOption> found, HashSet<string> seenPaths)
+    private static string ResolveCanonicalDirectory(DirectoryInfo info)
     {
-        if (depth > 4 || found.Count >= 100) return;
+        try
+        {
+            if (info.Attributes.HasFlag(FileAttributes.ReparsePoint) && info.ResolveLinkTarget(returnFinalTarget: true) is { } target)
+                return Path.GetFullPath(target.FullName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) { }
+        return Path.GetFullPath(info.FullName);
+    }
+
+    private static void TryAddSkillFile(
+        string rootPath, string filePath, string skillName, string groupDir, string sourceLabel,
+        List<SkillOption> found, HashSet<string> seenPaths, HashSet<string> seenIdentity)
+    {
+        if (found.Count >= MaxDiscoveredSkills) return;
+        var cleanName = skillName.Trim();
+        if (!SafeSkillDirPattern.IsMatch(cleanName)) return;
+        var full = Path.GetFullPath(filePath);
+        if (!seenPaths.Add(full)) return;
+        var bytes = File.ReadAllBytes(full);
+        if (bytes.Length == 0 || bytes.Length > MaxSkillFileBytes) return;
+        var hash = Convert.ToHexString(SHA256.HashData(bytes));
+        // Avoid duplicate entries when ~/.claude/skills/<x> symlinks directly to ~/.agents/skills/<x>
+        if (!seenIdentity.Add($"{cleanName}\0{hash}")) return;
+        var rel = Path.GetRelativePath(rootPath, groupDir);
+        var parts = rel.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var group = parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[0]) && parts[0] != "."
+            ? $"{sourceLabel} · {parts[0]}"
+            : sourceLabel;
+        found.Add(new SkillOption(cleanName, full, hash, sourceLabel, group));
+    }
+
+    private static void ScanSkillsDirectory(
+        string rootPath, string dir, string sourceLabel, bool includeCommands,
+        int depth, int maxDepth, List<SkillOption> found, HashSet<string> seenPaths,
+        HashSet<string> seenIdentity, HashSet<string> visitedDirs)
+    {
+        if (depth > maxDepth || found.Count >= MaxDiscoveredSkills) return;
         try
         {
             var info = new DirectoryInfo(dir);
-            if (info.Attributes.HasFlag(FileAttributes.ReparsePoint)) return;
+            if (!info.Exists) return;
+            var canonical = ResolveCanonicalDirectory(info);
+            if (!visitedDirs.Add(canonical)) return;
+
             var skillFile = Path.Combine(dir, "SKILL.md");
             if (File.Exists(skillFile))
             {
-                var full = Path.GetFullPath(skillFile);
-                if (seenPaths.Add(full))
-                {
-                    var name = Path.GetFileName(dir);
-                    if (SafeSkillDirPattern.IsMatch(name))
-                    {
-                        var bytes = File.ReadAllBytes(full);
-                        if (bytes.Length > 0 && bytes.Length <= 128 * 1024)
-                        {
-                            var hash = Convert.ToHexString(SHA256.HashData(bytes));
-                            var rel = Path.GetRelativePath(rootPath, dir);
-                            var parts = rel.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-                            var group = parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[0]) && parts[0] != "."
-                                ? parts[0]
-                                : sourceLabel;
-                            found.Add(new SkillOption(name, full, hash, sourceLabel, group));
-                        }
-                    }
-                }
+                TryAddSkillFile(rootPath, skillFile, Path.GetFileName(dir), dir, sourceLabel, found, seenPaths, seenIdentity);
                 return;
             }
+
+            if (includeCommands)
+            {
+                foreach (var mdFile in Directory.EnumerateFiles(dir, "*.md"))
+                {
+                    var stem = Path.GetFileNameWithoutExtension(mdFile);
+                    if (string.Equals(stem, "README", StringComparison.OrdinalIgnoreCase)) continue;
+                    TryAddSkillFile(rootPath, mdFile, stem, dir, sourceLabel, found, seenPaths, seenIdentity);
+                    if (found.Count >= MaxDiscoveredSkills) return;
+                }
+            }
+
             foreach (var child in Directory.EnumerateDirectories(dir))
             {
                 var leaf = Path.GetFileName(child);
-                if (leaf.StartsWith('.') || leaf is "node_modules" or "bin" or "obj") continue;
-                ScanSkillsDirectory(rootPath, child, sourceLabel, depth + 1, found, seenPaths);
-                if (found.Count >= 100) return;
+                if (leaf.StartsWith('.') || leaf is "node_modules" or "bin" or "obj" or "__pycache__") continue;
+                ScanSkillsDirectory(rootPath, child, sourceLabel, includeCommands, depth + 1, maxDepth, found, seenPaths, seenIdentity, visitedDirs);
+                if (found.Count >= MaxDiscoveredSkills) return;
             }
         }
         catch (IOException) { }

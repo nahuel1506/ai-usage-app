@@ -73,7 +73,6 @@ public partial class MainWindow
         view.RunTab.AddVersusContenderRequested += AddVersusContender;
         view.RunTab.SweepBaseModelEffortsRequested += SweepBaseModelEfforts;
         view.RunTab.ResetVersusSlotsRequested += ResetVersusSlots;
-        view.RunTab.SelectGlobalSkillsModeRequested += SelectGlobalSkillsMode;
         view.RunTab.SelectBenchmarkTimeoutPresetRequested += SelectBenchmarkTimeoutPreset;
         view.RunTab.StepBenchmarkRoundsRequested += StepBenchmarkRounds;
         view.RunTab.EditBenchmarkRoundsRequested += EditBenchmarkRounds;
@@ -104,7 +103,6 @@ public partial class MainWindow
         view.RunTab.TogglePauseAllBenchmarksRequested += TogglePauseAllBenchmarks;
         view.RunTab.StopBenchmarkSuiteRequested += StopBenchmarkSuite;
         view.RunTab.ToggleBenchmarkQuotaPauseRequested += ToggleBenchmarkQuotaPause;
-        view.RunTab.ToggleBenchmarkSkillCheckRequested += ToggleBenchmarkSkillCheck;
         view.RunTab.SelectBenchmarkQuotaPausePctRequested += SelectBenchmarkQuotaPausePct;
         view.RunTab.SelectBenchmarkTaskRequested += SelectBenchmarkTask;
         view.RunTab.TaskMode.SelectionChanged += (_, args) =>

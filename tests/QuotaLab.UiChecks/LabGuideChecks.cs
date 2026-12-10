@@ -21,7 +21,7 @@ internal static class LabGuideChecks
         var editor = new LabEditorController(lab, service, results) { Statistics = statistics };
         var skillA = new SkillOption("Diseñar", "a/SKILL.md", "hash-a", "Local", "Diseño");
         var skillB = new SkillOption("Revisar", "b/SKILL.md", "hash-b", "Local", "Código");
-        editor.LoadCatalog = _ => Task.FromResult<(VersusOption[], SkillOption[])>(([
+        editor.LoadCatalog = (_, _) => Task.FromResult<(VersusOption[], SkillOption[])>(([
             new("a", ProviderKind.Codex, "gpt", "GPT", "Ejemplo", "low", "Bajo", "modelo"),
             new("b", ProviderKind.Codex, "gpt", "GPT", "Ejemplo", "medium", "Medio", "modelo")], [skillA, skillB]));
         T Find<T>(string name) where T : FrameworkElement => lab.FindName(name) as T
@@ -30,10 +30,12 @@ internal static class LabGuideChecks
         if (lab.StartButton.Content as string != "Iniciar prueba" || lab.StartButton.Visibility != Visibility.Visible ||
             lab.ExitButton.Content as string != "Volver a la biblioteca" || lab.StartButton.IsEnabled)
             throw new Exception("El formulario debe ofrecer iniciar la prueba y volver a la biblioteca desde la primera vista.");
-        foreach (var element in new FrameworkElement[] { lab.SourceBox, lab.Prompt, lab.CandidatesPanel, lab.StartButton })
+        foreach (var element in new FrameworkElement[] { lab.SourceBox, lab.CopiesDirBox, lab.Prompt, lab.CandidatesPanel, lab.StartButton })
             for (FrameworkElement? parent = element; parent != null; parent = parent.Parent as FrameworkElement)
                 if (parent.Visibility != Visibility.Visible || parent is Expander { IsExpanded: false })
                     throw new Exception($"El formulario de proyecto oculta {element.Name} en otro paso.");
+        if (lab.UseDocker.IsChecked == true || lab.DockerPanel.Visibility == Visibility.Visible)
+            throw new Exception("El modo predeterminado debe trabajar con copias locales aisladas sin exigir Docker.");
         if (Find<Expander>("AutomatedChecks").IsExpanded || !lab.EvaluationHint.Text.Contains("tu entorno"))
             throw new Exception("La guía debe priorizar que el usuario pruebe las copias en su entorno.");
         if (lab.Blind.IsChecked != true || lab.UseCriteria.IsChecked == true || lab.ProjectTests.IsChecked == true ||
@@ -61,6 +63,17 @@ internal static class LabGuideChecks
         lab.Prompt.Text = "Ajustá el orden";
         lab.Prompt.Text = "Reordenar los filtros";
         if (lab.ExperimentName.Text != "Ejemplo") throw new Exception("Una edición de la consigna pisó el nombre elegido.");
+        // Verify native mode saves cleanly without requiring Docker and preserves custom CopiesDir
+        var nativeCopiesDir = Path.Combine(Path.GetTempPath(), "quotalab-test-copies-" + Guid.NewGuid().ToString("N")[..8]);
+        lab.CopiesDirBox.Text = nativeCopiesDir;
+        Click("SaveButton");
+        var nativeSaved = service.Templates().Single();
+        if (nativeSaved.Mode != "native" || nativeSaved.Image.Length != 0 || nativeSaved.CopiesDir != nativeCopiesDir)
+            throw new Exception("El borrador nativo debe usar mode='native', sin imagen Docker y conservar la carpeta de copias elegida.");
+        File.Delete(Path.Combine(AppConfig.Current.DataDir, "laboratory", "templates.json"));
+
+        // Enable optional Docker mode and verify Docker-specific validations
+        lab.UseDocker.IsChecked = true;
         lab.Hidden.IsChecked = true;
         lab.HiddenFolder.Text = "pruebas";
         foreach (var command in new[] { "npm test", "pytest _hidden_eval_copia" })
@@ -72,7 +85,7 @@ internal static class LabGuideChecks
         }
         lab.HiddenCommand.Text = "python3 -m unittest discover -s _hidden_eval";
         if (lab.StartButton.IsEnabled || !lab.SummaryCount.Text.Contains("2 copias"))
-            throw new Exception("Para iniciar hace falta validar Docker y contar las propuestas del catálogo.");
+            throw new Exception("Con Docker activo hace falta validar Docker y contar las propuestas del catálogo.");
         var delivery = Find<ListBox>("Delivery");
         var mode = Find<ListBox>("Protocol");
         var steps = Find<TextBox>("MaxStepsBox");
@@ -181,7 +194,37 @@ internal static class LabGuideChecks
         if (statistics.ModelStats.Items.Count != 6)
             throw new Exception("El historial no debe promediar las revisiones con las ediciones ni mezclar los protocolos.");
         CheckManualReview(example);
+        CheckProjectSkillDiscovery();
         Console.WriteLine("OK · Laboratorio, proyecto en una vista y revisión a ciegas");
+    }
+
+    private static void CheckProjectSkillDiscovery()
+    {
+        var tempProj = Path.Combine(Path.GetTempPath(), "ql-skills-proj-" + Guid.NewGuid().ToString("N")[..8]);
+        try
+        {
+            var claudeSkillDir = Path.Combine(tempProj, ".claude", "skills", "landing-redesign");
+            var claudeCmdDir = Path.Combine(tempProj, ".claude", "commands");
+            var agentsSkillDir = Path.Combine(tempProj, ".agents", "skills", "diseño-ui");
+            Directory.CreateDirectory(claudeSkillDir);
+            Directory.CreateDirectory(claudeCmdDir);
+            Directory.CreateDirectory(agentsSkillDir);
+            File.WriteAllText(Path.Combine(claudeSkillDir, "SKILL.md"), "# Landing Redesign\nUsar tipografía clara.");
+            File.WriteAllText(Path.Combine(claudeCmdDir, "auditar-ux.md"), "# Auditar UX\nRevisar contraste.");
+            File.WriteAllText(Path.Combine(agentsSkillDir, "SKILL.md"), "# Diseño UI\nMantener consistencia.");
+
+            var discovered = QuotaLab.Modules.Benchmarks.Storage.BenchmarkStore.DiscoverSkills(projectFolder: tempProj);
+            if (!discovered.Any(s => s.Name == "landing-redesign" && s.SourceLabel.StartsWith("Proyecto", StringComparison.Ordinal)))
+                throw new Exception("DiscoverSkills no encontró .claude/skills del proyecto.");
+            if (!discovered.Any(s => s.Name == "auditar-ux" && s.SourceLabel.StartsWith("Proyecto", StringComparison.Ordinal)))
+                throw new Exception("DiscoverSkills no encontró .claude/commands/*.md del proyecto.");
+            if (!discovered.Any(s => s.Name == "diseño-ui" && s.SourceLabel.StartsWith("Proyecto", StringComparison.Ordinal)))
+                throw new Exception("DiscoverSkills no encontró .agents/skills con caracteres Unicode del proyecto.");
+        }
+        finally
+        {
+            if (Directory.Exists(tempProj)) Directory.Delete(tempProj, true);
+        }
     }
 
     private static void CheckCandidateRows(LabView view, LabEditorController editor, LabService service, LabSpec saved,
@@ -213,24 +256,28 @@ internal static class LabGuideChecks
             view.UpdateLayout();
         }
         LabCandidateRow Row(int i) => Descendants<LabCandidateRow>(view.CandidatesPanel).ElementAt(i);
-        foreach (var width in new[] { 560, 1000 })
+        foreach (var width in new[] { 560, 1040 })
         {
             Layout(width);
             var compact = width == 560;
             var first = Row(0);
-            if ((view.CandidateHeaders.Visibility == Visibility.Collapsed) != compact ||
-                (Grid.GetRow(first.SkillsField) > Grid.GetRow(first.EffortField)) != compact || first.SkillSearch.ActualWidth < 80 ||
-                first.ModelPicker.ActualWidth < 80 || first.EffortField.Children.OfType<ListBox>().Single().Items.Count != 2)
-                throw new Exception($"No se pueden configurar modelo, esfuerzo y skills a {width}px.");
+            if ((Grid.GetRow(first.EffortField) > 0) != compact || first.PickSkillsButton.ActualWidth < 80 ||
+                first.ProviderPicker.ActualWidth < 80 || first.ModelPicker.ActualWidth < 80 ||
+                first.EffortField.Children.OfType<ListBox>().Single().Items.Count != 2)
+                throw new Exception($"No se pueden configurar proveedor, modelo, esfuerzo y skills a {width}px.");
         }
         var firstRow = Row(0);
-        firstRow.SkillSearch.Text = "Diseñar";
-        Layout(1000);
-        if (firstRow.Suggestions.Items.Count != 1 || Row(1).Matches.Visibility != Visibility.Collapsed)
-            throw new Exception("Buscar una skill modificó otra fila o mostró resultados sin filtrar.");
-        var suggestion = (ListBoxItem)firstRow.Suggestions.ItemContainerGenerator.ContainerFromIndex(0);
-        firstRow.Suggestions.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
-            { RoutedEvent = UIElement.PreviewMouseLeftButtonUpEvent, Source = suggestion });
+        var firstParticipant = (LabParticipant)firstRow.DataContext;
+        // Verify shared SkillPickerDialog filters, multi-selects, and shows selected chips at the bottom
+        var picker = new SkillPickerDialog("Elegir skills", firstParticipant.AvailableSkills, [], allowApplyAll: true);
+        picker.SearchBox.Text = "Diseñar";
+        if (picker.SkillsGrid.Items.Count != 1 || picker.SelectedChipsScroll.Visibility == Visibility.Visible)
+            throw new Exception("El modal de skills debe filtrar por texto y comenzar sin seleccionadas.");
+        picker.ToggleVisibleButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (picker.SelectedSkills.Length != 1 || picker.SelectedChipsScroll.Visibility != Visibility.Visible ||
+            !picker.SelectedBarTitle.Text.Contains("(1)"))
+            throw new Exception("Tildar en el modal debe mostrar las seleccionadas inmediatamente en la barra inferior.");
+        firstParticipant.SetSkills(picker.SelectedSkills);
         Click(view.SaveButton);
         if (!view.Message.Text.Contains("idénticas")) throw new Exception("La skill seleccionada no se asignó a su configuración.");
         Layout(1000);
@@ -245,7 +292,7 @@ internal static class LabGuideChecks
             throw new Exception("Se aceptaron dos configuraciones idénticas.");
         editor.ImportProject(saved with { Candidates = candidates });
         var catalog = editor.LoadCatalog;
-        editor.LoadCatalog = async reload => ((await catalog(reload)).Options, [skillB]);
+        editor.LoadCatalog = async (reload, project) => ((await catalog(reload, project)).Options, [skillB]);
         Click(view.ReloadButton);
         Click(view.SaveButton);
         if (!view.Message.Text.Contains("no están disponibles"))

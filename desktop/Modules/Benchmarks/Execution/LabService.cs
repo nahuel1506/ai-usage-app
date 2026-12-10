@@ -47,10 +47,18 @@ internal sealed class LabService(BenchmarkRunHooks hooks)
                 throw new InvalidOperationException("La ubicación del laboratorio no puede atravesar un enlace.");
     }
 
+    internal string DefaultCopiesBaseDir => Path.Combine(Path.GetDirectoryName(root)!, "Copias de pruebas");
+
     private void Check(LabSpec spec)
     {
         Protect(root, spec.Source);
         if (spec.HiddenDir.Length > 0) Protect(root, spec.HiddenDir);
+        if (!string.IsNullOrWhiteSpace(spec.CopiesDir))
+        {
+            Protect(spec.CopiesDir, spec.Source);
+            Protect(root, spec.CopiesDir);
+            if (spec.HiddenDir.Length > 0) Protect(spec.CopiesDir, spec.HiddenDir);
+        }
     }
 
     private static T Load<T>(string file) =>
@@ -176,10 +184,25 @@ internal sealed class LabService(BenchmarkRunHooks hooks)
         await worker.SendAsync(new { action = "export", root, id, slot, dest, patch, branch }, CancellationToken.None);
     });
 
+    private static string SafeFolderSlug(string raw)
+    {
+        var leaf = Path.GetFileName(Path.TrimEndingDirectorySeparator(raw));
+        if (string.IsNullOrWhiteSpace(leaf)) return "proyecto";
+        var invalid = Path.GetInvalidFileNameChars();
+        var cleaned = new string(leaf.Select(c => invalid.Contains(c) ? '-' : c).ToArray()).Trim(' ', '.', '-');
+        return string.IsNullOrWhiteSpace(cleaned) ? "proyecto" : cleaned[..Math.Min(cleaned.Length, 48)];
+    }
+
     private string CopiesFolder(LabExperiment experiment)
     {
         if (!Guid.TryParseExact(experiment.Id, "N", out _)) throw new ArgumentException("Experimento desconocido.");
-        return Path.Combine(Path.GetDirectoryName(root)!, "Copias de pruebas",
+        if (!string.IsNullOrWhiteSpace(experiment.Spec.CopiesDir))
+        {
+            var baseDir = Path.GetFullPath(experiment.Spec.CopiesDir.Trim());
+            var slug = SafeFolderSlug(experiment.Spec.Source);
+            return Path.Combine(baseDir, $"{slug}-{experiment.Created.LocalDateTime:yyyyMMdd-HHmm}-{experiment.Id[..6]}");
+        }
+        return Path.Combine(DefaultCopiesBaseDir,
             $"{experiment.Created.LocalDateTime:yyyyMMdd-HHmm}-{experiment.Id}");
     }
 
@@ -324,7 +347,10 @@ internal sealed class LabService(BenchmarkRunHooks hooks)
             };
         }
         token.ThrowIfCancellationRequested();
-        progress.Report("Comprobando Docker y preparando la base común de las propuestas…");
+        var isNative = string.Equals(spec.Mode, "native", StringComparison.OrdinalIgnoreCase);
+        progress.Report(isNative
+            ? "Preparando copia base inmutable del proyecto…"
+            : "Comprobando Docker y preparando la base común de las propuestas…");
         JsonElement prepared;
         try
         {
@@ -384,6 +410,19 @@ internal sealed class LabService(BenchmarkRunHooks hooks)
                 token.ThrowIfCancellationRequested();
             }
             experiment = experiment with { Status = experiment.Results.Any(r => r.Error.Length > 0) ? "Con errores" : "Finalizado" };
+            if (!spec.ReviewOnly && experiment.Results.Any(CopyAvailable))
+            {
+                try
+                {
+                    progress.Report("Guardando las copias separadas en la carpeta elegida…");
+                    var savedDir = await SaveOrFindCopiesAsync(experiment);
+                    progress.Report($"Copias guardadas en: {savedDir}");
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+                {
+                    progress.Report($"No se pudieron exportar automáticamente las copias ({ex.Message}). Podés abrirlas desde Resultados.");
+                }
+            }
             return experiment;
         }
         finally

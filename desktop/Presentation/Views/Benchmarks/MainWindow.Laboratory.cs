@@ -46,7 +46,7 @@ public partial class MainWindow
         labEditor.GetBlocker = () => benchmarkSuiteRunning ? "Terminá la serie de Pruebas antes de iniciar el experimento."
             : closing || applyingUpdate || installingRuntimeId is not null || installingAntigravityReader
                 ? "Esperá a que termine la operación en curso." : null;
-        labEditor.LoadCatalog = async reload =>
+        labEditor.LoadCatalog = async (reload, projectFolder) =>
         {
             await EnsureVersusCatalogsAsync(reload);
             var options = VersusEngine.CollectOptions(AnalyticsByProvider(), [], versusLiveCatalogs)
@@ -55,7 +55,12 @@ public partial class MainWindow
                 .ThenByDescending(o => o.EffortRaw == "medium")
                 .ToArray();
             var folder = benchmarkSkillsFolder;
-            return (options, await Task.Run(() => BenchmarkStore.DiscoverSkills(folder)));
+            return (options, await Task.Run(() => BenchmarkStore.DiscoverSkills(folder, projectFolder)));
+        };
+        labEditor.DiscoverProjectSkills = projectFolder =>
+        {
+            var folder = benchmarkSkillsFolder;
+            return Task.Run(() => BenchmarkStore.DiscoverSkills(folder, projectFolder));
         };
         labEditor.RunningChanged += running =>
         {

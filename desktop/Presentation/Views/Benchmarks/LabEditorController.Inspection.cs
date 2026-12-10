@@ -11,7 +11,7 @@ internal sealed partial class LabEditorController
     private string inspectionError = "";
 
     private bool CanStart => ready && !loading && participants.Count > 0 && CandidateError == null &&
-        !string.IsNullOrWhiteSpace(view.Prompt.Text) && IsImageReady && HiddenCommandValid && inspection is
+        !string.IsNullOrWhiteSpace(view.Prompt.Text) && IsEnvironmentReady && HiddenCommandValid && inspection is
         { Hash.Length: > 0, Level: "ready" or "partial" or "review" };
 
     // Never read files or run project scripts from the editor. The worker inspects a temporary copy.
@@ -57,9 +57,9 @@ internal sealed partial class LabEditorController
         view.InspectionPanel.Visibility = view.SourceBox.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         var status = current?.Level switch
         {
-            null => inspecting is null ? "No se pudo leer la base" : "Comprobando los archivos para la copia…",
-            "ready" or "partial" or "review" => $"Base lista para copiar · {current.Files:N0} archivos",
-            _ => "Revisá la carpeta del proyecto"
+            null => inspecting is null ? "No se pudo leer la base" : "Analizando archivos…",
+            "ready" or "partial" or "review" => $"{current.Files:N0} archivos listos",
+            _ => "Revisá la carpeta"
         };
         var error = inspectionError.Length > 0 || current?.Level == "blocked";
         view.InspectionLine.Text = status;

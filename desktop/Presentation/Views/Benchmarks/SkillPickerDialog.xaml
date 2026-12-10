@@ -1,0 +1,278 @@
+<Window x:Class="QuotaLab.Presentation.Views.Benchmarks.SkillPickerDialog"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:local="clr-namespace:QuotaLab.Presentation.Shared"
+        Title="Elegir skills"
+        Width="780" Height="590" MinWidth="540" MinHeight="420"
+        WindowStartupLocation="CenterOwner"
+        ResizeMode="CanResize"
+        Background="{DynamicResource BgSurface}"
+        Foreground="{DynamicResource TextPrimary}"
+        UseLayoutRounding="True" SnapsToDevicePixels="True">
+    <Window.Resources>
+        <Style x:Key="SkillSourceItem" TargetType="ListBoxItem">
+            <Setter Property="Foreground" Value="{DynamicResource TextMuted}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBoxItem">
+                        <Border x:Name="Row" CornerRadius="7" Padding="10,7" Margin="0,1" Background="Transparent">
+                            <DockPanel LastChildFill="True">
+                                <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Style="{StaticResource Meta}"
+                                           FontSize="11.5" Margin="6,0,0,0" VerticalAlignment="Center"/>
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Ellipse Width="7" Height="7" Margin="0,0,7,0" Fill="{DynamicResource AccentSuccess}">
+                                        <Ellipse.Style>
+                                            <Style TargetType="Ellipse">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsProject}" Value="True">
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Ellipse.Style>
+                                    </Ellipse>
+                                    <TextBlock Text="{Binding Label}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </DockPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource BgHover}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+                            </Trigger>
+                            <Trigger Property="IsSelected" Value="True">
+                                <Setter TargetName="Row" Property="Background" Value="{DynamicResource BgSurfaceTint}"/>
+                                <Setter Property="Foreground" Value="{DynamicResource AccentPrimary}"/>
+                                <Setter Property="FontWeight" Value="SemiBold"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="SkillCardCheck" TargetType="CheckBox">
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Margin" Value="0,0,8,8"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Border x:Name="Card" CornerRadius="9" Padding="11,9"
+                                Background="{DynamicResource BgCanvas}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1">
+                            <DockPanel LastChildFill="True">
+                                <Border x:Name="Box" DockPanel.Dock="Left" Width="16" Height="16" CornerRadius="4"
+                                        Margin="0,1,10,0" VerticalAlignment="Top"
+                                        Background="{DynamicResource BgSurface}" BorderBrush="{DynamicResource ControlBorder}" BorderThickness="1.2">
+                                    <Path x:Name="Tick" Data="M3,8.5 L6.5,12 L13,4.5" Width="11" Height="11" Stretch="Uniform"
+                                          Stroke="{DynamicResource OnAccent}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                          Visibility="Collapsed"/>
+                                </Border>
+                                <ContentPresenter VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Card" Property="Background" Value="{DynamicResource BgHover}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Card" Property="Background" Value="{DynamicResource BgSurfaceTint}"/>
+                                <Setter TargetName="Card" Property="BorderBrush" Value="{DynamicResource BorderTint}"/>
+                                <Setter TargetName="Box" Property="Background" Value="{DynamicResource AccentPrimary}"/>
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource AccentPrimary}"/>
+                                <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <!-- Header -->
+        <Border Grid.Row="0" Padding="20,14" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,0,1">
+            <DockPanel LastChildFill="True">
+                <StackPanel x:Name="FolderTools" DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Visibility="Collapsed">
+                    <Button x:Name="ChangeFolderButton" Content="Cambiar carpeta…" Click="ChangeFolderClick" Padding="9,5" FontSize="12" Margin="0,0,6,0"
+                            local:Ui.HeaderIcon="{StaticResource IconFolderGeo}" ContentTemplate="{StaticResource ActionCaption}"/>
+                    <Button x:Name="ReloadButton" Click="ReloadClick" Style="{StaticResource TitleIconButton}"
+                            ToolTip="Actualizar skills" AutomationProperties.Name="Actualizar skills">
+                        <Path Data="{StaticResource IconRefreshGeo}" Width="14" Height="14" Stretch="Uniform" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.5"/>
+                    </Button>
+                </StackPanel>
+                <StackPanel>
+                    <TextBlock x:Name="DialogTitle" Text="Elegir skills" FontSize="17" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="DialogSubtitle" Style="{StaticResource Meta}" Margin="0,2,0,0"/>
+                </StackPanel>
+            </DockPanel>
+        </Border>
+
+        <!-- 2-Column Catalog Body -->
+        <Grid Grid.Row="1">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="184"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
+
+            <!-- Left Source Filter Rail -->
+            <Border Grid.Column="0" Background="{DynamicResource BgCanvas}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,1,0" Padding="10,12">
+                <DockPanel>
+                    <TextBlock DockPanel.Dock="Top" Text="Origen" Style="{StaticResource Meta}" FontSize="11.5" FontWeight="SemiBold" Margin="10,0,0,6"/>
+                    <ListBox x:Name="SourceFilterList" Background="Transparent" BorderThickness="0" Padding="0"
+                             ItemContainerStyle="{StaticResource SkillSourceItem}"
+                             SelectionChanged="SourceFilterChanged"
+                             ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                             AutomationProperties.Name="Filtrar skills por origen"/>
+                </DockPanel>
+            </Border>
+
+            <!-- Right Search + 2-Column Skill Grid -->
+            <Grid Grid.Column="1" Margin="16,12,16,10">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="*"/>
+                </Grid.RowDefinitions>
+
+                <DockPanel Margin="0,0,0,10" LastChildFill="True">
+                    <Button x:Name="ToggleVisibleButton" DockPanel.Dock="Right" Content="Tildar visibles" Click="ToggleVisibleClick"
+                            Padding="11,6" FontSize="12" Margin="8,0,0,0"/>
+                    <Grid>
+                        <TextBox x:Name="SearchBox" Padding="28,6,26,6" TextChanged="SearchChanged"
+                                 AutomationProperties.Name="Buscar skill por nombre o carpeta"/>
+                        <Path Data="{StaticResource IconSearchGeo}" Width="13" Height="13" Stretch="Uniform"
+                              Stroke="{DynamicResource TextMuted}" StrokeThickness="1.5" IsHitTestVisible="False"
+                              HorizontalAlignment="Left" VerticalAlignment="Center" Margin="9,0,0,0"/>
+                        <TextBlock Text="Buscar skill…" Margin="29,0,26,0" IsHitTestVisible="False" VerticalAlignment="Center">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource Meta}">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Text, ElementName=SearchBox}" Value="">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                        <Button x:Name="ClearSearchButton" Content="×" Style="{StaticResource SegmentButton}" Padding="6,1"
+                                HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,3,0" Visibility="Collapsed"
+                                Click="ClearSearchClick" ToolTip="Borrar búsqueda" AutomationProperties.Name="Borrar búsqueda"/>
+                    </Grid>
+                </DockPanel>
+
+                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <StackPanel>
+                        <ItemsControl x:Name="SkillsGrid">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <UniformGrid Columns="2" VerticalAlignment="Top"/>
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <CheckBox Style="{StaticResource SkillCardCheck}"
+                                              IsChecked="{Binding IsSelected, Mode=TwoWay}"
+                                              Checked="SkillCardToggled" Unchecked="SkillCardToggled"
+                                              ToolTip="{Binding DetailHint}"
+                                              AutomationProperties.Name="{Binding Name}">
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Name}" FontSize="12.5" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                            <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                                <Ellipse Width="6" Height="6" Margin="0,0,5,0" Fill="{DynamicResource AccentSuccess}" VerticalAlignment="Center">
+                                                    <Ellipse.Style>
+                                                        <Style TargetType="Ellipse">
+                                                            <Setter Property="Visibility" Value="Collapsed"/>
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsProject}" Value="True">
+                                                                    <Setter Property="Visibility" Value="Visible"/>
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </Ellipse.Style>
+                                                </Ellipse>
+                                                <TextBlock Text="{Binding Group}" Style="{StaticResource Meta}" FontSize="11" TextTrimming="CharacterEllipsis"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </CheckBox>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock x:Name="EmptyStateText" Text="No se encontraron skills con ese filtro."
+                                   Style="{StaticResource Meta}" Margin="4,16" Visibility="Collapsed"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </Grid>
+        </Grid>
+
+        <!-- Always-Visible Selected Skills Bar at Bottom -->
+        <Border Grid.Row="2" Background="{DynamicResource BgCanvas}" BorderBrush="{DynamicResource BorderSubtle}"
+                BorderThickness="0,1,0,0" Padding="20,10,20,10">
+            <StackPanel>
+                <DockPanel Margin="0,0,0,6">
+                    <Button x:Name="ClearAllSelectedButton" DockPanel.Dock="Right" Content="Limpiar todo" Click="ClearAllSelectedClick"
+                            Style="{StaticResource SegmentButton}" Padding="6,2" FontSize="11.5" Visibility="Collapsed"/>
+                    <TextBlock x:Name="SelectedBarTitle" Text="Seleccionadas (0)" FontSize="12" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                </DockPanel>
+                <TextBlock x:Name="SelectedEmptyHint" Text="Todavía no elegiste ninguna skill. Marcá las que quieras arriba."
+                           Style="{StaticResource Meta}" FontSize="11.5"/>
+                <ScrollViewer x:Name="SelectedChipsScroll" MaxHeight="76" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="Collapsed">
+                    <ItemsControl x:Name="SelectedChipsPanel">
+                        <ItemsControl.ItemsPanel>
+                            <ItemsPanelTemplate>
+                                <WrapPanel/>
+                            </ItemsPanelTemplate>
+                        </ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <Button Click="RemoveSelectedChipClick" ToolTip="{Binding DetailHint}"
+                                        Margin="0,0,6,6" Padding="8,3" FontSize="11.5"
+                                        AutomationProperties.Name="{Binding RemoveLabel}">
+                                    <StackPanel Orientation="Horizontal">
+                                        <Ellipse Width="6" Height="6" Margin="0,0,6,0" Fill="{DynamicResource AccentSuccess}" VerticalAlignment="Center">
+                                            <Ellipse.Style>
+                                                <Style TargetType="Ellipse">
+                                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                                    <Style.Triggers>
+                                                        <DataTrigger Binding="{Binding IsProject}" Value="True">
+                                                            <Setter Property="Visibility" Value="Visible"/>
+                                                        </DataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Ellipse.Style>
+                                        </Ellipse>
+                                        <TextBlock Text="{Binding Name}" VerticalAlignment="Center"/>
+                                        <TextBlock Text=" ×" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center"/>
+                                    </StackPanel>
+                                </Button>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </ScrollViewer>
+            </StackPanel>
+        </Border>
+
+        <!-- Modal Footer -->
+        <Border Grid.Row="3" Padding="20,12" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                    <Button Content="Cancelar" IsCancel="True" Padding="14,7" Margin="0,0,8,0"/>
+                    <Button x:Name="ApplyButton" Content="Aplicar" IsDefault="True" Style="{StaticResource PrimaryButton}"
+                            Padding="16,7" Click="ApplyClick"/>
+                </StackPanel>
+                <Button x:Name="ApplyAllButton" Content="Aplicar a todos los modelos" Style="{StaticResource SubtleAccentButton}"
+                        Padding="12,7" Visibility="Collapsed" HorizontalAlignment="Left" Click="ApplyAllClick"/>
+            </DockPanel>
+        </Border>
+    </Grid>
+</Window>

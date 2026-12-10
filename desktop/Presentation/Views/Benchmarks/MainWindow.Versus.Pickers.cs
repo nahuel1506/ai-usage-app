@@ -1,5 +1,10 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Data;
+using System.Windows.Media;
+using System.Windows.Shapes;
+using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Presentation.Charts;
 using QuotaLab.Presentation.Shared;
@@ -11,16 +16,17 @@ public partial class MainWindow
 {
     private void RenderVersusContenderPickers(VersusOption[] options)
     {
-        // Always sync fixed header action buttons regardless of picker cache
         var usedKeys = new HashSet<string>(versusSlots.Select(s => s.OptionKey ?? ""), StringComparer.OrdinalIgnoreCase);
         var canAdd = !benchmarkSuiteRunning && !loadingVersusCatalogs
             && versusSlots.Count < VersusEngine.SlotLetters.Length
-            && versusOptions.Any(o => o.VariantId is not null && CanRunProvider(o.Provider) && !usedKeys.Contains(o.Key));
+            && options.Length > 0;
         var baseModelEfforts = BaseEffortOptions();
         var allBaseEffortsLoaded = baseModelEfforts.Length > 1
             && baseModelEfforts.All(e => usedKeys.Contains(e.Key))
             && versusSlots.Count == baseModelEfforts.Length;
 
+        if (RunUi.ModelsCountText is not null)
+            RunUi.ModelsCountText.Text = $"{versusSlots.Count} de {VersusEngine.SlotLetters.Length}";
         if (RunUi.AddVersusContenderBtn is not null)
             RunUi.AddVersusContenderBtn.IsEnabled = canAdd;
         if (RunUi.SweepAllEffortsBtn is not null)
@@ -35,30 +41,19 @@ public partial class MainWindow
                 RunUi.SweepAllEffortsBtn.ToolTip = $"Revisar los niveles de {main.Model} antes de cambiar las filas.";
                 RunUi.EffortPreviewText.Text = $"{main.Model}   ·   {string.Join("   ·   ", baseModelEfforts.Select(o => o.EffortLabel))}";
                 RunUi.EffortPreviewChange.Text = versusSlots.Count > 1
-                    ? "Se conserva A y se reemplazan las demás filas. Todos los niveles usarán las skills de A."
-                    : "Se agrega una fila por cada nivel adicional. Todas usarán las skills de A.";
+                    ? "Se conserva A y se reemplazan las demás filas. Todos los niveles conservarán las skills de A."
+                    : "Se agrega una fila por cada nivel adicional. Todas conservarán las skills de A.";
             }
         }
         if (RunUi.ResetVersusSlotsBtn is not null)
         {
-            RunUi.ResetVersusSlotsBtn.Visibility = VisibleWhen(versusSlots.Count > 2);
+            RunUi.ResetVersusSlotsBtn.Visibility = VisibleWhen(versusSlots.Count > 1);
             RunUi.ResetVersusSlotsBtn.IsEnabled = !benchmarkSuiteRunning;
         }
 
-        // Sync unified Skills segmented bar: Sin skills | Con skills | A/B | Por modelo
-        var showPerModelSkills = globalSkillsMode == "per_model";
-        RunUi.ApplySkillsPerModelBtn.Visibility = VisibleWhen(versusSlots.Count > 1 || showPerModelSkills);
-        Ui.ApplySegmentedSelection(globalSkillsMode,
-            RunUi.ApplySkillsOffBtn, RunUi.ApplySkillsOnBtn, RunUi.ApplySkillsAbBtn, RunUi.ApplySkillsPerModelBtn);
-        RunUi.ApplySkillsOffBtn.IsEnabled = RunUi.ApplySkillsOnBtn.IsEnabled =
-            RunUi.ApplySkillsAbBtn.IsEnabled = RunUi.ApplySkillsPerModelBtn.IsEnabled = !benchmarkSuiteRunning;
-
-        var needsSkills = AnySlotUsesSkills;
-        if (needsSkills && benchmarkSkillItems.Length == 0)
-            LoadBenchmarkSkills();
-        RunUi.BenchmarkSkillsPanel.Visibility = VisibleWhen(needsSkills);
-
-        var sigs = versusSlots.Select(slot => $"{slot.OptionKey}|{(int)slot.SkillMode}|{showPerModelSkills}").ToArray();
+        var firstHasSkills = versusSlots.Count > 0 && versusSlots[0].SkillPaths.Count > 0;
+        var sigs = versusSlots.Select(slot =>
+            $"{slot.OptionKey}|{slot.CanonicalSkillKey()}|{slot.CompareAB}|{firstHasSkills}").ToArray();
         if (renderedPickerSignatures.SequenceEqual(sigs) && renderedPickerOptions.SequenceEqual(options)
             && pickersWereLocked == benchmarkSuiteRunning && pickersWereLoading == loadingVersusCatalogs) return;
         renderedPickerSignatures = sigs;
@@ -69,10 +64,20 @@ public partial class MainWindow
         RunUi.EffortPreview.Visibility = Visibility.Collapsed;
         RunUi.VersusPickersGrid.Children.Clear();
 
-        var families = options
-            .GroupBy(o => o.FamilyKey, StringComparer.OrdinalIgnoreCase)
-            .Select(g => new VersusFamilyChoice(g.Key, g.First().FamilyLabel))
+        var providerChoices = options
+            .Select(o => o.Provider)
+            .Distinct()
+            .OrderBy(p => p switch { ProviderKind.Codex => 0, ProviderKind.ClaudeCode => 1, ProviderKind.Antigravity => 2, _ => 3 })
+            .Select(p => new VersusProviderChoice(p, p.DisplayName(), Ui.ProviderMarkKey(p)))
             .ToArray();
+
+        var brandedTemplate = (DataTemplate)FindResource("BrandedChoiceTemplate");
+
+        var skillNamesByPath = benchmarkSkillItems.Length > 0
+            ? benchmarkSkillItems.ToDictionary(i => i.Skill.FilePath, i => i.Skill, StringComparer.OrdinalIgnoreCase)
+            : (AnySlotUsesSkills
+                ? AvailableBenchmarkSkills().ToDictionary(s => s.FilePath, StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, SkillOption>(StringComparer.OrdinalIgnoreCase));
 
         for (var i = 0; i < versusSlots.Count; i++)
         {
@@ -82,93 +87,56 @@ public partial class MainWindow
             var currentOpt = options.FirstOrDefault(o => o.Key.Equals(slot.OptionKey, StringComparison.OrdinalIgnoreCase))
                 ?? options.FirstOrDefault();
 
-            ListBox? slotSkillPicker = null;
-            if (showPerModelSkills)
-            {
-                slotSkillPicker = new ListBox
-                {
-                    Style = Ui.FindStyle("InlineChoices"),
-                    ItemsSource = new[] { "Sin skills", "Con skills", "A/B" },
-                    SelectedIndex = (int)slot.SkillMode,
-                    IsEnabled = !benchmarkSuiteRunning,
-                    ToolTip = "Elegí si este modelo usa las skills compartidas o se compara con y sin ellas.",
-                };
-                slotSkillPicker.SelectionChanged += (_, args) =>
-                {
-                    if (Ui.RestoreRequiredChoice(slotSkillPicker, args)) return;
-                    var nextMode = (SkillMode)Math.Clamp(slotSkillPicker.SelectedIndex, 0, 2);
-                    if (slot.SkillMode == nextMode) return;
-                    slot.SkillMode = nextMode;
-                    if (nextMode != SkillMode.Without && benchmarkSkillItems.Length == 0)
-                        LoadBenchmarkSkills();
-                    SaveBenchmarkPreferences();
-                    RenderVersus();
-                };
-                System.Windows.Automation.AutomationProperties.SetName(slotSkillPicker, $"Skills de {letter}");
-            }
+            var selectedProvider = currentOpt is not null
+                ? providerChoices.FirstOrDefault(p => p.Provider == currentOpt.Provider) ?? providerChoices.FirstOrDefault()
+                : providerChoices.FirstOrDefault();
 
-            Button? removeBtn = null;
-            if (versusSlots.Count > 1)
+            var providerPicker = new ComboBox
             {
-                removeBtn = new Button
-                {
-                    Content = "×",
-                    Style = Ui.FindStyle("SegmentButton"),
-                    Width = 30, Height = 30, FontSize = 16, Padding = new Thickness(0),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    IsEnabled = !benchmarkSuiteRunning,
-                    ToolTip = $"Quitar configuración {letter}",
-                };
-                System.Windows.Automation.AutomationProperties.SetName(removeBtn, $"Quitar configuración {letter}");
-                removeBtn.Click += (_, _) =>
-                {
-                    if (benchmarkSuiteRunning || versusSlots.Count <= 1) return;
-                    versusSlots.RemoveAt(index);
-                    SaveBenchmarkPreferences();
-                    RenderVersus();
-                };
-            }
-
-            var familyPicker = new ComboBox
-            {
-                ItemsSource = families,
-                DisplayMemberPath = nameof(VersusFamilyChoice.FamilyLabel),
-                SelectedItem = currentOpt is not null ? families.FirstOrDefault(f => f.FamilyKey.Equals(currentOpt.FamilyKey, StringComparison.OrdinalIgnoreCase)) : families.FirstOrDefault(),
+                ItemsSource = providerChoices,
+                ItemTemplate = brandedTemplate,
+                SelectedItem = selectedProvider,
                 IsEnabled = !benchmarkSuiteRunning && options.Length > 0,
                 MinHeight = 30,
-                Padding = new Thickness(7, 3, 7, 3),
+                Padding = new Thickness(8, 4, 8, 4),
                 FontSize = 12.5,
             };
-            System.Windows.Automation.AutomationProperties.SetName(familyPicker, $"Proveedor de {letter}");
-            familyPicker.ToolTip = (familyPicker.SelectedItem as VersusFamilyChoice)?.FamilyLabel;
+            TextSearch.SetTextPath(providerPicker, nameof(VersusProviderChoice.Label));
+            AutomationProperties.SetName(providerPicker, $"Proveedor de {letter}");
+            providerPicker.ToolTip = selectedProvider?.Label;
 
-            var activeFamilyKey = (familyPicker.SelectedItem as VersusFamilyChoice)?.FamilyKey ?? currentOpt?.FamilyKey;
-            var familyModels = options
-                .Where(o => string.Equals(o.FamilyKey, activeFamilyKey, StringComparison.OrdinalIgnoreCase))
+            var activeProvider = selectedProvider?.Provider ?? currentOpt?.Provider ?? ProviderKind.Codex;
+            var providerModels = options
+                .Where(o => o.Provider == activeProvider)
                 .Select(o => o.Model)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Select(model => new VersusModelChoice(model, model, Ui.ModelMarkKey(model, activeProvider)))
                 .ToArray();
+
+            var selectedModel = currentOpt is not null
+                ? providerModels.FirstOrDefault(m => m.Model.Equals(currentOpt.Model, StringComparison.OrdinalIgnoreCase)) ?? providerModels.FirstOrDefault()
+                : providerModels.FirstOrDefault();
 
             var modelPicker = new ComboBox
             {
-                ItemsSource = familyModels,
-                ItemTemplate = (DataTemplate)FindResource("ModelPickerTemplate"),
-                SelectedItem = currentOpt is not null && familyModels.Contains(currentOpt.Model, StringComparer.OrdinalIgnoreCase)
-                    ? familyModels.First(m => m.Equals(currentOpt.Model, StringComparison.OrdinalIgnoreCase))
-                    : familyModels.FirstOrDefault(),
-                IsEnabled = !benchmarkSuiteRunning && options.Length > 0,
+                ItemsSource = providerModels,
+                ItemTemplate = brandedTemplate,
+                SelectedItem = selectedModel,
+                IsEnabled = !benchmarkSuiteRunning && providerModels.Length > 0,
                 MinHeight = 30,
-                Padding = new Thickness(7, 3, 7, 3),
+                Padding = new Thickness(8, 4, 8, 4),
                 FontSize = 12.5,
             };
-            System.Windows.Automation.AutomationProperties.SetName(modelPicker, $"Modelo de {letter}");
-            modelPicker.ToolTip = modelPicker.SelectedItem;
+            TextSearch.SetTextPath(modelPicker, nameof(VersusModelChoice.Label));
+            AutomationProperties.SetName(modelPicker, $"Modelo de {letter}");
+            modelPicker.ToolTip = selectedModel?.Label;
 
-            var activeModel = modelPicker.SelectedItem as string ?? currentOpt?.Model;
-            var modelEfforts = options
-                .Where(o => string.Equals(o.FamilyKey, activeFamilyKey, StringComparison.OrdinalIgnoreCase)
-                    && string.Equals(o.Model, activeModel, StringComparison.OrdinalIgnoreCase))
-                .ToArray();
+            var activeModel = selectedModel?.Model ?? currentOpt?.Model;
+            var modelEfforts = activeModel is null
+                ? []
+                : options.Where(o =>
+                    o.Provider == activeProvider
+                    && string.Equals(o.Model, activeModel, StringComparison.OrdinalIgnoreCase)).ToArray();
 
             var effortPicker = new ListBox { Style = Ui.FindStyle("InlineChoices") };
             effortPicker.ItemsSource = modelEfforts;
@@ -177,16 +145,21 @@ public partial class MainWindow
                 ? modelEfforts.FirstOrDefault(o => o.Key.Equals(currentOpt.Key, StringComparison.OrdinalIgnoreCase)) ?? modelEfforts.FirstOrDefault()
                 : modelEfforts.FirstOrDefault();
             effortPicker.IsEnabled = !benchmarkSuiteRunning && options.Length > 0;
-            System.Windows.Automation.AutomationProperties.SetName(effortPicker, $"Esfuerzo de {letter}");
+            AutomationProperties.SetName(effortPicker, $"Esfuerzo de {letter}");
 
-            familyPicker.SelectionChanged += (_, _) =>
+            providerPicker.SelectionChanged += (_, _) =>
             {
-                if (familyPicker.SelectedItem is not VersusFamilyChoice chosenFam) return;
-                var firstInFam = options.FirstOrDefault(o => o.FamilyKey.Equals(chosenFam.FamilyKey, StringComparison.OrdinalIgnoreCase) && o.VariantId is not null)
-                    ?? options.FirstOrDefault(o => o.FamilyKey.Equals(chosenFam.FamilyKey, StringComparison.OrdinalIgnoreCase));
-                if (firstInFam is not null && !firstInFam.Key.Equals(slot.OptionKey, StringComparison.OrdinalIgnoreCase))
+                if (providerPicker.SelectedItem is not VersusProviderChoice chosen) return;
+                var preferredEffort = currentOpt?.EffortRaw;
+                var pick = options.FirstOrDefault(o =>
+                        o.Provider == chosen.Provider
+                        && o.VariantId is not null
+                        && string.Equals(o.EffortRaw, preferredEffort, StringComparison.OrdinalIgnoreCase))
+                    ?? options.FirstOrDefault(o => o.Provider == chosen.Provider && o.VariantId is not null)
+                    ?? options.FirstOrDefault(o => o.Provider == chosen.Provider);
+                if (pick is not null && !pick.Key.Equals(slot.OptionKey, StringComparison.OrdinalIgnoreCase))
                 {
-                    slot.OptionKey = firstInFam.Key;
+                    slot.OptionKey = pick.Key;
                     SaveBenchmarkPreferences();
                     RenderVersus();
                 }
@@ -194,15 +167,15 @@ public partial class MainWindow
 
             modelPicker.SelectionChanged += (_, _) =>
             {
-                if (modelPicker.SelectedItem is not string chosenModel) return;
+                if (modelPicker.SelectedItem is not VersusModelChoice chosen) return;
                 var preferredEffort = currentOpt?.EffortRaw;
                 var pick = options.FirstOrDefault(o =>
-                        o.FamilyKey.Equals(activeFamilyKey, StringComparison.OrdinalIgnoreCase)
-                        && o.Model.Equals(chosenModel, StringComparison.OrdinalIgnoreCase)
+                        o.Provider == activeProvider
+                        && o.Model.Equals(chosen.Model, StringComparison.OrdinalIgnoreCase)
                         && string.Equals(o.EffortRaw, preferredEffort, StringComparison.OrdinalIgnoreCase))
                     ?? options.FirstOrDefault(o =>
-                        o.FamilyKey.Equals(activeFamilyKey, StringComparison.OrdinalIgnoreCase)
-                        && o.Model.Equals(chosenModel, StringComparison.OrdinalIgnoreCase));
+                        o.Provider == activeProvider
+                        && o.Model.Equals(chosen.Model, StringComparison.OrdinalIgnoreCase));
                 if (pick is not null && !pick.Key.Equals(slot.OptionKey, StringComparison.OrdinalIgnoreCase))
                 {
                     slot.OptionKey = pick.Key;
@@ -222,9 +195,182 @@ public partial class MainWindow
                 }
             };
 
+            var duplicateBtn = BuildCardIconButton(
+                "IconCopyGeo",
+                $"Duplicar configuración {letter}",
+                "Duplicar esta configuración para comparar otro esfuerzo o conjunto de skills",
+                !benchmarkSuiteRunning && versusSlots.Count < VersusEngine.SlotLetters.Length);
+            duplicateBtn.Click += (_, _) => DuplicateVersusContender(index);
+
+            Button? removeBtn = null;
+            if (versusSlots.Count > 1)
+            {
+                removeBtn = BuildCardIconButton(
+                    "IconTrashGeo",
+                    $"Quitar configuración {letter}",
+                    $"Quitar configuración {letter}",
+                    !benchmarkSuiteRunning);
+                removeBtn.Margin = new Thickness(2, 0, 0, 0);
+                removeBtn.Click += (_, _) =>
+                {
+                    if (benchmarkSuiteRunning || versusSlots.Count <= 1) return;
+                    versusSlots.RemoveAt(index);
+                    SaveBenchmarkPreferences();
+                    RenderVersus();
+                };
+            }
+
+            // Per-model skills button + removable inline chips
+            var skillCount = slot.SkillPaths.Count;
+            var skillsBtn = new Button
+            {
+                Content = skillCount > 0 ? $"Skills ({skillCount})" : "Elegir skills…",
+                Style = skillCount > 0 ? Ui.FindStyle("SubtleAccentButton") : (Style)FindResource(typeof(Button)),
+                Padding = new Thickness(10, 4, 10, 4),
+                FontSize = 12,
+                IsEnabled = !benchmarkSuiteRunning,
+                ContentTemplate = (DataTemplate)FindResource("ActionCaption"),
+                ToolTip = $"Elegir las skills exclusivas para Modelo {letter} (o aplicarlas a todos)",
+            };
+            Ui.SetHeaderIcon(skillsBtn, (Geometry)FindResource("IconBoltGeo"));
+            AutomationProperties.SetName(skillsBtn, $"Elegir skills de {letter}");
+            skillsBtn.Click += (_, _) => OpenSlotSkillsPicker(index);
+
+            var chipsHost = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+            if (skillCount == 0)
+            {
+                chipsHost.Children.Add(new TextBlock
+                {
+                    Text = "Sin skills",
+                    Style = Ui.FindStyle("Meta"),
+                    FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center,
+                });
+            }
+            else
+            {
+                const int maxVisibleChips = 5;
+                var visiblePaths = slot.SkillPaths.Take(maxVisibleChips).ToArray();
+                foreach (var skillPath in visiblePaths)
+                {
+                    var pathCopy = skillPath;
+                    var resolved = skillNamesByPath.GetValueOrDefault(pathCopy);
+                    var displayName = resolved?.Name ?? System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(pathCopy)) ?? pathCopy;
+                    var chip = new Button
+                    {
+                        Content = $"{displayName} ×",
+                        Style = Ui.FindStyle("SegmentButton"),
+                        Padding = new Thickness(7, 2, 7, 2),
+                        Margin = new Thickness(0, 2, 5, 2),
+                        FontSize = 11.5,
+                        IsEnabled = !benchmarkSuiteRunning,
+                        ToolTip = resolved is not null ? $"{resolved.DetailHint}\nClic para quitar de {letter}" : $"Clic para quitar de {letter}",
+                    };
+                    AutomationProperties.SetName(chip, $"Quitar skill {displayName} de {letter}");
+                    chip.Click += (_, _) =>
+                    {
+                        if (benchmarkSuiteRunning) return;
+                        var next = slot.SkillPaths.Where(p => !string.Equals(p, pathCopy, StringComparison.OrdinalIgnoreCase)).ToArray();
+                        slot.SetSkills(next);
+                        SaveBenchmarkPreferences();
+                        RenderVersus();
+                    };
+                    chipsHost.Children.Add(chip);
+                }
+
+                var overflow = skillCount - visiblePaths.Length;
+                if (overflow > 0)
+                {
+                    var moreBtn = new Button
+                    {
+                        Content = $"+{overflow} más",
+                        Style = Ui.FindStyle("SegmentButton"),
+                        Padding = new Thickness(7, 2, 7, 2),
+                        Margin = new Thickness(0, 2, 0, 2),
+                        FontSize = 11.5,
+                        IsEnabled = !benchmarkSuiteRunning,
+                        ToolTip = "Ver o editar todas las skills elegidas para este modelo",
+                    };
+                    moreBtn.Click += (_, _) => OpenSlotSkillsPicker(index);
+                    chipsHost.Children.Add(moreBtn);
+                }
+            }
+
+            Button? copyFromABtn = null;
+            if (index > 0 && skillCount == 0 && firstHasSkills)
+            {
+                copyFromABtn = new Button
+                {
+                    Content = "Copiar de A",
+                    Style = Ui.FindStyle("SegmentButton"),
+                    Padding = new Thickness(7, 2, 7, 2),
+                    FontSize = 11.5,
+                    IsEnabled = !benchmarkSuiteRunning,
+                    ToolTip = "Copiar el conjunto de skills elegido en Modelo A",
+                };
+                AutomationProperties.SetName(copyFromABtn, $"Copiar skills de A a {letter}");
+                copyFromABtn.Click += (_, _) =>
+                {
+                    if (benchmarkSuiteRunning || versusSlots.Count == 0) return;
+                    slot.SetSkills(versusSlots[0].SkillPaths);
+                    SaveBenchmarkPreferences();
+                    RenderVersus();
+                };
+            }
+
+            var abCheck = new CheckBox
+            {
+                Content = "Comparar A/B (con y sin)",
+                IsChecked = skillCount > 0 && slot.CompareAB,
+                IsEnabled = !benchmarkSuiteRunning && skillCount > 0,
+                FontSize = 12,
+                ToolTip = skillCount > 0
+                    ? "Corre este modelo dos veces por ronda: con estas skills y sin skills."
+                    : "Elegí al menos una skill para activar la comparación A/B.",
+            };
+            AutomationProperties.SetName(abCheck, $"Comparar A/B de {letter}");
+            abCheck.Click += (_, _) =>
+            {
+                if (benchmarkSuiteRunning || slot.SkillPaths.Count == 0) return;
+                slot.CompareAB = abCheck.IsChecked == true;
+                SaveBenchmarkPreferences();
+                RenderVersus();
+            };
+
+            var runsPerRound = slot.SkillMode == SkillMode.Compare ? 2 : 1;
+            var runsCaption = runsPerRound == 1 ? "1 corrida" : $"{runsPerRound} corridas";
             var badge = Ui.BuildBadge(letter, "BgSurfaceAlt", ChartRenderer.SeriesColorKey(index));
-            RunUi.AddContenderRow(badge, familyPicker, modelPicker, effortPicker, slotSkillPicker, removeBtn,
-                showHeaders: index == 0, reserveRemove: versusSlots.Count > 1);
+            RunUi.AddContenderCard(badge, providerPicker, modelPicker, effortPicker, runsCaption, duplicateBtn, removeBtn,
+                skillsBtn, chipsHost, copyFromABtn, abCheck);
         }
+    }
+
+    private Button BuildCardIconButton(string iconKey, string automationName, string toolTip, bool enabled)
+    {
+        var path = new Path
+        {
+            Data = (Geometry)FindResource(iconKey),
+            StrokeThickness = 1.5,
+            StrokeLineJoin = PenLineJoin.Round,
+            StrokeStartLineCap = PenLineCap.Round,
+            StrokeEndLineCap = PenLineCap.Round,
+            Width = 14.5,
+            Height = 14.5,
+            Stretch = Stretch.Uniform,
+        };
+        var btn = new Button
+        {
+            Style = Ui.FindStyle("TitleIconButton"),
+            Width = 28,
+            Height = 28,
+            Padding = new Thickness(0),
+            VerticalAlignment = VerticalAlignment.Center,
+            IsEnabled = enabled,
+            ToolTip = toolTip,
+            Content = path,
+        };
+        path.SetBinding(Shape.StrokeProperty, new Binding(nameof(Control.Foreground)) { Source = btn });
+        AutomationProperties.SetName(btn, automationName);
+        return btn;
     }
 }

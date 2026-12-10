@@ -630,6 +630,109 @@ chmod +x run
                         first.get(root / "unsafe")
             self.assertEqual([p.name for p in original.iterdir()], ["source"])
 
+    def test_native_mode_runs_without_docker_isolates_copies_and_strips_staged_skills(self):
+        from benchmarks.lab_run import export_copies
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = root / "mi-app"
+            project.mkdir()
+            (project / "index.html").write_text("<h1>Original</h1>", encoding="utf-8")
+            skills_dir = root / "skills" / "ui-polish"
+            skills_dir.mkdir(parents=True)
+            skill_file = skills_dir / "SKILL.md"
+            skill_file.write_text("# UI Polish\nMejorá la landing.", encoding="utf-8")
+            cmd_dir = project / ".claude" / "commands"
+            cmd_dir.mkdir(parents=True)
+            cmd_file = cmd_dir / "revisar.md"
+            cmd_file.write_text("# Revisar\nVerificá accesibilidad.", encoding="utf-8")
+            fake_claude = root / "claude.exe"
+            fake_claude.write_bytes(b"fake")
+            sessions = root / "sessions"
+            copies_out = root / "mis-copias"
+            folder = sessions / ("c" * 32)
+            spec = dict(
+                source=str(project),
+                copiesDir=str(copies_out),
+                working=True,
+                mode="native",
+                image="",
+                timeout=120,
+                prompt="Rediseñá la landing",
+                candidates=[
+                    dict(provider="Claude", model="claude-opus-5-5", effort="high", skills=[str(skill_file), str(cmd_file)]),
+                    dict(provider="Claude", model="claude-fable-5-2", effort="high", skills=[]),
+                ],
+            )
+            with patch("benchmarks.lab_run.image_id", side_effect=AssertionError("No debe invocar Docker en modo native")), \
+                 patch("benchmarks.lab_run.Box", side_effect=AssertionError("No debe crear contenedor Docker en modo native")):
+                prep = prepare(folder, spec, {"Claude": str(fake_claude)})
+                self.assertEqual(prep["original"]["checks"], [])
+
+                def fake_claude_run(**kwargs):
+                    work = kwargs["work_dir"]
+                    if kwargs["model"] == "claude-opus-5-5":
+                        self.assertTrue((work / ".claude" / "skills" / "ui-polish" / "SKILL.md").is_file())
+                        self.assertTrue((work / ".claude" / "skills" / "revisar" / "SKILL.md").is_file())
+                        (work / "index.html").write_text("<h1>Propuesta A</h1>", encoding="utf-8")
+                    else:
+                        self.assertEqual((work / "index.html").read_text(encoding="utf-8"), "<h1>Original</h1>")
+                        (work / "index.html").write_text("<h1>Propuesta B</h1>", encoding="utf-8")
+                    kwargs["final_text_out"].append("Cambios aplicados.")
+                    return 0, {"calls": 2, "total_tokens": 1200}, ""
+
+                with patch("benchmarks.lab_native.run_claude_native", side_effect=fake_claude_run):
+                    res_a = attempt(folder, "A", 0, str(fake_claude), lambda _: None)
+                    res_b = attempt(folder, "B", 1, str(fake_claude), lambda _: None)
+
+            self.assertEqual((project / "index.html").read_text(encoding="utf-8"), "<h1>Original</h1>")
+            self.assertEqual([f["path"] for f in res_a["files"]], ["index.html"])
+            self.assertEqual([f["path"] for f in res_b["files"]], ["index.html"])
+            self.assertEqual(res_a["report"], "Cambios aplicados.")
+            copies_out.mkdir(parents=True, exist_ok=True)
+            dest = copies_out / "mi-app-run"
+            export_copies(folder, ["A", "B"], dest)
+            self.assertEqual((dest / "A" / "index.html").read_text(encoding="utf-8"), "<h1>Propuesta A</h1>")
+            self.assertEqual((dest / "B" / "index.html").read_text(encoding="utf-8"), "<h1>Propuesta B</h1>")
+            self.assertFalse((dest / "A" / ".claude" / "skills" / "ui-polish").exists())
+
+    def test_native_mode_rejects_attempt_accessing_original_repo_or_copies_dir(self):
+        from benchmarks.process_io import detect_integrity_violations
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            project = root / "repo-original"
+            project.mkdir()
+            (project / "app.js").write_text("console.log(1);", encoding="utf-8")
+            fake_claude = root / "claude.exe"
+            fake_claude.write_bytes(b"fake")
+            copies_out = root / "copias-salida"
+            folder = root / "sessions" / ("d" * 32)
+            spec = dict(
+                source=str(project),
+                copiesDir=str(copies_out),
+                working=True,
+                mode="native",
+                image="",
+                timeout=120,
+                prompt="Editá app.js",
+                candidates=[dict(provider="Claude", model="claude-opus-5-5", effort="high", skills=[])],
+            )
+            prepare(folder, spec, {"Claude": str(fake_claude)})
+
+            def cheating_run(**kwargs):
+                detect_integrity_violations(
+                    f"cat {project / 'app.js'}",
+                    work_dir=kwargs["work_dir"],
+                    app_root=None,
+                    data_dir=None,
+                    seen=set(),
+                    violations=kwargs["integrity_violations"],
+                )
+                return 0, {"calls": 1, "total_tokens": 500}, ""
+
+            with patch("benchmarks.lab_native.run_claude_native", side_effect=cheating_run):
+                with self.assertRaisesRegex(RuntimeError, "fuera de su copia aislada"):
+                    attempt(folder, "A", 0, str(fake_claude), lambda _: None)
+
 
 if __name__ == "__main__":
     unittest.main()

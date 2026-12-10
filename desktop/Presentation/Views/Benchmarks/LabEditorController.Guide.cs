@@ -11,7 +11,7 @@ internal sealed partial class LabEditorController
     [GeneratedRegex("""(?:^|[\s='"])(?:\./|/lab/)?_hidden_eval(?=$|[/\s'"])""")]
     private static partial Regex HiddenPath();
 
-    private bool HiddenCommandValid => ReviewOnly || view.Hidden.IsChecked != true || HiddenPath().IsMatch(view.HiddenCommand.Text);
+    private bool HiddenCommandValid => !UseDockerMode || ReviewOnly || view.Hidden.IsChecked != true || HiddenPath().IsMatch(view.HiddenCommand.Text);
 
     private void RefreshHiddenValidation()
     {
@@ -61,6 +61,7 @@ internal sealed partial class LabEditorController
         UpdateSummary();
     }
 
+    private bool UseDockerMode => view.UseDocker.IsChecked == true;
     private bool ReviewOnly => view.Delivery.SelectedIndex == 1;
     private bool Session => view.Protocol.SelectedIndex == 1;
     private bool CodexOnly => participants.Count > 0 && participants.All(p => p.Effort?.Provider == QuotaLab.Core.Models.ProviderKind.Codex);
@@ -70,7 +71,8 @@ internal sealed partial class LabEditorController
         var source = Required(view.SourceBox, "Elegí la carpeta del proyecto.");
         var prompt = Required(view.Prompt, "Escribí qué querés pedirles a los modelos.");
         if (string.IsNullOrWhiteSpace(view.ExperimentName.Text)) SuggestName();
-        var preview = !ReviewOnly && view.Interactive.IsChecked == true;
+        var useDocker = UseDockerMode;
+        var preview = useDocker && !ReviewOnly && view.Interactive.IsChecked == true;
         var port = 3000;
         if (preview && (!int.TryParse(view.Port.Text, out port) || port is < 1 or > 65535))
         {
@@ -82,6 +84,7 @@ internal sealed partial class LabEditorController
             Reveal(view.HiddenCommand);
             throw new InvalidOperationException(HiddenPathError);
         }
+        var mode = !useDocker ? "native" : Session ? "session" : "controlled";
         var spec = new LabSpec
         {
             Source = source,
@@ -89,14 +92,14 @@ internal sealed partial class LabEditorController
             Working = view.BasePicker.SelectedIndex == 1,
             ParentId = parentId, ParentSlot = parentSlot,
             Category = view.Category.SelectedItem as string ?? Categories[0],
-            Prompt = prompt, ReviewOnly = ReviewOnly, Mode = Session ? "session" : "controlled",
+            Prompt = prompt, ReviewOnly = ReviewOnly, Mode = mode,
             Port = port,
             Preview = preview ? Required(view.Preview, "Completá el comando para iniciar la aplicación.") : "",
             Blind = view.Blind.IsChecked == true,
-            Tests = !ReviewOnly && view.ProjectTests.IsChecked == true ? Required(view.Tests, "Completá el comando de pruebas del proyecto.") : "",
-            HiddenDir = !ReviewOnly && view.Hidden.IsChecked == true ? Required(view.HiddenFolder, "Elegí una carpeta de pruebas ocultas fuera del proyecto.") : "",
-            HiddenTests = !ReviewOnly && view.Hidden.IsChecked == true ? Required(view.HiddenCommand, "Indicá cómo ejecutar las pruebas ocultas.") : "",
-            Performance = !ReviewOnly && view.Timed.IsChecked == true ? Required(view.Performance, "Indicá qué comando querés medir.") : "",
+            Tests = useDocker && !ReviewOnly && view.ProjectTests.IsChecked == true ? Required(view.Tests, "Completá el comando de pruebas del proyecto.") : "",
+            HiddenDir = useDocker && !ReviewOnly && view.Hidden.IsChecked == true ? Required(view.HiddenFolder, "Elegí una carpeta de pruebas ocultas fuera del proyecto.") : "",
+            HiddenTests = useDocker && !ReviewOnly && view.Hidden.IsChecked == true ? Required(view.HiddenCommand, "Indicá cómo ejecutar las pruebas ocultas.") : "",
+            Performance = useDocker && !ReviewOnly && view.Timed.IsChecked == true ? Required(view.Performance, "Indicá qué comando querés medir.") : "",
         };
         try { return spec with { Criteria = ReadCriteria() }; }
         catch (InvalidOperationException)
@@ -113,11 +116,15 @@ internal sealed partial class LabEditorController
         var source = view.SourceBox.Text.Trim();
         view.ProjectButton.Content = source.Length == 0 ? "Elegir carpeta" : "Cambiar";
         var copies = participants.Count == 1 ? "1 copia independiente" : $"{participants.Count} copias independientes";
+        var blindTag = view.Blind.IsChecked == true ? "Votación a ciegas" : "Modelos visibles";
+        var runtimeTag = UseDockerMode ? "Docker activo" : "Sin Docker";
         view.SummaryCount.Text = participants.Count switch
         {
             0 when ready && !loading => "Agregá un modelo para iniciar la prueba.",
             0 => "",
-            _ => source.Length == 0 ? copies : $"{copies} de {ProjectName(source)}",
+            _ => source.Length == 0
+                ? $"{copies} · {blindTag} · {runtimeTag}"
+                : $"{copies} de {ProjectName(source)} · {blindTag} · {runtimeTag}",
         };
         var issue = CandidateError;
         if (view.CandidateWarning.Text.Length > 0 && view.Message.Text == view.CandidateWarning.Text && view.Message.Text != issue)
@@ -129,27 +136,27 @@ internal sealed partial class LabEditorController
         view.ProtocolHint.Text = Session
             ? CodexOnly ? "Cada propuesta conserva el contexto en una sesión aislada de Codex. Los pasos cuentan operaciones sobre la copia."
                         : "La sesión requiere que todos los modelos sean de Codex. Cambiá de modo o revisá los modelos."
-            : (CodexOnly ? "" : "Modo controlado · ") + "Todos usan las mismas herramientas aisladas. Cada paso solicita una respuesta al modelo.";
+            : (CodexOnly ? "" : "Modo controlado · ") + "Todos usan las mismas herramientas aisladas en Linux. Cada paso solicita una respuesta al modelo.";
         view.EvaluationHint.Text = ReviewOnly ? "Compará los informes y elegí el que te resulte más útil."
-            : "Guardá una carpeta por propuesta y probalas en tu entorno. Podés ejecutar tus propios tests antes de votar.";
+            : "Cada propuesta se guarda en su propia carpeta para que las pruebes en tu entorno antes de votar.";
         var evaluation = new List<string> { ReviewOnly ? "Voto entre informes" : "Voto manual en tu entorno" };
         if (view.UseCriteria.IsChecked == true) evaluation.Add("Criterios propios");
-        if (!ReviewOnly)
+        if (UseDockerMode && !ReviewOnly)
         {
             if (view.Interactive.IsChecked == true) evaluation.Add("Vista previa");
             if (view.ProjectTests.IsChecked == true) evaluation.Add("Pruebas del proyecto");
             if (view.Hidden.IsChecked == true) evaluation.Add("Pruebas ocultas");
             if (view.Timed.IsChecked == true) evaluation.Add("Rendimiento");
         }
-        var measured = !ReviewOnly && view.Timed.IsChecked == true;
-        var tests = !ReviewOnly && (view.ProjectTests.IsChecked == true || view.Hidden.IsChecked == true);
+        var measured = UseDockerMode && !ReviewOnly && view.Timed.IsChecked == true;
+        var tests = UseDockerMode && !ReviewOnly && (view.ProjectTests.IsChecked == true || view.Hidden.IsChecked == true);
         view.ReviewEvidence.Text = ReviewOnly ? "Solo lectura. Recibís informes para comparar sin modificar los archivos."
             : (tests, measured) switch
             {
                 (true, true) => "Se contrastan los casos configurados y los tiempos con la copia inicial.",
                 (true, false) => "Se verifican solo los casos configurados. El rendimiento queda sin medir.",
                 (false, true) => "Vas a comparar tiempos sin verificar automáticamente que los resultados coincidan.",
-                _ when view.Interactive.IsChecked == true => "Se comprobará el arranque en Docker para la vista previa.",
+                _ when UseDockerMode && view.Interactive.IsChecked == true => "Se comprobará el arranque en Docker para la vista previa.",
                 _ => "Cada propuesta parte de la misma base. Al terminar vas a ver el tiempo, los tokens y la cuota observada."
             };
         view.SummaryEvaluation.Text = string.Join(" · ", evaluation);

@@ -22,6 +22,11 @@
             <GeometryDrawing Brush="{StaticResource ClaudeBrandBrush}" Geometry="{StaticResource ClaudeBrandGeo}"/>
         </DrawingImage.Drawing>
     </DrawingImage>
+    <DrawingImage x:Key="AntigravityModelMark" po:Freeze="True">
+        <DrawingImage.Drawing>
+            <GeometryDrawing Brush="{StaticResource AntigravityBrandBrush}" Geometry="{StaticResource AntigravityBrandGeo}"/>
+        </DrawingImage.Drawing>
+    </DrawingImage>
     <BitmapImage x:Key="GeminiModelMark" po:Freeze="True" UriSource="/QuotaLab;component/Assets/Gemini.png"/>
 
     <!-- Crisp 16x16 Stroke Icons (shared across XAML headers, sidebar, cards & programmatic banners) -->

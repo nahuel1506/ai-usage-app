@@ -125,15 +125,38 @@ public partial class MainWindow
 
     private void ClearTaskQueue(object sender, RoutedEventArgs e) => ApplyQueueSelection(_ => false);
 
-    private SkillOption[] GetSelectedBenchmarkSkills() =>
-        benchmarkSkillItems.Where(item => item.IsSelected).Select(item => item.Skill).ToArray();
-
-    private void ToggleBenchmarkSkillCheck(object sender, RoutedEventArgs e)
+    private SkillOption[] AvailableBenchmarkSkills()
     {
-        UpdateBenchmarkControls();
+        if (benchmarkSkillItems.Length == 0) LoadBenchmarkSkills();
+        return benchmarkSkillItems.Select(item => item.Skill).ToArray();
     }
 
-    private void ReloadBenchmarkSkills(object sender, RoutedEventArgs e) => LoadBenchmarkSkills();
+    private SkillOption[] ResolveSlotSkills(VersusSlotState slot)
+    {
+        if (slot.SkillPaths.Count == 0) return [];
+        var byPath = AvailableBenchmarkSkills().ToDictionary(s => s.FilePath, StringComparer.OrdinalIgnoreCase);
+        var list = new List<SkillOption>(slot.SkillPaths.Count);
+        foreach (var path in slot.SkillPaths)
+            if (byPath.TryGetValue(path, out var skill)) list.Add(skill);
+        return [.. list];
+    }
+
+    private SkillOption[] ResolveSkillPaths(IEnumerable<string> paths)
+    {
+        var pathList = paths.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        if (pathList.Length == 0) return [];
+        var byPath = AvailableBenchmarkSkills().ToDictionary(s => s.FilePath, StringComparer.OrdinalIgnoreCase);
+        var list = new List<SkillOption>(pathList.Length);
+        foreach (var path in pathList)
+            if (byPath.TryGetValue(path, out var skill)) list.Add(skill);
+        return [.. list];
+    }
+
+    private void ReloadBenchmarkSkills(object sender, RoutedEventArgs e)
+    {
+        LoadBenchmarkSkills();
+        RenderVersus();
+    }
 
     private void SelectBenchmarkSkillsFolder(object sender, RoutedEventArgs e)
     {
@@ -145,25 +168,68 @@ public partial class MainWindow
         {
             benchmarkSkillsFolder = dialog.FolderName;
             LoadBenchmarkSkills();
+            RenderVersus();
         }
+    }
+
+    private void OpenSlotSkillsPicker(int slotIndex)
+    {
+        if (benchmarkSuiteRunning || slotIndex < 0 || slotIndex >= versusSlots.Count) return;
+        var slot = versusSlots[slotIndex];
+        var letter = VersusEngine.SlotLetters[Math.Clamp(slotIndex, 0, VersusEngine.SlotLetters.Length - 1)];
+        var available = AvailableBenchmarkSkills();
+        var dialog = new SkillPickerDialog(
+            $"Elegir skills para Modelo {letter}",
+            available,
+            slot.SkillPaths,
+            allowApplyAll: versusSlots.Count > 1,
+            onChangeFolder: () =>
+            {
+                var folderDialog = new Microsoft.Win32.OpenFolderDialog
+                {
+                    Title = "Elegí la carpeta raíz donde están tus skills (archivos SKILL.md)",
+                };
+                if (folderDialog.ShowDialog(this) != true || !Directory.Exists(folderDialog.FolderName)) return null;
+                benchmarkSkillsFolder = folderDialog.FolderName;
+                var refreshed = BenchmarkStore.DiscoverSkills(benchmarkSkillsFolder);
+                benchmarkSkillItems = refreshed.Select(s => new SkillCheckItem(s, false)).ToArray();
+                return refreshed;
+            },
+            onReload: () =>
+            {
+                var refreshed = BenchmarkStore.DiscoverSkills(benchmarkSkillsFolder);
+                benchmarkSkillItems = refreshed.Select(s => new SkillCheckItem(s, false)).ToArray();
+                return refreshed;
+            })
+        {
+            Owner = this,
+        };
+        if (dialog.ShowDialog() != true) return;
+        var chosenPaths = dialog.SelectedSkills.Select(s => s.FilePath).ToArray();
+        if (dialog.ApplyToAll)
+        {
+            foreach (var target in versusSlots)
+                target.SetSkills(chosenPaths);
+        }
+        else
+        {
+            slot.SetSkills(chosenPaths);
+        }
+        SaveBenchmarkPreferences();
+        RenderVersus();
     }
 
     private void LoadBenchmarkSkills()
     {
-        if (RunUi.BenchmarkSkillsList is null) return;
-        var prevSelected = new HashSet<string>(
-            benchmarkSkillItems.Where(i => i.IsSelected).Select(i => i.Skill.FilePath),
-            StringComparer.OrdinalIgnoreCase);
         var skills = BenchmarkStore.DiscoverSkills(benchmarkSkillsFolder);
-        var hasPrev = benchmarkSkillItems.Length > 0;
-        var hasIngenieria = skills.Any(s => string.Equals(s.Group, "ingenieria", StringComparison.OrdinalIgnoreCase));
-        benchmarkSkillItems = skills.Select(s => new SkillCheckItem(
-            s,
-            hasPrev ? prevSelected.Contains(s.FilePath)
-                : hasIngenieria ? string.Equals(s.Group, "ingenieria", StringComparison.OrdinalIgnoreCase) : true
-        )).ToArray();
-
-        RunUi.BenchmarkSkillsList.ItemsSource = benchmarkSkillItems;
-        UpdateBenchmarkControls();
+        benchmarkSkillItems = skills.Select(s => new SkillCheckItem(s, false)).ToArray();
+        var validPaths = new HashSet<string>(skills.Select(s => s.FilePath), StringComparer.OrdinalIgnoreCase);
+        foreach (var slot in versusSlots)
+        {
+            if (slot.SkillPaths.Count == 0) continue;
+            var filtered = slot.SkillPaths.Where(validPaths.Contains).ToArray();
+            if (filtered.Length != slot.SkillPaths.Count)
+                slot.SetSkills(filtered);
+        }
     }
 }

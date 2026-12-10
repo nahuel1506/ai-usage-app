@@ -113,8 +113,8 @@ public partial class MainWindow
     {
         var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Elegí un proyecto para el Laboratorio" };
         if (dialog.ShowDialog(this) != true || benchmarkSuiteRunning) return;
-        var skills = GetSelectedBenchmarkSkills().Select(s => s.FilePath).ToArray();
-        var schedule = VersusEngine.BuildSchedule(ConfiguredVersusSlots(), 1);
+        var slotEntries = ConfiguredVersusSlotEntries();
+        var schedule = VersusEngine.BuildSchedule(slotEntries.Select(e => (e.Option, e.Slot.SkillMode)).ToArray(), 1);
         var eval = RunUi.CustomEvalModePicker.SelectedIndex == 0;
         var hidden = eval ? RunUi.CustomEvalDirBox.Text.Trim() : "";
         var command = eval ? RunUi.CustomEvalCmdBox.Text.Trim() : "";
@@ -128,7 +128,8 @@ public partial class MainWindow
             HiddenTests = hidden.Length > 0 ? command : "",
             Candidates = schedule.Select(t => new LabCandidate(
                 t.Option.Provider == ProviderKind.ClaudeCode ? "Claude" : t.Option.Provider.ToString(),
-                t.Option.VariantId!, t.Option.EffortRaw, t.Option.QuotaPool, t.WithSkills ? skills : [])).ToArray(),
+                t.Option.VariantId!, t.Option.EffortRaw, t.Option.QuotaPool,
+                t.WithSkills && t.Slot >= 0 && t.Slot < slotEntries.Length ? slotEntries[t.Slot].Slot.SkillPaths.ToArray() : [])).ToArray(),
         };
         labEditor.ImportProject(spec);
         BenchmarksUi.BenchmarksTabControl.SelectedItem = BenchmarksUi.BmLabTab;

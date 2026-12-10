@@ -47,6 +47,7 @@ def run_codex_native(
     audit_warnings: list[str] | None = None,
     unexpected_skills: list[str] | None = None,
     should_pause=None,
+    final_text_out: list[str] | None = None,
 ) -> tuple[int, dict, str]:
     app_cfg = load_app_config()
     bm_cfg = app_cfg["benchmarks"]
@@ -227,8 +228,11 @@ def run_codex_native(
                     audit_warnings=audit_warnings_list,
                 )
             elif itype == "agent_message":
-                txt = str(item.get("text") or "").strip().splitlines()[0][:140] if item.get("text") else ""
-                if txt:
+                full_text = str(item.get("text") or "").strip()
+                if full_text:
+                    if final_text_out is not None:
+                        final_text_out.append(full_text)
+                    txt = full_text.splitlines()[0][:140]
                     log_line(f"[CODEX] {txt}")
         else:
             counted = accumulate_codex_usage_event(ev, totals, seen_resp)

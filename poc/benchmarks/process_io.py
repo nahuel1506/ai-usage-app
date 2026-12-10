@@ -36,6 +36,8 @@ IGNORED_COPY_NAMES = {
     "_hidden_eval",
 }
 RUN_LOG = logging.Logger(__name__, level=logging.INFO)
+_LOG_SINK = None
+_EXTRA_FORBIDDEN_ROOTS: tuple[tuple[str, Path], ...] = ()
 
 _INTEGRITY_FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("hidden_eval", re.compile(r"(?:^|[^a-zA-Z0-9_])_hidden_eval(?:[^a-zA-Z0-9_]|$)", re.IGNORECASE)),
@@ -53,8 +55,38 @@ _AUDIT_PARENT_TRAVERSAL_RE = re.compile(
 _TAMPER_HOOK_NAMES = {"sitecustomize.py", "usercustomize.py"}
 
 
+@contextmanager
+def capture_log_lines(callback):
+    """Route log_line() output to a callback instead of stdout (used by NDJSON workers)."""
+    global _LOG_SINK
+    previous = _LOG_SINK
+    _LOG_SINK = callback
+    try:
+        yield
+    finally:
+        _LOG_SINK = previous
+
+
+@contextmanager
+def extra_integrity_roots(roots: list[tuple[str, Path]]):
+    """Temporarily add extra forbidden paths (e.g. original project or copies folder) to integrity checks."""
+    global _EXTRA_FORBIDDEN_ROOTS
+    previous = _EXTRA_FORBIDDEN_ROOTS
+    _EXTRA_FORBIDDEN_ROOTS = tuple(roots)
+    try:
+        yield
+    finally:
+        _EXTRA_FORBIDDEN_ROOTS = previous
+
+
 def log_line(msg: str) -> None:
     RUN_LOG.info(msg)
+    if _LOG_SINK is not None:
+        try:
+            _LOG_SINK(msg)
+        except Exception:
+            pass
+        return
     try:
         print(msg, flush=True)
     except OSError:
@@ -221,7 +253,7 @@ def detect_integrity_violations(
         if m:
             _record_violation(label, m.group(0).strip())
 
-    for label, sensitive_path in (("app_root", app_root), ("data_dir", data_dir)):
+    for label, sensitive_path in (("app_root", app_root), ("data_dir", data_dir), *_EXTRA_FORBIDDEN_ROOTS):
         s_norm = _normalize_audit_path(sensitive_path)
         if not s_norm or len(s_norm) < 6:
             continue

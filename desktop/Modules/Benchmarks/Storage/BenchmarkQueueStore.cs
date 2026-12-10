@@ -20,7 +20,8 @@ internal sealed record PersistedQueueItem(
     string VariantId,
     bool WithSkills,
     bool SlotComparesSkills,
-    string Status) // "pending" | "completed" | "failed"
+    string Status, // "pending" | "completed" | "failed"
+    string[]? SkillPaths = null)
 {
     internal ProviderKind Kind => ProviderKindExtensions.TryParseName(Provider, out var kind) ? kind
         : throw new InvalidDataException($"Proveedor desconocido en la cola de pruebas: {Provider}.");

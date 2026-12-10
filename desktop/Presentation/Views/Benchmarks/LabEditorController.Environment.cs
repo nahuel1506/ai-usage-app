@@ -8,13 +8,22 @@ internal sealed partial class LabEditorController
 {
     private CancellationTokenSource? checking;
     private string? checkedImage, pendingImage;
-    private bool IsImageReady => checkedImage is not null && checkedImage == view.DockerImage.Text.Trim();
+    private bool IsEnvironmentReady => !UseDockerMode || (checkedImage is not null && checkedImage == view.DockerImage.Text.Trim());
 
     // Never send a source path, credentials or a benchmark to this probe.
     private async void CheckEnvironment(bool force = false)
     {
-        var image = view.DockerImage.Text.Trim();
         var hasProject = !string.IsNullOrWhiteSpace(view.SourceBox.Text);
+        if (!UseDockerMode)
+        {
+            checking?.Cancel();
+            checking = null;
+            checkedImage = pendingImage = null;
+            view.DockerPanel.Visibility = Visibility.Collapsed;
+            view.StartButton.IsEnabled = CanStart;
+            return;
+        }
+        var image = view.DockerImage.Text.Trim();
         view.DockerPanel.Visibility = hasProject ? Visibility.Visible : Visibility.Collapsed;
         if (!view.Editor.IsVisible || !hasProject)
         {
@@ -23,7 +32,7 @@ internal sealed partial class LabEditorController
             checkedImage = pendingImage = null;
             return;
         }
-        if (!force && (pendingImage == image || IsImageReady))
+        if (!force && (pendingImage == image || IsEnvironmentReady))
         {
             view.StartButton.IsEnabled = CanStart;
             return;

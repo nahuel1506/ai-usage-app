@@ -34,7 +34,7 @@
     <ControlTemplate x:Key="SettingsLayout" TargetType="TabControl">
         <Grid>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="184"/>
+                <ColumnDefinition Width="192"/>
                 <ColumnDefinition Width="*"/>
             </Grid.ColumnDefinitions>
             <Border Background="{DynamicResource BgCanvas}" CornerRadius="14,0,0,14"

@@ -49,6 +49,8 @@ def run_claude_native(
     audit_warnings: list[str] | None = None,
     unexpected_skills: list[str] | None = None,
     should_pause=None,
+    isolated_lab: bool = False,
+    final_text_out: list[str] | None = None,
 ) -> tuple[int, dict, str]:
     bm_cfg = load_app_config()["benchmarks"]
     cli_ver_timeout = int(bm_cfg.get("cliVersionTimeoutSeconds") or 15)
@@ -61,6 +63,8 @@ def run_claude_native(
         "--dangerously-skip-permissions",
         "--disallowedTools", "WebFetch,WebSearch",
     ]
+    if isolated_lab:
+        cli_args.extend(["--no-session-persistence", "--strict-mcp-config", "--setting-sources", "project"])
     if not skills_loaded:
         cli_args.append("--disable-slash-commands")
     if effort and effort not in {"default", "unspecified"}:
@@ -171,6 +175,8 @@ def run_claude_native(
                 result_turns = ev["num_turns"]
             if ev.get("is_error") and ev.get("result"):
                 error_lines.append(str(ev["result"])[:240])
+            elif final_text_out is not None and isinstance(ev.get("result"), str) and ev["result"].strip():
+                final_text_out.append(ev["result"].strip())
 
     try:
         rc, stderr_lines = stream_process_with_timeout(proc, timeout_sec, "Claude Code", handle_claude_line, should_pause=should_pause)

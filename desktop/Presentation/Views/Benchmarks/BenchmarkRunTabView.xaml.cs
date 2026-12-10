@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 
 namespace QuotaLab.Presentation.Views.Benchmarks;
 
@@ -15,76 +16,183 @@ public partial class BenchmarkRunTabView : UserControl
 
     internal bool MultipleTasks => TaskMode.SelectedIndex == 1;
 
-    internal void AddContenderRow(Border badge, ComboBox provider, ComboBox model, Control effort,
-        ListBox? skills, Button? remove, bool showHeaders, bool reserveRemove)
+    private void ToggleSettings(object sender, RoutedEventArgs e)
     {
-        var row = new Grid { Margin = new Thickness(0, 0, 0, 8) };
-        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        row.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(38) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.1, GridUnitType.Star), MinWidth = 100 });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.4, GridUnitType.Star), MinWidth = 112 });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2.6, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(reserveRemove ? 36 : 0) });
+        SettingsPopup.IsOpen = !SettingsPopup.IsOpen;
+        Selector.SetIsSelected(SettingsToggle, SettingsPopup.IsOpen);
+    }
 
-        StackPanel AddField(int column, string label, Control field)
-        {
-            var panel = new StackPanel { Margin = new Thickness(0, 0, 8, 0) };
-            if (showHeaders)
-                panel.Children.Add(new TextBlock
-                {
-                    Text = label, Style = (Style)FindResource("Meta"), Margin = new Thickness(2, 0, 0, 4),
-                });
-            panel.Children.Add(field);
-            Grid.SetColumn(panel, column);
-            row.Children.Add(panel);
-            return panel;
-        }
+    private void SettingsPopupClosed(object? sender, EventArgs e) =>
+        Selector.SetIsSelected(SettingsToggle, false);
 
-        badge.Width = 28;
-        badge.Margin = new Thickness(0, showHeaders ? 20 : 0, 10, 0);
-        row.Children.Add(badge);
-        AddField(1, "Proveedor", provider);
-        AddField(2, "Modelo", model);
-        var levels = AddField(3, "Esfuerzo", effort);
-        if (remove is not null)
+    internal void AddContenderCard(
+        Border badge,
+        ComboBox providerPicker,
+        ComboBox modelPicker,
+        Control effortPicker,
+        string runsCaption,
+        Button duplicateBtn,
+        Button? removeBtn,
+        Button skillsBtn,
+        FrameworkElement skillsChipsHost,
+        Button? copyFromABtn,
+        CheckBox abCheck)
+    {
+        var card = new Border
         {
-            Grid.SetColumn(remove, 4);
-            row.Children.Add(remove);
-        }
-        if (skills is not null)
+            CornerRadius = new CornerRadius(10),
+            BorderThickness = new Thickness(1),
+            Margin = new Thickness(0, 0, 0, 10),
+        };
+        card.SetResourceReference(Border.BackgroundProperty, "BgCanvas");
+        card.SetResourceReference(Border.BorderBrushProperty, "BorderSubtle");
+
+        var root = new StackPanel();
+
+        // Top row: badge + branded provider combo + branded model combo + effort pills + runs pill + duplicate + remove
+        var topHost = new Grid { Margin = new Thickness(14, 10, 12, 10) };
+        topHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        topHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        topHost.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        topHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.82, GridUnitType.Star), MinWidth = 112, MaxWidth = 180 });
+        topHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.25, GridUnitType.Star), MinWidth = 128, MaxWidth = 290 });
+        topHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        topHost.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        badge.Width = 26;
+        badge.Height = 26;
+        badge.VerticalAlignment = VerticalAlignment.Center;
+        badge.Margin = new Thickness(0, 0, 10, 0);
+        Grid.SetColumn(badge, 0);
+        topHost.Children.Add(badge);
+
+        providerPicker.VerticalAlignment = VerticalAlignment.Center;
+        providerPicker.Margin = new Thickness(0, 0, 8, 0);
+        Grid.SetColumn(providerPicker, 1);
+        topHost.Children.Add(providerPicker);
+
+        modelPicker.VerticalAlignment = VerticalAlignment.Center;
+        modelPicker.Margin = new Thickness(0, 0, 10, 0);
+        Grid.SetColumn(modelPicker, 2);
+        topHost.Children.Add(modelPicker);
+
+        var effortWrap = new StackPanel
         {
-            Grid.SetRow(skills, 2);
-            Grid.SetColumn(skills, 1);
-            Grid.SetColumnSpan(skills, 3);
-            skills.Margin = new Thickness(0, 5, 0, 4);
-            row.Children.Add(skills);
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            Margin = new Thickness(0, 0, 10, 0),
+        };
+        effortWrap.Children.Add(effortPicker);
+        Grid.SetColumn(effortWrap, 3);
+        topHost.Children.Add(effortWrap);
+
+        var actions = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+        };
+        var runsPill = new Border
+        {
+            CornerRadius = new CornerRadius(99),
+            Padding = new Thickness(8, 2.5, 8, 2.5),
+            Margin = new Thickness(0, 0, 6, 0),
+            VerticalAlignment = VerticalAlignment.Center,
+        };
+        runsPill.SetResourceReference(Border.BackgroundProperty, "BgSurfaceAlt");
+        var runsText = new TextBlock
+        {
+            Text = runsCaption,
+            FontSize = 11.5,
+            Style = (Style)FindResource("Meta"),
+        };
+        runsPill.Child = runsText;
+        actions.Children.Add(runsPill);
+        actions.Children.Add(duplicateBtn);
+        if (removeBtn is not null) actions.Children.Add(removeBtn);
+        Grid.SetColumn(actions, 4);
+        topHost.Children.Add(actions);
+
+        // Integrated bottom strip: per-model skills button + removable chips + copy from A + individual A/B toggle
+        var skillsStrip = new Border
+        {
+            CornerRadius = new CornerRadius(0, 0, 9, 9),
+            BorderThickness = new Thickness(0, 1, 0, 0),
+            Padding = new Thickness(14, 8, 14, 8),
+        };
+        skillsStrip.SetResourceReference(Border.BackgroundProperty, "BgSurfaceAlt");
+        skillsStrip.SetResourceReference(Border.BorderBrushProperty, "BorderSubtle");
+
+        var stripGrid = new Grid();
+        stripGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        stripGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        stripGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        stripGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var leftSkills = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
+        skillsBtn.Margin = new Thickness(0, 0, 8, 0);
+        skillsBtn.VerticalAlignment = VerticalAlignment.Center;
+        leftSkills.Children.Add(skillsBtn);
+        skillsChipsHost.VerticalAlignment = VerticalAlignment.Center;
+        leftSkills.Children.Add(skillsChipsHost);
+        Grid.SetColumn(leftSkills, 0);
+        stripGrid.Children.Add(leftSkills);
+
+        var rightSkills = new StackPanel
+        {
+            Orientation = Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center,
+            HorizontalAlignment = HorizontalAlignment.Right,
+            Margin = new Thickness(10, 0, 0, 0),
+        };
+        if (copyFromABtn is not null)
+        {
+            copyFromABtn.Margin = new Thickness(0, 0, 10, 0);
+            rightSkills.Children.Add(copyFromABtn);
         }
-        // A full-width effort selector keeps each level reachable on narrower windows.
+        abCheck.VerticalAlignment = VerticalAlignment.Center;
+        rightSkills.Children.Add(abCheck);
+        Grid.SetColumn(rightSkills, 1);
+        stripGrid.Children.Add(rightSkills);
+
+        skillsStrip.Child = stripGrid;
+
+        root.Children.Add(topHost);
+        root.Children.Add(skillsStrip);
+        card.Child = root;
+
+        // Responsive layout: drop effort pills and A/B strip cleanly on narrower windows.
         void Layout(bool narrow)
         {
-            row.ColumnDefinitions[3].Width = narrow ? new GridLength(0) : new GridLength(2.6, GridUnitType.Star);
-            Grid.SetRow(levels, narrow ? 1 : 0);
-            Grid.SetColumn(levels, narrow ? 1 : 3);
-            Grid.SetColumnSpan(levels, narrow ? 4 : 1);
-            levels.Margin = new Thickness(0, narrow ? 6 : 0, 8, 0);
+            topHost.ColumnDefinitions[3].Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+            Grid.SetRow(effortWrap, narrow ? 1 : 0);
+            Grid.SetColumn(effortWrap, narrow ? 1 : 3);
+            Grid.SetColumnSpan(effortWrap, narrow ? 4 : 1);
+            effortWrap.Margin = narrow ? new Thickness(0, 8, 0, 0) : new Thickness(0, 0, 10, 0);
+
+            Grid.SetRow(rightSkills, narrow ? 1 : 0);
+            Grid.SetColumn(rightSkills, narrow ? 0 : 1);
+            Grid.SetColumnSpan(rightSkills, narrow ? 2 : 1);
+            rightSkills.HorizontalAlignment = narrow ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+            rightSkills.Margin = narrow ? new Thickness(0, 7, 0, 0) : new Thickness(10, 0, 0, 0);
         }
-        const int compactWidth = 800;
-        bool compact = VersusPickersGrid.ActualWidth < compactWidth;
+
+        const double compactWidth = 940;
+        var compact = VersusPickersGrid.ActualWidth > 0 && VersusPickersGrid.ActualWidth < compactWidth;
         Layout(compact);
-        row.SizeChanged += (_, e) =>
+        card.SizeChanged += (_, e) =>
         {
+            if (!e.WidthChanged) return;
             var narrow = e.NewSize.Width < compactWidth;
             if (compact != narrow) Layout(compact = narrow);
         };
-        VersusPickersGrid.Children.Add(row);
+
+        VersusPickersGrid.Children.Add(card);
     }
 
     internal event RoutedEventHandler? AddVersusContenderRequested;
     internal event RoutedEventHandler? SweepBaseModelEffortsRequested;
     internal event RoutedEventHandler? ResetVersusSlotsRequested;
-    internal event RoutedEventHandler? SelectGlobalSkillsModeRequested;
     internal event SelectionChangedEventHandler? SelectBenchmarkTimeoutPresetRequested;
     internal event RoutedEventHandler? StepBenchmarkRoundsRequested;
     internal event TextChangedEventHandler? EditBenchmarkRoundsRequested;
@@ -115,7 +223,6 @@ public partial class BenchmarkRunTabView : UserControl
     internal event RoutedEventHandler? TogglePauseAllBenchmarksRequested;
     internal event RoutedEventHandler? StopBenchmarkSuiteRequested;
     internal event RoutedEventHandler? ToggleBenchmarkQuotaPauseRequested;
-    internal event RoutedEventHandler? ToggleBenchmarkSkillCheckRequested;
     internal event SelectionChangedEventHandler? SelectBenchmarkQuotaPausePctRequested;
     internal event SelectionChangedEventHandler? SelectBenchmarkTaskRequested;
     internal event SelectionChangedEventHandler? SelectCustomEvalModeRequested;
@@ -141,8 +248,11 @@ public partial class BenchmarkRunTabView : UserControl
         EffortPreview.Visibility = Visibility.Collapsed;
         SweepBaseModelEffortsRequested?.Invoke(sender, e);
     }
-    private void ResetVersusSlots(object sender, RoutedEventArgs e) => ResetVersusSlotsRequested?.Invoke(sender, e);
-    private void SelectGlobalSkillsMode(object sender, RoutedEventArgs e) => SelectGlobalSkillsModeRequested?.Invoke(sender, e);
+    private void ResetVersusSlots(object sender, RoutedEventArgs e)
+    {
+        SettingsPopup.IsOpen = false;
+        ResetVersusSlotsRequested?.Invoke(sender, e);
+    }
     private void SelectBenchmarkTimeoutPreset(object sender, SelectionChangedEventArgs e) => SelectBenchmarkTimeoutPresetRequested?.Invoke(sender, e);
     private void StepBenchmarkRounds(object sender, RoutedEventArgs e) => StepBenchmarkRoundsRequested?.Invoke(sender, e);
     private void EditBenchmarkRounds(object sender, TextChangedEventArgs e) => EditBenchmarkRoundsRequested?.Invoke(sender, e);
@@ -173,7 +283,6 @@ public partial class BenchmarkRunTabView : UserControl
     private void TogglePauseAllBenchmarks(object sender, RoutedEventArgs e) => TogglePauseAllBenchmarksRequested?.Invoke(sender, e);
     private void StopBenchmarkSuite(object sender, RoutedEventArgs e) => StopBenchmarkSuiteRequested?.Invoke(sender, e);
     private void ToggleBenchmarkQuotaPause(object sender, RoutedEventArgs e) => ToggleBenchmarkQuotaPauseRequested?.Invoke(sender, e);
-    private void ToggleBenchmarkSkillCheck(object sender, RoutedEventArgs e) => ToggleBenchmarkSkillCheckRequested?.Invoke(sender, e);
     private void SelectBenchmarkQuotaPausePct(object sender, SelectionChangedEventArgs e) => SelectBenchmarkQuotaPausePctRequested?.Invoke(sender, e);
     private void SelectBenchmarkTask(object sender, SelectionChangedEventArgs e) => SelectBenchmarkTaskRequested?.Invoke(sender, e);
     private void SelectCustomEvalMode(object sender, SelectionChangedEventArgs e) => SelectCustomEvalModeRequested?.Invoke(sender, e);

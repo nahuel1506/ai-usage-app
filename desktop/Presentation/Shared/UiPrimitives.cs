@@ -6,6 +6,7 @@ using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Shapes;
 using QuotaLab.Core.Json;
+using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
 using static QuotaLab.Core.Formatting.Formatters;
 
@@ -39,6 +40,33 @@ internal static class Ui
 
     public static Geometry? GetHeaderIcon(DependencyObject obj) => (Geometry?)obj.GetValue(HeaderIconProperty);
     public static void SetHeaderIcon(DependencyObject obj, Geometry? value) => obj.SetValue(HeaderIconProperty, value);
+
+    public static readonly DependencyProperty BrandMarkKeyProperty = DependencyProperty.RegisterAttached(
+        "BrandMarkKey", typeof(string), typeof(Ui), new PropertyMetadata(null, (target, args) =>
+        {
+            if (target is not Image image) return;
+            if (args.NewValue is string { Length: > 0 } key) image.SetResourceReference(Image.SourceProperty, key);
+            else image.ClearValue(Image.SourceProperty);
+        }));
+
+    public static void SetBrandMarkKey(Image image, string? key) => image.SetValue(BrandMarkKeyProperty, key);
+    public static string? GetBrandMarkKey(Image image) => (string?)image.GetValue(BrandMarkKeyProperty);
+
+    internal static string ProviderMarkKey(ProviderKind provider) => provider switch
+    {
+        ProviderKind.Codex => "OpenAiModelMark",
+        ProviderKind.ClaudeCode => "ClaudeModelMark",
+        ProviderKind.Antigravity => "AntigravityModelMark",
+        _ => "OpenAiModelMark",
+    };
+
+    internal static string ModelMarkKey(string model, ProviderKind fallbackProvider) => ResolveModelFamily(model) switch
+    {
+        "openai" => "OpenAiModelMark",
+        "claude" => "ClaudeModelMark",
+        "gemini" or "orchestrator" => "GeminiModelMark",
+        _ => ProviderMarkKey(fallbackProvider),
+    };
 
     internal static Brush Theme(string key) => (Brush)Application.Current.Resources[key];
     internal static SolidColorBrush ThemeSolid(string key) => (SolidColorBrush)Application.Current.Resources[key];

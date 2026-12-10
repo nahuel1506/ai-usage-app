@@ -234,11 +234,6 @@ internal static class ClaudeLocator
         if (!string.Equals(roamingClaude, defaultHome, StringComparison.OrdinalIgnoreCase) && HasClaudeData(roamingClaude))
             return roamingClaude;
 
-        // Also accept ~/.claude when the user has ~/.claude.json (initial sign-in before first project chat)
-        var profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-        if (Directory.Exists(defaultHome) && File.Exists(Path.Combine(profile, ".claude.json")))
-            return defaultHome;
-
         return null;
     }
 
@@ -247,8 +242,9 @@ internal static class ClaudeLocator
         if (string.IsNullOrWhiteSpace(dir) || !Directory.Exists(dir)) return false;
         try
         {
+            // Require actual Claude Code credentials or recorded JSONL chats;
+            // a standalone settings.json or skills folder does not mean Claude Code is installed.
             if (File.Exists(Path.Combine(dir, ".credentials.json"))) return true;
-            if (File.Exists(Path.Combine(dir, "settings.json"))) return true;
             var projects = Path.Combine(dir, "projects");
             return Directory.Exists(projects) && Directory.EnumerateFiles(projects, "*.jsonl", SearchOption.AllDirectories).Any();
         }

@@ -20,7 +20,12 @@ internal static class AppSettings
     private static DateTime cachedWriteUtc;
     private static long cachedLength;
 
-    internal sealed record SavedVersusSlot(string Provider, string ModelId, string EffortRaw, int? SkillMode = null);
+    internal sealed record SavedVersusSlot(
+        string Provider,
+        string ModelId,
+        string EffortRaw,
+        int? SkillMode = null,
+        string[]? SkillPaths = null);
 
     internal sealed class BenchmarkPreferences
     {
@@ -37,6 +42,7 @@ internal static class AppSettings
         public int? LeaderboardMinRunsIndex { get; set; }
         public string? LeaderboardAxis { get; set; }
         public bool? LeaderboardPareto { get; set; }
+        public string? LastLabCopiesDir { get; set; }
 
         internal BenchmarkPreferences Clone() => new()
         {
@@ -53,6 +59,7 @@ internal static class AppSettings
             LeaderboardMinRunsIndex = LeaderboardMinRunsIndex,
             LeaderboardAxis = LeaderboardAxis,
             LeaderboardPareto = LeaderboardPareto,
+            LastLabCopiesDir = LastLabCopiesDir,
         };
     }
 
@@ -243,6 +250,7 @@ internal static class AppSettings
                         if (TryString(bm, "LeaderboardTask", out var lbTask)) state.Benchmarks.LeaderboardTask = lbTask;
                         if (TryInt(bm, "LeaderboardSkillIndex", 0, 2, out var lbSkill)) state.Benchmarks.LeaderboardSkillIndex = lbSkill;
                         if (TryInt(bm, "LeaderboardMinRunsIndex", 0, 1, out var lbMin)) state.Benchmarks.LeaderboardMinRunsIndex = lbMin;
+                        if (TryString(bm, "LastLabCopiesDir", out var copiesDir)) state.Benchmarks.LastLabCopiesDir = copiesDir;
                         if (TryString(bm, "LeaderboardAxis", out var lbAxis)) state.Benchmarks.LeaderboardAxis = lbAxis;
                         if (TryBool(bm, "LeaderboardPareto", out var lbPareto)) state.Benchmarks.LeaderboardPareto = lbPareto;
                     }
@@ -390,6 +398,7 @@ internal static class AppSettings
             if (bm.LeaderboardMinRunsIndex is >= 0) bmPayload["LeaderboardMinRunsIndex"] = bm.LeaderboardMinRunsIndex.Value;
             if (!string.IsNullOrWhiteSpace(bm.LeaderboardAxis)) bmPayload["LeaderboardAxis"] = bm.LeaderboardAxis;
             if (bm.LeaderboardPareto.HasValue) bmPayload["LeaderboardPareto"] = bm.LeaderboardPareto.Value;
+            if (!string.IsNullOrWhiteSpace(bm.LastLabCopiesDir)) bmPayload["LastLabCopiesDir"] = bm.LastLabCopiesDir;
             if (bmPayload.Count > 0) payload["Benchmarks"] = bmPayload;
 
             var temp = FilePath + ".tmp";

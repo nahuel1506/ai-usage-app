@@ -25,11 +25,12 @@ internal sealed record LabSpec
 {
     public string Name { get; init; } = "";
     public string Source { get; init; } = "";
+    public string CopiesDir { get; init; } = "";
     public bool Working { get; init; }
     public string Prompt { get; init; } = "";
     public string Category { get; init; } = "";
     public bool ReviewOnly { get; init; }
-    public string Mode { get; init; } = "controlled";
+    public string Mode { get; init; } = "native";
     public int MaxSteps { get; init; } = 60;
     public string InspectedHash { get; init; } = "";
     public bool Blind { get; init; } = true;

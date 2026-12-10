@@ -118,7 +118,12 @@ internal sealed partial class LabEditorController
     internal void FilterStatistics(object sender, SelectionChangedEventArgs e) => RenderStatistics();
 
     private static string Method(LabSpec spec) => (spec.ReviewOnly ? "Informe" : "Cambios") +
-        (spec.Mode == "session" ? " · Sesión" : " · Controlado");
+        spec.Mode switch
+        {
+            "native" => " · Copias locales",
+            "session" => " · Sesión",
+            _ => " · Controlado"
+        };
 
     private void RenderStatistics()
     {

@@ -47,6 +47,12 @@ def session_dir(root: Path, key: str, spec=None):
             hidden = _path(Path(spec["hiddenDir"]))
             disjoint(source, hidden)
             disjoint(root, hidden)
+        if spec.get("copiesDir"):
+            copies = Path(spec["copiesDir"])
+            disjoint(source, copies)
+            disjoint(root, copies)
+            if spec.get("hiddenDir"):
+                disjoint(Path(spec["hiddenDir"]), copies)
     return root / key
 
 
@@ -242,14 +248,22 @@ def evaluate(folder, project, info, modes):
     return checks
 
 
+def _is_skill_markdown(file: Path) -> bool:
+    name = file.name.lower()
+    if name == "skill.md":
+        return True
+    # Claude Code slash-command skills live as *.md files inside a commands/ folder.
+    return name.endswith(".md") and name != "readme.md" and "commands" in {p.lower() for p in file.parts}
+
+
 def _skills(candidate, private):
     selected = []
     for raw in candidate.get("skills") or []:
         file = _path(Path(raw))
         if any(file.is_relative_to(root) for root in private):
             raise ValueError("Elegí una skill fuera de las pruebas ocultas y del historial del laboratorio.")
-        if file.name.lower() != "skill.md" or not _regular(file) or file.stat().st_size > 256000:
-            raise ValueError("Solo se admiten instrucciones SKILL.md locales.")
+        if not _is_skill_markdown(file) or not _regular(file) or file.stat().st_size > 256000:
+            raise ValueError("Solo se admiten instrucciones SKILL.md o comandos .md locales.")
         selected.append(file.read_text(encoding="utf-8-sig"))
     body = "\n\n".join(selected)
     if len(body) > 96000:
@@ -286,15 +300,18 @@ def inspect_project(folder, spec):
 
 
 def _validate_scope(spec):
-    steps = spec.get("maxSteps",60)
+    steps = spec.get("maxSteps", 60)
     if type(steps) is not int or not 1 <= steps <= 240:
         raise ValueError("Elegí entre 1 y 240 pasos por propuesta.")
-    mode = spec.get("mode","controlled")
-    if mode not in ("controlled","session") or (mode == "session" and any(
+    mode = spec.get("mode", "controlled")
+    if mode not in ("native", "controlled", "session") or (mode == "session" and any(
             item["provider"] != "Codex" for item in spec["candidates"])):
         raise ValueError("La modalidad de sesión aislada requiere propuestas de Codex.")
-    if type(spec.get("reviewOnly",False)) is not bool or spec.get("reviewOnly") and any(
-            spec.get(key) for key in ("tests","hiddenTests","hiddenDir","performance","preview","setup","npm")):
+    if mode == "native" and any(
+            spec.get(key) for key in ("tests", "hiddenTests", "hiddenDir", "performance", "preview", "setup", "npm")):
+        raise ValueError("Las verificaciones automáticas en contenedor requieren activar Docker.")
+    if type(spec.get("reviewOnly", False)) is not bool or spec.get("reviewOnly") and any(
+            spec.get(key) for key in ("tests", "hiddenTests", "hiddenDir", "performance", "preview", "setup", "npm")):
         raise ValueError("La revisión de solo lectura admite informes, sin verificaciones de cambios.")
     if spec.get("hiddenTests") and not spec.get("hiddenDir"):
         raise ValueError("Elegí la carpeta y el comando de las pruebas ocultas.")
@@ -308,16 +325,22 @@ def prepare(folder, spec, binaries):
             1 <= spec.get("port", 3000) <= 65535 and spec["prompt"].strip()):
         raise ValueError("Revisá los competidores, la consigna, el puerto y el tiempo.")
     _validate_scope(spec)
-    image = image_id(spec["image"])
+    native = spec.get("mode", "controlled") == "native"
+    image = "" if native else image_id(spec["image"])
     skills = []
     protected = _protected(folder, spec)
     private = [folder.parent.resolve()]
     if spec.get("hiddenDir"):
         private.append(Path(spec["hiddenDir"]).resolve())
     probed = set()
+    if native:
+        from .lab_native import preflight_native
     for candidate in spec["candidates"]:
         provider = candidate["provider"]
-        preflight(candidate, binaries.get(provider), protected=protected, probe=provider not in probed)
+        if native:
+            preflight_native(candidate, binaries.get(provider), protected=protected)
+        else:
+            preflight(candidate, binaries.get(provider), protected=protected, probe=provider not in probed)
         probed.add(provider)
         skills.append(_skills(candidate, private))
     folder.parent.mkdir(parents=True, exist_ok=True)
@@ -330,12 +353,17 @@ def prepare(folder, spec, binaries):
         meta = _freeze(folder, spec, folder/"base")
         if spec.get("inspectedHash") and spec["inspectedHash"] != meta["hash"]:
             raise ValueError("El proyecto cambió desde la inspección. Volvé a analizar la copia antes de ejecutar.")
-        _, context = inspect_tree(folder/"base", meta, spec.get("reviewOnly",False))
+        _, context = inspect_tree(folder/"base", meta, spec.get("reviewOnly", False))
         if spec.get("hiddenDir") and spec.get("hiddenTests"):
             hidden = snapshot(Path(spec["hiddenDir"]), folder/"hidden", True)
             meta["hiddenHash"] = hidden["hash"]
             meta["hiddenExecutables"] = hidden["executables"]
         info = dict(meta, spec=spec, image=image, skills=skills, context=context)
+        if native:
+            info["baseline"] = {}
+            _write(folder/"manifest.json", info)
+            public = {key: value for key, value in meta.items() if key not in ("executables", "hiddenExecutables")}
+            return dict(public, original={"slot": "Original", "checks": []})
         if spec.get("npm"):
             stage_packages(folder)
         original = evaluate(folder, folder/"base", info, meta["executables"])
@@ -405,6 +433,17 @@ def attempt(folder, slot, index, binary, progress, quota=lambda _:None, *, usage
         prompt += "\n\nSelected workflow instructions:\n" + info["skills"][index]
     with tempfile.TemporaryDirectory(dir=folder, prefix="delivery-") as tmp:
         result = Path(tmp)/"files"
+        base_modes = info.get("executables", ())
+        if spec.get("mode", "controlled") == "native":
+            from .lab_native import run_native_attempt
+            metrics, modes = run_native_attempt(
+                folder, candidate, binary, info, result, progress, quota, usage=usage,
+            )
+            files = tree_diff(folder/"base", result, base_executables=base_modes, executables=modes)
+            _save_delta(folder, slot, result, files, modes)
+            skill_text = info["skills"][index]
+            skill_hash = hashlib.sha256(skill_text.encode()).hexdigest() if skill_text else ""
+            return dict(slot=slot, candidate=candidate, checks=[], files=files, skillsHash=skill_hash, **metrics)
         with Box(info["image"], spec["timeout"]+710) as box:
             base_modes = info.get("executables", ())
             box.put(folder/"base", executables=base_modes)
