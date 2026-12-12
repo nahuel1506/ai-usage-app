@@ -75,7 +75,7 @@ internal sealed record CommunityReport(string Source, CommunitySelection Mine, C
         var provider = c.Provider switch { "Antigravity" => $"Antigravity / {Ui.PoolLabel(c.Pool)}", "ClaudeCode" => "Claude Code", _ => c.Provider };
         var name = c.Plan switch
         {
-            "prolite" => "Pro Lite", "max5x" => "Max 5×", "max20x" => "Max 20×",
+            "prolite" => "Pro 100", "max5x" => "Max 5×", "max20x" => "Max 20×",
             "googleaipro" => "Google AI Pro", "googleaiultra" => "Google AI Ultra",
             "googleaiplus" => "Google AI Plus", _ => char.ToUpperInvariant(c.Plan[0]) + c.Plan[1..]
         };

@@ -132,6 +132,27 @@ def _score_required_unittests(stderr: str, return_code: int, required: tuple[str
     return complete, len(passed), total, passed, failed
 
 
+def _optimization_quality(stdout: str, return_code: int, count: int) -> tuple[float, list[float | None]] | None:
+    """Require exactly one trusted result for every case, including failures."""
+    rows = stdout.splitlines()
+    if len(rows) != count * 2 + 2:
+        return None
+    scores = []
+    for i in range(1, count + 1):
+        status, detail = rows[2*i-2:2*i]
+        if status == f"not ok {i} - case_{i:02}" and detail.startswith(f"# invalid {i} "):
+            scores.append(None)
+            continue
+        score = re.fullmatch(rf"# score {i} ([0-9]{{1,3}}\.[0-9]{{9}})", detail)
+        if status != f"ok {i} - case_{i:02}" or not score or float(score[1]) > 100:
+            return None
+        scores.append(float(score[1]))
+    valid = [value for value in scores if value is not None]
+    if rows[-2:] != [f"# tests {count}", f"# pass {len(valid)}"] or return_code != int(len(valid) != count):
+        return None
+    return round(sum(valid) / count, 6), scores
+
+
 def _run_sandboxed_eval(
     work_dir: Path,
     *,
@@ -148,6 +169,7 @@ def _run_sandboxed_eval(
     fallback_summary,
     log_failed_names: bool = False,
     required_unittests: tuple[str, ...] = (),
+    optimization_cases: int = 0,
 ) -> dict:
     tampered = sanitize_eval_workspace(work_dir)
     if tampered:
@@ -202,7 +224,13 @@ def _run_sandboxed_eval(
         shutil.rmtree(eval_sandbox, ignore_errors=True)
 
     combined_out = (ev_proc.stdout or "") + "\n" + (ev_proc.stderr or "")
-    if required_unittests:
+    quality = None
+    if optimization_cases:
+        report = _optimization_quality(ev_proc.stdout, ev_proc.returncode, optimization_cases)
+        quality, cases = report if report is not None else (None, None)
+        verdict = (parse_test_output(ev_proc.stdout, ev_proc.returncode) if quality is not None
+                   else (False, None, None, [], []))
+    elif required_unittests:
         # unittest writes its own report to stderr. Ignore TAP/pytest-like output from the submission.
         verdict = _score_required_unittests(ev_proc.stderr or "", ev_proc.returncode, required_unittests)
     else:
@@ -213,6 +241,9 @@ def _run_sandboxed_eval(
         if t_pass is not None and t_total is not None
         else fallback_summary(passed, ev_proc.returncode)
     )
+    if optimization_cases:
+        summary = (f"{t_pass}/{t_total} instancias válidas · calidad {quality:.2f} %"
+                   if quality is not None else "Evaluación de calidad incompleta")
     suffix = f" · fallaron: {', '.join(failed_names[:4])}" if (log_failed_names and failed_names) else ""
     log_line(f"[EVAL] {summary}{suffix}")
     eval_hint = extract_eval_error_snippet(combined_out) if (not passed and (t_total is None or t_total <= 1)) else None
@@ -222,6 +253,7 @@ def _run_sandboxed_eval(
         "passed": passed,
         "tests_passed": t_pass,
         "tests_total": t_total,
+        **({"quality_pct": quality, "case_quality": cases} if quality is not None else {}),
         "passed_tests": passed_names,
         "failed_tests": failed_names,
         "eval_summary": summary,
@@ -272,6 +304,7 @@ def evaluate_attempt(
             fallback_summary=lambda passed, _rc: "Aprobado" if passed else "Falló la evaluación",
             log_failed_names=True,
             required_unittests=native_task.required_unittests,
+            optimization_cases=native_task.optimization_cases,
         )
 
     if eval_mode == "auto" and (eval_cmd or eval_dir):

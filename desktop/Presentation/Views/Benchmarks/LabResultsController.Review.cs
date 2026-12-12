@@ -121,8 +121,7 @@ internal sealed partial class LabResultsController
         view.VotePair.Visibility = Running || !HasProposals || view.ReviewSection.IsExpanded || current.Review != null
             ? Visibility.Collapsed : Visibility.Visible;
         view.VoteHint.Visibility = Blind ? Visibility.Visible : Visibility.Collapsed;
-        view.VoteHint.Text = ManualEvaluation ? "Al guardar el voto se revelan los modelos."
-            : "Al guardar el voto se revelan los modelos y la cuota.";
+        view.VoteHint.Text = "Los modelos y el consumo se revelan al guardar tu voto.";
         view.TieButton.Visibility = view.Vote.Items.OfType<Choice>().Any(x => x.Key == "tie")
             ? Visibility.Visible : Visibility.Collapsed;
     }

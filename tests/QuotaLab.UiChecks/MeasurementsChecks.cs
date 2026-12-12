@@ -30,9 +30,9 @@ internal static class MeasurementsChecks
               {"projectReference":"p2","dropWeek":null},{"projectReference":"p3","dropWeek":2}],
              "weeklyProjects":[{"projectReference":"p3","dropWeek":80}]}
             """);
-        if (HierarchyRenderer.ProjectUsage(week, true, "p1") != 0 ||
-            HierarchyRenderer.ProjectUsage(week, true, "p2") != null ||
-            HierarchyRenderer.ProjectUsage(week, true, "p3") != 2)
+        if (HierarchyRenderer.MeasuredUsage(HierarchyRenderer.WindowProjects(week, true, "p1"), true) != 0 ||
+            HierarchyRenderer.MeasuredUsage(HierarchyRenderer.WindowProjects(week, true, "p2"), true) != null ||
+            HierarchyRenderer.MeasuredUsage(HierarchyRenderer.WindowProjects(week, true, "p3"), true) != 2)
             throw new Exception("El consumo del proyecto mezcló ventanas o inventó una lectura.");
         SessionOption Chat(string id, string project, int hour) =>
             new(id, id, DateTimeOffset.UnixEpoch.AddHours(hour), false, project, false);

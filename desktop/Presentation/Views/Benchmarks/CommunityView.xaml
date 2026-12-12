@@ -47,7 +47,7 @@
     <ScrollViewer x:Name="Page" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Margin="0,0,8,14">
             <WrapPanel x:Name="Actions">
-                <ContentControl Style="{StaticResource SectionHeading}" Content="Comparar resultados" FontSize="17"
+                <ContentControl Style="{StaticResource SectionHeading}" Content="Resultados compartidos" FontSize="17"
                                 Margin="0,0,24,6" VerticalAlignment="Center" local:Ui.HeaderIcon="{StaticResource IconCommunityGeo}"/>
                 <Button x:Name="LoadFile" Content="Importar aporte" Style="{StaticResource Command}" local:Ui.HeaderIcon="{StaticResource IconUploadGeo}"/>
                 <Button x:Name="Share" Content="Preparar mi aporte" Style="{StaticResource Command}" local:Ui.HeaderIcon="{StaticResource IconDownloadGeo}"/>

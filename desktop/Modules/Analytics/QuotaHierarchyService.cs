@@ -15,10 +15,6 @@ internal static class QuotaHierarchyService
     internal static JsonElement[] ProjectRows(JsonElement window, string field, string? filter) =>
         window.Rows(field).Where(p => ProjectMatches(p, filter)).ToArray();
 
-    internal static IOrderedEnumerable<JsonElement> RecentFirst(IEnumerable<JsonElement> windows) =>
-        windows.OrderByDescending(IsCurrent).ThenByDescending(w => w.Date("startsAt"))
-            .ThenBy(w => w.Text("pool"), StringComparer.Ordinal);
-
     internal static IOrderedEnumerable<JsonElement> ChronoOrder(IEnumerable<JsonElement> windows) =>
         windows.OrderBy(w => IsCurrent(w) ? 1 : 0)
             .ThenBy(w => w.Date("startsAt") ?? DateTimeOffset.MinValue)

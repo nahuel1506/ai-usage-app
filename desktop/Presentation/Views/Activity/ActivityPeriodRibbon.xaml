@@ -10,7 +10,7 @@
             <Setter Property="ContentTemplate" Value="{StaticResource ActionCaption}"/>
             <Style.Triggers>
                 <Trigger Property="Selector.IsSelected" Value="True">
-                    <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+                    <Setter Property="Foreground" Value="{DynamicResource AccentPrimary}"/>
                     <Setter Property="Background" Value="{DynamicResource BgSurface}"/>
                     <Setter Property="FontWeight" Value="SemiBold"/>
                 </Trigger>
@@ -33,25 +33,26 @@
                 <Setter.Value>
                     <ControlTemplate TargetType="Button">
                         <Grid Background="Transparent">
-                            <Border BorderThickness="{TemplateBinding BorderThickness}" BorderBrush="{DynamicResource BorderSubtle}" Margin="0,11,0,14"/>
+                            <Border BorderThickness="{TemplateBinding BorderThickness}" BorderBrush="{DynamicResource BorderSubtle}" Margin="0,6,0,13"/>
                             <Border x:Name="Mark" Margin="9,0" BorderThickness="0,0,0,2" BorderBrush="Transparent">
-                                <StackPanel Margin="0,9,0,13">
+                                <StackPanel Margin="0,5,0,11">
                                     <Viewbox Height="18" StretchDirection="DownOnly" HorizontalAlignment="Left">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock x:Name="Date" Text="{Binding Stamp}" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
+                                            <TextBlock x:Name="Date" Text="{Binding Period.Stamp}" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
                                             <StackPanel x:Name="Live" Orientation="Horizontal" Visibility="Collapsed" Margin="7,0,0,0">
                                                 <Ellipse Width="6" Height="6" Fill="{DynamicResource AccentPrimary}" Margin="0,0,4,0"/>
                                                 <TextBlock Text="En curso" FontSize="11.5" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimary}"/>
                                             </StackPanel>
                                         </StackPanel>
                                     </Viewbox>
-                                    <Grid Height="28" Margin="0,5,0,7">
-                                        <TextBlock x:Name="Usage" Text="{Binding Period.ValueLabel}" FontSize="{TemplateBinding FontSize}"
+                                    <TextBlock x:Name="Range" Text="{Binding Period.Range}" FontSize="12" Foreground="{DynamicResource TextMuted}"/>
+                                    <Viewbox Height="25" Margin="0,4,0,6" StretchDirection="DownOnly" HorizontalAlignment="Left">
+                                        <TextBlock x:Name="Usage" Text="{Binding Period.ValueLabel}" FontSize="16"
                                                    VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                                    </Grid>
-                                    <Border x:Name="Track" Height="6" CornerRadius="3" Background="{DynamicResource TrackBg}">
-                                        <ProgressBar x:Name="Bar" Height="6" Opacity=".34" Background="Transparent" Foreground="{DynamicResource AccentPrimary}"
-                                                     IsHitTestVisible="False" Value="{Binding Period.Value, Mode=OneWay, TargetNullValue=0}"/>
+                                    </Viewbox>
+                                    <Border x:Name="Track" Height="5" CornerRadius="3" Background="{DynamicResource TrackBg}">
+                                        <ProgressBar x:Name="Bar" Height="5" Opacity=".48" Background="Transparent" Foreground="{DynamicResource AccentPrimary}"
+                                                     IsHitTestVisible="False" Value="{Binding Period.DisplayValue, Mode=OneWay, TargetNullValue=0}"/>
                                     </Border>
                                 </StackPanel>
                             </Border>
@@ -60,10 +61,8 @@
                             <DataTrigger Binding="{Binding Period.Current}" Value="True">
                                 <Setter TargetName="Live" Property="Visibility" Value="Visible"/>
                             </DataTrigger>
-                            <DataTrigger Binding="{Binding Period.Value}" Value="{x:Null}">
-                                <Setter TargetName="Track" Property="Visibility" Value="Hidden"/>
-                                <Setter TargetName="Usage" Property="FontSize" Value="14"/>
-                                <Setter TargetName="Usage" Property="Foreground" Value="{DynamicResource TextMuted}"/>
+                            <DataTrigger Binding="{Binding Period.Range}" Value="{x:Null}">
+                                <Setter TargetName="Range" Property="Visibility" Value="Collapsed"/>
                             </DataTrigger>
                             <Trigger Property="IsMouseOver" Value="True">
                                 <Setter TargetName="Bar" Property="Opacity" Value=".8"/>
@@ -73,8 +72,15 @@
                                 <Setter TargetName="Date" Property="Foreground" Value="{DynamicResource TextPrimary}"/>
                                 <Setter TargetName="Date" Property="FontWeight" Value="SemiBold"/>
                                 <Setter TargetName="Usage" Property="FontWeight" Value="SemiBold"/>
+                                <Setter TargetName="Usage" Property="Foreground" Value="{DynamicResource AccentPrimary}"/>
+                                <Setter TargetName="Usage" Property="FontSize" Value="18"/>
                                 <Setter TargetName="Bar" Property="Opacity" Value="1"/>
                             </Trigger>
+                            <DataTrigger Binding="{Binding Period.DisplayValue}" Value="{x:Null}">
+                                <Setter TargetName="Track" Property="Visibility" Value="Hidden"/>
+                                <Setter TargetName="Usage" Property="FontSize" Value="13"/>
+                                <Setter TargetName="Usage" Property="Foreground" Value="{DynamicResource TextMuted}"/>
+                            </DataTrigger>
                         </ControlTemplate.Triggers>
                     </ControlTemplate>
                 </Setter.Value>
@@ -83,7 +89,7 @@
     </UserControl.Resources>
 
     <StackPanel>
-        <Grid MinHeight="44" Margin="0,0,0,13">
+        <Grid MinHeight="36" Margin="0,0,0,11">
             <Grid.RowDefinitions>
                 <RowDefinition Height="*"/>
                 <RowDefinition Height="Auto"/>
@@ -97,34 +103,24 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <Button x:Name="ParentProject" Grid.ColumnSpan="3" Visibility="Collapsed"
+                <Button x:Name="ParentProject" Visibility="Collapsed"
                         Style="{StaticResource TitleUtilityButton}" FontSize="12" Padding="0,2" Margin="0,0,0,3"
                         HorizontalAlignment="Left" Foreground="{DynamicResource TextMuted}">
                     <DockPanel>
                         <Viewbox Width="14" Height="14" Margin="0,0,6,0">
-                            <Path Data="{StaticResource IconFolderGeo}" Style="{StaticResource PeriodIcon}"/>
+                            <Path x:Name="ParentIcon" Style="{StaticResource PeriodIcon}"/>
                         </Viewbox>
                         <TextBlock x:Name="ParentLabel" TextTrimming="CharacterEllipsis"/>
                     </DockPanel>
                 </Button>
-                <Viewbox x:Name="Folder" Grid.Row="1" Width="20" Height="20" Margin="0,0,9,0" Visibility="Collapsed">
-                    <Path Data="{StaticResource IconFolderGeo}" Width="16" Height="16" StrokeThickness="1.3"
-                          StrokeLineJoin="Round" Stroke="{DynamicResource TextPrimary}"/>
-                </Viewbox>
-                <TextBlock x:Name="Title" Grid.Column="1" Grid.Row="1" FontWeight="SemiBold" FontSize="21"
+                <TextBlock x:Name="Title" Grid.Row="1" FontWeight="SemiBold" FontSize="21"
                            TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-                <Border x:Name="ProjectUnit" Grid.Column="2" Grid.Row="1" VerticalAlignment="Center" BorderThickness="1,0,0,0"
-                        BorderBrush="{DynamicResource BorderSubtle}" Padding="11,0,0,0" Margin="12,2,0,0" Visibility="Collapsed">
-                    <TextBlock x:Name="Unit" Foreground="{DynamicResource TextMuted}" FontSize="12"/>
-                </Border>
             </Grid>
             <StackPanel x:Name="Tools" Grid.Column="1" HorizontalAlignment="Right" VerticalAlignment="Center" Orientation="Horizontal">
-                <Border x:Name="Scales" Style="{StaticResource SegmentedGroupBorder}" Margin="0,0,12,0" Padding="3">
+                <Path x:Name="SingleIcon" Visibility="{Binding Visibility, ElementName=SingleScale}" Style="{StaticResource PeriodIcon}"
+                      Stroke="{DynamicResource TextMuted}" Margin="0,0,6,0"/>
+                <TextBlock x:Name="SingleScale" Visibility="Collapsed" FontSize="12" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center"/>
+                <Border x:Name="Scales" Style="{StaticResource SegmentedGroupBorder}" Padding="3">
                     <StackPanel Orientation="Horizontal">
                         <Button x:Name="Hours" Style="{StaticResource ScaleChoice}" Content="5 h" Tag="5h"
                                 local:Ui.HeaderIcon="{StaticResource IconClockGeo}" Click="SwitchScale" AutomationProperties.Name="Ventanas de 5 h"/>
@@ -132,25 +128,25 @@
                                 local:Ui.HeaderIcon="{StaticResource IconCalendarGeo}" Click="SwitchScale"/>
                     </StackPanel>
                 </Border>
-                <Button x:Name="ReverseOrder" Style="{StaticResource TitleIconButton}" Click="Reverse" ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=(AutomationProperties.Name)}">
-                    <Path Data="{StaticResource IconCompareGeo}" Style="{StaticResource PeriodIcon}"/>
-                </Button>
-                <StackPanel x:Name="Pager" Orientation="Horizontal">
-                    <Border Width="1" Height="16" Background="{DynamicResource BorderSubtle}" Margin="6,0"/>
-                    <Button x:Name="LeftPage" Style="{StaticResource TitleIconButton}" Click="Page" ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=(AutomationProperties.Name)}">
-                        <Path Data="{StaticResource IconChevronRightGeo}" Style="{StaticResource PeriodIcon}" RenderTransformOrigin=".5,.5">
-                            <Path.RenderTransform><RotateTransform Angle="180"/></Path.RenderTransform>
-                        </Path>
-                    </Button>
-                    <Button x:Name="RightPage" Style="{StaticResource TitleIconButton}" Click="Page" ToolTip="{Binding RelativeSource={RelativeSource Self}, Path=(AutomationProperties.Name)}">
-                        <Path Data="{StaticResource IconChevronRightGeo}" Style="{StaticResource PeriodIcon}"/>
-                    </Button>
-                </StackPanel>
             </StackPanel>
         </Grid>
         <Grid x:Name="Rail" Margin="0,0,0,21">
-            <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,0,1"/>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition/>
+                <ColumnDefinition Width="Auto"/>
+            </Grid.ColumnDefinitions>
+            <Border Grid.ColumnSpan="2" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,0,1"/>
             <UniformGrid x:Name="Slots" Rows="1" AutomationProperties.Name="Períodos de la cuenta" PreviewKeyDown="NavigatePeriods"/>
+            <StackPanel x:Name="Pager" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center" Margin="3,0,0,0">
+                <Button x:Name="LeftPage" Style="{StaticResource TitleIconButton}" Click="Page" AutomationProperties.Name="Períodos más recientes" ToolTip="Períodos más recientes">
+                    <Path Data="{StaticResource IconChevronRightGeo}" Style="{StaticResource PeriodIcon}" RenderTransformOrigin=".5,.5">
+                        <Path.RenderTransform><RotateTransform Angle="180"/></Path.RenderTransform>
+                    </Path>
+                </Button>
+                <Button x:Name="RightPage" Style="{StaticResource TitleIconButton}" Click="Page" AutomationProperties.Name="Períodos anteriores" ToolTip="Períodos anteriores">
+                    <Path Data="{StaticResource IconChevronRightGeo}" Style="{StaticResource PeriodIcon}"/>
+                </Button>
+            </StackPanel>
         </Grid>
     </StackPanel>
 </UserControl>

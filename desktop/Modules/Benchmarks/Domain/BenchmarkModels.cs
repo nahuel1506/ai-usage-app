@@ -47,6 +47,7 @@ internal sealed record TaskTemplate(
     string Category = "Otras tareas")
 {
     internal bool CanRunIsolated => NativeTask is not null || IsCustom || (HarborTask is not null && !NeedsLocalNetwork);
+    internal bool IsHard51 => NativeTask?.StartsWith("hard51-", StringComparison.Ordinal) == true;
     internal bool UsesDocker => HarborTask is not null && NativeTask is null && !IsCustom;
     internal string? DigestKey => NativeTask is not null ? $"native/{NativeTask}" : UsesDocker ? $"terminal/{HarborTask}" : null;
     internal bool RequiresPython => RequiredRuntime.Equals("python", StringComparison.OrdinalIgnoreCase);
@@ -133,6 +134,14 @@ internal sealed record BenchmarkRun(
     internal const string Capture = "capture";
     internal const string Imported = "imported";
 
+    internal bool IsOptimization => IsOptimizationTask(Task);
+
+    // Only native tasks with this contract may replace the ordinary correctness score.
+    internal static bool IsOptimizationTask(string task) =>
+        string.Equals(task, "native/polyomino-layout-v1", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(task, "native/rail-network-v1", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(task, "native/cycle-scheduler-v1", StringComparison.OrdinalIgnoreCase);
+
     internal static string? LocalKey(string? scope) =>
         scope is { Length: 64 } && scope.All(Uri.IsHexDigit) ? scope.ToLowerInvariant() : null;
 
@@ -191,7 +200,20 @@ internal sealed record BenchmarkEvaluation(
     string? ArtifactsDir = null,
     string? EntryFile = null,
     string[]? PassedTests = null,
-    string[]? FailedTests = null);
+    string[]? FailedTests = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double? QualityPct = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] double?[]? CaseQuality = null)
+{
+    // The verifier already averages over *all* instances. Each invalid instance adds
+    // zero, so validity is an upper bound (within the verifier's six-digit rounding).
+    internal double? ValidQuality => QualityPct is >= 0 and <= 100
+        && Completed is >= 0 && Total == 12 && Completed <= Total
+        && QualityPct <= 100d * Completed / Total + 0.000001 ? QualityPct : null;
+
+    internal bool HasCaseQuality => CaseQuality is { Length: 12 } scores && ValidQuality is double quality
+        && scores.Count(n => n.HasValue) == Completed && scores.All(n => n is null or >= 0 and <= 100)
+        && Math.Abs(scores.Sum(n => n ?? 0) / scores.Length - quality) <= 0.000001;
+}
 
 internal sealed record BenchmarkCandidate(
     DateTimeOffset Sent,
@@ -360,56 +382,6 @@ internal sealed record BenchmarkUsageTelemetry(
     string? ExecutionMode,
     string[]? SkillsActivated = null,
     BenchmarkTokenUsage? BillingTokens = null);
-
-internal sealed record SkillDeltaRow(
-    string Task,
-    string Setup,
-    string Skills,
-    string SkillsHint,
-    string ScoreComparison,
-    string ScoreDelta,
-    string ShortDelta,
-    string WeekDelta,
-    string ApiDelta,
-    string CallsDelta,
-    string TimeDelta);
-
-internal sealed record HeatmapColumn(
-    string Key,
-    string Header,
-    string SubHeader,
-    string Tooltip);
-
-internal sealed record HeatmapCell(
-    int Passed,
-    int Total,
-    double? PassRatePct,
-    string Display,
-    string Tooltip);
-
-internal sealed record HeatmapRow(
-    string TestId,
-    string DisplayLabel,
-    string TaskShort,
-    bool HasDisagreement,
-    HeatmapCell[] Cells);
-
-internal sealed record TestHeatmapData(
-    HeatmapColumn[] Columns,
-    HeatmapRow[] Rows,
-    int DisagreementCount);
-
-internal sealed record VersionDriftRow(
-    string Task,
-    string Setup,
-    string Span,
-    string RunsLabel,
-    string ScoreTrend,
-    string ScoreDelta,
-    string ShortDelta,
-    string WeekDelta,
-    string ApiDelta,
-    string Tooltip);
 
 internal sealed record BenchmarkApiCost(double Low, double High)
 {

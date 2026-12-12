@@ -65,7 +65,6 @@ public partial class MainWindow
     private BenchmarkRun? lastOpenedBmRun;
     private string recentRunsScope = "all"; // "all" | "task"
     private readonly PaginatorState bmRunsPager = new(15);
-    private readonly PaginatorState bmDeltaPager = new(10);
 
     private void SelectBenchmarkTask(object sender, SelectionChangedEventArgs e)
     {
@@ -162,7 +161,7 @@ public partial class MainWindow
 
     private void ReportArtifactError(string message)
     {
-        var status = BenchmarksUi.BmJournalTab.IsSelected ? BenchmarksUi.Journal.ErrorNotice : ResultsUi.BenchmarkStatus;
+        var status = BenchmarksUi.BmDetailTab.IsSelected ? BenchmarksUi.Journal.ErrorNotice : ResultsUi.BenchmarkStatus;
         status.Text = message;
         status.Visibility = Visibility.Visible;
     }

@@ -104,6 +104,8 @@ function quotaProjects(window, records, prompts, shortByTurn) {
     const week = weekParts.length === 1 ? weekParts[0] : null;
     return {
       prompts: rows.length,
+      estimated5hPp: shortTotal?.estimatedPp,
+      estimatedWeekPp: week?.estimatedPp,
       drop5h: shortTotal?.deltaPp ?? null,
       exact5hPp: shortTotal?.exactPp ?? 0, partial5hPp: shortTotal?.partialPp ?? 0,
       dropWeek: week?.deltaPp ?? null,
@@ -118,6 +120,8 @@ function quotaProjects(window, records, prompts, shortByTurn) {
       session, title, ...totals(rows),
       items: rows.map(row => {
         const prompt = promptForWindow(prompts.get(row.reference), window.pool);
+        const usage = row.usage ?? prompt.usage?.();
+        const price = usage?.apiCost;
         const weeks = weekRecords.map((m, i) => ({ impact: m.get(row.reference), period: weekly[i] }))
           .filter(({ impact }) => impact);
         const week = weeks.length === 1 ? weeks[0].impact : null;
@@ -127,8 +131,12 @@ function quotaProjects(window, records, prompts, shortByTurn) {
           reference: row.reference,
           at: new Date(prompt.time).toISOString(),
           preview: prompt.preview || 'Prompt sin vista previa',
-          model: prompt.model, effort: prompt.effort, steps: prompt.steps, tokens: prompt.tokens,
+          model: prompt.model, effort: prompt.effort, steps: usage?.observedRequests ?? prompt.steps,
+          tokens: usage ? usage.tokenSamples ? usage.tokensObserved : null : prompt.tokens,
+          tokenSamples: usage?.tokenSamples,
+          apiCost: price && { usd: price.usd, pricedRequests: price.pricedRequests, totalRequests: price.totalRequests },
           durationMs: prompt.durationMs ?? null,
+          estimated5hPp: block?.estimate?.pp, estimatedWeekPp: week?.estimate?.pp,
           drop5h: block?.deltaPp ?? null,
           dropWeek: week?.deltaPp ?? null,
           status5h: block?.status ?? 'unavailable', statusWeek: week?.status ?? 'unavailable',

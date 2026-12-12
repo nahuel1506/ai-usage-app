@@ -19,7 +19,8 @@ Aplicación de escritorio **local-first** para Windows que monitorea en vivo el 
 
 - **Resumen** reúne los saldos disponibles y sus reinicios por cuenta y grupo. Seleccioná una fila para ver las lecturas de las últimas 5 horas y de los últimos 7 días. En las cuentas «Solo semanal», la gráfica semanal ocupa todo el ancho. Las flechas recorren cada gráfica por separado. **Mayor caída** señala el mayor descenso medido y permite abrir el período en **Chats** cuando se conoce su origen. Al pasar por un saldo podés consultar la estimación de prompts restantes.
 - **Chats** abre la bitácora de la cuenta. El panel lateral reúne tus proyectos y chats. Desde **Todos los proyectos** podés ver el consumo de la cuenta y cómo se reparte entre proyectos, modelos y niveles de esfuerzo.
-- **Benchmarks** abre la **Biblioteca de tareas**. Buscá una tarea por nombre o tema, o elegí **Usar mi proyecto**. En la misma pantalla de preparación podés elegir modelos, esfuerzo y skills e iniciar la prueba. Al pie de la Biblioteca, **Experimentos** reúne los proyectos, las corridas guardadas y la cola reanudable. **Comparar** abre la matriz y el gráfico. En **Mi plan** podés ver el equivalente API de los últimos 30 días y cuántas llamadas tienen precio.
+- **Consumo estimado** se identifica con ≈. Cuando varios prompts comparten una baja de cuota, QuotaLab usa los tokens y el modelo de cada llamada para repartirla. El detalle del prompt muestra el método y la validación disponible. El historial se recalcula al cargarlo y la estimación queda separada de lo medido. [Cómo se calcula](MEASUREMENT_METHODOLOGY.md#reparto-estimado-de-cuota-compartida).
+- **Benchmarks** abre la **Biblioteca** por categorías. Elegí el nombre para preparar la prueba o la cantidad de corridas para ver sus resultados. **Crear prueba** permite escribir una consigna desde cero. **Usar mi proyecto** trabaja con copias independientes. **Ranking** compara las configuraciones evaluadas. En **Resumen → Mi plan** podés ver el equivalente API de los últimos 30 días y cuántas llamadas tienen precio.
 - Abrí **Configuración** desde la barra lateral o con **Ctrl + ,**. El diálogo se cierra con la X, con **Esc** o haciendo clic afuera. En **General** elegí la paleta, el modo oscuro y los avisos. **Agentes** reúne las instalaciones y herramientas. En **Datos** podés buscar versiones, exportar un respaldo y elegir qué historial limpiar.
 
 En **Todos los proyectos**, elegí una ventana de 5 h o una semana según tu plan. El período vigente lleva un punto y la leyenda **En curso**. El subrayado indica el período que estás consultando. Las flechas recorren el historial y podés invertir el orden de las fechas.
@@ -40,35 +41,55 @@ Dentro de un **chat**, elegí un período en la franja superior o usá **Todo el
 
 En **Chats**, *Sin aislar* muestra cuánto consumo ya figuraba en la primera lectura y qué parte se midió entre varios turnos. Si faltan lecturas o un turno cruza un reinicio, QuotaLab lo señala sin repartir el consumo entre los chats.
 
-En **Benchmarks → Comparar**, los JSON detallados que recibiste se consultan en **Importados**. **Locales** conserva tus pruebas y capturas de chats o prompts. Solo las pruebas ejecutadas por QuotaLab con una cuenta identificable suman consumo de benchmarks en esa cuenta. Los registros anteriores sin origen verificable siguen disponibles para consultar.
+En **Benchmarks → Importar y exportar**, los JSON detallados que recibiste se consultan en **Importados**. **Locales** conserva tus pruebas y capturas de chats o prompts. Solo las pruebas ejecutadas por QuotaLab con una cuenta identificable suman consumo de benchmarks en esa cuenta. Los registros anteriores sin origen verificable siguen disponibles para consultar.
 
-En **Resumen**, el error por prompt compara la baja típica que se habría estimado con lo que se midió después. En **Comparar → Análisis detallado → Historial**, abrí una corrida para comparar la previsión guardada al iniciarla con su consumo real cuando haya lecturas completas. [Cómo se calculan las mediciones](MEASUREMENT_METHODOLOGY.md)
+En **Resumen**, el error por prompt compara la baja típica que se habría estimado con lo que se midió después. [Cómo se calculan las mediciones](MEASUREMENT_METHODOLOGY.md)
 
 ### Revisar y repetir una prueba
 
-En **Experimentos** buscá por tarea, modelo o proveedor. Al elegir una corrida vas a ver los aciertos, su duración, los límites disponibles para ese plan y los tests fallidos. Si quedó un registro, podés abrirlo desde ahí. Las corridas nuevas también muestran el saldo anterior y posterior cuando ambas lecturas son comparables. Esos saldos quedan en este equipo y se excluyen de las exportaciones. Las letras coinciden con los competidores del registro. En A/B, las dos condiciones del mismo competidor comparten letra.
+Cada tarea de la **Biblioteca** muestra su último resultado y el consumo registrado. El **Historial** reúne las corridas locales, capturas y proyectos. En ventanas anchas aparece a la derecha. En ventanas angostas, pulsá **Historial** o usá el buscador para verlo en la misma página. Buscá por tarea, modelo, proveedor o proyecto. Una sola corrida abre directamente la evidencia. Cuando hay varias, elegí la que quieras revisar en la comparación. Los saldos anterior y posterior se muestran cuando ambas lecturas son comparables y se excluyen de las exportaciones.
 
 **Repetir con cambios** recupera el modelo, las skills, las rondas y los límites de una prueba del catálogo en su pantalla de preparación. Se propone ejecutar en serie para aislar la cuota. Si cambió el catálogo o las skills difieren de las anteriores, aparece un aviso antes de ejecutar.
 
-### Comparar modelos por cuota
+### Ranking y eficiencia
 
 En **Benchmarks → Biblioteca**, elegí una tarea para preparar una corrida. **Preparar lote** permite marcar varias tareas y ejecuta todas las seleccionadas, incluso las que quedan fuera de una búsqueda. Podés revisar la selección borrando la búsqueda y activando **Solo marcadas**. Una lista vacía deja la ejecución deshabilitada.
 
 Elegí **Reservas y despachos** para probar asignación de inventario, eventos fuera de orden y recuperación tras una interrupción. Es un reto propio de Python con 32 pruebas ocultas de igual peso. Su etiqueta de dificultad es una hipótesis. El selector muestra cuántos criterios quedaron sin resolver en las últimas corridas comparables y avisa si todas pasaron.
 
-Para comparar bajo y medio con y sin skills, agregá el mismo modelo con esos dos esfuerzos y elegí **A/B**. Una ronda genera cuatro resultados. En **Comparar**, elegí la tarea desde la matriz. Cada celda y su punto representan la misma corrida evaluada más reciente de esa configuración. El eje horizontal permite alternar entre cuota de 5 h, semanal, tiempo y equivalente API cuando hay datos. Los puntos más próximos a la esquina superior izquierda combinan más aciertos con menos consumo o tiempo. Una corrida sin una medición completa sigue visible en la tabla y queda fuera del gráfico para ese eje.
+Para probar con y sin skills, elegí las skills del modelo y marcá **Probar también sin skills**. Con dos esfuerzos y una ronda se generan cuatro resultados. Para repetir la misma configuración, aumentá las rondas.
 
-La matriz separa proveedores, planes, grupos de cuota, cuentas y orígenes. **En común** restringe el cálculo a las tareas con una versión identificada y resultados comparables para todas las configuraciones. Usá **Filtros** para acotar las tareas y los modelos. Seleccionar una celda vacía compatible prepara el intento que falta y te deja revisarlo antes de ejecutarlo.
+**Ranking → Mis resultados** toma la última corrida evaluada de cada configuración para cada tarea comparable. Cada tarea pesa lo mismo. Las configuraciones incompletas aparecen debajo, con las pruebas que faltan. Podés limitar la comparación a una categoría. Las capturas, las importaciones y las elecciones manuales de proyectos quedan fuera del ranking personal.
 
-En **Comparar → Análisis detallado → Por cuota** elegí una categoría y dejá **En común** para dar el mismo peso a cada tarea compartida. Las filas inferiores muestran qué cambió al variar un solo ajuste. La tabla ordena por puntaje obtenido por cada 1 % de la cuota elegida. Pasá el cursor sobre los números para revisar la muestra y los límites.
+La tabla muestra el puntaje y el consumo de 5 horas y semanal. Seleccioná una fila para ver también el tiempo medio y el costo API estimado. El gráfico prioriza la cuota semanal y luego la de 5 horas cuando hay datos comparables. La frontera de Pareto relaciona el puntaje con el tiempo, el costo API estimado o las cuotas. Arriba a la izquierda se obtiene más puntaje con menos recursos. Las cuotas requieren mediciones completas del mismo grupo. El eje API usa el extremo inferior de cada rango estimado. La tabla conserva las configuraciones que carecen de datos para un eje.
 
-**Tareas con saldo** estima cuántos intentos similares entrarían con la cuota actual. Requiere tres lecturas completas por tarea, configuración y límite activo. El cálculo se invalida al vencer la lectura o reiniciarse una ventana. En **Mi plan** podés ingresar otro precio mensual y calcular cuántas tareas resueltas te exigiría para mantener el costo por resultado.
+### HARD-51 en Docker local
+
+En **Benchmarks → Biblioteca → HARD-51**, buscá un repositorio y elegí un caso. Para empezar, probá **NodeBB · Limpieza de imágenes de portada y perfil** con un modelo y una ronda. Para combinar casos usá **Preparar lote**, buscá HARD-51 y marcá las tareas. «Todas las nativas» excluye estos casos. Cada modelo, variante y ronda consume cuota por separado.
+
+Necesitás Python 3, Docker disponible en el PATH con motor local Linux x86-64, la CLI del proveedor con sesión iniciada y acceso a GitHub y GHCR. Cada contenedor tiene un límite de 4 GiB y una CPU. La primera descarga de NodeBB es de unos 828 MiB comprimidos. El tamaño de la imagen cambia según el caso y Docker reutiliza las capas que ya tiene. Reservá espacio adicional para descomprimirlas. Las descargas y la verificación de integridad se hacen antes de la medición inicial.
+
+Se usan los [51 casos de SWE-bench Pro V2](https://github.com/scaleapi/SWE-bench_Pro-os/blob/66f92766bba642462d4bbe5479e83f91f9211862/v2/README.md) con revisión e imágenes fijadas en `config/hard51.json`. Es un protocolo local de QuotaLab, distinto del oficial con Harbor y Modal. El agente dispone de hasta 60 pasos y 50 minutos, o del límite configurado si es menor. Los comandos se ejecutan sin red ni carpetas del equipo montadas. El proveedor recibe la consigna y el historial reciente de comandos. Las skills elegidas se incluyen como texto. La verificación aplica el parche a un segundo contenedor limpio sin red, con un límite de 20 minutos. Si las pruebas necesitan servicios externos, el resultado puede diferir de la ejecución oficial.
+
+El caso aporta un acierto únicamente cuando pasan todas las comprobaciones exigidas. El detalle muestra el desglose. Sin veredicto válido queda sin puntaje. La lectura de cuota final comienza al entregar el parche. Evitá usar la misma cuenta mientras se ejecuta el modelo. Un guion indica falta de datos, y una lectura compartida no permite atribuir toda la caída a la corrida.
+
+Para comprobar NodeBB sin consultar a un modelo, ejecutá en PowerShell `$env:QUOTALAB_HARD51_SMOKE='1'` y luego `python -B -m unittest poc/test_hard51.py`. La prueba usa el parche de referencia en una carpeta temporal. Quitá la variable después con `Remove-Item Env:QUOTALAB_HARD51_SMOKE`.
+
+### Optimización avanzada
+
+Son tres adaptaciones locales con evaluación propia. Cada corrida se puntúa sobre 100 con la media de 12 instancias reproducibles. Cada instancia tiene 6 segundos. Una respuesta inválida o fuera de tiempo aporta cero. Si el evaluador queda incompleto, falta el puntaje. Una solución válida en todos los casos puede recibir menos de 100 puntos.
+
+- **Empaquetado de poliominós** mide la densidad del rectángulo que encierra las piezas.
+- **Red ferroviaria** mide la ganancia tras construir la red en relación con el ingreso máximo teórico.
+- **Planificación por ciclos** divide una cota inferior por los ciclos que requiere la solución. Alcanzar la cota puede ser imposible.
+
+El puntaje de estas tareas representa calidad. En las demás pruebas automáticas se usa el porcentaje de aciertos. El tiempo del agente y el consumo de cuota se registran por separado. Comunidad v1 no incluye los tres retos porque su formato solo transmite conteos de aciertos. Los procesos locales y los directorios temporales de cada caso no constituyen un entorno de seguridad para código no confiable.
 
 ### Comparar con otras instalaciones
 
 1. Ejecutá una tarea en **Benchmarks → Biblioteca**. Para que los resultados se puedan comparar, usen la misma versión de QuotaLab, tarea, método, plan, grupo de cuota, versión de la herramienta, límite de tiempo y selección de skills. Pueden variar modelo y esfuerzo.
-2. Entrá en **Comparar → Comunidad → Preparar mi aporte**. Revisá las corridas compatibles de tus perfiles activos y elegí **Guardar archivo**. Por defecto se prepara una tarea con todas sus corridas aptas, incluso las fallidas con puntaje. Podés elegir otra o incluir todas si caben en el archivo. Vos decidís a quién enviárselo.
-3. En la otra instalación, usá **Comparar → Comunidad → Importar aporte**. Revisá cuántas corridas se agregarían y confirmá. En **Aportes recibidos** podés quitar las de una instalación. Reimportar el mismo archivo no suma repeticiones.
+2. Entrá en **Benchmarks → Ranking → Comunidad → Preparar mi aporte**. Revisá las corridas compatibles de tus perfiles activos y elegí **Guardar archivo**. Por defecto se prepara una tarea con todas sus corridas aptas, incluso las fallidas con puntaje. Podés elegir otra o incluir todas si caben en el archivo. Vos decidís a quién enviárselo.
+3. En la otra instalación, usá **Benchmarks → Ranking → Comunidad → Importar aporte**. Revisá cuántas corridas se agregarían y confirmá. En **Aportes recibidos** podés quitar las de una instalación. Reimportar el mismo archivo no suma repeticiones.
 4. Elegí una tarea y, si hay varios grupos, las condiciones que querés comparar. **Incluir mis pruebas** incorpora tus resultados a la media. La línea **Yo** muestra tu puntaje para esa configuración. Desmarcá la opción para ver solo aportes recibidos.
 
 El intercambio es local y voluntario. Los archivos no están firmados. El identificador seudónimo distingue instalaciones, no acredita personas. Los resultados previos sin protocolo, el Laboratorio y los JSON detallados de **Importar y exportar** quedan fuera de Comunidad. Revisá [qué se comparte](SECURITY.md) y [cómo se calcula la clasificación](MEASUREMENT_METHODOLOGY.md#comparación-entre-instalaciones).
@@ -78,7 +99,7 @@ El intercambio es local y voluntario. Los archivos no están firmados. El identi
 En **Benchmarks → Usar mi proyecto**, elegí la carpeta y escribí una consigna común. Cada fila tiene su modelo, esfuerzo y skills y trabaja en una copia independiente. Podés preparar hasta ocho propuestas, incluso con el mismo modelo. Por defecto se toma el último commit de Git. Elegí **Archivos actuales** para incluir trabajo sin confirmar o usar una carpeta sin Git. Podés guardar la configuración como plantilla. En **Reutilizar criterios** podés guardar solo los nombres y pesos de la evaluación o recuperar los de una plantilla sin cambiar el proyecto ni los modelos.
 
 1. Elegí **Modificar copia** o **Solo informe**. Para comparar cambios se usa una base común, con una copia aislada por propuesta. En **Aislamiento de los modelos** se comprueba la imagen Linux de Docker. Para editar archivos necesita Python 3 y tar. La aplicación del proyecto se puede levantar después en tu propio entorno.
-2. Al terminar, compará la respuesta, las mediciones y los archivos de cada propuesta. **Guardar y abrir copias** abre la carpeta común. **Abrir carpeta** lleva directo a la propuesta elegida y prepara las copias si todavía no existen. Quedan en subcarpetas A, B y las demás letras disponibles dentro de `Copias de pruebas`, en la carpeta de datos de QuotaLab. Para un proyecto completo, levantá cada copia con el procedimiento habitual del proyecto. Si una propuesta entrega un solo HTML, **Ver página** lo abre en Edge con un perfil temporal. Registrá qué probaste en **Mi evaluación**. El modo a ciegas muestra el uso por letra y revela los modelos al guardar el voto.
+2. Al terminar, compará la respuesta, las mediciones y los archivos de cada propuesta. **Guardar y abrir copias** abre la carpeta común. **Abrir carpeta** lleva directo a la propuesta elegida y prepara las copias si todavía no existen. Quedan en subcarpetas A, B y las demás letras disponibles en el destino elegido para las copias. Para un proyecto completo, levantá cada copia con el procedimiento habitual del proyecto. Si una propuesta entrega un solo HTML, **Ver página** lo abre en Edge con un perfil temporal. Registrá qué probaste en **Mi evaluación**. El modo a ciegas muestra el uso por letra y revela los modelos al guardar el voto.
 
 Si configurás **Verificación opcional en Docker**, el laboratorio ejecuta solo los comandos que indiques. La imagen tiene que incluir los runtimes y las dependencias de esos comandos.
 
@@ -124,7 +145,7 @@ Las pruebas de interfaz requieren Windows y el SDK de .NET 10. Usan datos fictic
 
 ```powershell
 node --test poc/activity-windows.test.mjs poc/analysis-scopes.test.mjs poc/model-history.test.mjs poc/measurements.test.mjs poc/poc.test.mjs poc/antigravity.test.mjs poc/claude.test.mjs poc/pricing.test.mjs poc/architecture.test.mjs
-python -B -m unittest -v poc/test_benchmarks.py poc/test_lab_snapshot.py poc/test_laboratory.py poc/test_lab_preview.py
+python -B -m unittest -v poc/test_benchmarks.py poc/test_optimization.py poc/test_lab_snapshot.py poc/test_laboratory.py poc/test_lab_preview.py
 dotnet run --project tests/QuotaLab.UiChecks -c Release
 ```
 

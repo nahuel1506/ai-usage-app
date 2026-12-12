@@ -94,13 +94,36 @@ internal static partial class BenchmarkStore
         if (result.Text("eval_hint") is { Length: > 0 } hint) summary += $"\nError: {hint}";
         if (unexpectedSkills.Length > 0) summary += $"\nAviso skills externas: {string.Join(", ", unexpectedSkills)}";
         if (auditWarnings.Length > 0) summary += $"\nAuditoría: {auditWarnings.Length} comando(s) con referencia externa";
+        int? CountTests(string key) => result.Count(key) is long count && count is >= 0 and <= int.MaxValue
+            ? (int)count : null;
         var evaluation = new BenchmarkEvaluation(
             result.Text("method") ?? (status == "timeout" ? "Nativo · tiempo agotado" : "Nativo"),
-            (int?)result.Count("tests_passed"), (int?)result.Count("tests_total"),
+            CountTests("tests_passed"), CountTests("tests_total"),
             result.Text("task_ref"), null, summary, result.Text("artifacts_dir"), result.Text("entry_file"),
-            passedList.Length > 0 ? passedList : null, failedList.Length > 0 ? failedList : null);
+            passedList.Length > 0 ? passedList : null, failedList.Length > 0 ? failedList : null,
+            pending.IsOptimization && status == "ok" ? result.Number("quality_pct") : null);
+        if (pending.IsOptimization && status == "ok" && evaluation.ValidQuality is null)
+        {
+            evaluation = evaluation with { QualityPct = null };
+            passed = null;
+        }
+        if (pending.IsOptimization && evaluation.ValidQuality.HasValue &&
+            result.Get("case_quality") is { ValueKind: JsonValueKind.Array } scores && scores.GetArrayLength() == 12)
+        {
+            var detailed = evaluation with
+            {
+                CaseQuality = scores.EnumerateArray().Select(value => value.ValueKind switch
+                {
+                    JsonValueKind.Null => (double?)null,
+                    JsonValueKind.Number when value.TryGetDouble(out var n) => n,
+                    _ => double.NaN
+                }).ToArray()
+            };
+            if (detailed.HasCaseQuality) evaluation = detailed;
+        }
         var runStatus = status switch
         {
+            "ok" when pending.IsOptimization && evaluation.QualityPct is null => "Calidad ausente o inválida",
             "ok" => passed is null ? "Revisar visual" : null,
             "timeout" => "Tiempo agotado",
             _ => result.Text("error") ?? (exitCode.HasValue ? $"Error ({exitCode})" : "Error de ejecución"),

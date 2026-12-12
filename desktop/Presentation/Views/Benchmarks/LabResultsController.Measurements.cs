@@ -6,32 +6,60 @@ namespace QuotaLab.Presentation.Views.Benchmarks;
 
 internal sealed partial class LabResultsController
 {
+    private const string ShortUsage = "Uso 5 h";
+    private const string WeekUsage = "Uso semanal";
+
     private sealed record ProposalMetric(string Label, string Value, Geometry Icon)
     {
         public string Description => $"{Label} · {Value}";
     }
 
-    private ProposalMetric[] ManualMetrics(LabResult result, bool blind)
+    private static void AlignMetrics(Proposal[] proposals)
+    {
+        var labels = proposals.SelectMany(p => p.Metrics).DistinctBy(m => m.Label)
+            .OrderBy(m => m.Label switch { ShortUsage => 0, WeekUsage => 1, _ => 2 }).ToArray();
+        foreach (var proposal in proposals.Where(p => !p.Failed))
+        {
+            var values = proposal.Metrics.ToDictionary(m => m.Label);
+            proposal.Metrics = labels.Select(m => values.TryGetValue(m.Label, out var metric)
+                ? metric : m with { Value = "—" }).ToArray();
+        }
+    }
+
+    private string? Difference()
+    {
+        var copies = current.Results.Where(r => r.Slot != "Original").OrderBy(r => r.Slot).ToArray();
+        if (copies is not [var a, var b] || Running || !string.IsNullOrWhiteSpace(a.Error) || !string.IsNullOrWhiteSpace(b.Error))
+            return null;
+        var parts = new List<string>();
+        var elapsed = b.DurationMs - a.DurationMs;
+        if (a.DurationMs > 0 && b.DurationMs > 0 && Math.Abs(elapsed) >= 1000)
+            parts.Add($"{FormatDuration(Math.Abs(elapsed))} {(elapsed > 0 ? "más" : "menos")}");
+        if (a.Tokens is long first && b.Tokens is long second && first != second && first >= 0 && second >= 0)
+            parts.Add($"{ShortNumber(Math.Abs(second - first))} tokens {(second > first ? "más" : "menos")}");
+        return parts.Count == 0 ? null : $"{b.Slot} frente a {a.Slot} · {string.Join(" · ", parts)}";
+    }
+
+    private ProposalMetric[] ManualMetrics(LabResult result)
     {
         var rows = new List<ProposalMetric>();
         void Add(string label, string value, string icon) =>
             rows.Add(new(label, value, (Geometry)view.FindResource(icon)));
 
-        if (result.DurationMs > 0) Add("Tiempo del agente", FormatDuration(result.DurationMs), "IconClockGeo");
         if (result.ShortQuota is { Length: > 0 } shortQuota && !string.IsNullOrWhiteSpace(shortQuota))
-            Add("Cuota de 5 horas", $"{shortQuota} · 5 h", "IconTimerGeo");
+            Add(ShortUsage, shortQuota, "IconTimerGeo");
         if (result.WeekQuota is { Length: > 0 } weekQuota && !string.IsNullOrWhiteSpace(weekQuota))
-            Add("Cuota semanal", $"{weekQuota} · sem.", "IconCalendarGeo");
+            Add(WeekUsage, weekQuota, "IconCalendarGeo");
+        if (result.DurationMs > 0) Add("Tiempo del agente", FormatDuration(result.DurationMs), "IconClockGeo");
         var tokens = TokenSummary(result);
-        if (tokens != "—") Add("Tokens", $"{tokens} tok", "IconLayersGeo");
+        if (tokens != "—") Add("Tokens", tokens, "IconLayersGeo");
         var session = current.Spec.Mode == "session";
         if ((session ? result.Operations : result.Calls) is long steps)
         {
             var label = session ? "Operaciones" : "Pasos";
-            var unit = session ? (steps == 1 ? "operación" : "operaciones") : (steps == 1 ? "paso" : "pasos");
-            Add(label, $"{Number(steps)} {unit}", "IconListGeo");
+            Add(label, Number(steps), "IconListGeo");
         }
-        if (!blind && !string.IsNullOrWhiteSpace(result.Plan)) Add("Plan", result.Plan, "IconModelGeo");
+        if (!string.IsNullOrWhiteSpace(result.Plan)) Add("Plan", result.Plan, "IconModelGeo");
         var grade = Grade(current.Review?.Scores.GetValueOrDefault(result.Slot));
         if (grade != "—") Add("Tu nota", $"{grade} / 10", "IconCheckGeo");
         return rows.ToArray();

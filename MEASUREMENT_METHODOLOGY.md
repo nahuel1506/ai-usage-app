@@ -37,7 +37,7 @@ El detalle muestra por separado llamadas al modelo, agentes vinculados y eventos
 
 Cada turno ocupa una fila aunque reciba varios mensajes. La mediana se calcula por límite con las bajas completas y aisladas del conjunto filtrado antes de paginar. Incluye los ceros medidos. Las lecturas parciales, compartidas, ausentes o que cruzan un reinicio quedan fuera del cálculo. La cobertura indica cuántos turnos aportaron una medición sobre el total filtrado.
 
-El consumo de la cuenta puede incluir actividad que no se puede atribuir a un chat. Al elegir un proyecto se muestra solo su parte medible. Las ventanas cerradas sirven de referencia histórica y se mantienen separadas de la ventana en curso.
+El consumo de la cuenta puede incluir actividad que no se puede atribuir a un chat. Al elegir un proyecto se muestran por separado su parte medible y la estimación de uso compartido. Las ventanas cerradas sirven de referencia histórica y se mantienen separadas de la ventana en curso.
 
 En **Análisis → Comparar**, los dos períodos deben corresponder al mismo grupo de cuota y plan registrado, sin superponerse. Se comparan desde el inicio de cada uno hasta la menor duración transcurrida. Solo se usa el total de la cuenta si ambos períodos están cerrados, duran lo mismo y tienen lecturas de cuenta. El remanente sin atribuir a prompts puede incluir benchmarks.
 
@@ -46,6 +46,16 @@ Cada hora o día agrupa las bajas medibles de los prompts por su hora de inicio.
 **Turnos con más de un grupo.** Un prompt con llamadas a Gemini y Claude/GPT cuenta una vez en la cuenta. En cada grupo se muestran sus propias llamadas, tokens y costo. Los subtotales por grupo pueden compartir un prompt. El resumen de un chat que cruzó un reinicio conserva sus tramos separados y queda fuera del promedio por sesión para ese límite.
 
 **Composición de tokens.** Se normaliza cada llamada antes de agregar. En Codex la entrada ya incluye el uso de caché. En los registros de Antigravity y Claude Code con entrada independiente, la lectura y escritura de caché se suman una sola vez al contexto de entrada. El razonamiento se separa de la salida cuando viene incluido. Un total informado sin desglose suficiente no sirve para calcular la composición.
+
+### Reparto estimado de cuota compartida
+
+El historial se recalcula en memoria con los registros disponibles. La baja de la cuenta se mide entre lecturas. La parte que corresponde a cada prompt simultáneo es una estimación (≈) y sigue incluida en **Sin aislar**. Sumarla otra vez al uso de la cuenta duplicaría ese consumo. Una baja conjunta de cero no demuestra que cada prompt haya consumido cero.
+
+1. **Reparto por llamadas.** Para cada grupo de cuota y límite de 5 h o semanal se separan los tramos entre lecturas que delimitan los turnos compartidos. Cada aumento positivo del contador se reparte una sola vez, sin volver a repartir las bajas ya atribuidas. El peso de cada llamada es su equivalente de API según modelo, fecha, entrada, caché y salida. El razonamiento incluido en la salida se cuenta una vez. Las llamadas delegadas aportan al turno que las originó. Sin precios suficientes o sin lecturas comparables puede quedar saldo sin asignar.
+2. **Calibración por historial.** Se agrupan las mediciones completas y aisladas de la misma cuenta, proveedor, plan, grupo, límite, modelo y esfuerzo. Se usan turnos con una única combinación de modelo y esfuerzo. Después de un mínimo de seis observaciones, tres positivas y tres puntos porcentuales (pp) acumulados, se calcula la relación entre cuota observada y costo teórico acumulado. El esfuerzo se aprende del historial, sin aplicar un multiplicador fijo.
+3. **Validación cronológica.** Antes de incorporar cada nueva medición aislada se compara la predicción con la baja observada, incluidos los ceros. Se requieren al menos tres comprobaciones con una suma observada positiva y un error absoluto acumulado de hasta el 50 % de esa suma. Solo se ajustan los pesos cuando todos los perfiles del tramo cumplen ese criterio. En los demás casos se usa la proporción de costos de API. El error medio absoluto en pp mide la calibración en turnos aislados. El reparto real entre chats simultáneos sigue siendo desconocido. Para varias combinaciones se informa el menor número de comprobaciones y el mayor error medio disponible.
+
+Chats y proyectos suman las partes estimadas de sus turnos. **Modelos y esfuerzo** las agrupa por el modelo y esfuerzo principal del prompt. La estimación acumulada de 30 días puede abarcar varios reinicios. Se expresa en puntos de la cuota de cada ciclo y puede superar 100. Las estimaciones quedan fuera de la mediana, de los recuentos de mediciones y del entrenamiento.
 
 ## Equivalente teórico de API
 

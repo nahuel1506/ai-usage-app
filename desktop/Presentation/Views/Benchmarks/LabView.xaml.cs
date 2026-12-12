@@ -36,10 +36,10 @@ public partial class LabView : UserControl
     private void FitForm(object sender, SizeChangedEventArgs e)
     {
         if (!e.WidthChanged) return;
-        var wide = e.NewSize.Width >= 620;
-        CopiesWidth.Width = wide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
-        Grid.SetColumn(CopiesCard, wide ? 1 : 0);
-        Grid.SetRow(CopiesCard, wide ? 0 : 1);
-        CopiesCard.Margin = wide ? new Thickness(12, 0, 0, 0) : new Thickness(0, 10, 0, 0);
+        var wide = e.NewSize.Width >= 970;
+        PromptWidth.Width = wide ? new GridLength(1.35, GridUnitType.Star) : new GridLength(0);
+        Grid.SetColumn(PromptCard, wide ? 1 : 0);
+        Grid.SetRow(PromptCard, wide ? 0 : 1);
+        PromptCard.Margin = wide ? new Thickness(24, 0, 0, 0) : new Thickness(0, 10, 0, 0);
     }
 }

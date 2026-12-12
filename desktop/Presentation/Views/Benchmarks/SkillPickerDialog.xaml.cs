@@ -41,6 +41,7 @@ public partial class SkillPickerDialog : Window
     private readonly Func<SkillOption[]?>? changeFolderCallback;
     private readonly Func<SkillOption[]?>? reloadCallback;
     private readonly bool allowApplyAll;
+    private readonly HashSet<string>[] existingSets;
     private List<SkillItem> items = [];
     private SkillItem[] visibleItems = [];
     private string activeSource = "Todas";
@@ -55,12 +56,14 @@ public partial class SkillPickerDialog : Window
         IEnumerable<string> selectedPaths,
         bool allowApplyAll = false,
         Func<SkillOption[]?>? onChangeFolder = null,
-        Func<SkillOption[]?>? onReload = null)
+        Func<SkillOption[]?>? onReload = null,
+        string[][]? existingSets = null)
     {
         InitializeComponent();
         Title = title;
         DialogTitle.Text = title;
         this.allowApplyAll = allowApplyAll;
+        this.existingSets = (existingSets ?? []).Select(paths => paths.ToHashSet(StringComparer.OrdinalIgnoreCase)).ToArray();
         changeFolderCallback = onChangeFolder;
         reloadCallback = onReload;
 
@@ -71,6 +74,13 @@ public partial class SkillPickerDialog : Window
 
         LoadCatalog(available, new HashSet<string>(selectedPaths, StringComparer.OrdinalIgnoreCase));
         Loaded += (_, _) => SearchBox.Focus();
+    }
+
+    internal static string[]? PickVariant(Window? owner, string model, SkillOption[] catalog, string[][] existingSets)
+    {
+        var picker = new SkillPickerDialog($"Otra combinación para {model}", catalog, [], existingSets: existingSets);
+        if (owner != null) picker.Owner = owner;
+        return picker.ShowDialog() == true ? picker.SelectedSkills.Select(s => s.FilePath).ToArray() : null;
     }
 
     private void LoadCatalog(IReadOnlyList<SkillOption> available, HashSet<string> selected)
@@ -123,21 +133,25 @@ public partial class SkillPickerDialog : Window
         if (visibleItems.Length == 0)
         {
             ToggleVisibleButton.IsEnabled = false;
-            ToggleVisibleButton.Content = "Tildar visibles";
+            ToggleVisibleButton.Content = "Marcar visibles";
             return;
         }
         ToggleVisibleButton.IsEnabled = true;
         var allSelected = visibleItems.All(i => i.IsSelected);
         ToggleVisibleButton.Content = allSelected
             ? $"Quitar visibles ({visibleItems.Length})"
-            : $"Tildar visibles ({visibleItems.Length})";
+            : $"Marcar visibles ({visibleItems.Length})";
     }
 
     private void RefreshSelectedBar()
     {
         var selected = items.Where(i => i.IsSelected).ToArray();
         var count = selected.Length;
-        DialogSubtitle.Text = $"{count} de {items.Count} skills seleccionadas";
+        var repeated = existingSets.Any(set => set.SetEquals(selected.Select(i => i.FilePath)));
+        ApplyButton.IsEnabled = !repeated;
+        DialogSubtitle.Text = repeated
+            ? "Esta combinación ya existe. Elegí otras skills."
+            : $"{count} de {items.Count} skills seleccionadas";
         SelectedBarTitle.Text = $"Seleccionadas ({count})";
         SelectedEmptyHint.Visibility = count == 0 ? Visibility.Visible : Visibility.Collapsed;
         SelectedChipsScroll.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;

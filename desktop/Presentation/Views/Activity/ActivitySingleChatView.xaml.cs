@@ -8,7 +8,11 @@ namespace QuotaLab.Presentation.Views.Activity;
 
 public partial class ActivitySingleChatView : UserControl
 {
-    public ActivitySingleChatView() => InitializeComponent();
+    public ActivitySingleChatView()
+    {
+        InitializeComponent();
+        Inspector.Close.Click += (_, _) => CloseInspector(restoreFocus: true);
+    }
 
     internal event Action? PromptRequested;
     private object? pressedPrompt;
@@ -29,6 +33,7 @@ public partial class ActivitySingleChatView : UserControl
         pressedPrompt = null;
         if (pressed is null || !ReferenceEquals(pressed, RowAt(e.OriginalSource))) return;
         e.Handled = true;
+        InteractionsGrid.Focus();
         InteractionsGrid.SelectedItem = pressed;
         PromptRequested?.Invoke();
     }
@@ -111,32 +116,54 @@ public partial class ActivitySingleChatView : UserControl
         private set => SetValue(InlineDurationProperty, value);
     }
 
-    public static readonly DependencyProperty CompactReadingsProperty = DependencyProperty.Register(
-        nameof(CompactReadings), typeof(bool), typeof(ActivitySingleChatView), new PropertyMetadata(false));
+    public static readonly DependencyProperty MaximumQuotaProperty = DependencyProperty.Register(
+        nameof(MaximumQuota), typeof(double), typeof(ActivitySingleChatView), new PropertyMetadata(1d));
 
-    public bool CompactReadings
+    public double MaximumQuota
     {
-        get => (bool)GetValue(CompactReadingsProperty);
-        private set => SetValue(CompactReadingsProperty, value);
+        get => (double)GetValue(MaximumQuotaProperty);
+        internal set => SetValue(MaximumQuotaProperty, value > 0 ? value : 1d);
     }
 
-    private bool compactColumns;
-    private bool sameDay;
+    internal string? InspectedKey { get; private set; }
 
-    internal void SetPromptDate(bool singleDate)
+    internal void ShowInspector(PromptInspection prompt)
     {
-        if (sameDay == singleDate) return;
-        sameDay = singleDate;
-        FitDateColumn();
+        InspectedKey = prompt.Key;
+        Inspector.Render(prompt);
+        Inspector.Visibility = Visibility.Visible;
+        PlaceInspector();
     }
 
-    private void FitDateColumn()
+    internal void CloseInspector(bool restoreFocus = false)
     {
-        SetHeading(PromptDateColumn, sameDay ? "Hora" : "Fecha");
-        PromptDateColumn.MinWidth = sameDay ? 68 : 90;
-        PromptDateColumn.Width = new DataGridLength(sameDay
-            ? compactColumns ? 68 : 72
-            : compactColumns ? 92 : 108);
+        if (InspectedKey is null) return;
+        InspectedKey = null;
+        Inspector.Visibility = Visibility.Collapsed;
+        Inspector.DataContext = null;
+        InteractionsGrid.UnselectAll();
+        if (restoreFocus) InteractionsGrid.Focus();
+    }
+
+    private void HandleInspectorKey(object sender, KeyEventArgs e)
+    {
+        if (e.Key != Key.Escape || InspectedKey is null || SearchBox.IsKeyboardFocusWithin) return;
+        CloseInspector(restoreFocus: true);
+        e.Handled = true;
+    }
+
+    private void FitInspector(object sender, SizeChangedEventArgs e)
+    {
+        if (e.WidthChanged && InspectedKey is not null) PlaceInspector();
+    }
+
+    private void PlaceInspector()
+    {
+        var stack = ActualWidth < 805;
+        Grid.SetColumn(Inspector, stack ? 0 : 1);
+        Grid.SetRow(Inspector, stack ? 1 : 0);
+        Inspector.Width = stack ? double.NaN : Math.Clamp(ActualWidth * 0.31, 302, 380);
+        Inspector.Margin = stack ? new Thickness(0, 12, 0, 0) : new Thickness(18, 0, 0, 0);
     }
 
     internal static void SetHeading(DataGridColumn column, string title)
@@ -153,22 +180,24 @@ public partial class ActivitySingleChatView : UserControl
     private void FitToolbar(object sender, SizeChangedEventArgs e)
     {
         if (!e.WidthChanged) return;
-        var narrow = e.NewSize.Width < 680;
-        var dense = e.NewSize.Width < 495;
-        if (compactColumns == narrow && CompactReadings == dense) return;
-        compactColumns = narrow;
-        CompactReadings = dense;
-        FitDateColumn();
+        var width = e.NewSize.Width;
+        var narrow = width < 690;
+        var wrap = width < 610;
+        Grid.SetRow(ApiSummary, wrap ? 1 : 0);
+        Grid.SetColumn(ApiSummary, wrap ? 0 : 1);
+        Grid.SetColumnSpan(ApiSummary, wrap ? 3 : 1);
         SetHeading(PromptTextColumn, narrow ? "Prompt" : "Prompt y modelo");
-        SetHeading(PromptMeasurementColumn, dense ? "Estado" : "Medición");
-        PromptMeasurementColumn.Width = new DataGridLength(dense ? 66 : narrow ? 114 : 136);
-        PromptQuotaColumn.Width = new DataGridLength(narrow ? 78 : 92);
+        PromptQuotaColumn.Width = new DataGridLength(narrow ? 96 : 116);
+        PromptCostColumn.Width = new DataGridLength(narrow ? 85 : 100);
+        PromptDateColumn.Width = new DataGridLength(narrow ? 72 : 84);
         InlineDuration = narrow ? Visibility.Visible : Visibility.Collapsed;
         PromptDurationColumn.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        PromptTokensColumn.Visibility = width < 840 ? Visibility.Collapsed : Visibility.Visible;
+        PromptCostColumn.Visibility = width < 390 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     internal void SetQuotaVisibility(bool available)
     {
-        PromptQuotaColumn.Visibility = PromptMeasurementColumn.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
+        PromptQuotaColumn.Visibility = available ? Visibility.Visible : Visibility.Collapsed;
     }
 }

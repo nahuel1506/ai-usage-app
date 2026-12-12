@@ -69,7 +69,6 @@ public partial class MainWindow
         {
             WeekKey = list.WeekKey, BlockKey = list.BlockKey, FollowCurrent = list.FollowCurrent,
         };
-        next.Directory.RecentFirst = list.Directory.RecentFirst;
         hierarchySelections[activeProvider] = next;
     }
 
@@ -210,13 +209,16 @@ public partial class MainWindow
         return windows.Where(w => pool is null || w.Text("pool") == pool);
     }
 
-    // When switching unit, anchor the other scale to the same interval if it exists.
+    // A week can contain many 5 h windows. Prefer the one containing the open prompt.
     private ChatBlockSelection? CorrespondingChatPeriod(int minutes, ChatBlockSelection? source)
     {
         if (source is not { Start: { } start, End: { } end }) return null;
+        var inspected = ChatUi.InspectedKey;
         var match = ChatWindows(minutes)
             .Where(w => w.Date("startsAt") < end && w.Date("endsAt") > start)
-            .OrderByDescending(w => w.Date("startsAt")).FirstOrDefault();
+            .OrderByDescending(w => inspected is not null && (minutes == 300 ? w.Get("short") : w)
+                .Rows("turns").Any(t => t.Text("reference") == inspected))
+            .ThenByDescending(w => w.Date("startsAt")).FirstOrDefault();
         return match.ValueKind == JsonValueKind.Object ? HierarchyRenderer.WindowSelection(match, minutes) : null;
     }
 }

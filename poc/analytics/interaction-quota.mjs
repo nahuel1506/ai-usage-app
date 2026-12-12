@@ -173,6 +173,13 @@ function hasCoverageGap(coverage, from) {
     || coverage.truncatedFiles > 0 || coverage.skippedFiles > 0 || coverage.malformedLines > 0;
 }
 
+// A gap or an overlapping turn without a matching span leaves part of the
+// account drop unexplained. Do not give it to the remaining visible chats.
+export function coversSharedInterval(history, members, from, to, pool) {
+  return !hasCoverageGap(history.coverage, from)
+    && !overlappingTurns(getTurnIndex(history), members, from, to, pool === 'codex' ? null : pool);
+}
+
 const RESET_JITTER_MS = 2000;
 const AGY_REPLICA_JITTER_PP = 1.0;
 const PREMATURE_SWITCH_MS = 120_000;
@@ -350,15 +357,21 @@ function measureWindow(minutes, samples, turn, turnIndex, pool = null) {
     fluctuated = true;
   }
 
-  for (const row of intervalRows) {
+  for (const [index, row] of intervalRows.entries()) {
     const nextReset = Date.parse(row.resetsAt);
-    const decreased = row.usedPercent < (usedBySource.get(row.source) ?? -Infinity);
+    const previous = usedBySource.get(row.source);
+    const decreased = row.usedPercent < previous?.usedPercent;
+    // Concurrent Codex streams sometimes repeat an older integer value. Only
+    // accept a short, bounded echo confirmed within this very measurement.
+    const echo = decreased && row.source === 'rollout' && previous.usedPercent - row.usedPercent === 1
+      && intervalRows.slice(index + 1, index + 5).some(next => next.source === 'rollout'
+        && next.time - previous.time <= 45_000 && next.usedPercent === previous.usedPercent);
     fluctuated ||= decreased;
     const differs = !Number.isFinite(reset) || !Number.isFinite(nextReset) ||
       Math.abs(nextReset - reset) > RESET_JITTER_MS || nextReset <= row.time ||
-      (decreased && !agyEndpoints);
+      (decreased && !agyEndpoints && !echo);
     if (differs) return { ...result, status: 'discontinuity' };
-    usedBySource.set(row.source, row.usedPercent);
+    if (!echo) usedBySource.set(row.source, row);
   }
 
   const deltaPp = Number(Math.max(0, right.usedPercent - left.usedPercent).toFixed(6));
@@ -566,6 +579,8 @@ function measurePeriod(period, turns, turnIndex, from = period.start, to = perio
     return {
       reference: turn.reference, session: turn.session, question: turn.question,
       status, deltaPp, impact: { ...impact, status, deltaPp },
+      ...(status === 'shared' && compatibleTotal && !impact.crossedReset && Number.isFinite(impact.deltaPp)
+        ? { accountDeltaPp: impact.deltaPp } : {}),
       // A wide pair of readings may also span consecutive turns without overlap.
       simultaneous: status === 'shared' && turn.end > turn.start &&
         overlappingTurns(turnIndex, turn.members ?? new Set([turn.reference]), turn.start, turn.end - 1,
@@ -586,6 +601,7 @@ export function isIsolatedObservation(row) {
 }
 
 export function summarizeQuotaWindow(usedPct, records) {
+  const estimates = records.filter(r => r.estimate);
   const measured = records.filter(r => isIsolatedObservation(r) || (r.status === 'partial' && measuredDrop(r)));
   const partial = measured.filter(r => r.status === 'partial');
   const rounded = value => Number(value.toFixed(2));
@@ -593,6 +609,7 @@ export function summarizeQuotaWindow(usedPct, records) {
   const exactPp = Math.min(used, rounded(measured.filter(r => r.status === 'observed').reduce((sum, r) => sum + r.deltaPp, 0)));
   const partialPp = Math.min(rounded(used - exactPp), rounded(partial.reduce((sum, r) => sum + r.deltaPp, 0)));
   return {
+    ...(estimates.length ? { estimatedPp: Number(estimates.reduce((s, r) => s + r.estimate.pp, 0).toFixed(6)), estimated: estimates.length } : {}),
     usedPct: used, exactPp, partialPp, unassignedPp: rounded(used - exactPp - partialPp),
     activities: records.length, measured: measured.length, partial: partial.length,
     deltaPp: measured.length ? rounded(exactPp + partialPp) : null,
@@ -695,7 +712,11 @@ export function sessionQuotaHistory(windows, selectedSession) {
       ...summarizeQuotaWindow(window.usedPct, turns),
       questions: summarizeQuotaWindow(window.usedPct, turns.filter(turn => turn.question)),
       automatic: summarizeQuotaWindow(window.usedPct, turns.filter(turn => !turn.question)),
-      turns: turns.map(({ reference, status, deltaPp }) => ({ reference, status, deltaPp })),
+      turns: turns.map(({ reference, status, deltaPp, accountDeltaPp, estimate, usage }) => ({
+        ...(usage ? { usage } : {}),
+        ...(estimate ? { estimate } : {}),
+        reference, status, deltaPp, ...(accountDeltaPp != null ? { accountDeltaPp } : {}),
+      })),
     };
   };
   const weeks = [];

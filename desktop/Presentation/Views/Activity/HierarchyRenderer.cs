@@ -48,12 +48,6 @@ internal sealed class HierarchySelectionState
 
 internal static partial class HierarchyRenderer
 {
-    private static JsonElement[] ProjectRows(JsonElement window, string field, string? filter) =>
-        QuotaHierarchyService.ProjectRows(window, field, filter);
-
-    internal static IOrderedEnumerable<JsonElement> ChronoOrder(IEnumerable<JsonElement> windows) =>
-        QuotaHierarchyService.ChronoOrder(windows);
-
     internal static bool IsCurrent(JsonElement window) => QuotaHierarchyService.IsCurrent(window);
 
     internal static JsonElement[] WeekProjects(JsonElement week, string? filter) =>
@@ -61,16 +55,13 @@ internal static partial class HierarchyRenderer
 
     // A short window can intersect two weeks. Keep its observations together.
     internal static JsonElement[] OrderedWindows(JsonElement[] weeks, bool weekly) =>
-        ChronoOrder(weekly ? weeks : weeks.SelectMany(w => w.Rows("blocks5h"))
+        QuotaHierarchyService.ChronoOrder(weekly ? weeks : weeks.SelectMany(w => w.Rows("blocks5h"))
             .DistinctBy(w => WindowKey(w, 300))).ToArray();
 
     internal static JsonElement[] WindowProjects(JsonElement window, bool weekly, string? projectFilter) =>
-        weekly ? WeekProjects(window, projectFilter) : ProjectRows(window, "projects", projectFilter);
+        weekly ? WeekProjects(window, projectFilter) : QuotaHierarchyService.ProjectRows(window, "projects", projectFilter);
 
-    internal static double? ProjectUsage(JsonElement window, bool weekly, string projectFilter) =>
-        MeasuredUsage(WindowProjects(window, weekly, projectFilter), weekly);
-
-    private static double? MeasuredUsage(JsonElement[] projects, bool weekly)
+    internal static double? MeasuredUsage(JsonElement[] projects, bool weekly)
     {
         var field = weekly ? "dropWeek" : "drop5h";
         double? total = null;
@@ -107,21 +98,18 @@ internal static partial class HierarchyRenderer
         var start = window.Date("startsAt");
         var end = window.Date("endsAt");
         return new(WindowKey(window, minutes),
-            minutes == 300 ? Format5hRange(start, end)
-                           : FormatShortWeekRange(start, end), minutes, start, end,
+            minutes == 300 ? QuotaHierarchyService.Format5hRange(start, end)
+                           : QuotaHierarchyService.FormatShortWeekRange(start, end), minutes, start, end,
             minutes == 10080 && window.Get("hasOfficialWeek").ValueKind == JsonValueKind.False, window.Text("pool"),
             IsCurrent(window));
     }
-
-    internal static string ContextLabel(ChatBlockSelection period) =>
-        (period.IsCurrent ? "En curso  ·  " : "") + period.Label + (period.CalendarWeek ? "  ·  Semana de calendario sin lectura oficial" : "");
 
     internal static JsonElement[] Render(
         StackPanel container, TextBlock emptyLabel, JsonElement[] weeks,
         HierarchySelectionState selection, ProviderKind provider, bool showPool, bool hasWeekly, Action onSelectionChanged,
         bool weekly, string? projectFilter, Action<string> onOpenChat,
         WindowBenchmarkLookup benchmarkRuns, Action<string> onOpenProject, Action? onOpenBenchmarks = null,
-        JsonElement modelHistory = default)
+        JsonElement modelHistory = default, JsonElement accountUsage = default)
     {
         container.Children.Clear();
         var windows = OrderedWindows(weeks, weekly);
@@ -140,7 +128,8 @@ internal static partial class HierarchyRenderer
         var selected = ResolveSelection(windows, weekly, selection);
         var window = windows[selected];
         var projects = WindowProjects(window, weekly, projectFilter);
-        var chats = projects.SelectMany(p => p.Rows("chats")).Select(WindowEntry.FromChat).ToArray();
+        var rows = projectFilter is null ? projects : projects.SelectMany(p => p.Rows("chats")).ToArray();
+        var entries = rows.Select(r => ActivityDirectoryEntry.From(r, projectFilter is not null, weekly)).ToArray();
         var body = new StackPanel();
         container.Children.Add(body);
         var official = !weekly || window.Get("hasOfficialWeek").ValueKind == JsonValueKind.True;
@@ -150,107 +139,44 @@ internal static partial class HierarchyRenderer
                 window.Date("startsAt"), window.Date("endsAt"), window.Date("resetsAt"), weekly, window.Text("plan"))
             : WindowBenchmarkSummary.Empty;
 
-        RenderDistribution(body, window, weekly, showPool, hasWeekly, projectFilter, projects, chats, benchSummary,
-            selection.Directory, onSelectionChanged, onOpenProject, onOpenChat, onOpenBenchmarks, modelHistory);
+        void ReturnToCurrent()
+        {
+            selection.ResetAll();
+            onSelectionChanged();
+        }
+        RenderDistribution(body, window, weekly, showPool, hasWeekly, projectFilter, entries, benchSummary,
+            selection.Directory, onSelectionChanged, projectFilter is null ? onOpenProject : onOpenChat,
+            onOpenBenchmarks, modelHistory, accountUsage, windows.Any(IsCurrent) && !IsCurrent(window) ? ReturnToCurrent : null);
         return windows;
     }
 
-    internal static StackPanel QuotaBreakdown(
-        JsonElement window,
-        string remainderHint,
-        WindowBenchmarkSummary? benchmarks = null)
+    private static StackPanel QuotaBreakdown(JsonElement window, ActivityAllocationData allocation, WindowBenchmarkSummary benchmarks)
     {
-        var exact = window.Number("exactPp") ?? 0;
-        var partial = window.Number("partialPp") ?? 0;
-        var rawRest = window.Number("unassignedPp") ?? Math.Max(0, (window.Number("usedPct") ?? 0) - exact - partial);
-        var hasBenchmarks = benchmarks is { Runs.Length: > 0 };
-        var benchmarkPp = hasBenchmarks ? Math.Min(rawRest, benchmarks!.AttributedDropPp) : 0;
-        var rest = Math.Max(0, rawRest - benchmarkPp);
-        var evidence = QuotaEvidence.Describe(window, rest, benchmarkPp);
-
-        const string exactHint = "Bajas de chats medidas con lecturas completas y sin actividad local simultánea detectada.";
-        const string partialHint = "Bajas de chats medidas en un tramo del turno con lecturas comparables.";
-        var muted = Ui.Theme("TextMuted");
-        var unassigned = Ui.Theme("QuotaUnassigned");
-
-        var segments = new List<(string Label, double Value, string DisplaySuffix, Brush Color, double Opacity, string Hint, bool Outline, bool ForceLegend)>
+        var details = new StackPanel();
+        void Add(string label, double value, string hint)
         {
-            ("Medición completa", exact, Percent(exact), Ui.Theme("AccentPrimary"), 1.0, exactHint, false, false),
-            ("Parcial", partial, Percent(partial), Ui.Theme("AccentAmber"), 1.0, partialHint, false, false),
-        };
-        if (hasBenchmarks)
-        {
-            var bmSuffix = benchmarkPp > 0
-                ? Percent(benchmarkPp)
-                : benchmarks!.RunningCount > 0 ? $"{benchmarks.RunningCount} en curso" : "sin aislar";
-            var bmHint = $"Consumo atribuido a {benchmarks!.Runs.Length} {(benchmarks.Runs.Length == 1 ? "corrida" : "corridas")} de QuotaLab en esta ventana (excluido de promedios de chats).";
-            segments.Add(("Benchmarks", benchmarkPp, bmSuffix, Ui.Theme("AccentSecondary"), 1.0, bmHint, false, benchmarks.RunningCount > 0 || benchmarkPp > 0));
+            if (value <= 0) return;
+            var line = new DockPanel { MinHeight = 30, ToolTip = hint };
+            var number = AccountText(Percent(value), bold: true);
+            DockPanel.SetDock(number, Dock.Right);
+            line.Children.Add(number);
+            line.Children.Add(AccountText(label, muted: true));
+            details.Children.Add(WindowLine(line));
         }
-        segments.Add((
-            "Sin aislar",
-            rest,
-            Percent(rest),
-            unassigned,
-            0.72,
-            evidence is null ? remainderHint : $"{remainderHint}\n{evidence}",
-            true,
-            false));
-
-        var host = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
-        var barHost = new Border { Height = 7, Background = Ui.Theme("TrackBg"), CornerRadius = new CornerRadius(3.5), ClipToBounds = true };
-        var bar = new Grid();
-        var legend = new WrapPanel { Margin = new Thickness(0, 5, 0, 0) };
-        foreach (var segment in segments)
-        {
-            if (segment.Value > 0)
-            {
-                var span = new Border { Background = segment.Color, Opacity = segment.Opacity, ToolTip = segment.Hint };
-                Grid.SetColumn(span, bar.ColumnDefinitions.Count);
-                bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(segment.Value, GridUnitType.Star) });
-                bar.Children.Add(span);
-            }
-            if (segment.Value <= 0 && !segment.ForceLegend) continue;
-
-            var key = new StackPanel
-            {
-                Orientation = Orientation.Horizontal, Margin = new Thickness(0, 0, 12, 0), ToolTip = segment.Hint,
-            };
-            key.Children.Add(new Border
-            {
-                Width = 8, Height = 8, Background = segment.Color, Opacity = segment.Opacity,
-                BorderBrush = segment.Outline ? segment.Color : Brushes.Transparent,
-                BorderThickness = new Thickness(segment.Outline ? 1 : 0),
-                CornerRadius = new CornerRadius(2),
-                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 5, 0),
-            });
-            key.Children.Add(new TextBlock
-            {
-                Text = $"{segment.Label} {segment.DisplaySuffix}", Foreground = muted, FontSize = 12,
-            });
-            legend.Children.Add(key);
-        }
-        bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(Math.Max(0, 100 - exact - partial - benchmarkPp - rest), GridUnitType.Star) });
-        barHost.Child = bar;
-        host.Children.Add(barHost);
-        if (window.Number("usedPct") is { } used)
-        {
-            var line = new DockPanel();
-            var balance = Meta($"{Percent(Math.Clamp(100 - used, 0, 100))} {(IsCurrent(window) ? "disponible" : "al cierre")}");
-            balance.Margin = new Thickness(8, 5, 0, 0);
-            DockPanel.SetDock(balance, Dock.Right);
-            line.Children.Add(balance);
-            line.Children.Add(legend);
-            host.Children.Add(line);
-        }
-        else if (legend.Children.Count > 0) host.Children.Add(legend);
+        Add("Medición completa", window.Number("exactPp") ?? 0, "Lecturas completas sin actividad simultánea detectada.");
+        Add("Medición parcial", window.Number("partialPp") ?? 0, "Solo se pudo medir un tramo del prompt.");
+        Add("Estimada", allocation.EstimatedAccount, "Reparto aproximado entre prompts simultáneos.");
+        Add("Benchmarks", allocation.Benchmarks, CountLabel(benchmarks.Runs.Length, "corrida"));
+        Add("Sin atribuir", allocation.RemainingAfterEstimates, "Consumo que no se pudo asociar a un proyecto ni a una prueba.");
+        var evidence = QuotaEvidence.Describe(window, allocation.RemainingAfterEstimates, allocation.Benchmarks);
         if (evidence is not null)
         {
             var note = Meta(evidence);
             note.TextWrapping = TextWrapping.Wrap;
-            note.Margin = new Thickness(0, 4, 0, 0);
-            host.Children.Add(note);
+            note.Margin = new Thickness(0, 6, 0, 0);
+            details.Children.Add(note);
         }
-        return host;
+        return details;
     }
 
     private static void RenderWindowBenchmarks(
@@ -404,10 +330,4 @@ internal static partial class HierarchyRenderer
 
     internal static string WindowKey(JsonElement window, int minutes) =>
         QuotaHierarchyService.WindowKey(window, minutes);
-
-    internal static string FormatShortWeekRange(DateTimeOffset? start, DateTimeOffset? end) =>
-        QuotaHierarchyService.FormatShortWeekRange(start, end);
-
-    internal static string Format5hRange(DateTimeOffset? start, DateTimeOffset? end) =>
-        QuotaHierarchyService.Format5hRange(start, end);
 }

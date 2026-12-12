@@ -18,14 +18,14 @@ internal static class ChatOptionsChecks
         foreach (var old in new[] { "ColumnOptions", "ColumnsToggle", "FiltersToggle", "SumPrompts", "InteractionFilter", "MeasurementFilter" })
             if (chat.FindName(old) != null) throw new Exception($"Quedó el control de chat {old}.");
         if (grid.SelectionMode != DataGridSelectionMode.Single || grid.RowDetailsTemplate != null ||
-            chat.PromptDateColumn.DisplayIndex != 0 || chat.PromptMeasurementColumn.DisplayIndex >= chat.PromptQuotaColumn.DisplayIndex)
-            throw new Exception("La tabla necesita un único detalle, con fecha y medición antes de las cuotas.");
+            chat.PromptDateColumn.DisplayIndex != grid.Columns.Count - 1 || chat.PromptQuotaColumn.DisplayIndex != 0 ||
+            chat.InspectedKey != null || chat.PromptCostColumn.Visibility != Visibility.Visible)
+            throw new Exception("La tabla necesita un único detalle, con cuota a la izquierda, API y fecha al final.");
 
         foreach (var available in new[] { false, true })
         {
             chat.SetQuotaVisibility(available);
-            if ((chat.PromptQuotaColumn.Visibility == Visibility.Visible) != available ||
-                (chat.PromptMeasurementColumn.Visibility == Visibility.Visible) != available)
+            if ((chat.PromptQuotaColumn.Visibility == Visibility.Visible) != available)
                 throw new Exception("La tabla mostró una cuota que el plan no tiene.");
         }
 
@@ -56,7 +56,8 @@ internal static class ChatOptionsChecks
             new { kind = "question", reference = "a", configuredModels = new[] { "Modelo", "Modelo" },
                 messages = new[] { new { preview = "Segundo mensaje" } }, reasoningEfforts = new[] { "high" },
                 quota = new[] { new { minutes = 10080, status = "observed", deltaPp = 0 } } },
-            new { kind = "question", reference = "b", quota = new[] { new { minutes = 10080, status = "shared", deltaPp = 4 } } },
+            new { kind = "question", reference = "b", apiCost = new { usd = 1.25, totalRequests = 3, pricedRequests = 2,
+                breakdown = new { inputUsd = 0.5, cacheReadUsd = 0.25, cacheWriteUsd = 0, outputUsd = 0.5 } }, quota = new[] { new { minutes = 10080, status = "shared", deltaPp = 4 } } },
             new { kind = "question", reference = "c", quota = new[] { new { minutes = 10080, status = "partial", deltaPp = 2 } } },
             new { kind = "question", reference = "d" },
             new { kind = "automatic", reference = "fondo" }
@@ -65,6 +66,52 @@ internal static class ChatOptionsChecks
         if (!rows.Select(r => r.Quota.Status).SequenceEqual(["Medida", "Compartida", "Parcial", "Sin lectura"]) ||
             rows[0].WeeklyQuota.Value != 0 || rows[1].WeeklyQuota.Value.HasValue || rows[2].WeeklyQuota.Value != 2)
             throw new Exception("Los prompts con distintos estados deben convivir sin sumar la actividad automática.");
+        if (!rows[1].WeeklyQuota.Text.Contains("4 %") || !rows[1].WeeklyQuota.Text.Contains("cuenta", StringComparison.OrdinalIgnoreCase))
+            throw new Exception("La baja compartida debe identificar la cuenta sin sumarse al prompt.");
+        var week = JsonSerializer.SerializeToElement(new
+        {
+            turns = new[] { new { reference = "b", status = "shared", accountDeltaPp = 0 } }
+        });
+        var selected = ChatPromptRows.Build(turns.EnumerateArray(), null, true, week, new ChatBlockSelection("w", "Semana", 10080), null).Single();
+        if (selected.Quota.Text != "Cuenta 0 %" || selected.Quota.Value.HasValue || selected.Quota.Complete)
+            throw new Exception("El cero observado de la cuenta en la ventana elegida no se debe atribuir al prompt.");
+        var shared = JsonSerializer.SerializeToElement(new
+        {
+            turns = new[] { new { reference = "b", status = "shared", accountDeltaPp = 3,
+                estimate = new { pp = 1.25, method = "calibrated", validation = 4, training = 10, maePp = 0.2 } } }
+        });
+        var estimated = ChatPromptRows.Build(turns.EnumerateArray(), null, true, shared, new ChatBlockSelection("w", "Semana", 10080), null).Single();
+        if (estimated.Quota.Status != "Estimada" || estimated.Quota.Text != "≈ 1,25 %" || estimated.Quota.Value.HasValue ||
+            estimated.Quota.Complete || !estimated.Quota.Hint.Contains("0,2 pp") || !estimated.Quota.Hint.Contains("3 %"))
+            throw new Exception("La estimación debe distinguir el consumo de cuenta, el error y la cuota medida.");
+        var chat = new ActivitySingleChatView();
+        var split = JsonSerializer.SerializeToElement(new
+        {
+            turns = new[] { new { reference = "b", usage = new { observedRequests = 1, tokensObserved = 17, tokenSamples = 1,
+                apiCost = new { usd = 0.25, pricedRequests = 1, totalRequests = 1, breakdown = new { inputUsd = 0.25 } } } } }
+        });
+        var slice = ChatPromptRows.Build(turns.EnumerateArray(), null, true, split, new ChatBlockSelection("w", "Semana", 10080), null).Single();
+        if (slice.TotalTokens != 17 || slice.CostUsd != 0.25 || slice.PartialCost || slice.Count != 1 ||
+            new PromptInspection(slice, new(false, true), 0, 1, 1).Parts.Single().Amount != 0.25)
+            throw new Exception("Un prompt que cruza un reinicio debe mostrar solo las llamadas del tramo seleccionado.");
+        chat.ShowInspector(new(estimated, new QuotaAvailability(false, true), 0, 1, null));
+        var inspector = chat.Inspector;
+        if (inspector.Five.Visibility != Visibility.Collapsed || inspector.WeekAmount.Text != "≈ 1,25 %" ||
+            inspector.Bar.Children.Count != 3 || inspector.Breakdown.Children.Count != 3 || !estimated.PartialCost ||
+            estimated.ApiAmount != "1,25*" || inspector.Cost.Text != "US$1,25 · parcial" || inspector.Metrics.Children.Count != 2)
+            throw new Exception("El detalle semanal perdió el desglose parcial o calculó una participación sin total.");
+        foreach (var width in new[] { 560, 830, 1280 })
+        {
+            chat.Measure(new Size(width, 950));
+            chat.Arrange(new Rect(0, 0, width, 950));
+            chat.UpdateLayout();
+            if (inspector.TranslatePoint(default, chat).X + inspector.ActualWidth > width + 1 ||
+                Grid.GetRow(inspector) != (width < 805 ? 1 : 0))
+                throw new Exception($"El inspector no se adapta a {width}px.");
+        }
+        chat.Inspector.Close.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (chat.InspectedKey != null || inspector.Visibility != Visibility.Collapsed)
+            throw new Exception("Cerrar el inspector no liberó el espacio.");
         if (rows[0].Model != "Modelo" || !ChatPromptRows.Matches(rows[0], "MODELO") ||
             !ChatPromptRows.Matches(rows[0], "alto") || !ChatPromptRows.Matches(rows[0], "segundo mensaje"))
             throw new Exception("La búsqueda perdió el modelo, el esfuerzo o el texto de los mensajes.");

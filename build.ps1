@@ -40,7 +40,7 @@ function Invoke-Tests {
 
     Write-Host '2/5 Ejecutando pruebas unitarias de benchmarks (Python)...' -ForegroundColor Cyan
     if (Get-Command python -ErrorAction SilentlyContinue) {
-        python -B -m unittest poc/test_benchmarks.py poc/test_lab_snapshot.py poc/test_laboratory.py poc/test_lab_preview.py `
+        python -B -m unittest poc/test_benchmarks.py poc/test_optimization.py poc/test_hard51.py poc/test_lab_snapshot.py poc/test_laboratory.py poc/test_lab_preview.py `
             poc/test_lab_evidence.py poc/test_lab_protocol.py poc/test_lab_method.py poc/test_lab_session.py
         if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas unitarias de Python.' }
     } else {

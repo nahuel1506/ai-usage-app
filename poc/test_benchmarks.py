@@ -233,6 +233,9 @@ class BenchmarkAdaptersTests(unittest.TestCase):
         from benchmarks.runner import parse_test_output
 
         expected_totals = {
+            "polyomino-layout-v1": 12,
+            "rail-network-v1": 12,
+            "cycle-scheduler-v1": 12,
             "fulfillment-replay-v1": 32,
             "lossless-codec-frontier": 18,
             "cvrptw-exact-opt": 18,

@@ -152,7 +152,9 @@ internal static partial class BenchmarkStore
                 method = eval?.Method,
                 testsPassed = eval?.Completed,
                 testsTotal = eval?.Total,
-                scorePct = eval?.Total is > 0 && eval.Completed is int c ? Math.Round(100.0 * c / eval.Total.Value, 2) : (double?)null,
+                qualityPct = run.IsOptimization ? eval?.ValidQuality : null,
+                scorePct = eval?.Total is > 0 && BenchmarkLeaderboardEngine.RunScorePct(run) is { } score
+                    ? Math.Round(score, 2) : (double?)null,
                 passedTests = eval?.PassedTests ?? [],
                 failedTests = eval?.FailedTests ?? [],
                 detail = eval?.Detail,

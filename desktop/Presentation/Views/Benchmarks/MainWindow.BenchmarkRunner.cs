@@ -336,8 +336,27 @@ public partial class MainWindow
     }
 
     private static bool CanParallelizeBenchmark(TaskTemplate[] tasks, IEnumerable<VersusOption> options) =>
-        tasks.Length > 0 && !tasks.Any(t => t.UsesDocker) &&
+        tasks.Length > 0 && !tasks.Any(t => t.UsesDocker || t.IsHard51) &&
         options.Select(o => (o.Provider, o.QuotaPool.ToLowerInvariant())).Distinct().Skip(1).Any();
+
+    // Each enabled comparison includes a baseline without skills. Do not schedule that
+    // baseline twice, even when the corresponding sets of skills are different.
+    private static string? RepeatedRun((VersusSlotState Slot, VersusOption Option)[] entries)
+    {
+        var firstRow = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        for (var i = 0; i < entries.Length; i++)
+        {
+            var (slot, option) = entries[i];
+            var letter = VersusEngine.SlotLetters[i];
+            var baseline = $"{option.Key}|";
+            if (slot.SkillMode != SkillMode.With && !firstRow.TryAdd(baseline, letter))
+                return $"{firstRow[baseline]} y {letter} repiten la corrida sin skills. Cambiá el esfuerzo o usá una sola comparación.";
+            var withSkills = baseline + slot.CanonicalSkillKey();
+            if (slot.SkillMode != SkillMode.Without && !firstRow.TryAdd(withSkills, letter))
+                return $"{firstRow[withSkills]} y {letter} son idénticas. Cambiá el modelo, el esfuerzo o las skills.";
+        }
+        return null;
+    }
 
     private void UpdateBenchmarkControls()
     {
@@ -351,9 +370,8 @@ public partial class MainWindow
         var slots = slotEntries.Select(e => (e.Option, e.Slot.SkillMode)).ToArray();
         var options = slotEntries.Select(e => e.Option).ToArray();
         var ready = slots.Length > 0 && slots.Length == versusSlots.Count && options.All(option => CanRunProvider(option.Provider));
-        var unique = slotEntries
-            .DistinctBy(e => $"{e.Option.Key}|{e.Slot.CanonicalSkillKey()}", StringComparer.OrdinalIgnoreCase)
-            .Count() == slotEntries.Length;
+        var conflict = RepeatedRun(slotEntries);
+        var unique = conflict is null;
         var includesAntigravity = options.Any(o => o.Provider == ProviderKind.Antigravity);
         var includesClaude = options.Any(o => o.Provider == ProviderKind.ClaudeCode);
         var supportsModels = tasks.All(t =>
@@ -374,6 +392,7 @@ public partial class MainWindow
         var canParallel = CanParallelizeBenchmark(tasks, options);
         var parallel = canParallel && RunUi.VersusParallelCheck.IsChecked == true;
         var timeoutSeconds = SelectedNativeTimeoutSeconds();
+        if (primaryTask?.IsHard51 == true && timeoutSeconds is <= 0 or > 3000) timeoutSeconds = 3000;
         var guide = BenchmarkGuideSummary.Create(tasks, slots, rounds, parallel,
             timeoutSeconds, AppConfig.Current.Benchmarks.HarborAttemptTimeout.TotalHours);
         var totalCount = guide.Total;
@@ -381,11 +400,10 @@ public partial class MainWindow
         var quotaPauseOn = windows.Any && RunUi.BenchmarkQuotaPauseCheck.IsChecked == true;
         var quotaPct = SelectedQuotaPauseThresholdPct();
         var settingsParts = new List<string>();
-        if (rounds > 1) settingsParts.Add($"{rounds} rondas");
         settingsParts.Add(guide.Execution);
         if (quotaPauseOn) settingsParts.Add($"Pausa cuota < {quotaPct} %");
         var defaultTimeout = Math.Clamp(AppConfig.Current.Benchmarks.NativeAgentTimeoutSeconds / 60, 5, 360) * 60;
-        var hasCustomSettings = rounds > 1 || (!allDocker && timeoutSeconds != defaultTimeout) || quotaPauseOn;
+        var hasCustomSettings = (!allDocker && timeoutSeconds != defaultTimeout) || quotaPauseOn;
         RunUi.UpdateGuide(guide, string.Join(" · ", settingsParts), hasCustomSettings);
         RunUi.GuideIsolation.Text = parallel
             ? "Cada grupo de cuota se ejecuta por separado. Las corridas que comparten cuota van en serie."
@@ -418,12 +436,13 @@ public partial class MainWindow
             : !agyAvailable && providers[ProviderKind.Antigravity].Detected && !providers[ProviderKind.Codex].Detected && !providers[ProviderKind.ClaudeCode].Detected
                 ? "Instalá el lector de Antigravity desde Resumen para ejecutar pruebas."
             : !ready ? "Elegí un modelo disponible por configuración. Si falta, actualizá los modelos."
-            : !unique ? "Elegí un modelo, esfuerzo o conjunto de skills distinto para cada competidor."
+            : conflict is not null ? conflict
             : !supportsModels ? (includesClaude && anyDocker ? "Claude Code requiere tareas [Nativo] o [Personalizado] (sin Docker)." : "Esta tarea requiere Codex.")
             : primaryTask?.UsesDocker == true && tasks.Length == 1 && includesAntigravity
                 ? options.Any(option => option.Provider == ProviderKind.Codex)
                     ? "Docker · Antigravity entrega código en una respuesta. Codex trabaja en el contenedor."
                     : "Docker · Antigravity entrega código en una respuesta."
+            : tasks.Length > 1 && tasks.Any(t => t.IsHard51) ? "HARD-51 local · Se descarga cada caso al ejecutarlo. Hasta 50 min de agente por corrida."
             : anyDocker && !allDocker ? "Las tareas de Docker usan su propio límite de tiempo."
             : "";
         RunUi.BenchmarkPlanText.Visibility = VisibleWhen(RunUi.BenchmarkPlanText.Text.Length > 0);
@@ -567,6 +586,12 @@ public partial class MainWindow
             detail = $"Tu Node.js ({node.ExecutablePath}) no es accesible desde el sandbox de Codex. Instalá Node.js portable aislado o elegí otra instalación.";
             installLabel = "Instalar Node.js portable";
             canInstall = true;
+        }
+        else if (tasks.Any(t => t.IsHard51) && docker is { Detected: false })
+        {
+            depId = "docker";
+            title = "HARD-51 requiere Docker Desktop";
+            detail = "Usá un motor local en modo Linux x86-64 con 4 GB de memoria libres y docker en el PATH.";
         }
         else if (hasDocker && docker is { Detected: false })
         {

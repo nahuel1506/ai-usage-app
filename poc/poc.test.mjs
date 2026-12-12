@@ -8,8 +8,8 @@ import { join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
 import { prepareProjectIndex, projectPath, sessionProject } from './shared/projects.mjs';
 import { recordedQuotaPoints, readQuotaRecordings, recordingScope } from './shared/quota-recordings.mjs';
-import { windowsFrom } from './providers/codex/app-server.mjs';
-import { analyticsSummary, changesBetween, interactionSummary, prepareQuotaReport, reconcile, requestSummary } from './analytics/report.mjs';
+import { parseAccountUsage, parseRateLimitMeta, windowsFrom } from './providers/codex/app-server.mjs';
+import { analyticsSummary, changesBetween, interactionSummary, prepareQuotaReport, reconcile, requestSummary, summarizeAccountUsage } from './analytics/report.mjs';
 import { createMonitorLifecycle } from './shared/collector-runtime.mjs';
 import { MonitorCadence, MonitorStream } from './shared/monitor-stream.mjs';
 import { recentHistory, summarizeRollout } from './providers/codex/rollouts.mjs';
@@ -650,6 +650,9 @@ test('dos turnos consecutivos entre las mismas lecturas comparten cuota sin ser 
   assert.equal(block.unassignedReasons.sharedPp, 10);
   assert.equal(block.unassignedReasons.sharedTurns, 2);
   assert.equal(block.unassignedReasons.simultaneousTurns, 0);
+  const chat = interactionSummary({ ...history, selectedSession: 'chat', sessionCatalog: [{ reference: 'chat' }] }, 0, time(100), [], true).sessionQuotaHistory.blocks[0].short;
+  assert.deepEqual(chat.turns.map(t => [t.deltaPp, t.accountDeltaPp]), [[null, 10], [null, 10]]);
+  assert.equal(chat.measured, 0);
 });
 
 test('un turno entre dos ventanas informa el reinicio sin atribuirle la diferencia entre contadores', () => {
@@ -825,6 +828,19 @@ test('un intervalo con otro turno queda sin repartir', () => {
   assert.equal(short.otherTurns, 1);
 });
 
+test('Codex conserva la baja neta como parcial ante un eco breve confirmado en el mismo período', () => {
+  const snapshots = add => [add(8, 9), add(12, 10), add(13, 9), add(14, 9), add(21, 10)];
+  const [impact] = impactFixture({ snapshots });
+  assert.equal(impact.deltaPp, 1);
+  assert.equal(impact.fluctuated, true);
+  for (const invalid of [
+    add => [add(8, 9), add(12, 11), add(13, 9), add(21, 11)],
+    add => [add(8, 9), add(12, 10), add(21, 9)],
+    add => [add(8, 9), add(12, 10), add(13, 9, { resetsAt: at(800) }), add(21, 10)],
+    add => [add(8, 9), add(12, 10), add(13, 9), add(21, 10)].map(p => ({ ...p, source: 'app-server' })),
+  ]) assert.equal(impactFixture({ snapshots: invalid })[0].status, 'discontinuity');
+});
+
 test('el turno abierto muestra un intervalo parcial, aun si la cuenta se consultó después', () => {
   const [short] = impactFixture({ turn: { endedAt: null } });
   assert.equal(short.status, 'partial');
@@ -958,6 +974,28 @@ test('resume bloques de 5 horas y semanas reales por chat, sin duplicar bajas co
   assert.deepEqual(ag.sessionQuotaHistory.blocks.map(block => [block.pool, block.short.deltaPp]), [['gemini', 28], ['gemini', 71]]);
 });
 
+
+test('un subagente de Codex no vuelve a ejecutar el historial heredado al crearse', async () => {
+  const home = await mkdtemp(join(tmpdir(), 'quotalab-fork-'));
+  try {
+    await mkdir(join(home, 'sessions'));
+    const line = (type, payload) => JSON.stringify({ type, timestamp: at(20), payload });
+    const event = (type, id) => line('event_msg', { type, turn_id: id, root_turn_id: id });
+    const lines = [
+      line('session_meta', { id: 'child', parent_thread_id: 'parent', creator_account_id: 'account-a', subagent_history_start_ordinal: 5 }),
+      event('task_started', 'old'), line('response_item', { type: 'reasoning', text: 'x'.repeat(1000) }),
+      event('task_complete', 'old'), event('turn_aborted', 'parent'),
+      line('event_msg', { type: 'task_started', turn_id: 'fresh', root_turn_id: 'parent' }),
+      line('token_usage_record', { turn_id: 'fresh', response_id: 'req', usage: { input_tokens: 1 } }),
+      event('task_complete', 'fresh'),
+    ];
+    await writeFile(join(home, 'sessions', 'rollout-child.jsonl'), lines.join('\n') + '\n');
+    const history = await recentHistory(home, 'account-a', Buffer.alloc(32));
+    assert.equal(history.turns.size, 1);
+    assert.equal(history.requests.size, 1);
+    assert.ok(history.turns.get([...history.requests.values()][0].turn)?.ended);
+  } finally { await rm(home, { recursive: true, force: true }); }
+});
 
 test('una pregunta agrupa llamadas propias y delegadas sin convertirlas en otros envíos', () => {
   const line = (type, seconds, payload) => JSON.stringify({ type, timestamp: at(seconds), payload });
@@ -1583,4 +1621,179 @@ test('deriva de resetsAt y ecos viejos de rollout no fragmentan una semana de Co
   const res = interactionSummary(history, 0, time(500), [], true, { buckets: [{ pool: 'codex', minutes: 10080 }] });
   assert.equal(res.sessionQuotaHistory.weeks.length, 1);
   assert.equal(res.sessionQuotaHistory.weeks[0].usedPct, 100);
+});
+
+test('parseRateLimitMeta y parseAccountUsage extraen créditos de reset, estado del cupo y tokens diarios oficiales', () => {
+  const meta = parseRateLimitMeta({
+    accountId: 'acc-123',
+    ordinaryUsageAllowed: false,
+    rateLimits: { planType: 'prolite', rateLimitReachedType: 'rate_limit_reached' },
+    rateLimitResetCredits: {
+      availableCount: 2,
+      credits: [
+        { id: 'c1', title: 'Reset mensual', status: 'available', grantedAt: 1796000000, expiresAt: 1798000000 },
+      ],
+    },
+  });
+  assert.equal(meta.accountId, 'acc-123');
+  assert.equal(meta.ordinaryUsageAllowed, false);
+  assert.equal(meta.rateLimitReachedType, 'rate_limit_reached');
+  assert.equal(meta.resetCredits.availableCount, 2);
+  assert.equal(meta.resetCredits.credits.length, 1);
+  assert.equal(meta.resetCredits.credits[0].title, 'Reset mensual');
+  assert.ok(meta.resetCredits.credits[0].expiresAt.startsWith('2026-'));
+
+  const usage = parseAccountUsage({
+    summary: { lifetimeTokens: 6000000000, peakDailyTokens: 370000000, currentStreakDays: 20, longestStreakDays: 29, longestRunningTurnSec: 5600 },
+    dailyUsageBuckets: [
+      { startDate: '2026-12-08', tokens: 250000000 },
+      { startDate: '2026-12-07', tokens: 100000000 },
+      { startDate: 'bad-date', tokens: 10 },
+    ],
+  });
+  assert.equal(usage.summary.currentStreakDays, 20);
+  assert.deepEqual(usage.dailyUsageBuckets.map(b => b.startDate), ['2026-12-07', '2026-12-08']);
+  assert.equal(parseAccountUsage({}), null);
+
+  const until = Date.parse('2026-12-09T12:00:00Z');
+  const history = {
+    requests: new Map([
+      ['r1', { scope: 'same', time: Date.parse('2026-12-07T15:00:00Z'), usage: { input_tokens: 40000000, output_tokens: 10000000 } }],
+      ['r2', { scope: 'same', time: Date.parse('2026-12-08T15:00:00Z'), usage: { input_tokens: 200000000, output_tokens: 50000000 } }],
+      ['r-other', { scope: 'other', time: Date.parse('2026-12-07T16:00:00Z'), usage: { input_tokens: 99999999 } }],
+    ]),
+  };
+  const compared = summarizeAccountUsage(usage, history, until, 'codex');
+  assert.equal(compared.last7d.serverTokens, 350000000);
+  assert.equal(compared.last7d.localTokens, 300000000);
+  assert.equal(compared.last7d.remoteTokens, 50000000);
+  assert.equal(compared.last7d.remoteSharePct, 14.3);
+});
+
+function concurrentUsage(training = 0) {
+  const time = s => Date.parse(at(s));
+  const turns = new Map(), requests = new Map(), snapshots = [];
+  const sessionCatalog = ['a', 'b'].map(reference => ({ reference, projectReference: reference }));
+  const history = { turns, requests, snapshots, sessionCatalog, selectedSession: 'a' };
+  function reading(s, used) {
+    snapshots.push({ ...row(used, at(18000)), time: time(s), source: 'app-server', plan: 'plus', scope: 'same' });
+  }
+  function turn(key, session, s, output) {
+    turns.set(key, { key, session, scope: 'same', composer: true, started: time(s), ended: time(s + 10),
+      first: time(s + 4), last: time(s + 4) });
+    requests.set(key, { turn: key, time: time(s + 4), scope: 'same', model: 'gpt-6.2-sol',
+      effort: session === 'a' ? 'low' : 'high', usage: { input_tokens: 0, output_tokens: output } });
+  }
+  let used = 0;
+  for (let i = 0; i < training; i++) {
+    for (const id of ['a', 'b']) {
+      const start = 10 + 100 * i + (id === 'a' ? 0 : 45);
+      reading(start - 2, used);
+      turn(id + i, id, start, 100);
+      used += id === 'a' ? 1 : 2;
+      reading(start + 12, used);
+    }
+  }
+  const s = 100 * training + 30;
+  reading(s - 2, used);
+  turn('a', 'a', s, 100);
+  turn('b', 'b', s + 1, 300);
+  reading(s + 15, used + 7);
+  return { history, until: time(s + 30) };
+}
+
+test('reparto estimado conserva el saldo entre chats y excluye las estimaciones de las mediciones', () => {
+  const { history, until } = concurrentUsage();
+  const prepared = prepareQuotaReport(history, until, 'codex', []);
+  const details = interactionSummary(history, 0, until, [], true, undefined, prepared);
+  const view = details.sessionQuotaHistory.blocks[0].short;
+  assert.equal(view.questions.estimatedPp, 1.75);
+  assert.equal(view.turns[0].estimate.pp, 1.75);
+  assert.equal(view.questions.measured, 0);
+  assert.equal(view.questions.deltaPp, null);
+  const report = analyticsSummary(history, until, 'codex', [], undefined, prepared);
+  const block = report.periods['24h'].quotaHierarchy[0].blocks5h[0];
+  assert.equal(block.estimatedPp, 7);
+  assert.equal(block.usedPct, 7);
+  assert.equal(block.unassignedPp, 7);
+  assert.equal(block.projects.reduce((s, p) => s + p.estimated5hPp, 0), 7);
+  assert.deepEqual(block.projects.flatMap(p => p.chats.map(c => c.estimated5hPp)).sort(), [1.75, 5.25]);
+  assert.equal(report.modelHistory30d.account.find(m => m.effort === 'low').fiveHours.estimatedPp, 1.75);
+  assert.equal(prepared.impacts.get('a')[0].estimate.method, 'api');
+  history.requests.get('b').model = 'unknown-model';
+  assert.equal(prepareQuotaReport(history, until, 'codex', []).impacts.get('a')[0].estimate, undefined);
+});
+
+test('reparto estimado calibra por esfuerzo y valida con lecturas posteriores sin mezclar ventanas', () => {
+  const { history, until } = concurrentUsage(10);
+  history.snapshots.push(...history.snapshots.slice(-2).map(p => ({ ...p, minutes: 10080, resetsAt: at(604800) })));
+  const { impacts } = prepareQuotaReport(history, until, 'codex', []);
+  const [short, week] = impacts.get('a');
+  assert.equal(short.estimate.method, 'calibrated');
+  assert.equal(short.estimate.pp, 1);
+  assert.equal(impacts.get('b')[0].estimate.pp, 6);
+  assert.ok(short.estimate.validation >= 3 && short.estimate.validation < 10);
+  assert.equal(short.estimate.maePp, 0);
+  assert.equal(week.estimate.method, 'api');
+  assert.equal(week.estimate.pp, 1.75);
+  assert.equal(week.estimate.validation, 0);
+  assert.equal(impacts.get('a0')[0].estimate, undefined);
+});
+
+test('reparto estimado no reutiliza la caída de una lectura para tres turnos con solapamientos distintos', () => {
+  const { history } = concurrentUsage();
+  const time = s => Date.parse(at(s));
+  history.turns.get('b').ended = time(80);
+  history.turns.get('b').last = time(75);
+  history.turns.set('c', { ...history.turns.get('a'), key: 'c', started: time(60), ended: time(82), first: time(65), last: time(65) });
+  history.requests.set('b2', { ...history.requests.get('b'), time: time(75) });
+  history.requests.set('c', { ...history.requests.get('a'), turn: 'c', time: time(65) });
+  history.snapshots.push({ ...history.snapshots[1], time: time(85), usedPercent: 11 });
+  const { windows } = prepareQuotaReport(history, time(100), 'codex', []);
+  const shares = Object.fromEntries(windows[0].records.map(r => [r.reference, r.estimate?.pp]));
+  assert.deepEqual(shares, { a: 1.75, b: 8.25, c: 1 });
+  history.coverage = { quotaGapUnknown: true };
+  assert.ok(prepareQuotaReport(history, time(100), 'codex', []).windows[0].records.every(row => !row.estimate));
+});
+
+test('reparto estimado deja fuera la cobertura incierta y el error histórico impide usar una calibración mala', () => {
+  const { history, until } = concurrentUsage(10);
+  history.requests.get('a9').usage.output_tokens = 100000;
+  const estimate = prepareQuotaReport(history, until, 'codex', []).impacts.get('a')[0].estimate;
+  assert.equal(estimate.method, 'api');
+  assert.ok(estimate.maePp > 1);
+  assert.equal(estimate.pp, 1.75);
+  history.snapshots.at(-1).plan = 'other';
+  assert.equal(prepareQuotaReport(history, until, 'codex', []).impacts.get('a')[0].estimate, undefined);
+});
+
+test('reparto estimado preserva exactamente el presupuesto al redondear tres partes iguales', () => {
+  const { history, until } = concurrentUsage();
+  history.requests.get('b').usage.output_tokens = 100;
+  history.turns.set('c', { ...history.turns.get('b'), key: 'c' });
+  history.requests.set('c', { ...history.requests.get('b'), turn: 'c' });
+  history.snapshots[1].usedPercent = 2;
+  const { windows } = prepareQuotaReport(history, until, 'codex', []);
+  const shares = windows[0].records.map(row => row.estimate.pp);
+  assert.equal(shares.reduce((s, v) => s + Math.round(v * 1e6), 0), 2e6);
+});
+
+test('reparto estimado requiere cobertura del tramo y de los turnos simultáneos', () => {
+  for (const missing of ['files', 'turn']) {
+    const { history, until } = concurrentUsage();
+    if (missing === 'files') history.coverage = { discoveredFiles: 3, scannedFiles: 2 };
+    else history.turns.set('c', { ...history.turns.get('b'), key: 'c', composer: false });
+    const { windows } = prepareQuotaReport(history, until, 'codex', []);
+    assert.ok(windows[0].records.every(row => !row.estimate), missing);
+  }
+});
+
+test('reparto estimado distingue caché de entrada y evita duplicar el razonamiento', () => {
+  const { history, until } = concurrentUsage();
+  history.requests.get('a').usage = { input_tokens: 2000, cached_input_tokens: 2000, output_tokens: 100, reasoning_output_tokens: 80 };
+  history.requests.get('b').usage = { input_tokens: 2000, cached_input_tokens: 0, output_tokens: 100 };
+  const share = () => prepareQuotaReport(history, until, 'codex', []).impacts.get('a')[0].estimate.pp;
+  assert.ok(share() > 0 && share() < 3.5);
+  history.requests.get('b').usage.cached_input_tokens = 2000;
+  assert.equal(share(), 3.5);
 });

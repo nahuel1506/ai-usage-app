@@ -18,10 +18,6 @@ public partial class MainWindow
 {
     private string benchmarkAxisMode = "5h"; // "5h" | "week" | "time" | "api"
     private string lastBenchmarkQuotaWindow = "5h";
-    private string heatmapFilterMode = "diff"; // "all" | "diff"
-    private bool heatmapFilterUserSet;
-    private TestHeatmapData? lastHeatmapData;
-    private bool heatmapGridDirty;
     private bool benchmarkShowPareto = true;
     private readonly HashSet<string> excludedLeaderboardModels = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> excludedLeaderboardEfforts = new(StringComparer.OrdinalIgnoreCase);
@@ -30,19 +26,6 @@ public partial class MainWindow
     private readonly HashSet<string> comparisonKeys = new(StringComparer.OrdinalIgnoreCase);
     private bool comparisonActive;
     private LeaderboardEntry[] lastLeaderboardEntries = [];
-    private BenchmarkDecisionsController? decisionController;
-
-    private void RenderDecisionSections(BenchmarkRun[] runs, int minRuns, bool commonOnly)
-    {
-        var quotaMode = !ShowingImportedResults && benchmarkAxisMode is "5h" or "week";
-        ResultsUi.DecisionTab.Visibility = VisibleWhen(quotaMode && runs.Length > 0);
-        if (!quotaMode && decisionController == null) return;
-        var sections = quotaMode ? BenchmarkDecisions.ForResults(runs, IsCurrentBenchmark, minRuns, commonOnly) : [];
-        decisionController ??= new BenchmarkDecisionsController(ResultsUi.Decisions);
-        decisionController.SetResults(sections, benchmarkAxisMode == "week",
-            scope => providers[scope.Provider].QuotaFor(scope.Pool),
-            scope => providers[scope.Provider] is { LatestSucceeded: true } state ? state.LatestSample : null);
-    }
 
     private LeaderboardRowVm[] lastLeaderboardRowVms = [];
     private Dictionary<string, SolidColorBrush> lastLeaderboardColors = new(StringComparer.OrdinalIgnoreCase);
@@ -133,7 +116,6 @@ public partial class MainWindow
             case "batch":
                 resultBatchIds = [];
                 bmRunsPager.Reset();
-                bmDeltaPager.Reset();
                 lbDetailOpen = bmDetailOpen = false;
                 break;
             case "compare":
@@ -297,7 +279,6 @@ public partial class MainWindow
         ResultsUi.BmCommonTasks.IsEnabled = commonOnly || entries.Length >= 2;
         if (comparisonActive)
             entries = entries.Where(entry => comparisonKeys.Contains(entry.Key)).ToArray();
-        RenderDecisionSections(comparisonActive ? entries.SelectMany(e => e.Runs).ToArray() : filteredRuns, minRuns, commonOnly);
         if (comparisonActive || commonOnly)
         {
             var matchingRuns = commonOnly
@@ -354,186 +335,6 @@ public partial class MainWindow
         RenderBenchmarkMatrix(entries, allRows.Count == 0);
         lastLeaderboardRowVms = entries.Select(e => BuildLeaderboardRowVm(e, benchmarkAxisMode, isSingleTask)).ToArray();
         ApplyLeaderboardPageAndSelection();
-        RenderTestHeatmap(entries);
-    }
-
-    private void SelectHeatmapFilter(object sender, RoutedEventArgs e)
-    {
-        var next = (string)((Button)sender).Tag;
-        if (next is not ("all" or "diff") || next == heatmapFilterMode) return;
-        heatmapFilterUserSet = true;
-        heatmapFilterMode = next;
-        RenderTestHeatmap(lastLeaderboardEntries);
-    }
-
-    private void ExpandTestHeatmap(object sender, RoutedEventArgs e)
-    {
-        if (heatmapGridDirty && lastHeatmapData is not null)
-            PopulateTestHeatmapGrid(lastHeatmapData);
-    }
-
-    private void RenderTestHeatmap(LeaderboardEntry[] entries)
-    {
-        if (ResultsUi.BenchmarkHeatmapCard is null || ResultsUi.BenchmarkHeatmapGrid is null) return;
-        var data = BenchmarkLeaderboardEngine.ComputeTestHeatmap(entries);
-
-        if (data.Columns.Length == 0 || data.Rows.Length == 0)
-        {
-            lastHeatmapData = null;
-            heatmapGridDirty = false;
-            ResultsUi.BenchmarkHeatmapCard.Visibility = Visibility.Collapsed;
-            ResultsUi.BenchmarkHeatmapGrid.Children.Clear();
-            return;
-        }
-
-        lastHeatmapData = data;
-        ResultsUi.BenchmarkHeatmapCard.Visibility = Visibility.Visible;
-        if (!heatmapFilterUserSet)
-            heatmapFilterMode = data.DisagreementCount > 0 ? "diff" : "all";
-        ResultsUi.BmHeatmapDiffBtn.IsEnabled = data.DisagreementCount > 0;
-        if (heatmapFilterMode == "diff" && data.DisagreementCount == 0)
-            heatmapFilterMode = "all";
-        Ui.ApplySegmentedSelection(heatmapFilterMode, ResultsUi.BmHeatmapAllBtn, ResultsUi.BmHeatmapDiffBtn);
-
-        var visibleCount = heatmapFilterMode == "diff"
-            ? data.Rows.Count(r => r.HasDisagreement)
-            : data.Rows.Length;
-
-        if (ResultsUi.BenchmarkHeatmapHeaderText is not null)
-            ResultsUi.BenchmarkHeatmapHeaderText.Text = $"{data.Rows.Length} tests · {data.Columns.Length} configuraciones"
-                + (data.DisagreementCount > 0 ? $" ({data.DisagreementCount} con diferencias)" : "");
-        if (ResultsUi.BenchmarkHeatmapSummary is not null)
-            ResultsUi.BenchmarkHeatmapSummary.Text = heatmapFilterMode == "diff"
-                ? $"{visibleCount} tests con resultados distintos"
-                : $"{visibleCount} tests evaluados · verde = 100 %, ámbar = parcial, rojo = 0 %";
-
-        heatmapGridDirty = true;
-        if (ResultsUi.BenchmarkHeatmapCard?.IsSelected == true)
-            PopulateTestHeatmapGrid(data);
-        else if (ResultsUi.BenchmarkHeatmapGrid.Children.Count > 0)
-            ResultsUi.BenchmarkHeatmapGrid.Children.Clear();
-    }
-
-    private void PopulateTestHeatmapGrid(TestHeatmapData data)
-    {
-        heatmapGridDirty = false;
-        var visibleRows = heatmapFilterMode == "diff"
-            ? data.Rows.Where(r => r.HasDisagreement).ToArray()
-            : data.Rows;
-
-        var grid = ResultsUi.BenchmarkHeatmapGrid;
-        grid.Children.Clear();
-        grid.RowDefinitions.Clear();
-        grid.ColumnDefinitions.Clear();
-
-        grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(330), MinWidth = 220 });
-        for (var ci = 0; ci < data.Columns.Length; ci++)
-            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(106), MinWidth = 94 });
-
-        grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto }); // Header row
-        for (var ri = 0; ri < visibleRows.Length; ri++)
-            grid.RowDefinitions.Add(new RowDefinition { Height = new GridLength(30) });
-
-        var muted = Ui.Theme("TextMuted");
-        var primary = Ui.Theme("TextPrimary");
-        var border = Ui.Theme("BorderSubtle");
-        var surfaceAlt = Ui.Theme("BgSurfaceAlt");
-        var successBg = Ui.Theme("BgSuccessTint");
-        var successBorder = Ui.Theme("BorderSuccess");
-        var successFg = Ui.Theme("AccentSuccess");
-        var warnBg = Ui.Theme("BgWarningTint");
-        var warnFg = Ui.Theme("AccentAmber");
-        var dangerBg = Ui.Theme("BgDangerTint");
-        var dangerBorder = Ui.Theme("BorderDanger");
-        var dangerFg = Ui.Theme("AccentDanger");
-
-        var testColHdr = new TextBlock
-        {
-            Text = "Test",
-            FontSize = 11.5, FontWeight = FontWeights.SemiBold, Foreground = muted,
-            VerticalAlignment = VerticalAlignment.Bottom, Margin = new Thickness(4, 2, 8, 6),
-        };
-        Grid.SetRow(testColHdr, 0);
-        Grid.SetColumn(testColHdr, 0);
-        grid.Children.Add(testColHdr);
-
-        for (var ci = 0; ci < data.Columns.Length; ci++)
-        {
-            var col = data.Columns[ci];
-            var hdr = new StackPanel
-            {
-                HorizontalAlignment = HorizontalAlignment.Center,
-                Margin = new Thickness(3, 0, 3, 6),
-                ToolTip = col.Tooltip,
-            };
-            hdr.Children.Add(new TextBlock
-            {
-                Text = col.Header, FontSize = 11, FontWeight = FontWeights.SemiBold,
-                Foreground = primary, TextTrimming = TextTrimming.CharacterEllipsis,
-                MaxWidth = 98, HorizontalAlignment = HorizontalAlignment.Center,
-            });
-            hdr.Children.Add(new TextBlock
-            {
-                Text = col.SubHeader, FontSize = 11, Foreground = muted,
-                TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 98,
-                HorizontalAlignment = HorizontalAlignment.Center,
-            });
-            Grid.SetRow(hdr, 0);
-            Grid.SetColumn(hdr, ci + 1);
-            grid.Children.Add(hdr);
-        }
-
-        for (var ri = 0; ri < visibleRows.Length; ri++)
-        {
-            var row = visibleRows[ri];
-            var lbl = new TextBlock
-            {
-                Text = row.DisplayLabel,
-                FontSize = 11.5,
-                FontWeight = row.HasDisagreement ? FontWeights.Medium : FontWeights.Normal,
-                Foreground = row.HasDisagreement ? primary : muted,
-                TextTrimming = TextTrimming.CharacterEllipsis,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(4, 0, 10, 0),
-                ToolTip = row.TestId,
-            };
-            Grid.SetRow(lbl, ri + 1);
-            Grid.SetColumn(lbl, 0);
-            grid.Children.Add(lbl);
-
-            for (var ci = 0; ci < row.Cells.Length; ci++)
-            {
-                var cell = row.Cells[ci];
-                var (cellBg, cellBorder, cellFg) = cell.PassRatePct switch
-                {
-                    null => (surfaceAlt, border, muted),
-                    >= 99.9 => (successBg, successBorder, successFg),
-                    <= 0.1 => (dangerBg, dangerBorder, dangerFg),
-                    _ => (warnBg, warnFg, warnFg),
-                };
-                var box = new Border
-                {
-                    Background = cellBg,
-                    BorderBrush = cellBorder,
-                    BorderThickness = new Thickness(1),
-                    CornerRadius = new CornerRadius(5),
-                    Margin = new Thickness(3, 2, 3, 2),
-                    ToolTip = cell.Tooltip,
-                    Child = new TextBlock
-                    {
-                        Text = cell.Display,
-                        Foreground = cellFg,
-                        FontSize = 11.5,
-                        FontWeight = FontWeights.SemiBold,
-                        HorizontalAlignment = HorizontalAlignment.Center,
-                        VerticalAlignment = VerticalAlignment.Center,
-                    },
-                };
-                Grid.SetRow(box, ri + 1);
-                Grid.SetColumn(box, ci + 1);
-                grid.Children.Add(box);
-            }
-        }
     }
 
     private void ApplyLeaderboardPageAndSelection()

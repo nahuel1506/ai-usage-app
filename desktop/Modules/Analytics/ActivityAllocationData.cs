@@ -1,20 +1,22 @@
 using System.Text.Json;
 using QuotaLab.Core.Json;
-using static QuotaLab.Core.Formatting.Formatters;
 
 namespace QuotaLab.Modules.Analytics;
 
 internal enum ActivityReading { Complete, Partial, Shared, Missing, Inactive }
-internal sealed record ActivityProjectShare(string Reference, string Name, double? Usage, long Prompts);
 internal sealed record ActivityWeekShare(DateTimeOffset? Reset, double? Usage);
 
 /// <summary>The selected scope changes the figures, never the account total or its allocation.</summary>
 internal sealed record ActivityAllocationData(
     double? Usage, ActivityReading State, ActivityWeekShare[] WeeklyParts, double? Account,
-    ActivityProjectShare[] Projects,
-    double Unassigned, double Benchmarks, bool Reconciles)
+    double Unassigned, double Benchmarks, bool Reconciles, double? Estimated = null)
 {
     internal double? Balance => Account is { } used ? Math.Clamp(100 - used, 0, 100) : null;
+    // Unassigned already excludes benchmark usage. Estimates partition that remainder,
+    // never increase the account reading or displace a measured turn.
+    internal double? MeasuredAccount => Account is { } used ? Math.Max(0, Math.Round(used - Unassigned - Benchmarks, 6)) : null;
+    internal double EstimatedAccount => Math.Clamp(Estimated ?? 0, 0, Unassigned);
+    internal double RemainingAfterEstimates => Math.Round(Unassigned - EstimatedAccount, 6);
 
     internal static ActivityAllocationData From(JsonElement window, bool weekly, string? project, string? session,
         JsonElement chatWindow = default, double benchmarkPp = 0)
@@ -24,14 +26,10 @@ internal sealed record ActivityAllocationData(
         var field = weekly ? "dropWeek" : "drop5h";
         var account = weekly && window.Get("hasOfficialWeek").ValueKind == JsonValueKind.False
             ? null : window.Number("usedPct");
-        var projects = rows.Select(row => new ActivityProjectShare(Key(row),
-            row.Text("project") ?? "Sin proyecto", row.Number(field),
-            row.Count("prompts") ?? row.Rows("chats").Sum(c => c.Count("prompts") ?? c.Rows("items").Count())))
-            .OrderByDescending(p => p.Usage).ThenBy(p => p.Name, TextOrder).ToArray();
-        var attributed = projects.Sum(p => p.Usage ?? 0);
+        var attributed = rows.Sum(p => p.Number(field) ?? 0);
         var measured = window.Number("exactPp") is { } exact ? exact + (window.Number("partialPp") ?? 0) : attributed;
         var remainder = account is { } used
-            ? Math.Max(0, window.Number("unassignedPp") ?? used - measured) : 0;
+            ? Math.Clamp(window.Number("unassignedPp") ?? used - measured, 0, Math.Max(0, used)) : 0;
         var benchmarks = Math.Clamp(benchmarkPp, 0, remainder);
         // Aggregates can be capped by the collector if the meter went backwards.
         // Don't rescale or assign the discrepancy to any of the projects.
@@ -61,8 +59,11 @@ internal sealed record ActivityAllocationData(
                 .Select(w => new ActivityWeekShare(w.Date("resetsAt"), w.Get("questions").Number("deltaPp")))
                 .OrderBy(p => p.Reset).ToArray()
             : WeeklyPartsFor(scope);
-        return new(usage, state, parts, account, projects,
-            remainder - benchmarks, benchmarks, reconciles);
+        var estimateField = weekly ? "estimatedWeekPp" : "estimated5hPp";
+        var estimated = history ? summary.Number("estimatedPp") : all ? window.Number("estimatedPp") ?? rows.Sum(p => p.Number(estimateField))
+            : source.Number(estimateField);
+        return new(usage, state, parts, account,
+            remainder - benchmarks, benchmarks, reconciles, estimated);
     }
 
     private static string Key(JsonElement row) => row.Text("projectReference") ?? row.Text("project") ?? "";

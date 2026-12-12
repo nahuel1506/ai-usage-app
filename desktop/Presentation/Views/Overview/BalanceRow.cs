@@ -43,7 +43,8 @@ internal sealed record BalanceCell(string Text, double? Available, string Reset,
 }
 
 internal sealed record BalanceRow(ProviderKind Provider, string Name, string Source, BalanceCell Short, BalanceCell Week,
-    string LastRead, string Notice)
+    string LastRead, string Notice, string BadgeText = "", string BadgeTooltip = "", bool IsWarningBadge = false)
 {
-    public string AccessibleName => $"{Name}, {Source}. 5 horas: {Short.Text} {Short.Reset}. Semanal: {Week.Text} {Week.Reset}. Última lectura: {LastRead}.";
+    public bool HasBadge => BadgeText.Length > 0;
+    public string AccessibleName => $"{Name}, {Source}{(HasBadge ? $", {BadgeText}" : "")}. 5 horas: {Short.Text} {Short.Reset}. Semanal: {Week.Text} {Week.Reset}. Última lectura: {LastRead}.";
 }

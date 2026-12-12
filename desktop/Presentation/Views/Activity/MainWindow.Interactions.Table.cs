@@ -14,6 +14,7 @@ namespace QuotaLab;
 public partial class MainWindow
 {
     private List<InteractionRow> promptRows = [];
+    private double? completePeriodCost;
 
     private void SearchInteractions(object sender, TextChangedEventArgs e)
     {
@@ -29,6 +30,7 @@ public partial class MainWindow
             session.Reference != state.CurrentInteractions.Text("selectedSession"))
         {
             promptRows = [];
+            ChatUi.CloseInspector();
             ChatUi.InteractionsGrid.ItemsSource = null;
             if (ChatUi.ChatContent is null || ActivityUi.ChatState is null) return;
             ChatUi.ChatContent.Visibility = Visibility.Collapsed;
@@ -36,7 +38,6 @@ public partial class MainWindow
             SyncAggregatePool();
             if (activeModalPrompt?.ChatRow is not null)
                 CloseInteractionDetail(this, new RoutedEventArgs());
-            ChatUi.InteractionCoverage.Text = "";
             if (ActiveSessionOption(state) is not null)
                 SetChatStatus(state.CurrentInteractions.ValueKind == JsonValueKind.Undefined ? "Buscando chats…" : "Cargando chat…");
             else
@@ -53,6 +54,7 @@ public partial class MainWindow
         var chatChanged = state.SelectedChatBlockSession != session.Reference;
         if (chatChanged)
         {
+            ChatUi.CloseInspector();
             state.SelectedChatBlockSession = session.Reference;
             state.PromptsPager.Reset();
             state.ToolsPager.Reset();
@@ -70,7 +72,8 @@ public partial class MainWindow
         var quota = ChatQuota();
         var useWeekly = !quota.HasFiveHours || (quota.HasWeekly && ActivityWindowMinutes == 10080);
         ChatUi.SetQuotaVisibility(quota.Any);
-        if (!quota.Any && interactionSortColumn is nameof(InteractionRow.Quota) or "Quota.Status")
+        ActivitySingleChatView.SetHeading(ChatUi.PromptQuotaColumn, useWeekly ? "Semanal" : "Cuota 5 h");
+        if (!quota.Any && interactionSortColumn == nameof(InteractionRow.Quota))
         {
             interactionSortColumn = nameof(InteractionRow.At);
             interactionSortDirection = ListSortDirection.Descending;
@@ -87,13 +90,8 @@ public partial class MainWindow
         }
         var query = ChatUi.SearchBox.Text.Trim();
         var allRows = promptRows = OrderInteractions(query.Length == 0 ? rows : rows.Where(row => ChatPromptRows.Matches(row, query)));
-        var date = allRows.FirstOrDefault()?.At?.LocalDateTime.Date;
-        var singleDate = date.HasValue && allRows.All(row => row.At?.LocalDateTime.Date == date);
-        ChatUi.SetPromptDate(singleDate);
-        if (singleDate)
-            for (var i = 0; i < allRows.Count; i++)
-                allRows[i] = allRows[i] with { Time = allRows[i].At!.Value.LocalDateTime.ToString("HH:mm", Locale) };
-        RenderChatSummary(allRows, rows.Length, session.Partial, quota.Any);
+        ChatUi.MaximumQuota = rows.Max(r => r.Quota.Attributed) ?? 1;
+        RenderChatSummary(allRows, rows, session.Partial, quota.Any);
         RenderPromptPage();
 
         // Search and paging apply only to the list. The table describes the whole selected period.
@@ -114,20 +112,44 @@ public partial class MainWindow
         RenderModels();
     }
 
-    private void RenderPromptPage()
+    private void InspectPrompt(InteractionRow row)
+    {
+        var index = promptRows.FindIndex(r => r.Key == row.Key);
+        if (index < 0) return;
+        ChatUi.ShowInspector(new(row, ChatQuota(), index, promptRows.Count, completePeriodCost));
+        if (Grid.GetRow(ChatUi.Inspector) == 1)
+            ChatUi.Inspector.BringIntoView();
+    }
+
+    private void MoveInspector(int delta)
+    {
+        var current = promptRows.FindIndex(row => row.Key == ChatUi.InspectedKey);
+        var next = current + delta;
+        if (current < 0 || next < 0 || next >= promptRows.Count) return;
+        RenderPromptPage(promptRows[next].Key);
+    }
+
+    private void RenderPromptPage(string? target = null)
     {
         var state = Current;
-        var selected = state.PromptDetailOpen ? activeModalPrompt?.ChatRow?.Key : null;
-        if (selected is not null && promptRows.FindIndex(row => row.Key == selected) is >= 0 and var currentIndex)
-            state.PromptsPager.Page = currentIndex / state.PromptsPager.PageSize;
+        var selected = target ?? (state.PromptDetailOpen ? activeModalPrompt?.ChatRow?.Key : ChatUi.InspectedKey);
+        var currentIndex = selected is null ? -1 : promptRows.FindIndex(row => row.Key == selected);
+        if (currentIndex >= 0) state.PromptsPager.Page = currentIndex / state.PromptsPager.PageSize;
         var (pageRows, _) = state.PromptsPager.Slice(promptRows);
 
         var grid = ChatUi.InteractionsGrid;
         grid.ItemsSource = pageRows;
-        if (selected is not null)
+        if (currentIndex >= 0)
         {
-            grid.SelectedItem = Array.Find(pageRows, row => row.Key == selected);
-            if (grid.SelectedItem is null) CloseInteractionDetail(this, new RoutedEventArgs());
+            var current = promptRows[currentIndex];
+            grid.SelectedItem = current;
+            if (ChatUi.InspectedKey is not null)
+                ChatUi.ShowInspector(new(current, ChatQuota(), currentIndex, promptRows.Count, completePeriodCost));
+        }
+        else if (selected is not null)
+        {
+            ChatUi.CloseInspector();
+            if (state.PromptDetailOpen) CloseInteractionDetail(this, new RoutedEventArgs());
         }
         UpdateSelectedInteractionDetail();
         ShowInteractionSort();
@@ -135,7 +157,11 @@ public partial class MainWindow
         grid.Visibility = VisibleWhen(promptRows.Count > 0);
         var pager = ChatUi.PromptsPagerBottom;
         pager.Children.Clear();
-        HierarchyRenderer.AddPageButtons(pager, "prompts", state.PromptsPager, promptRows.Count, RenderPromptPage);
+        HierarchyRenderer.AddPageButtons(pager, "prompts", state.PromptsPager, promptRows.Count, () =>
+        {
+            ChatUi.CloseInspector();
+            RenderPromptPage();
+        });
         pager.Visibility = VisibleWhen(pager.Children.Count > 0);
         ChatUi.PromptsPageHint.Visibility = VisibleWhen(promptRows.Count == 0);
         ChatUi.PromptsPageHint.Text = !string.IsNullOrWhiteSpace(ChatUi.SearchBox.Text) ? "No hay prompts que coincidan con la búsqueda."
@@ -143,26 +169,36 @@ public partial class MainWindow
             : "Este chat todavía no tiene prompts.";
     }
 
-    private void RenderChatSummary(IReadOnlyList<InteractionRow> rows, int total, bool incomplete, bool hasQuota)
+    private void RenderChatSummary(IReadOnlyList<InteractionRow> rows, InteractionRow[] period, bool incomplete, bool hasQuota)
     {
+        var total = period.Length;
         var count = rows.Count == total ? Number(total) : $"{Number(rows.Count)} de {Number(total)}";
         ChatUi.ChatPromptsHeading.Text = $"{count} " + (total == 1 ? "prompt" : "prompts");
-        var context = new List<string>();
         var hints = new List<string>();
         if (rows.Count > 0 && hasQuota)
         {
-            context.Add($"{Number(rows.Count(r => r.Quota.Complete))} con medición completa");
-            var partial = rows.Count(r => r.Quota.Status == "Parcial");
-            if (partial > 0) hints.Add(partial == 1 ? "1 medición parcial" : $"{Number(partial)} mediciones parciales");
+            hints.Add($"{Number(rows.Count(r => r.Quota.Complete))} con medición completa");
+            var estimated = rows.Count(r => r.Quota.Estimate != null);
+            if (estimated > 0) hints.Add($"{Number(estimated)} con estimación");
+            var partialRows = rows.Count(r => r.Quota.Status == "Parcial");
+            if (partialRows > 0) hints.Add(partialRows == 1 ? "1 medición parcial" : $"{Number(partialRows)} mediciones parciales");
         }
-        if (incomplete) context.Add("Historial parcial");
+        if (incomplete) hints.Add("Historial parcial");
         if (rows.Any(row => row.Count.HasValue)) hints.Add($"{Number(rows.Sum(r => r.Count ?? 0))} llamadas al modelo");
         if (rows.Any(row => row.TokensShort != "—")) hints.Add($"{ShortNumber(rows.Sum(r => r.TotalTokens))} tokens registrados");
-        if (rows.Any(row => row.CostUsd.HasValue)) hints.Add($"Equivalente API estimado {Money(rows.Sum(r => r.CostUsd))}");
-        ChatUi.InteractionCoverage.Text = string.Join(" · ", context);
-        ChatUi.InteractionCoverage.Visibility = VisibleWhen(context.Count > 0);
-        ChatUi.ChatPromptsHeading.ToolTip = ChatUi.InteractionCoverage.ToolTip =
-            hints.Count > 0 ? string.Join(Environment.NewLine, hints) : null;
+        ChatUi.ChatPromptsHeading.ToolTip = hints.Count > 0 ? string.Join(Environment.NewLine, hints) : null;
+
+        // Like the period ribbon, this subtotal is independent of search and pagination.
+        var partial = incomplete || period.Any(r => r.CostUsd is null || r.PartialCost);
+        double? cost = period.Any(r => r.CostUsd.HasValue) ? period.Sum(r => r.CostUsd) : null;
+        completePeriodCost = partial ? null : cost;
+        ChatUi.Legend.Text = HierarchyRenderer.QuotaLegend(hasQuota && period.Any(r => r.Quota.Estimate != null),
+            period.Any(r => r.PartialCost), cost.HasValue);
+        ChatUi.Legend.Visibility = VisibleWhen(ChatUi.Legend.Text.Length > 0);
+        ChatUi.ApiTotal.Text = cost is null ? "—" : $"US{Money(cost)}" + (partial ? " · parcial" : "");
+        ChatUi.ApiSummary.ToolTip = cost is null ? "No hay precios para este período."
+            : partial ? "Subtotal del período. Faltan llamadas o tarifas."
+            : "Costo estimado por API de todos los prompts del período. No es un cargo.";
     }
 
     private void SortInteractions(object sender, DataGridSortingEventArgs e)
@@ -172,6 +208,7 @@ public partial class MainWindow
         interactionSortDirection = interactionSortColumn == column
             ? interactionSortDirection == ListSortDirection.Descending ? ListSortDirection.Ascending : ListSortDirection.Descending
             : column is nameof(InteractionRow.At) or nameof(InteractionRow.Quota) or nameof(InteractionRow.DurationMs)
+                or nameof(InteractionRow.CostUsd) or nameof(InteractionRow.TotalTokens)
                 ? ListSortDirection.Descending : ListSortDirection.Ascending;
         interactionSortColumn = column;
         ReorderPrompts();
@@ -207,9 +244,10 @@ public partial class MainWindow
     private List<InteractionRow> OrderInteractions(IEnumerable<InteractionRow> rows) => interactionSortColumn switch
     {
         nameof(InteractionRow.Label) => SortRows(rows, row => row.Label, TextOrder),
-        nameof(InteractionRow.Quota) => SortRows(rows, row => row.Quota.Value),
+        nameof(InteractionRow.Quota) => SortRows(rows, row => row.Quota.Attributed),
         nameof(InteractionRow.DurationMs) => SortRows(rows, row => row.DurationMs),
-        "Quota.Status" => SortRows(rows, row => row.Quota.DisplayStatus, TextOrder),
+        nameof(InteractionRow.CostUsd) => SortRows(rows, row => row.CostUsd),
+        nameof(InteractionRow.TotalTokens) => SortRows(rows, row => row.TokensShort == "—" ? (long?)null : row.TotalTokens),
         _ => SortRows(rows, row => row.At),
     };
 

@@ -116,9 +116,20 @@ def _merge_usage(acc: dict | None, part: dict | None) -> dict | None:
 
 def main() -> int:
     config = load_app_config()["benchmarks"]
+    if len(sys.argv) == 4 and sys.argv[1] == "--prepare-hard51":
+        from . import hard51
+        try:
+            hard51.stage(hard51.catalog()[sys.argv[2]], Path(sys.argv[3]))
+        except (KeyError, RuntimeError, ValueError, OSError) as exc:
+            print(f"HARD-51: {exc}")
+            return 1
+        return 0
     if sys.argv[1:] == ["--task-digests"]:
         # Use exactly the inputs used by stage_native_workspace and isolation.prepare_task.
         digests = {f"native/{key}": task.digest for key, task in NATIVE_TASKS.items()}
+        from . import hard51
+        if hard51.MANIFEST.is_file():
+            digests.update({f"native/{key}": hard51.digest(task) for key, task in hard51.catalog().items()})
         digests.update({f"terminal/{key}": f"sha256:{digest}" for key, digest in config["harborTaskDigests"].items()})
         print(json.dumps(digests))
         return 0
@@ -130,6 +141,7 @@ def main() -> int:
     parser.add_argument("--model", required=True)
     parser.add_argument("--effort", default="default")
     parser.add_argument("--task", default="")
+    parser.add_argument("--hard51-dir", default="", help=argparse.SUPPRESS)
     parser.add_argument("--custom-prompt-file", default="")
     parser.add_argument("--base-dir", help=argparse.SUPPRESS)
     parser.add_argument("--eval-dir", default="")
@@ -195,6 +207,10 @@ def run_attempt(args: argparse.Namespace) -> int:
             host_skills_cache_raw = (getattr(args, "codex_host_skills_cache", "") or "").strip()
             host_skills_cache_file = Path(host_skills_cache_raw) if host_skills_cache_raw else None
 
+            if args.task.startswith("hard51-"):
+                from . import hard51
+                write_result(result_path, hard51.run(args, log_line))
+                return 0
             if args.task:
                 native_task = stage_native_workspace(args.task, work_dir)
                 _preflight_runtime(native_task.runtime, python_bin, node_bin)

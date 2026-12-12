@@ -261,9 +261,9 @@ public partial class MainWindow : Window
         OverviewUi.OpenPlanValue.Click += (_, _) =>
         {
             if (selectedOverviewGroup is { } group) valueProvider = group.Provider;
-            SelectPage("benchmarks");
-            if (BenchmarksUi.BmValueTab.Visibility == Visibility.Visible) BenchmarksUi.BmValueTab.IsSelected = true;
+            ShowOverviewPlan(true);
         };
+        BackToOverview.Click += (_, _) => ShowOverviewPlan(false);
         OverviewUi.CodexSetupButton.Click += LocateCodex;
         OverviewUi.ProviderLocateCodexButton.Click += LocateCodex;
         OverviewUi.ProviderLocateAgyButton.Click += LocateAgy;
@@ -279,12 +279,19 @@ public partial class MainWindow : Window
 
 
         ChatUi.HistoryRequested += ToggleChatHistory;
+        AggregateUi.AccountPeriods.ParentProject.Click += (_, _) => NavigateUp();
         ChatUi.ChatPeriods.ParentProject.Click += (_, _) => NavigateUp();
         ChatUi.ResetInteractionSortRequested += ResetInteractionSort;
         ChatUi.UseBenchmarkChatRequested += UseBenchmarkChat;
         ChatUi.PromptRequested += () =>
         {
-            if (ChatUi.InteractionsGrid.SelectedItem is InteractionRow row) OpenPromptModalFromChatRow(row);
+            if (ChatUi.InteractionsGrid.SelectedItem is InteractionRow row) InspectPrompt(row);
+        };
+        ChatUi.Inspector.Previous.Click += (_, _) => MoveInspector(-1);
+        ChatUi.Inspector.Next.Click += (_, _) => MoveInspector(1);
+        ChatUi.Inspector.FullDetail.Click += (_, _) =>
+        {
+            if (promptRows.Find(r => r.Key == ChatUi.InspectedKey) is { } prompt) OpenPromptModalFromChatRow(prompt);
         };
         ChatUi.SortInteractionsRequested += SortInteractions;
         ChatUi.SearchInteractionsRequested += SearchInteractions;
@@ -520,6 +527,7 @@ public partial class MainWindow : Window
         if (mode == "benchmarks") BenchmarksPanel.Open();
         activePage = mode;
         UpdateBenchmarkBadge();
+        PlanPanel.Visibility = Visibility.Collapsed;
         OverviewPanel.Visibility = mode == "overview" ? Visibility.Visible : Visibility.Collapsed;
         ProjectExplorer.Visibility = ActivityPanel.Visibility = VisibleWhen(mode == "activity");
         UpdateChatAgents();

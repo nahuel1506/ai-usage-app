@@ -29,13 +29,13 @@ internal static class MatrixPresentation
         scope.Origin switch { BenchmarkRun.Capture => "Capturas", null => "Anteriores", _ => null },
     }.Where(s => !string.IsNullOrWhiteSpace(s)));
 
-    internal static string Units(string mode) => "Aciertos · " + (mode switch
+    internal static string Units(string mode) => "Puntaje · " + (mode switch
     {
         "api" => "equivalente API", "time" => "tiempo", "week" => "cuota semanal", _ => "cuota de 5 h",
     });
 
     internal static string Guide(string mode) =>
-        "Arriba y a la izquierda, más aciertos con " + (mode switch
+        "Arriba y a la izquierda, mayor puntaje con " + (mode switch
         {
             "time" => "menos tiempo.", "api" => "menor costo API estimado.", _ => "menos cuota medida.",
         });
@@ -280,7 +280,7 @@ internal static class MatrixPresentation
         else if (alternative.Length == 1 && BenchmarkMatrix.Metric(alternative[0], axis).HasValue)
         {
             var other = alternative[0];
-            summary = $"{(other.HasSkills ? "Con" : "Sin")} skills, {Score(other)} de aciertos y {Metric(other, axis)}";
+            summary = $"{(other.HasSkills ? "Con" : "Sin")} skills, {Score(other)} de puntaje y {Metric(other, axis)}";
             if (other.SingleTaskTestTotal > 0)
                 summary = $"{(other.HasSkills ? "Con" : "Sin")} skills, {Score(other)} pruebas y {Metric(other, axis)}";
         }

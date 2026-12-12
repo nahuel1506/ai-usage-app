@@ -17,8 +17,7 @@ internal static class LabGuideChecks
         var lab = new LabView();
         var service = new LabService(null!);
         var results = new LabResultsView();
-        var statistics = new LabHistoryView();
-        var editor = new LabEditorController(lab, service, results) { Statistics = statistics };
+        var editor = new LabEditorController(lab, service, results);
         var skillA = new SkillOption("Diseñar", "a/SKILL.md", "hash-a", "Local", "Diseño");
         var skillB = new SkillOption("Revisar", "b/SKILL.md", "hash-b", "Local", "Código");
         editor.LoadCatalog = (_, _) => Task.FromResult<(VersusOption[], SkillOption[])>(([
@@ -183,16 +182,6 @@ internal static class LabGuideChecks
             throw new Exception("Al guardar el voto se debe actualizar el estado de la bitácora.");
         if (results.MetricsPanel.Visibility != Visibility.Visible || results.Metrics.Items.Count != 2)
             throw new Exception("Después del voto deben mostrarse las métricas de todas las propuestas.");
-        foreach (var (protocol, report) in new[] { ("session", false), ("controlled", true) })
-        {
-            var id = Guid.NewGuid().ToString("N");
-            var copy = Directory.CreateDirectory(Path.Combine(AppConfig.Current.DataDir, "laboratory", id));
-            var variant = example with { Id = id, Review = new("tie", []), Spec = example.Spec with { Mode = protocol, ReviewOnly = report } };
-            File.WriteAllBytes(Path.Combine(copy.FullName, "experiment.json"), JsonSerializer.SerializeToUtf8Bytes(variant, LabWorker.Json));
-        }
-        editor.RefreshStatistics();
-        if (statistics.ModelStats.Items.Count != 6)
-            throw new Exception("El historial no debe promediar las revisiones con las ediciones ni mezclar los protocolos.");
         CheckManualReview(example);
         CheckProjectSkillDiscovery();
         Console.WriteLine("OK · Laboratorio, proyecto en una vista y revisión a ciegas");
@@ -336,8 +325,8 @@ internal static class LabGuideChecks
         Show(manual);
         if (view.SaveCopiesButton is not { Visibility: Visibility.Visible, IsEnabled: true } ||
             view.MetricsPanel.Visibility != Visibility.Collapsed ||
-            view.FindName("CopyInstructions") is not FrameworkElement { Visibility: Visibility.Visible })
-            throw new Exception("La revisión manual necesita las instrucciones y mediciones en las propuestas.");
+            view.Verdict.Text != "Evaluación a ciegas")
+            throw new Exception("La revisión manual debe habilitar copias sin revelar la identidad.");
         Border Card(int index)
         {
             var card = (Border)((DataTemplate)view.Resources["ProposalSummary"]).LoadContent();
@@ -353,22 +342,36 @@ internal static class LabGuideChecks
             row.GetType().GetProperty(property)?.GetValue(row)?.ToString() ?? "";
         var first = Card(0);
         var metrics = Control<ItemsControl>(first, "MetricList").Items.Cast<object>().Select(x => Value(x, "Value")).ToArray();
-        if (!metrics.SequenceEqual(["0:03", "2 % observado · 5 h", "0 % observado · sem.", "900 tok"]) ||
-            Control<Button>(first, "FolderButton").Visibility != Visibility.Visible)
-            throw new Exception($"La copia A debe mostrar sus métricas antes del voto sin exponer el plan. {string.Join(", ", metrics)}");
-        var files = Control<ItemsControl>(first, "FilePreview").Items.Cast<object>().ToArray();
-        if (files.Length != 4 || Value(files[1], "Status") != "Nuevo" || Value(files[2], "Status") != "Eliminado" ||
-            !Control<Button>(first, "ChangesButton").Content.ToString()!.Contains("5 archivos"))
-            throw new Exception("La propuesta debe mostrar una lista corta y el total real de archivos.");
+        if (metrics.Length != 0 || Control<Button>(first, "FolderButton").Visibility != Visibility.Visible ||
+            Value(view.Proposals.Items[0], "Summary") != "")
+            throw new Exception("La evaluación a ciegas debe ocultar modelos y consumo hasta votar.");
+        if (!Control<Button>(first, "ChangesButton").Content.ToString()!.Contains("5 archivos"))
+            throw new Exception("La comparación debe indicar el total de archivos.");
         Control<Button>(first, "ChangesButton").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (!view.TechnicalDetails.IsExpanded || !view.ChangesTab.IsSelected ||
             !ReferenceEquals(view.FileProposalPicker.SelectedItem, view.Proposals.Items[0]))
             throw new Exception("El detalle debe abrir directamente los cambios de la propuesta elegida.");
         if (Control<Button>(Card(1), "PageButton").Visibility != Visibility.Visible)
             throw new Exception("Una entrega HTML autónoma conserva el acceso a la página.");
+        Program.Layout(view, 1100, 700);
+        if (view.Overview.Visibility != Visibility.Collapsed || view.BackToComparison.Visibility != Visibility.Visible)
+            throw new Exception("La mesa de revisión debe reemplazar a la comparación.");
+        view.FileProposalPicker.SelectedIndex = 1;
+        Program.Layout(view, 1100, 700);
+        var presenter = (ContentPresenter)System.Windows.Media.VisualTreeHelper.GetChild(view.FileDiff, 0);
+        if (((DataGrid)view.FileDiff.ContentTemplate.FindName("AlignedLines", presenter)).Visibility != Visibility.Collapsed)
+            throw new Exception("Un archivo nuevo no debe mostrar una columna vacía.");
+        view.BackToComparison.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (view.Overview.Visibility != Visibility.Visible || view.TechnicalDetails.IsExpanded)
+            throw new Exception("No volvió a la comparación.");
+        manual = manual with { Review = new("B", []) };
+        Show(manual);
+        if (Control<ItemsControl>(Card(0), "MetricList").Items.Count != 5 || view.EditReview.Visibility != Visibility.Visible)
+            throw new Exception("Faltan mediciones o la opción de editar después del voto.");
         var stepsOnly = example.Results[1] with { Calls = 4 };
         Show(manual with { Results = [example.Results[0], stepsOnly] });
-        if (Value(Control<ItemsControl>(Card(0), "MetricList").Items[0], "Value") != "4 pasos")
+        var stepMetric = Control<ItemsControl>(Card(0), "MetricList").Items[0];
+        if (Value(stepMetric, "Label") != "Pasos" || Value(stepMetric, "Value") != "4")
             throw new Exception("La vista debe mostrar los pasos medidos aun cuando falten otras lecturas.");
         foreach (var unavailable in new[]
         {
@@ -379,7 +382,6 @@ internal static class LabGuideChecks
         {
             Show(unavailable);
             if (view.SaveCopiesButton.Visibility == Visibility.Visible ||
-                view.FindName("CopyInstructions") is not FrameworkElement { Visibility: Visibility.Collapsed } ||
                 Control<Button>(Card(0), "FolderButton").Visibility != Visibility.Collapsed)
                 throw new Exception("Se ofreció guardar carpetas sin una entrega disponible.");
         }

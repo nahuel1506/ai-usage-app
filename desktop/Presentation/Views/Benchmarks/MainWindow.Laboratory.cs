@@ -33,14 +33,7 @@ public partial class MainWindow
         {
             if (activePage != "benchmarks" || !workspace.BmLabTab.IsSelected) return;
             workspace.Journal.SelectProject(id);
-            workspace.BmJournalTab.IsSelected = true;
-        };
-        labEditor.Statistics = workspace.ResultsTab.ProjectStatistics;
-        labEditor.Statistics.FilterProject.SelectionChanged += labEditor.FilterStatistics;
-        labEditor.Statistics.FilterCategory.SelectionChanged += labEditor.FilterStatistics;
-        workspace.ResultsTab.ProjectStatistics.IsVisibleChanged += (_, _) =>
-        {
-            if (workspace.ResultsTab.ProjectStatistics.IsVisible) labEditor.RefreshStatistics();
+            workspace.BmDetailTab.IsSelected = true;
         };
         labEditor.JournalChanged += () => LabJournalChanged?.Invoke();
         labEditor.GetBlocker = () => benchmarkSuiteRunning ? "Terminá la serie de Pruebas antes de iniciar el experimento."

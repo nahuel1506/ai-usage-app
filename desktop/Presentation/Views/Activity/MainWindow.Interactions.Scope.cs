@@ -61,7 +61,7 @@ public partial class MainWindow
     private void ClearProviderView()
     {
         ChatUi.InteractionsGrid.ItemsSource = null;
-        ChatUi.InteractionCoverage.Text = "";
+        ChatUi.CloseInspector();
         CloseInteractionDetail(this, new RoutedEventArgs());
         ChatUi.ChatContent.Visibility = Visibility.Collapsed;
         ChatUi.ChatModels.Children.Clear();

@@ -66,10 +66,12 @@ internal static class ActivityDirectoryChecks
             if (Find("Abrir proyecto ").Length != 5 || Find("Abrir prompt ").Length != 0 ||
                 Find("Chats").Length + Find("Prompts").Length + Find("Volver al directorio").Length != 0 ||
                 Contains(host, "Prompts de mayor consumo") ||
-                !Contains(Find("Abrir proyecto ").First(), "Proyecto 1") ||
-                !Contains(Find("Abrir proyecto ").Last(), "0 %"))
+                !Contains(Find("Abrir proyecto ").First(), "Proyecto 6") ||
+                !Contains(Find("Abrir proyecto ").First(), "Compartida") ||
+                !Contains(Find("Abrir proyecto Proyecto 5").Single(), "0 %"))
                 throw new Exception($"El directorio debe priorizar solo los proyectos y conservar el orden y la paginación a {size}px.");
         }
+        Click("Ordenar por mayor uso");
         Click("Siguiente página de proyectos");
         if (!Contains(Find("Abrir proyecto ").Single(), "Compartida"))
             throw new Exception("La lectura compartida se mostró como cero.");

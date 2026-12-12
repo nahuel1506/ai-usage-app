@@ -81,9 +81,11 @@ public partial class MainWindow
                 var source = FormatPlanLabel(sample?.Quota.Text("plan"), false, group.Provider);
                 var last = sample?.AvailableWindows(group.Pool).Any == true ? sample.At.ToLocalTime() : (DateTimeOffset?)null;
                 var time = last is { } at ? at.ToString(at.Date == now.Date ? "HH:mm" : "dd/MM HH:mm", Locale) : "—";
+                var (badgeText, badgeTip, isWarn) = FormatAccountBadge(group.Provider, sample);
+                var notice = state.StatusMessage + (last is { } t ? " · " + LocalTime(t) : "");
+                if (!string.IsNullOrEmpty(badgeTip)) notice += Environment.NewLine + badgeTip;
                 var row = new BalanceRow(group.Provider, group.Label, source, BalanceCell.From(state, group.Pool, 300, now),
-                    BalanceCell.From(state, group.Pool, 10080, now), time, state.StatusMessage +
-                    (last is { } t ? " · " + LocalTime(t) : ""));
+                    BalanceCell.From(state, group.Pool, 10080, now), time, notice, badgeText, badgeTip, isWarn);
                 if (!Equals(item.Content, row)) item.Content = row;
             }
             var previous = selectedOverviewGroup;
@@ -116,6 +118,86 @@ public partial class MainWindow
                 cell.Measured ? null : cell.Text, !benchmarkSuiteRunning);
         Show(shortHistoryController, 300, row.Short);
         Show(weekHistoryController, 10080, row.Week);
+        UpdateOverviewAccountUsageStrip(view, group.Provider, state);
+    }
+
+    private static (string Text, string Tooltip, bool Warning) FormatAccountBadge(ProviderKind provider, QuotaSample? sample)
+    {
+        if (provider != ProviderKind.Codex || sample is null) return ("", "", false);
+        var blocked = sample.OrdinaryUsageAllowed == false;
+        var credits = sample.ResetCreditsAvailable;
+        var creditsTip = sample.ResetCreditsTooltip ?? "";
+        if (blocked)
+        {
+            var reason = sample.RateLimitReachedType switch
+            {
+                "workspace_owner_credits_depleted" or "workspace_member_credits_depleted" => "Créditos del espacio agotados.",
+                "workspace_owner_usage_limit_reached" or "workspace_member_usage_limit_reached" => "Límite de uso del espacio alcanzado.",
+                _ => "Codex informó que el cupo incluido está momentáneamente bloqueado.",
+            };
+            var text = credits > 0
+                ? $"Cupo bloqueado · {credits} {(credits == 1 ? "reset" : "resets")}"
+                : "Cupo bloqueado";
+            var tip = string.IsNullOrEmpty(creditsTip) ? reason : reason + Environment.NewLine + creditsTip;
+            return (text, tip, true);
+        }
+        if (credits > 0)
+            return ($"{credits} {(credits == 1 ? "reset" : "resets")}", creditsTip, false);
+        return ("", "", false);
+    }
+
+    private static void UpdateOverviewAccountUsageStrip(OverviewView view, ProviderKind provider, ProviderState state)
+    {
+        if (provider != ProviderKind.Codex)
+        {
+            view.AccountUsageStrip.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var usage = state.CurrentAnalytics.Get("accountUsage");
+        if (usage.ValueKind != JsonValueKind.Object)
+        {
+            view.AccountUsageStrip.Visibility = Visibility.Collapsed;
+            return;
+        }
+        var summary = usage.Get("summary");
+        var last7d = usage.Get("last7d");
+        var parts = new List<string>();
+        var tipLines = new List<string> { "Actividad oficial reportada por Codex (incluye web y otros dispositivos):" };
+
+        if (summary.Count("currentStreakDays") is > 0 and var streak)
+        {
+            parts.Add($"Racha {streak} d");
+            var bestStreak = summary.Count("longestStreakDays");
+            tipLines.Add(bestStreak is > 0
+                ? $"• Racha actual: {streak} días (máxima: {bestStreak} días)"
+                : $"• Racha actual: {streak} días");
+        }
+        if (summary.Count("peakDailyTokens") is > 0 and var peak)
+        {
+            parts.Add($"Pico {ShortNumber(peak)} tok/día");
+            tipLines.Add($"• Pico diario histórico: {ShortNumber(peak)} tokens");
+        }
+        if (summary.Count("lifetimeTokens") is > 0 and var lifetime)
+        {
+            parts.Add($"{ShortNumber(lifetime)} tok totales");
+            tipLines.Add($"• Total acumulado de la cuenta: {ShortNumber(lifetime)} tokens");
+        }
+        if (last7d.Count("remoteTokens") is > 0 and var remote7d &&
+            last7d.Number("remoteSharePct") is >= 5 and var remotePct)
+        {
+            parts.Add($"~{remotePct:0.#} % otros dispositivos (7 d)");
+            var server7d = last7d.Count("serverTokens") ?? 0;
+            tipLines.Add($"• Últimos 7 días: {ShortNumber(remote7d)} de {ShortNumber(server7d)} tokens (~{remotePct:0.#} %) provienen de Codex Web u otros dispositivos.");
+        }
+
+        if (parts.Count == 0)
+        {
+            view.AccountUsageStrip.Visibility = Visibility.Collapsed;
+            return;
+        }
+        view.AccountUsageStrip.Text = string.Join(" · ", parts);
+        view.AccountUsageStrip.ToolTip = string.Join(Environment.NewLine, tipLines);
+        view.AccountUsageStrip.Visibility = Visibility.Visible;
     }
 
     private ChatBlockSelection? FindOverviewDropWindow(QuotaDrop drop)

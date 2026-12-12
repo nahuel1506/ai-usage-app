@@ -103,6 +103,41 @@ internal sealed record QuotaSample(DateTimeOffset At, JsonElement Root, bool Sav
 
     internal double? Left(int minutes, string? pool = null) =>
         Window(minutes, pool).Number("usedPercent") is { } used ? Math.Clamp(100 - used, 0, 100) : null;
+
+    internal bool? OrdinaryUsageAllowed => Quota.Get("ordinaryUsageAllowed").ValueKind switch
+    {
+        JsonValueKind.True => true,
+        JsonValueKind.False => false,
+        _ => null,
+    };
+
+    internal string? RateLimitReachedType => Quota.Text("rateLimitReachedType");
+
+    internal int ResetCreditsAvailable => (int)Math.Max(0, Quota.Get("resetCredits").Count("availableCount") ?? 0);
+
+    internal string? ResetCreditsTooltip
+    {
+        get
+        {
+            var count = ResetCreditsAvailable;
+            if (count <= 0) return null;
+            var lines = new List<string>
+            {
+                count == 1
+                    ? "1 crédito de reset disponible en Codex."
+                    : $"{count} créditos de reset disponibles en Codex."
+            };
+            foreach (var item in Quota.Get("resetCredits").Rows("credits").Take(5))
+            {
+                var title = item.Text("title") ?? item.Text("description") ?? "Crédito de reset";
+                var expires = item.Date("expiresAt") is { } exp
+                    ? $" · vence {exp.ToLocalTime().ToString("d MMM", Formatters.Locale)}"
+                    : "";
+                lines.Add($"• {title}{expires}");
+            }
+            return string.Join(Environment.NewLine, lines);
+        }
+    }
 }
 
 internal sealed record ChatBlockSelection(
@@ -144,6 +179,13 @@ internal sealed record InteractionRow(
     JsonElement Raw)
 {
     public PromptQuotaCell Quota => Weekly ? WeeklyQuota : ShortQuota;
+    public string Clock => At?.ToLocalTime().ToString("HH:mm", Formatters.Locale) ?? Time;
+    public string? Day => At?.ToLocalTime().ToString("d MMM", Formatters.Locale);
+    public bool PartialCost { get; init; }
+    internal JsonElement ApiCost { get; init; }
+    public string ApiAmount => Formatters.Money(CostUsd).TrimStart('$') + (PartialCost ? "*" : "");
+    public string ApiHint => !CostUsd.HasValue ? "Sin tarifa o datos suficientes" : PartialCost
+        ? "Equivalente parcial. Hay llamadas sin precio." : "Equivalente estimado en USD, no es un cargo.";
     public string Duration => Formatters.PromptDuration(DurationMs);
     public string ModelAndEffort => Effort is "" or "—" ? Model : $"{Model} · {Effort}";
     public string Metadata
@@ -160,8 +202,32 @@ internal sealed record InteractionRow(
     public string? TimeHint => At?.ToLocalTime().ToString("dd/MM HH:mm:ss", Formatters.Locale);
 }
 
-internal sealed record PromptQuotaCell(double? Value, string Text, string Status, string Hint, bool IsShared = false, bool CrossedReset = false)
+internal sealed record QuotaEstimate(double Pp, bool Calibrated, long Training, long Validation, double? Error)
 {
+    internal static QuotaEstimate? Read(JsonElement impact)
+    {
+        var item = impact.Get("estimate");
+        return item.Number("pp") is > 0 and <= 100 and var pp &&
+            impact.Get("crossedReset").ValueKind != JsonValueKind.True &&
+            (impact.Text("status") == "shared" || impact.Count("otherTurns") > 0)
+            ? new(pp, item.Text("method") == "calibrated", item.Count("training") ?? 0,
+                item.Count("validation") ?? 0, item.Number("maePp")) : null;
+    }
+
+    internal static string Format(double pp) => pp < 0.005 ? "< 0,01 %" : $"≈ {Formatters.Percent(pp)}";
+    internal string Amount => Format(Pp);
+    internal string Method => Calibrated ? "Calibrada con tu historial" : "Proporcional al costo API";
+    internal string Reliability => Validation > 0 && Error.HasValue
+        ? $"Error medio de calibración · {Error.Value.ToString("0.###", Formatters.Locale)} pp en {Validation} pruebas"
+        : "Sin validación suficiente";
+    internal string Hint => $"{Method} · {Training} muestras previas\n{Reliability}\n" +
+        "La validación usa prompts aislados. No mide el error del reparto entre chats simultáneos.";
+}
+
+internal sealed record PromptQuotaCell(double? Value, string Text, string Status, string Hint, bool IsShared = false, bool CrossedReset = false, double? AccountDelta = null, QuotaEstimate? Estimate = null)
+{
+    public double? Attributed => Value ?? Estimate?.Pp;
+    public string ListAmount => Attributed.HasValue || CrossedReset ? Text : Status;
     internal bool Complete => Status == "Medida" && Value.HasValue && !IsShared && !CrossedReset;
     public string DisplayStatus => Status == "Medida" ? "Completa" : Status;
 }

@@ -50,6 +50,7 @@ internal static class Program
         LabGuideChecks.Run();
         LabEvidenceChecks.Run();
         MatrixChecks.Run();
+        GeneralRankingChecks.Run();
         CheckTabs();
         BenchControlsChecks.Run();
         ChatOptionsChecks.Run();
@@ -129,11 +130,9 @@ internal static class Program
                 c.Column == column && c.DataContext is InteractionRow current && current.Key == key);
             string Amount(DataGridColumn column, string key) =>
                 Descendants<TextBlock>(Cell(column, key)).Single(t => t.Name == "Amount").Text;
-            bool Status(string key, string status) =>
-                Descendants<TextBlock>(Cell(view.PromptMeasurementColumn, key)).Any(t => t.Text == status);
-            if (!Status("t", "Parcial") || Status("t", "Compartida") || !Status("t3", "Compartida") ||
-                Amount(view.PromptQuotaColumn, "t") != "1,49 %" || Amount(view.PromptQuotaColumn, "t3") != "—" ||
-                Amount(view.PromptQuotaColumn, "t2") != "0 %" || !Status("t2", "Completa"))
+            if (Amount(view.PromptQuotaColumn, "t") != "1,49 %" ||
+                !Descendants<TextBlock>(Cell(view.PromptQuotaColumn, "t")).Any(t => t.Visibility == Visibility.Visible && t.Text == "Parcial") ||
+                Amount(view.PromptQuotaColumn, "t3") != "Compartida" || Amount(view.PromptQuotaColumn, "t2") != "0 %")
                 throw new InvalidOperationException($"La tabla mezcló estados, ceros o porcentajes ({width}px).");
             var labels = Descendants<TextBlock>(grid).Where(t => t.Visibility == Visibility.Visible).Select(t => t.Text).ToHashSet();
             if (!labels.Contains("3 min 45 s") || !labels.Contains("2 h 48 min 8 s"))
@@ -179,8 +178,8 @@ internal static class Program
     {
         var view = new BenchmarksView();
         var tabs = view.BenchmarksTabControl;
-        if (!tabs.Items.OfType<TabItem>().Any(t => t.Name == "BmCommunityTab" && t.Header?.ToString() == "Comunidad"))
-            throw new InvalidOperationException("Falta Comunidad en Benchmarks.");
+        if (tabs.Items.OfType<TabItem>().Any(t => t.Name is "BmCommunityTab" or "BmValueTab" or "BmJournalTab"))
+            throw new InvalidOperationException("Se volvieron a crear destinos redundantes.");
         foreach (var dark in new[] { false, true })
         {
             ThemeManager.Apply(dark);
@@ -193,15 +192,10 @@ internal static class Program
                     throw new InvalidOperationException($"Pestaña sin contenido a {width}px");
                 var bounds = new List<Rect>();
                 var headers = new List<Button>();
-                if (view.Navigation.Visibility == Visibility.Visible)
-                {
-                    headers.AddRange([view.JournalButton, view.CompareButton]);
-                    if (view.LibraryButton.Visibility == Visibility.Visible) headers.Add(view.LibraryButton);
-                }
-                if (tab == view.BmLibraryTab) headers.Add(view.Library.ProjectButton);
-                if (tab == view.BmResultsTab || tab == view.BmCommunityTab)
-                    headers.AddRange([view.LocalButton, view.CommunityButton]);
-                if (tab == view.BmJournalTab) headers.AddRange([view.PlanButton, view.FilesButton]);
+                if (view.Navigation.Visibility == Visibility.Visible && view.LibraryButton.Visibility == Visibility.Visible)
+                    headers.Add(view.LibraryButton);
+                if (tab == view.BmLibraryTab)
+                    headers.AddRange([view.Library.ProjectButton, view.Library.RankingButton, view.Library.FilesButton]);
                 foreach (var header in headers)
                 {
                     if (!Descendants<System.Windows.Shapes.Path>(header).Any(p => p.Data is not null))

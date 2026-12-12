@@ -5,7 +5,46 @@ namespace QuotaLab.Presentation.Views.Benchmarks;
 
 public partial class LabResultsView : UserControl
 {
-    public LabResultsView() => InitializeComponent();
+    public LabResultsView()
+    {
+        InitializeComponent();
+        foreach (var pane in new[] { ReviewSection, TechnicalDetails, PromptDetails })
+        {
+            pane.Expanded += (_, e) => { if (e.OriginalSource == pane) SyncPage(); };
+            pane.Collapsed += (_, e) => { if (e.OriginalSource == pane) SyncPage(); };
+        }
+    }
+
+    private void SyncPage()
+    {
+        var reviewing = ReviewSection.IsExpanded || TechnicalDetails.IsExpanded || PromptDetails.IsExpanded;
+        Overview.Visibility = Footer.Visibility = TopActions.Visibility = reviewing ? Visibility.Collapsed : Visibility.Visible;
+        BackToComparison.Visibility = reviewing ? Visibility.Visible : Visibility.Collapsed;
+        Scroller.ScrollToTop();
+    }
+
+    private void ReturnToComparison(object sender, RoutedEventArgs e) =>
+        ReviewSection.IsExpanded = TechnicalDetails.IsExpanded = PromptDetails.IsExpanded = false;
+    private void EditVote(object sender, RoutedEventArgs e) => ReviewSection.IsExpanded = true;
+    private void ShowPrompt(object sender, RoutedEventArgs e) => PromptDetails.IsExpanded = true;
+    private void ShowTests(object sender, RoutedEventArgs e) => Review(TestsTab);
+    private void ShowPreview(object sender, RoutedEventArgs e) => Review(PreviewTab);
+    private void ShowFiles(object sender, RoutedEventArgs e) => Review(ChangesTab);
+
+    internal void Review(TabItem tab)
+    {
+        DetailTabs.SelectedItem = tab;
+        TechnicalDetails.IsExpanded = true;
+    }
+
+    private void FitWorkspace(object sender, SizeChangedEventArgs e)
+    {
+        if (!e.WidthChanged) return;
+        var narrow = e.NewSize.Width < 740;
+        DockPanel.SetDock(ReviewRail, narrow ? Dock.Top : Dock.Right);
+        ReviewRail.Width = narrow ? double.NaN : 240;
+        ReviewRail.Margin = narrow ? new Thickness(0,0,0,12) : new Thickness(18,0,0,0);
+    }
 
     // Buttons inside a data template have their own name scope.
     internal event RoutedEventHandler? ContinueRequested;

@@ -20,7 +20,7 @@ public partial class MainWindow
     {
         public TaskTemplate Task { get; } = task;
         public bool Frontier => !Task.UsesDocker && Task.DifficultyRank == 1;
-        public string Category => Frontier ? "Frontera · Nativo" : Task.UsesDocker ? "Docker · Harbor" : "Extrema · Nativo";
+        public string Category => Task.IsHard51 ? "HARD-51 · Docker local" : Frontier ? "Frontera · Nativo" : Task.UsesDocker ? "Docker · Harbor" : "Extrema · Nativo";
         public string ShortLabel => Task.QueueLabel ?? Task.Label;
         public string Tooltip { get; } = $"{task.Label}\n{task.TooltipText}";
 
@@ -121,7 +121,7 @@ public partial class MainWindow
 
     private void QueueFrontierTasks(object sender, RoutedEventArgs e) => ApplyQueueSelection(item => item.Frontier);
 
-    private void QueueAllNativeTasks(object sender, RoutedEventArgs e) => ApplyQueueSelection(item => !item.Task.UsesDocker);
+    private void QueueAllNativeTasks(object sender, RoutedEventArgs e) => ApplyQueueSelection(item => !item.Task.UsesDocker && !item.Task.IsHard51);
 
     private void ClearTaskQueue(object sender, RoutedEventArgs e) => ApplyQueueSelection(_ => false);
 
@@ -131,15 +131,7 @@ public partial class MainWindow
         return benchmarkSkillItems.Select(item => item.Skill).ToArray();
     }
 
-    private SkillOption[] ResolveSlotSkills(VersusSlotState slot)
-    {
-        if (slot.SkillPaths.Count == 0) return [];
-        var byPath = AvailableBenchmarkSkills().ToDictionary(s => s.FilePath, StringComparer.OrdinalIgnoreCase);
-        var list = new List<SkillOption>(slot.SkillPaths.Count);
-        foreach (var path in slot.SkillPaths)
-            if (byPath.TryGetValue(path, out var skill)) list.Add(skill);
-        return [.. list];
-    }
+    private SkillOption[] ResolveSlotSkills(VersusSlotState slot) => ResolveSkillPaths(slot.SkillPaths);
 
     private SkillOption[] ResolveSkillPaths(IEnumerable<string> paths)
     {

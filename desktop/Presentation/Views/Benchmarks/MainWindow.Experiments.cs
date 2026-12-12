@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
 using static QuotaLab.Core.Formatting.Formatters;
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Presentation.Shared;
@@ -14,17 +13,25 @@ public partial class MainWindow
     {
         var journal = view.Journal;
         view.Library.TaskRequested += id => PrepareSingleTask(id, allowCustom: true);
+        view.Library.EntrySelected += id =>
+        {
+            journal.SelectEntry(id);
+            view.BmDetailTab.IsSelected = true;
+        };
+        view.Library.History.RunSelected += run =>
+        {
+            journal.RequestRun(new(run));
+            view.BmDetailTab.IsSelected = true;
+        };
+        view.Library.PendingButton.Click += (_, _) => OpenTracking();
         view.Library.QueueRequested += PrepareLibraryQueue;
         view.Library.ProjectRequested += BeginProjectBenchmark;
         view.TrackingRequested += OpenTracking;
-        view.CompareRequested += () =>
+        view.Library.FilesRequested += () =>
         {
-            if (resultBatchIds.Length > 0) ResetResultFilters(imported: false);
-        };
-        view.FilesRequested += () =>
-        {
-            view.BmResultsTab.IsSelected = true;
+            ResetResultFilters(imported: false);
             view.ResultsTab.OpenResultFiles();
+            view.BmResultsTab.IsSelected = true;
         };
         view.RunTab.CancelRequested += OpenBenchmarkLibrary;
         view.LabTab.CancelRequested += OpenBenchmarkLibrary;
@@ -84,26 +91,13 @@ public partial class MainWindow
 
     private void RefreshVisibleJournal()
     {
-        if (activePage == "benchmarks" && MountedBenchmarks?.BmJournalTab.IsSelected == true)
+        if (activePage == "benchmarks" && MountedBenchmarks is { } view && (view.BmDetailTab.IsSelected || view.BmLibraryTab.IsSelected))
             RenderBenchmarks();
     }
 
     private void RenderExperimentJournal(BenchmarkRun[] local, string? error = null)
     {
         var journal = BenchmarksUi.Journal;
-        var tracking = benchmarkSuiteRunning && !labEditor.IsRunning;
-        var pending = RunUi.PendingQueueBanner.Visibility == Visibility.Visible;
-        journal.Resume.Visibility = VisibleWhen(tracking || pending);
-        journal.ResumeTitle.Text = tracking && RunUi.BenchmarkTaskPicker.SelectedItem is TaskTemplate task && !RunUi.MultipleTasks
-            ? task.QueueLabel ?? task.Label : tracking ? "Prueba en curso" : "Retomar cola";
-        journal.LiveProgress.Visibility = VisibleWhen(tracking);
-        if (tracking)
-            journal.LiveProgress.SetBinding(System.Windows.Controls.Primitives.RangeBase.ValueProperty,
-                new Binding("Value") { Source = RunUi.BenchmarkRunProgress, Mode = BindingMode.OneWay });
-        journal.ResumeText.SetBinding(TextBlock.TextProperty, new Binding("Text")
-        {
-            Source = tracking ? RunUi.BenchmarkLiveHeadline : RunUi.PendingQueueSummaryText,
-        });
         journal.Populate(ExperimentJournal.History(local, GetLabJournal()), error);
     }
 
@@ -121,13 +115,13 @@ public partial class MainWindow
         ui.RepeatButton.Visibility = VisibleWhen(entry.Runs.Length > 0 && entry.Runs.All(r => r.Origin != BenchmarkRun.Capture)
             && BenchmarkCatalog.Tasks.Any(t => t.Id == entry.Runs[0].Task && t.CanRunIsolated && !t.IsCustom));
         var windows = RecordedBenchmarkWindows(entry.Runs);
-        ui.FiveHeader.Visibility = VisibleWhen(windows.HasFiveHours);
-        ui.WeekHeader.Visibility = VisibleWhen(windows.HasWeekly);
-        var previous = (ui.Attempts.SelectedItem as JournalAttempt)?.Run;
+        var requested = ui.TakeRequestedRun()?.Run;
+        var previous = requested ?? (ui.Attempts.SelectedItem as JournalAttempt)?.Run;
         var rows = entry.Runs.Select((run, i) => new JournalAttempt(run, i, windows)).ToArray();
         ui.Attempts.ItemsSource = rows;
         ui.Attempts.SelectedItem = rows.FirstOrDefault(r => ReferenceEquals(r.Run, previous))
-            ?? rows.FirstOrDefault(r => previous?.RunId != null && r.Run.SameEntry(previous)) ?? rows.FirstOrDefault();
+            ?? rows.FirstOrDefault(r => previous is not null && r.Run.SameEntry(previous)) ?? rows.FirstOrDefault();
+        ui.ShowAttempts(entry.Id, requested != null);
     }
 
     private void RenderExperimentAttempt(JournalAttempt row)
@@ -138,18 +132,21 @@ public partial class MainWindow
         ui.Actions.Children.Clear();
         ui.Evidence.Children.Clear();
         ui.Balances.Children.Clear();
-        if (row.Windows.HasFiveHours) AddBalance("5 h", attempt.Measurement(false));
-        if (row.Windows.HasWeekly) AddBalance("Semanal", attempt.Measurement(true));
-        ui.BalancePanel.Visibility = VisibleWhen(ui.Balances.Children.Count > 0);
+        AddMetric(run.IsOptimization ? "Calidad" : "Resultado", row.Score);
+        if (row.Windows.HasFiveHours) AddBalance("Uso 5 h", attempt.Measurement(false));
+        if (row.Windows.HasWeekly) AddBalance("Uso semanal", attempt.Measurement(true));
+        AddMetric("Duración", row.Duration);
+        ui.BalancePanel.Visibility = Visibility.Visible;
         var (verdict, color) = Ui.FormatVerdict(run);
+        var condition = $"{row.Letter} · {row.Condition}";
         ui.Actions.Children.Add(new TextBlock
         {
-            Text = $"{row.Letter} · {row.Condition}   {verdict}", Foreground = color, VerticalAlignment = VerticalAlignment.Center,
+            Text = row.Score == verdict ? condition : $"{condition}   {verdict}", Foreground = color, VerticalAlignment = VerticalAlignment.Center,
             FontSize = 14, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 4, 20, 4),
         });
         AddBenchmarkLogAction(ui.Actions, run, compact: false);
         Ui.AddArtifactGradeButtons(ui.Actions, run, OpenBenchmarkArtifact, GradeBenchmarkRun, compact: false);
-        if (!string.IsNullOrWhiteSpace(run.BatchId))
+        if (ui.Attempts.Items.Count > 1 && !string.IsNullOrWhiteSpace(run.BatchId))
         {
             var compare = new Button { Content = "Comparar lote", Style = Ui.FindStyle("SegmentButton") };
             SetBenchmarkActionIcon(compare, "IconCompareGeo");
@@ -163,36 +160,52 @@ public partial class MainWindow
             };
             ui.Actions.Children.Add(compare);
         }
+        var tests = ui.TestEvidence(row);
+        if (run.Evaluation?.Detail is { } detail && !string.IsNullOrWhiteSpace(detail))
+        {
+            // The runner appends individual failures after the summary. The test list already names them.
+            var summary = tests is null ? detail : string.Join("\n", detail.Split('\n')
+                .Where(line => !line.StartsWith("Fallaron:", StringComparison.Ordinal)));
+            if (!string.IsNullOrWhiteSpace(summary)) AddNote(summary);
+        }
         var lines = new List<string> { $"{attempt.Sent.ToLocalTime():dd/MM HH:mm:ss}" };
         if (attempt.PlanForValue is { } plan) lines.Add(plan);
         if (attempt.Calls is { } calls) lines.Add(calls == 1 ? "1 llamada" : $"{calls:N0} llamadas");
         if (attempt.TokensTotal is { } tokens) lines.Add($"{tokens:N0} tokens");
         AddNote(string.Join("  ·  ", lines));
+        if (run.RunId is { } id && benchmarkApiCosts.TryGetValue(id, out var price))
+            AddNote("Equivalente API estimado · " + price.FormatCompact() + " USD");
         if (attempt.HasSkills)
             AddNote(attempt.SkillsActivated is { Length: > 0 } used
                 ? "Skills activadas · " + string.Join(", ", used)
                 : "Skills disponibles · " + attempt.NormalizedSkills);
-        if (BenchmarkTestList.Build(run.Evaluation) is { } tests) ui.Evidence.Children.Add(tests);
-        else if (!string.IsNullOrWhiteSpace(run.Evaluation?.Detail)) AddNote(run.Evaluation.Detail);
+        if (tests is not null) ui.Evidence.Children.Add(tests);
+
+        StackPanel AddMetric(string label, string value)
+        {
+            var line = new StackPanel { MinWidth = 132, Margin = new Thickness(0, 0, 28, 4) };
+            line.Children.Add(new TextBlock { Text = label, Style = Ui.FindStyle("Meta") });
+            line.Children.Add(new TextBlock
+            {
+                Text = value, FontSize = 18, FontWeight = FontWeights.SemiBold,
+                Margin = new Thickness(0, 2, 0, 2)
+            });
+            ui.Balances.Children.Add(line);
+            return line;
+        }
 
         void AddBalance(string label, BenchmarkReading reading)
         {
-            if (reading is not { Status: "observed" or "partial", Drop: not null, Available: { } balance }
-                || balance.Before is < 0 or > 100 || balance.After is < 0 or > 100) return;
-            var line = new DockPanel { Margin = new Thickness(0, 0, 0, 4) };
-            line.Children.Add(new TextBlock
-            {
-                Text = reading.Status == "partial" ? $"{label} · parcial" : label,
-                Style = Ui.FindStyle("Meta"), Margin = new Thickness(0, 0, 12, 0),
-            });
-            line.Children.Add(new TextBlock
-            {
-                Text = $"{Percent(balance.Before)} → {Percent(balance.After)}", FontSize = 12,
-                FontWeight = FontWeights.SemiBold, TextAlignment = TextAlignment.Right,
-            });
+            var line = AddMetric(label, Ui.FormatReading(reading));
+            if (reading is { Status: "observed" or "partial", Drop: not null, Available: { } balance }
+                && balance.Before is >= 0 and <= 100 && balance.After is >= 0 and <= 100)
+                line.Children.Add(new TextBlock
+                {
+                    Text = $"Saldo  {Percent(balance.Before)} → {Percent(balance.After)}",
+                    Style = Ui.FindStyle("Meta")
+                });
             if (reading.Before is { } start && reading.After is { } end)
                 line.ToolTip = $"Lecturas · {start.ToLocalTime():HH:mm:ss} → {end.ToLocalTime():HH:mm:ss}";
-            ui.Balances.Children.Add(line);
         }
 
         void AddNote(string text) => ui.Evidence.Children.Add(new TextBlock

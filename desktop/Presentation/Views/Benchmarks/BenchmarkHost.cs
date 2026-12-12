@@ -11,7 +11,6 @@ public sealed class BenchmarkHost : Decorator
     internal event Action<BenchmarksView>? Preparing;
     internal BenchmarksView? Mounted => Child as BenchmarksView;
     internal bool RunningTab => Visibility == Visibility.Visible && Mounted?.BmRunTab.IsSelected == true;
-    internal bool ValueTab => Visibility == Visibility.Visible && Mounted?.BmValueTab.IsSelected == true;
 
     internal BenchmarksView Open()
     {

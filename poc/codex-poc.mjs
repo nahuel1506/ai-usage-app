@@ -94,6 +94,7 @@ async function main() {
     },
     onSample() {
       if (workspace) workspace.projectRefreshAt = 0;
+      accountUsageRefreshAt = 0;
     },
   });
 
@@ -102,6 +103,8 @@ async function main() {
   let previous;
   let currentAccount;
   let accountScope = null;
+  let cachedAccountUsage = null;
+  let accountUsageRefreshAt = 0;
   let recordings = [];
   let cachedRecordedPoints = null;
   const livePoints = [];
@@ -174,8 +177,15 @@ async function main() {
         if (accountChanged) {
           currentAccount = current.accountId;
           accountScope = values.watch || values.details ? await recordingScope(dataFolder, currentAccount) : null;
+          cachedAccountUsage = null;
+          accountUsageRefreshAt = 0;
           livePoints.length = 0;
           lastSnapshot = null;
+        }
+        if (Date.now() >= accountUsageRefreshAt) {
+          const freshUsage = await client.accountUsage();
+          if (freshUsage) cachedAccountUsage = freshUsage;
+          accountUsageRefreshAt = Date.now() + 300_000;
         }
         const quotaFrame = quotaReadingFrame('codex', current.sample, accountScope);
         stream?.begin(quotaFrame);
@@ -229,7 +239,10 @@ async function main() {
           changes: changesBetween(previous, current, history),
         };
         if (details) stream?.publishChats(details, { history, prepared, provider: 'codex' });
-        const analytics = analyticsSummary(history, until, 'codex', quotaPoints, undefined, prepared, { desktopLean: Boolean(stream) });
+        const analytics = analyticsSummary(history, until, 'codex', quotaPoints, undefined, prepared, {
+          desktopLean: Boolean(stream),
+          accountUsage: cachedAccountUsage,
+        });
         stream?.report('analytics', { analytics, ...evidence });
         await record({ ...quotaFrame, ...evidence }, details, analytics);
         previous = current;

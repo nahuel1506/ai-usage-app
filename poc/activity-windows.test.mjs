@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { quotaExplorer } from './analytics/quota-explorer.mjs';
-import { analyticsSummary, prepareQuotaReport } from './analytics/report.mjs';
+import { analyticsSummary, prepareQuotaReport, interactionSummary } from './analytics/report.mjs';
 import { sessionQuotaHistory } from './analytics/interaction-quota.mjs';
 
 const row = (reference, deltaPp, status = 'observed') => ({ reference, deltaPp, status });
@@ -89,4 +89,45 @@ test('las dos vistas conservan identidad de ventana, cuota y duración real del 
   assert.equal(week.blocks5h[0].windowId, session.blocks[0].windowId);
   const item = week.weeklyProjects[0].chats[0].items[0];
   assert.deepEqual([item.drop5h, item.dropWeek, item.durationMs, item.steps], [8, 2, 40000, 1]);
+});
+
+test('un prompt que cruza un reinicio solo cuenta las llamadas de cada tramo y conserva la semana completa', () => {
+  const at = seconds => Date.UTC(2026, 10, 15) + seconds * 1000;
+  const reading = (seconds, reset, minutes = 300) => ({
+    pool: 'codex', time: at(seconds), minutes, resetsAt: new Date(at(reset)).toISOString(),
+    usedPercent: 12, source: 'app-server', scope: 'same', plan: 'plus',
+  });
+  const model = 'gpt-6.2-sol';
+  const call = (time, tokens, name = model) => ({
+    model: name, turn: 'q', scope: 'same', time: at(time),
+    usage: tokens === null ? {} : { input_tokens: tokens, output_tokens: 100 },
+  });
+  const history = {
+    selectedSession: 'chat',
+    sessionCatalog: [{ reference: 'chat' }],
+    snapshots: [reading(20, 100), reading(90, 100), reading(110, 18100), reading(190, 18100),
+      reading(20, 50000, 10080), reading(190, 50000, 10080)],
+    turns: new Map([['q', { key: 'q', session: 'chat', scope: 'same', composer: true,
+      models: [model], efforts: ['high'], started: at(40), first: at(50), last: at(140), ended: at(160) }]]),
+    requests: new Map([['a', call(50, 1000)], ['b', call(100, 2500)], ['c', call(140, null, 'unknown')]]),
+  };
+  const until = at(220);
+  const prepared = prepareQuotaReport(history, until, 'codex', []);
+  const chat = interactionSummary(history, at(0), until, [], true, undefined, prepared, { summariesOnly: true });
+  const period = analyticsSummary(history, until, 'codex', [], undefined, prepared, { desktopLean: true }).periods['30d'];
+  const week = period.quotaHierarchy.find(w => w.hasOfficialWeek);
+  const weekly = week.weeklyProjects[0].chats[0].items[0];
+  assert.equal(weekly.apiCost.usd, chat.turns[0].apiCost.usd);
+  assert.deepEqual([weekly.steps, weekly.tokenSamples, weekly.tokens], [3, 2, 3700]);
+  assert.equal(chat.sessionQuotaHistory.weeks[0].turns[0].usage, undefined);
+  const items = week.blocks5h.map(b => b.projects[0].chats[0].items[0]);
+  assert.deepEqual(items.map(i => [i.steps, i.tokenSamples, i.tokens]), [[2, 1, 2600], [1, 1, 1100]]);
+  assert.equal(Number(items.reduce((n, i) => n + i.apiCost.usd, 0).toFixed(6)), weekly.apiCost.usd);
+  for (const [index, item] of items.entries()) {
+    const usage = chat.sessionQuotaHistory.blocks[index].short.turns[0].usage;
+    assert.deepEqual(item.apiCost, { usd: usage.apiCost.usd, pricedRequests: 1, totalRequests: item.steps });
+    assert.equal(usage.tokensObserved, item.tokens);
+    assert.ok(usage.apiCost.breakdown.inputUsd > 0);
+    assert.equal(item.effort, 'high');
+  }
 });

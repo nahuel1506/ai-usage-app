@@ -78,7 +78,7 @@ export function isQuestion(turn) {
   return turn.scope === 'same' && !turn.child && !turn.familyConflict && (turn.composer || turn.messages?.size);
 }
 
-function getPricedRequest(req, model, provider, pricedCache) {
+export function getPricedRequest(req, model, provider, pricedCache) {
   let priced = pricedCache?.get(req);
   if (priced === undefined) {
     priced = priceRequest(req.usage, model === 'Sin identificar' ? null : model, { provider, at: req.time });

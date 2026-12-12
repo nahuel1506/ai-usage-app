@@ -27,7 +27,7 @@ internal static class BenchmarkCatalog
             .Select(task =>
             {
                 var result = byTask.TryGetValue(task.Id, out var history) ? BenchmarkDecisions.Difficulty(history) : null;
-                return task with { EmpiricalSummary = $"{task.Category} · {result ?? "Sin resultados comparables en esta cuenta."}" };
+                return task with { EmpiricalSummary = result };
             })
             .OrderBy(t => t.DifficultyRank)
             .ToArray();
@@ -38,9 +38,33 @@ internal static class BenchmarkCatalog
         if (AppConfig.FindConfigFile("benchmarks.json") is { } path)
         {
             var parsed = ParseCatalogFile(path);
-            if (parsed.Length > 0) return parsed;
+            if (parsed.Length > 0) return [.. parsed, .. LoadHard51()];
         }
         return [FallbackCustomTask()];
+    }
+
+    private static TaskTemplate[] LoadHard51()
+    {
+        if (AppConfig.FindConfigFile("hard51.json") is not { } path) return [];
+        try
+        {
+            using var manifest = JsonDocument.Parse(File.ReadAllText(path));
+            var cases = manifest.RootElement.Rows("tasks").ToArray();
+            if (cases.Length != 51) return [];
+            return cases.Select((item, index) =>
+            {
+                var key = $"hard51-{index + 1:00}";
+                var name = $"{item.Text("repo")} · {item.Text("title")}";
+                var checks = $"Docker local · {item.Get("mb")} MiB de descarga inicial. Hasta 50 min por modelo, en serie. " +
+                    "El caso pasa si se cumplen todas las verificaciones en una segunda copia limpia.";
+                var source = $"https://github.com/scaleapi/SWE-bench_Pro-os/blob/{manifest.RootElement.Text("revision")}/v2/tasks/{item.Text("id")}/instruction.md";
+                return new TaskTemplate($"native/{key}", name, source, checks, NativeTask: key,
+                    DifficultyRank: 3, DifficultyLabel: "HARD-51 · Local", Category: "HARD-51",
+                    Methodology: "SWE-bench Pro V2 · Protocolo local sin red en los contenedores. El resultado no es oficial.",
+                    RequiredRuntime: "docker", QueueLabel: name);
+            }).ToArray();
+        }
+        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException) { return []; }
     }
 
     internal static TaskTemplate[] ParseCatalogFile(string path)

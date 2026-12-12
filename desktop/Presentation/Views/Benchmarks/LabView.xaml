@@ -13,33 +13,31 @@
         <Grid x:Name="Editor" SizeChanged="FitForm">
             <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <ScrollViewer x:Name="EditorScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Margin="24,14,24,18" MaxWidth="980">
-                    <!-- Compact Header -->
-                    <Button x:Name="ExitButton" Content="Volver a la biblioteca" Style="{StaticResource SegmentButton}"
-                            HorizontalAlignment="Left" Padding="2,4,8,4" local:Ui.HeaderIcon="{StaticResource IconArrowLeftGeo}"
-                            ContentTemplate="{StaticResource ActionCaption}"/>
-                    <DockPanel Margin="0,4,0,16">
-                        <Border DockPanel.Dock="Right" VerticalAlignment="Center" CornerRadius="99" Padding="10,4"
-                                Background="{DynamicResource BgCanvas}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1">
-                            <TextBlock Text="Copias aisladas · sin ver el repo ni otras copias" Style="{StaticResource Meta}" FontSize="11.5"/>
-                        </Border>
-                        <TextBlock Text="Prueba en mi proyecto" FontSize="25" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                    </DockPanel>
+                <StackPanel Margin="24,14,24,18" MaxWidth="1280">
+                    <WrapPanel Margin="0,0,0,12">
+                        <Button x:Name="ExitButton" Content="Volver a la biblioteca" Style="{StaticResource SegmentButton}"
+                                Padding="4,5" Margin="0,0,16,0" local:Ui.HeaderIcon="{StaticResource IconArrowLeftGeo}"
+                                ContentTemplate="{StaticResource ActionCaption}"/>
+                        <DockPanel Visibility="{Binding Visibility, ElementName=TemplatePicker}">
+                            <Button x:Name="LoadButton" DockPanel.Dock="Right" Content="Cargar borrador" Margin="6,0,0,0" Padding="10,4"/>
+                            <ComboBox x:Name="TemplatePicker" Width="196" DisplayMemberPath="Name" AutomationProperties.Name="Borradores guardados" Visibility="Collapsed"/>
+                        </DockPanel>
+                    </WrapPanel>
+                    <TextBlock Text="Mi proyecto" FontSize="24" FontWeight="SemiBold"/>
+                    <TextBlock Text="Una copia independiente por propuesta. El original queda intacto."
+                               Style="{StaticResource Meta}" Margin="0,3,0,20" TextWrapping="Wrap"/>
 
-                    <!-- Compact 2-Card Context Strip (Variante A) -->
                     <Grid>
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="*"/>
-                            <ColumnDefinition x:Name="CopiesWidth" Width="*"/>
+                            <ColumnDefinition x:Name="PromptWidth" Width="*"/>
                         </Grid.ColumnDefinitions>
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
 
-                        <!-- Card 1: Project -->
-                        <Border Background="{DynamicResource BgCanvas}" BorderBrush="{DynamicResource BorderSubtle}"
-                                BorderThickness="1" CornerRadius="10" Padding="13,10">
+                        <Border>
                             <StackPanel>
                                 <DockPanel Margin="0,0,0,5">
                                     <StackPanel x:Name="InspectionPanel" DockPanel.Dock="Right" Orientation="Horizontal" Visibility="Collapsed" VerticalAlignment="Center">
@@ -57,9 +55,10 @@
                                     <TextBox x:Name="SourceBox" IsReadOnly="True" AutomationProperties.Name="Carpeta del proyecto"
                                              ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
                                 </DockPanel>
+                                <TextBlock x:Name="BaseHint" Style="{StaticResource Meta}" Visibility="Collapsed" Margin="0,6,0,0" TextWrapping="Wrap"/>
                                 <TextBlock x:Name="InspectionWarnings" TextWrapping="Wrap" Foreground="{DynamicResource AccentAmber}"
                                            Visibility="Collapsed" Margin="0,4,0,0" FontSize="11.5"/>
-                                <bm:LabChoiceList Style="{StaticResource InlineChoices}" x:Name="BasePicker" SelectedIndex="0"
+                                <bm:LabChoiceList Style="{StaticResource InlineChoices}" x:Name="BasePicker" Visibility="Collapsed" SelectedIndex="0"
                                                   HorizontalAlignment="Left" Margin="0,7,0,0" AutomationProperties.Name="Versión del proyecto">
                                     <ListBoxItem Content="Último commit"/>
                                     <ListBoxItem Content="Archivos actuales" ToolTip="Incluye los cambios sin commit en las copias"/>
@@ -67,33 +66,21 @@
                             </StackPanel>
                         </Border>
 
-                        <!-- Card 2: Copies output folder -->
-                        <Border x:Name="CopiesCard" Grid.Column="1" Margin="12,0,0,0"
-                                Background="{DynamicResource BgCanvas}" BorderBrush="{DynamicResource BorderSubtle}"
-                                BorderThickness="1" CornerRadius="10" Padding="13,10">
-                            <StackPanel>
-                                <TextBlock Text="Guardar copias en" FontWeight="SemiBold" FontSize="12.5" Margin="0,0,0,5"/>
-                                <DockPanel>
-                                    <Button DockPanel.Dock="Right" x:Name="CopiesDirButton" Content="Elegir" Margin="6,0,0,0" Padding="10,5"
-                                            local:Ui.HeaderIcon="{StaticResource IconFolderGeo}" ContentTemplate="{StaticResource ActionCaption}"/>
-                                    <TextBox x:Name="CopiesDirBox" IsReadOnly="True" AutomationProperties.Name="Carpeta donde guardar las copias"
-                                             ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-                                </DockPanel>
-                                <TextBlock x:Name="BaseHint" Style="{StaticResource Meta}" FontSize="11.5" Margin="0,7,0,0" TextWrapping="Wrap"
-                                           Text="Subcarpetas separadas por propuesta (A, B, …)."/>
-                            </StackPanel>
-                        </Border>
+                        <StackPanel x:Name="PromptCard" Grid.Column="1" Margin="24,0,0,0">
+                            <DockPanel Margin="0,0,0,6">
+                                <bm:LabChoiceList Style="{StaticResource InlineChoices}" x:Name="Delivery" SelectedIndex="0"
+                                                  DockPanel.Dock="Right" AutomationProperties.Name="Tipo de entrega">
+                                    <ListBoxItem Content="Modificar copia"/>
+                                    <ListBoxItem Content="Solo informe"/>
+                                </bm:LabChoiceList>
+                                <TextBlock Text="Consigna" FontWeight="SemiBold" FontSize="13" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <TextBox x:Name="Prompt" MinHeight="112" MaxHeight="200" AcceptsReturn="True" TextWrapping="Wrap"
+                                     VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" AutomationProperties.Name="Consigna compartida"/>
+                        </StackPanel>
                     </Grid>
 
-                    <!-- Prompt Protagonist -->
-                    <StackPanel Margin="0,16,0,0">
-                        <TextBlock Text="Consigna compartida" FontWeight="SemiBold" FontSize="13" Margin="0,0,0,5"/>
-                        <TextBox x:Name="Prompt" MinHeight="88" MaxHeight="190" AcceptsReturn="True" TextWrapping="Wrap"
-                                 VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" AutomationProperties.Name="Consigna compartida"/>
-                    </StackPanel>
-
-                    <!-- Compact Models List -->
-                    <DockPanel Margin="0,18,0,10">
+                    <DockPanel Margin="0,20,0,6">
                         <Button DockPanel.Dock="Right" x:Name="AddButton" Content="Agregar modelo" Style="{StaticResource SubtleAccentButton}"
                                 Padding="12,6" IsEnabled="False"
                                 local:Ui.HeaderIcon="M2,8 H14 M8,2 V14" ContentTemplate="{StaticResource ActionCaption}"/>
@@ -107,6 +94,19 @@
                         </StackPanel>
                     </DockPanel>
                     <TextBlock x:Name="CatalogHint" Style="{StaticResource Meta}" Margin="0,8" Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+                    <TextBlock Text="Todavía no hay modelos disponibles. Actualizá la lista con el botón de recarga." Margin="0,12"
+                               TextWrapping="Wrap" Foreground="{DynamicResource TextMuted}">
+                        <TextBlock.Style>
+                            <Style TargetType="TextBlock">
+                                <Style.Triggers>
+                                    <DataTrigger Binding="{Binding HasItems, ElementName=CandidatesPanel}" Value="True">
+                                        <Setter Property="Visibility" Value="Collapsed"/>
+                                    </DataTrigger>
+                                </Style.Triggers>
+                            </Style>
+                        </TextBlock.Style>
+                    </TextBlock>
+                    <bm:BenchmarkModelHeader/>
                     <ItemsControl x:Name="CandidatesPanel">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
@@ -117,14 +117,26 @@
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
+                    <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="0,14,0,0">
+                        <StackPanel>
+                            <CheckBox x:Name="Blind" Content="Ocultar modelos hasta votar" IsChecked="True"/>
+                            <DockPanel Margin="0,10,0,0">
+                                <Button x:Name="CopiesDirButton" Content="Guardar copias en" Style="{StaticResource SegmentButton}"
+                                        local:Ui.HeaderIcon="{StaticResource IconFolderGeo}" ContentTemplate="{StaticResource ActionCaption}"
+                                        Padding="6,4" Margin="0,0,8,0" ToolTip="Cambiar la carpeta de destino"/>
+                                <TextBox x:Name="CopiesDirBox" IsReadOnly="True" BorderThickness="0" Background="Transparent"
+                                         Foreground="{DynamicResource TextMuted}" VerticalContentAlignment="Center" FontSize="12"
+                                         ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" AutomationProperties.Name="Carpeta donde guardar las copias"/>
+                            </DockPanel>
+                        </StackPanel>
+                    </Border>
                     <TextBlock x:Name="CandidateWarning" Style="{StaticResource Meta}" Foreground="{DynamicResource AccentAmber}"
                                Visibility="Collapsed" Margin="0,4,0,0" AutomationProperties.LiveSetting="Polite"/>
                 </StackPanel>
             </ScrollViewer>
 
-            <!-- Single Clean Footer Bar + Compact Settings Popover -->
             <Border Grid.Row="1" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="24,10,24,12">
-                <StackPanel MaxWidth="980">
+                <StackPanel MaxWidth="1280">
                     <TextBlock x:Name="Message" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,0,0,6" AutomationProperties.LiveSetting="Polite"/>
                     <DockPanel x:Name="DockerPanel" Visibility="Collapsed" Margin="0,0,0,5" LastChildFill="True">
                         <Button DockPanel.Dock="Right" x:Name="CheckDocker" Style="{StaticResource TitleIconButton}"
@@ -139,10 +151,8 @@
                                 local:Ui.HeaderIcon="{StaticResource IconPlayGeo}" ContentTemplate="{StaticResource ActionCaption}" Padding="14,7"/>
                         <Button x:Name="SettingsToggle" DockPanel.Dock="Right" Margin="0,0,8,0" Padding="11,6" Click="ToggleSettings"
                                 Content="Ajustes" local:Ui.HeaderIcon="{StaticResource IconSettingsGeo}" ContentTemplate="{StaticResource ActionCaption}"
-                                AutomationProperties.Name="Ajustes de la prueba" ToolTip="Opciones secundarias (votación a ciegas, límite, borradores, Docker)"/>
+                                AutomationProperties.Name="Ajustes de la prueba" ToolTip="Nombre, tiempo límite, criterios y Docker"/>
                         <Button x:Name="SaveButton" Content="Guardar borrador" DockPanel.Dock="Right" Margin="0,0,8,0" IsEnabled="False" Padding="11,6"/>
-                        <TextBlock x:Name="SummaryCount" Style="{StaticResource Meta}" VerticalAlignment="Center" Margin="0,0,10,0" AutomationProperties.LiveSetting="Polite"/>
-
                         <Popup x:Name="SettingsPopup" PlacementTarget="{Binding ElementName=SettingsToggle}"
                                Placement="Top" VerticalOffset="-8" StaysOpen="False" AllowsTransparency="True"
                                Closed="SettingsPopupClosed">
@@ -153,7 +163,6 @@
                                 <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                     <StackPanel>
                                         <TextBlock Text="Ajustes opcionales" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,10"/>
-                                        <CheckBox x:Name="Blind" Content="Ocultar modelos hasta votar (a ciegas)" IsChecked="True" Margin="0,0,0,10"/>
 
                                         <Grid Margin="0,0,0,8">
                                             <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="105"/></Grid.ColumnDefinitions>
@@ -166,28 +175,10 @@
                                         <TextBlock Text="Nombre para el historial" Style="{StaticResource LabLabel}" Margin="0,2,0,4"/>
                                         <TextBox x:Name="ExperimentName" MaxLength="120" AutomationProperties.Name="Nombre del experimento"/>
 
-                                        <DockPanel Margin="0,8,0,0" Visibility="{Binding Visibility, ElementName=TemplatePicker}">
-                                            <Button x:Name="LoadButton" DockPanel.Dock="Right" Content="Cargar borrador" Margin="6,0,0,0"/>
-                                            <ComboBox x:Name="TemplatePicker" DisplayMemberPath="Name" AutomationProperties.Name="Borradores guardados" Visibility="Collapsed"/>
-                                        </DockPanel>
-
                                         <Expander x:Name="Advanced" Header="Opciones técnicas" Margin="0,12,0,0">
                                             <StackPanel Margin="0,8,0,2">
-                                                <Grid>
-                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                                    <StackPanel Margin="0,0,12,0">
-                                                        <TextBlock Style="{StaticResource LabLabel}" Text="Entrega" Margin="0,0,0,4"/>
-                                                        <bm:LabChoiceList Style="{StaticResource InlineChoices}" x:Name="Delivery" SelectedIndex="0"
-                                                                          HorizontalAlignment="Left" AutomationProperties.Name="Tipo de entrega">
-                                                            <ListBoxItem Content="Modificar copia"/>
-                                                            <ListBoxItem Content="Solo informe"/>
-                                                        </bm:LabChoiceList>
-                                                    </StackPanel>
-                                                    <StackPanel Grid.Column="1">
-                                                        <TextBlock Style="{StaticResource LabLabel}" Text="Tipo de tarea" Margin="0,0,0,4"/>
-                                                        <ComboBox x:Name="Category" AutomationProperties.Name="Tipo de tarea"/>
-                                                    </StackPanel>
-                                                </Grid>
+                                                <TextBlock Style="{StaticResource LabLabel}" Text="Tipo de tarea" Margin="0,0,0,4"/>
+                                                <ComboBox x:Name="Category" AutomationProperties.Name="Tipo de tarea"/>
 
                                                 <CheckBox x:Name="UseCriteria" Content="Puntuar con criterios propios" Margin="0,10,0,4"/>
                                                 <TextBlock x:Name="EvaluationHint" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,0,0,2"/>
@@ -311,6 +302,7 @@
                                 </ScrollViewer>
                             </Border>
                         </Popup>
+                        <TextBlock x:Name="SummaryCount" Style="{StaticResource Meta}" VerticalAlignment="Center" Margin="0,0,10,0" AutomationProperties.LiveSetting="Polite"/>
                     </DockPanel>
                 </StackPanel>
             </Border>

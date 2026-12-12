@@ -4,7 +4,6 @@ using System.Windows;
 using QuotaLab.Core.Formatting;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
-using QuotaLab.Presentation.Charts;
 using QuotaLab.Presentation.Shared;
 
 namespace QuotaLab.Presentation.Views.Benchmarks;
@@ -18,7 +17,6 @@ internal sealed record LabAssignedSkill(string FilePath, SkillOption? Option)
     public string Caption => $"{Label} ×";
     public string RemoveLabel => $"Quitar skill {Label}";
     public string Hint => Option?.DetailHint ?? FilePath;
-    public bool IsProject => Option?.SourceLabel.StartsWith("Proyecto", StringComparison.Ordinal) == true;
 }
 
 internal sealed class LabParticipant : INotifyPropertyChanged
@@ -32,7 +30,6 @@ internal sealed class LabParticipant : INotifyPropertyChanged
     private LabModelChoice? selected;
     private VersusOption? effort;
     private string slotLetter = "A";
-    private string badgeForegroundKey = ChartRenderer.SeriesColorKey(0);
     private bool canCopyFromFirst;
     private bool canDuplicate = true;
 
@@ -52,6 +49,7 @@ internal sealed class LabParticipant : INotifyPropertyChanged
         {
             PropertyChanged?.Invoke(this, new(nameof(HasSkills)));
             PropertyChanged?.Invoke(this, new(nameof(SkillsButtonCaption)));
+            PropertyChanged?.Invoke(this, new(nameof(VisibleSkills)));
         };
     }
 
@@ -60,26 +58,25 @@ internal sealed class LabParticipant : INotifyPropertyChanged
     public LabModelChoice[] Models => selectedProvider?.Models ?? [];
     public SkillOption[] AvailableSkills => available;
     public ObservableCollection<LabAssignedSkill> AssignedSkills { get; } = [];
+    public IEnumerable<LabAssignedSkill> VisibleSkills => AssignedSkills.Take(2);
     public bool HasSkills => AssignedSkills.Count > 0;
     public string SkillsButtonCaption => AssignedSkills.Count == 0
-        ? "Elegir skills…"
+        ? "Elegir skills"
         : $"Skills ({AssignedSkills.Count})";
 
     public string SlotLetter => slotLetter;
-    public string BadgeForegroundKey => badgeForegroundKey;
     public bool CanCopyFromFirst => canCopyFromFirst;
     public bool CanDuplicate => canDuplicate;
     public string ProviderAutomationName => $"Proveedor de {slotLetter}";
     public string ModelAutomationName => $"Modelo de {slotLetter}";
     public string EffortAutomationName => $"Esfuerzo de {slotLetter}";
     public string SkillsAutomationName => $"Elegir skills de {slotLetter}";
-    public string DuplicateAutomationName => $"Duplicar configuración {slotLetter}";
+    public string DuplicateAutomationName => $"Otra variante de {slotLetter}";
     public string RemoveAutomationName => $"Quitar configuración {slotLetter}";
 
     internal void SetSlotMeta(int index, bool allowCopyFromFirst, bool allowDuplicate)
     {
         var nextLetter = SlotLetters[Math.Clamp(index, 0, SlotLetters.Length - 1)];
-        var nextColor = ChartRenderer.SeriesColorKey(index);
         var nextCopy = allowCopyFromFirst && index > 0 && AssignedSkills.Count == 0;
         if (slotLetter != nextLetter)
         {
@@ -91,11 +88,6 @@ internal sealed class LabParticipant : INotifyPropertyChanged
             PropertyChanged?.Invoke(this, new(nameof(SkillsAutomationName)));
             PropertyChanged?.Invoke(this, new(nameof(DuplicateAutomationName)));
             PropertyChanged?.Invoke(this, new(nameof(RemoveAutomationName)));
-        }
-        if (badgeForegroundKey != nextColor)
-        {
-            badgeForegroundKey = nextColor;
-            PropertyChanged?.Invoke(this, new(nameof(BadgeForegroundKey)));
         }
         if (canCopyFromFirst != nextCopy)
         {
@@ -165,20 +157,6 @@ internal sealed class LabParticipant : INotifyPropertyChanged
 
     internal LabCandidate Candidate => (Effort is { } option ? CandidateFor(option) : original) with
         { Skills = AssignedSkills.Select(s => s.FilePath).ToArray() };
-
-    internal SkillOption[] FindSkills(string query)
-    {
-        var selectedPaths = AssignedSkills.Select(s => s.FilePath).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        return available.Where(s => !selectedPaths.Contains(s.FilePath) && (s.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-            s.Group.Contains(query, StringComparison.OrdinalIgnoreCase) || s.SourceLabel.Contains(query, StringComparison.OrdinalIgnoreCase))).ToArray();
-    }
-
-    internal void AddSkill(SkillOption skill)
-    {
-        if (AssignedSkills.Any(s => string.Equals(s.FilePath, skill.FilePath, StringComparison.OrdinalIgnoreCase))) return;
-        AssignedSkills.Add(new(skill.FilePath, skill));
-        changed();
-    }
 
     internal void SetSkills(IEnumerable<SkillOption> chosen)
     {
@@ -292,21 +270,39 @@ internal sealed partial class LabEditorController
 
     private void AddCandidate(object sender, RoutedEventArgs e) => AddParticipant();
 
+    private VersusOption? NextParticipant() => options
+        .Where(o => !participants.Any(p => p.Effort == o && !p.HasSkills))
+        .OrderBy(o => participants.Any(p => p.Effort?.Provider == o.Provider && p.Effort.Model == o.Model))
+        .ThenBy(o => participants.Any(p => p.Effort == o))
+        .FirstOrDefault();
+
     private void AddParticipant()
     {
-        if (options.Length == 0 || participants.Count >= MaxProposals) return;
-        var next = options.FirstOrDefault(o => participants.All(p => p.Effort?.Provider != o.Provider || p.Effort.Model != o.Model))
-            ?? options.FirstOrDefault(o => participants.All(p => p.Effort != o)) ?? options[0];
+        if (participants.Count >= MaxProposals || NextParticipant() is not { } next) return;
         participants.Add(new(providerChoices, skills, LabParticipant.CandidateFor(next), UpdateParticipants));
         UpdateParticipants();
     }
+
+    private VersusOption? NextEffort(LabParticipant row) => row.Efforts.FirstOrDefault(o =>
+        o != row.Effort && !participants.Any(p => p.Effort == o && p.AssignedSkills.Select(s => s.FilePath)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(row.AssignedSkills.Select(s => s.FilePath))));
 
     private void DuplicateCandidate(object sender, RoutedEventArgs e)
     {
         if (participants.Count >= MaxProposals || sender is not FrameworkElement { DataContext: LabParticipant row }) return;
         var idx = participants.IndexOf(row);
-        if (idx < 0) return;
-        participants.Insert(idx + 1, new(providerChoices, skills, row.Candidate, UpdateParticipants));
+        if (idx < 0 || row.Effort == null) return;
+        LabCandidate variant;
+        if (NextEffort(row) is { } effort)
+            variant = LabParticipant.CandidateFor(effort) with { Skills = row.Candidate.Skills };
+        else
+        {
+            var sets = participants.Where(p => p.Effort == row.Effort).Select(p => p.Candidate.Skills ?? []).ToArray();
+            var paths = SkillPickerDialog.PickVariant(Window.GetWindow(view), row.Effort.Model, skills, sets);
+            if (paths == null) return;
+            variant = row.Candidate with { Skills = paths };
+        }
+        participants.Insert(idx + 1, new(providerChoices, skills, variant, UpdateParticipants));
         UpdateParticipants();
     }
 
@@ -360,10 +356,10 @@ internal sealed partial class LabEditorController
         var firstHasSkills = participants.Count > 0 && participants[0].HasSkills;
         var canDup = ready && !loading && participants.Count < MaxProposals;
         for (var i = 0; i < participants.Count; i++)
-            participants[i].SetSlotMeta(i, firstHasSkills, canDup);
+            participants[i].SetSlotMeta(i, firstHasSkills, canDup && (skills.Length > 0 || NextEffort(participants[i]) is not null));
         view.ModelsCountText.Text = $"{participants.Count} de {MaxProposals}";
         candidateIssue = CandidateIssue();
-        view.AddButton.IsEnabled = canDup;
+        view.AddButton.IsEnabled = canDup && NextParticipant() is not null;
         view.SaveButton.IsEnabled = ready && !loading;
         UpdateSummary();
     }

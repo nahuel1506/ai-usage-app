@@ -142,10 +142,9 @@ internal sealed partial class LabEditorController
         parentSlot = slot;
         view.SourceBox.Text = source;
         UpdateSummary();
-        view.BasePicker.Visibility = id.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        view.BaseHint.Text = id.Length == 0
-            ? "Al terminar, se crea una subcarpeta separada por propuesta (A, B, …)."
-            : $"Continuás desde la propuesta {slot}. Elegí otra carpeta para cambiar de base.";
+        view.BasePicker.Visibility = id.Length == 0 && source.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        view.BaseHint.Visibility = id.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        view.BaseHint.Text = id.Length > 0 ? $"Continuás desde la propuesta {slot}." : "";
         _ = RefreshProjectSkillsAsync(source);
     }
 

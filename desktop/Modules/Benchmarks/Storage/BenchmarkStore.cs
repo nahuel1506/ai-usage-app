@@ -230,7 +230,7 @@ internal static partial class BenchmarkStore
             reading.ObservedDrop?.ToString("0.####", CultureInfo.InvariantCulture) ?? reading.Status;
 
         var sb = new StringBuilder();
-        sb.AppendLine("Fecha,ID,Proveedor,Plan,Pool,Tarea,Modelo,Esfuerzo,Skills,HashSkills,Modo,CLI,Resultado,Criterios,Evaluacion,Bajo5h,BajoSemanal,Llamadas,Tokens,TokensCache,CacheHitPct,DuracionMs");
+        sb.AppendLine("Fecha,ID,Proveedor,Plan,Pool,Tarea,Modelo,Esfuerzo,Skills,HashSkills,Modo,CLI,Resultado,Criterios,Evaluacion,Bajo5h,BajoSemanal,Llamadas,Tokens,TokensCache,CacheHitPct,DuracionMs,CalidadPct");
         foreach (var run in runs.OrderByDescending(r => r.Attempt.Sent))
         {
             var a = run.Attempt;
@@ -260,6 +260,7 @@ internal static partial class BenchmarkStore
                 a.CachedTokens?.ToString(CultureInfo.InvariantCulture) ?? "",
                 a.CacheHitPct?.ToString("0.##", CultureInfo.InvariantCulture) ?? "",
                 a.DurationMs.ToString(CultureInfo.InvariantCulture),
+                run.IsOptimization ? BenchmarkLeaderboardEngine.RunScorePct(run)?.ToString(CultureInfo.InvariantCulture) ?? "" : "",
             ];
             sb.AppendLine(string.Join(",", cols.Select(CsvEscape)));
         }
@@ -384,7 +385,8 @@ internal static partial class BenchmarkStore
             {
                 if (raw is null || string.IsNullOrWhiteSpace(raw.Task) || raw.Attempt is null ||
                     string.IsNullOrWhiteSpace(raw.Attempt.Provider) || string.IsNullOrWhiteSpace(raw.Attempt.Model) ||
-                    raw.Attempt.Sent == default || raw.RunStatus == BenchmarkRun.Running)
+                    raw.Attempt.Sent == default || raw.RunStatus == BenchmarkRun.Running ||
+                    raw.Evaluation?.QualityPct != null && (!raw.IsOptimization || raw.Evaluation.ValidQuality is null))
                 {
                     invalid++;
                     continue;

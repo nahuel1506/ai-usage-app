@@ -50,10 +50,6 @@ internal static class ChatPromptRows
         var effort = turn.Rows("reasoningEfforts").Where(v => v.ValueKind == JsonValueKind.String)
             .Select(v => v.GetString()).Where(v => !string.IsNullOrWhiteSpace(v) && v != "unspecified")
             .Select(EffortLabel).Distinct().ToArray();
-        var calls = turn.Count("observedRequests");
-        var totalTokens = turn.Count("tokensObserved") ?? 0;
-        var tokenSamples = turn.Count("tokenSamples") ?? 0;
-        var tokens = tokenSamples == 0 ? "—" : ShortNumber(totalTokens) + (tokenSamples < calls ? " · parcial" : "");
         var running = turn.Text("status") == "end-unobserved";
 
         var shortQuota = shortSlice.ValueKind == JsonValueKind.Object
@@ -76,11 +72,19 @@ internal static class ChatPromptRows
 
         var duration = turn.Count("durationMs");
         if (duration < 0 || duration >= TimeSpan.MaxValue.TotalMilliseconds) duration = null;
+        // Use calls inside this window for usage, but retain the entire turn for the technical detail.
+        var slice = (weekly ? weeklyImpact.Turn : shortSlice).Get("usage");
+        var usage = filtered && slice.ValueKind == JsonValueKind.Object ? slice : turn;
+        var calls = usage.Count("observedRequests");
+        var totalTokens = usage.Count("tokensObserved") ?? 0;
+        var tokenSamples = usage.Count("tokenSamples") ?? 0;
+        var tokens = tokenSamples == 0 ? "—" : ShortNumber(totalTokens) + (tokenSamples < calls ? " · parcial" : "");
+        var price = ApiPriceCoverage.Read(usage);
         return new InteractionRow(
             turn.Text("reference") ?? "", time, time is { } stamp ? LocalTime(stamp) : "—",
             label, suffix, InteractionAnalyticsService.JoinLabels(turn, "configuredModels"), effort.Length == 0 ? "—" : string.Join(", ", effort),
-            calls, tokens, totalTokens, turn.Get("apiCost").Number("usd"), shortQuota, weeklyQuota,
-            weekly, duration, turn);
+            calls, tokens, totalTokens, price.Usd, shortQuota, weeklyQuota,
+            weekly, duration, turn) { PartialCost = price.IsPartial, ApiCost = usage.Get("apiCost") };
     }
 
     private static PromptQuotaCell QuotaCell(JsonElement impact, bool running, string window)
@@ -97,17 +101,18 @@ internal static class ChatPromptRows
             "observed" or "partial" => "Parcial",
             _ => "Sin lectura",
         };
+        var accountDelta = shared && !crossedReset ? impact.Number("accountDeltaPp") ?? rawDelta : null;
         var explanation = status switch
         {
             "Reinicio" => "El turno cruzó un reinicio. Elegí cada ventana para consultar su tramo por separado.",
             "Medida" => "Hay lecturas comparables antes y después del turno. No se detectó otra actividad local.",
-            "Compartida" => "Hubo actividad simultánea." + (rawDelta.HasValue ? $" La cuenta bajó {Percent(rawDelta)} en conjunto." : ""),
+            "Compartida" => "Hay varios turnos entre las lecturas." + (accountDelta.HasValue ? $" La cuenta bajó {Percent(accountDelta)} en conjunto. No se suma al prompt." : ""),
             "Parcial" when fluctuated && impact.Get("before").Text("source") == "agy-cli" =>
                 "Las lecturas de Antigravity fluctuaron. Se muestra la baja neta del tramo medido.",
             "Parcial" when fluctuated => "La cuota fluctuó levemente. Se muestra la baja neta del tramo con lecturas.",
             "Parcial" => "Se pudo medir un tramo del turno.",
             _ when impact.Text("status") == "coverage-incomplete" => "Faltan registros locales en ese tramo para atribuir la baja.",
-            _ when impact.Text("status") == "discontinuity" => "Las lecturas cruzan un reinicio sin muestras previas o un cambio de cuenta.",
+            _ when impact.Text("status") == "discontinuity" => "Las lecturas no son comparables por un reinicio, cambio de cuenta o salto del saldo.",
             _ when running => "El turno sigue en curso y faltan lecturas comparables.",
             _ => "Faltan dos lecturas comparables para calcular la baja.",
         };
@@ -119,9 +124,13 @@ internal static class ChatPromptRows
             && impact.Get("before").Text("source") is "app-server" or "rollout"
             ? "\nNota: Codex reporta la cuota en enteros de 1 %, por lo que 0 % o 1 % puede arrastrar fracción de turnos previos."
             : "";
-        var displayText = delta.HasValue ? Percent(delta) : status;
+        if (QuotaEstimate.Read(impact) is { } estimate)
+            return new(null, estimate.Amount, "Estimada",
+                $"{window} · {estimate.Amount} del prompt\n{estimate.Hint}\nCuenta · {Percent(accountDelta)} en conjunto{readings}",
+                IsShared: true, AccountDelta: accountDelta, Estimate: estimate);
+        var displayText = accountDelta.HasValue ? $"Cuenta {Percent(accountDelta)}" : delta.HasValue ? Percent(delta) : status;
         var statusLabel = status == "Medida" ? "Completa" : status;
         return new PromptQuotaCell(delta, displayText, status, $"{window} · {statusLabel}\n{explanation}{readings}{integerWeekNote}", IsShared: shared,
-            CrossedReset: crossedReset);
+            CrossedReset: crossedReset, AccountDelta: accountDelta);
     }
 }

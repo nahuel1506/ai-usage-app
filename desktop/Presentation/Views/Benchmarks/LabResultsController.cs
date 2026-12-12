@@ -57,12 +57,12 @@ internal sealed partial class LabResultsController
             ? $"{candidate.Model} · {EffortLabel(candidate.Effort)} · " +
                 (candidate.Skills is { Length: > 0 } skills ? $"{skills.Length} skills" : "Sin skills")
             : "";
-        public ProposalMetric[] Metrics => metrics;
-        public bool HasMetrics => metrics.Length > 0;
+        public ProposalMetric[] Metrics { get; set; } = metrics;
+        public bool HasMetrics => Metrics.Length > 0;
+        public bool Chosen { get; set; }
         public bool ShowsFiles => !reviewOnly && CanVote && HasFiles;
         public bool ShowsNoFiles => !reviewOnly && CanVote && !HasFiles;
         public string ChangesCaption => result.Files.Length == 1 ? "1 archivo · Ver cambios" : $"{result.Files.Length} archivos · Ver cambios";
-        public FileRow[] FilePreview => ShowsFiles ? result.Files.Take(4).Select(DescribeFile).ToArray() : [];
         public string Error => blind ? "La ejecución falló. El detalle estará disponible después de votar." : result.Error;
         public string ChecksTitle => VerificationSummary(result, heading: true);
         public IEnumerable<CheckRow> Tests => result.Checks.Select(check => DescribeCheck(check,
@@ -193,8 +193,9 @@ internal sealed partial class LabResultsController
         view.Notice.Visibility = Visibility.Collapsed;
         var project = Path.GetFileName(Path.TrimEndingDirectorySeparator(current.Spec.Source));
         var title = current.Spec.Name;
-        view.Title.Text = string.IsNullOrEmpty(project) || title.Equals(project, StringComparison.OrdinalIgnoreCase)
-            || title.StartsWith(project + " · ", StringComparison.OrdinalIgnoreCase) ? title : $"{project} · {title}";
+        view.Title.Text = string.IsNullOrWhiteSpace(title) || title.Length > 72 && !string.IsNullOrWhiteSpace(project)
+            ? project : title;
+        if (string.IsNullOrWhiteSpace(view.Title.Text)) view.Title.Text = "Prueba de proyecto";
         var mode = current.Spec.Mode == "session" ? "Sesión de Codex" : "Modo controlado";
         view.Revision.Text = current.Hash is { Length: > 0 } hash
             ? $"{mode} · Huella de la copia {hash[..Math.Min(hash.Length, 12)]}" : mode;
@@ -215,16 +216,17 @@ internal sealed partial class LabResultsController
         var entries = current.Results.Where(r => !current.Spec.ReviewOnly || r.Slot != "Original")
             .OrderBy(r => r.Slot == "Original").ThenBy(r => r.Slot)
             .Select(r => new Proposal(r, original, blind, current.Spec.ReviewOnly, CanSaveCopies,
-                manual && r.Slot != "Original" ? ManualMetrics(r, blind) : [])).ToArray();
+                manual && !blind && r.Slot != "Original" ? ManualMetrics(r) : [])).ToArray();
         var proposals = entries.Where(x => !x.Original).ToArray();
         var available = proposals.Where(x => x.CanVote).ToArray();
+        foreach (var proposal in proposals) proposal.Chosen = proposal.Slot == current.Review?.Vote;
+        AlignMetrics(proposals);
         view.Proposals.ItemsSource = proposals;
         view.UpdateProposalColumns();
         view.Comparison.Visibility = proposals.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         view.EvidenceScope.Text = Scope();
-        view.CopyInstructions.Visibility = manual && CanSaveCopies ? Visibility.Visible : Visibility.Collapsed;
-        view.EvidenceScope.Visibility = view.CopyInstructions.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
-        view.InlineQuotaHint.Visibility = manual && current.Results.Any(r => r.Slot != "Original" &&
+        view.EvidenceScope.Visibility = manual ? Visibility.Collapsed : Visibility.Visible;
+        view.InlineQuotaHint.Visibility = manual && !blind && current.Results.Any(r => r.Slot != "Original" &&
             (!string.IsNullOrWhiteSpace(r.ShortQuota) || !string.IsNullOrWhiteSpace(r.WeekQuota)))
             ? Visibility.Visible : Visibility.Collapsed;
         view.RepeatButton.Visibility = blind || Running ? Visibility.Collapsed : Visibility.Visible;
@@ -232,12 +234,16 @@ internal sealed partial class LabResultsController
             current.Created.LocalDateTime.ToString("dd/MM/yyyy HH:mm"), current.Status, current.Spec.Category,
             blind ? "A ciegas" : null,
         }.Where(x => !string.IsNullOrWhiteSpace(x)));
+        view.EditReview.Visibility = current.Review != null && !Running && HasProposals ? Visibility.Visible : Visibility.Collapsed;
+        view.ReviewNote.Text = string.Join(Environment.NewLine,
+            new[] { manual && !blind ? Difference() : null, current.Review?.Notes }.Where(t => !string.IsNullOrWhiteSpace(t)));
+        view.ReviewNote.Visibility = string.IsNullOrWhiteSpace(view.ReviewNote.Text) ? Visibility.Collapsed : Visibility.Visible;
         view.Verdict.Text = current.Review?.Vote switch
         {
             "tie" => "Empate",
             "none" => "Ninguna propuesta",
             { } slot => $"Elegiste {slot}",
-            _ => ""
+            _ => Running ? "En curso" : !HasProposals ? "Sin entregas disponibles" : blind ? "Evaluación a ciegas" : "Evaluación pendiente"
         };
 
         swapping = true;
@@ -265,6 +271,10 @@ internal sealed partial class LabResultsController
 
         view.ChangesTab.Visibility = !current.Spec.ReviewOnly && available.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         view.TestsTab.Visibility = current.Results.Any(r => r.Checks.Length > 0) ? Visibility.Visible : Visibility.Collapsed;
+        view.FilesAction.Visibility = view.ChangesTab.Visibility == Visibility.Visible && !available.Any(p => p.HasFiles)
+            ? Visibility.Visible : Visibility.Collapsed;
+        view.TestsAction.Visibility = view.TestsTab.Visibility;
+        view.PreviewAction.Visibility = view.PreviewTab.Visibility;
         var details = view.DetailTabs.Items.OfType<TabItem>().Where(x => x.Visibility == Visibility.Visible).ToArray();
         view.TechnicalDetails.Visibility = details.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (details.Length == 1)
@@ -299,9 +309,7 @@ internal sealed partial class LabResultsController
         if (sender is not Button { DataContext: Proposal { ShowsFiles: true } proposal } ||
             !view.FileProposalPicker.Items.Contains(proposal)) return;
         view.FileProposalPicker.SelectedItem = proposal;
-        view.DetailTabs.SelectedItem = view.ChangesTab;
-        view.TechnicalDetails.IsExpanded = true;
-        view.TechnicalDetails.BringIntoView();
+        view.Review(view.ChangesTab);
     }
 
     private void SelectSide(object sender, SelectionChangedEventArgs e)
@@ -412,7 +420,7 @@ internal sealed partial class LabResultsController
         view.OpenCopiesButton.Visibility = copies is null ? Visibility.Collapsed : Visibility.Visible;
         view.OpenCopiesButton.ToolTip = copies;
         view.OpenCopiesButton.IsEnabled = view.SaveCopiesButton.IsEnabled = CanSaveCopies && !exporting;
-        view.Proposals.IsEnabled = !exporting;
+        view.Proposals.IsEnabled = view.ReviewRail.IsEnabled = !exporting;
         view.DiscardButton.IsEnabled = !Running && !exporting;
     }
 

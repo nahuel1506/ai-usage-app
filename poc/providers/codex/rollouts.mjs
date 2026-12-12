@@ -142,7 +142,14 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
   let omittedRequests = 0;
   let activeTurnId = null;
 
-  function add(line) {
+  // A fork replays its parent's history at spawn time. The ordinal counts all
+  // JSONL records, including metadata and large items skipped by the fast path.
+  let inherited = isSubagent && Number.isSafeInteger(meta?.subagent_history_start_ordinal)
+    ? meta.subagent_history_start_ordinal : 0;
+  function add(input) {
+    if (inherited > 0) { inherited--; return; }
+    if (!input || (Buffer.isBuffer(input) && !bufferMightBeRelevant(input))) return;
+    const line = typeof input === 'string' ? input : input.toString('utf8');
     if (!line.trim()) return;
     const event = parseLine(line);
     if (!event) {
@@ -309,10 +316,6 @@ async function appendSession(state, path, size) {
   let parts = [];
   let length = 0;
   let cursor = state.cursor;
-  function feedBuffer(buf) {
-    if (!bufferMightBeRelevant(buf)) return;
-    state.reader.add(buf.toString('utf8'));
-  }
   try {
     for await (const chunk of stream) {
       let start = 0;
@@ -320,8 +323,9 @@ async function appendSession(state, path, size) {
         const piece = chunk.subarray(start, end);
         const totalLen = length + piece.length;
         if (totalLen <= MAX_SESSION_LINE) {
-          feedBuffer(parts.length ? Buffer.concat([...parts, piece]) : piece);
+          state.reader.add(parts.length ? Buffer.concat([...parts, piece]) : piece);
         } else {
+          state.reader.add(null);
           state.skippedLines++;
         }
         cursor += totalLen + 1;
@@ -338,7 +342,7 @@ async function appendSession(state, path, size) {
       }
     }
     if (compressed && length) {
-      if (length <= MAX_SESSION_LINE) feedBuffer(Buffer.concat(parts));
+      if (length <= MAX_SESSION_LINE) state.reader.add(Buffer.concat(parts));
       else state.skippedLines++;
     }
   } finally {

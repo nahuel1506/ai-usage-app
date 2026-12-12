@@ -16,12 +16,13 @@ public partial class BenchmarkValueTabView : UserControl
 
     private (string Key, string? Account)? planContext;
 
-    internal void SetPlanContext(string key, string? account)
+    internal bool SetPlanContext(string key, string? account)
     {
-        if (planContext == (key, account)) return;
+        if (planContext == (key, account)) return false;
         planContext = (key, account);
         OtherPlanPrice.Clear();
         SuccessfulTasks.Clear();
+        return true;
     }
 
     private void UpdateThreshold(object sender, TextChangedEventArgs args) => PlanThreshold.Text = ThresholdText();

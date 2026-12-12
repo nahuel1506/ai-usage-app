@@ -38,6 +38,18 @@
     <DataTemplate x:Key="ModelPickerTemplate">
         <TextBlock Text="{Binding}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
     </DataTemplate>
+    <DataTemplate x:Key="BenchmarkProviderChoice">
+        <StackPanel Orientation="Horizontal" ToolTip="{Binding Label}" AutomationProperties.Name="{Binding Label}">
+            <Image local:Ui.BrandMarkKey="{Binding IconKey}" Width="15" Height="15" VerticalAlignment="Center"
+                   RenderOptions.BitmapScalingMode="HighQuality"/>
+            <TextBlock x:Name="SelectedName" Text="{Binding Label}" Visibility="Collapsed" VerticalAlignment="Center" Margin="6,0,0,0"/>
+        </StackPanel>
+        <DataTemplate.Triggers>
+            <DataTrigger Binding="{Binding IsSelected, RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
+                <Setter TargetName="SelectedName" Property="Visibility" Value="Visible"/>
+            </DataTrigger>
+        </DataTemplate.Triggers>
+    </DataTemplate>
     <DataTemplate x:Key="BrandedChoiceTemplate">
         <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
             <Image local:Ui.BrandMarkKey="{Binding IconKey}" Width="14" Height="14" Margin="0,0,7,0"

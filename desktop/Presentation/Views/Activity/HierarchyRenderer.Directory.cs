@@ -8,11 +8,13 @@ using static QuotaLab.Core.Formatting.Formatters;
 
 namespace QuotaLab.Presentation.Views.Activity;
 
+internal enum DirectoryOrder { Recent, Quota, Api }
+
 internal sealed class ActivityDirectoryState
 {
     internal PaginatorState Entries { get; } = new(5);
     internal PaginatorState Models { get; } = new(8);
-    internal bool RecentFirst { get; set; }
+    internal DirectoryOrder Order { get; set; }
 
     internal void Reset()
     {

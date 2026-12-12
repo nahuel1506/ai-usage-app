@@ -1,0 +1,77 @@
+<UserControl x:Class="QuotaLab.Presentation.Views.Activity.PromptInspectorView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             AutomationProperties.Name="Detalle del prompt" VerticalAlignment="Top">
+    <UserControl.Resources>
+        <Style x:Key="Glyph" TargetType="Path">
+            <Setter Property="Width" Value="16"/>
+            <Setter Property="Height" Value="16"/>
+            <Setter Property="Stroke" Value="{DynamicResource TextMuted}"/>
+            <Setter Property="StrokeThickness" Value="1.5"/>
+            <Setter Property="StrokeLineJoin" Value="Round"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+        </Style>
+        <Style x:Key="Divider" TargetType="Border">
+            <Setter Property="BorderThickness" Value="0,1,0,0"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtle}"/>
+            <Setter Property="Margin" Value="0,14,0,12"/>
+        </Style>
+    </UserControl.Resources>
+    <Border Background="{DynamicResource BgCanvas}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="16,10,16,14">
+        <StackPanel>
+            <DockPanel>
+                <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                    <Button x:Name="Previous" Style="{StaticResource TitleIconButton}" ToolTip="Prompt anterior" AutomationProperties.Name="Prompt anterior">
+                        <Path Style="{StaticResource Glyph}" Data="{StaticResource IconChevronRightGeo}" Margin="0">
+                            <Path.LayoutTransform><RotateTransform Angle="-90"/></Path.LayoutTransform>
+                        </Path>
+                    </Button>
+                    <Button x:Name="Next" Style="{StaticResource TitleIconButton}" ToolTip="Prompt siguiente" AutomationProperties.Name="Prompt siguiente">
+                        <Path Style="{StaticResource Glyph}" Data="{StaticResource IconChevronRightGeo}" Margin="0">
+                            <Path.LayoutTransform><RotateTransform Angle="90"/></Path.LayoutTransform>
+                        </Path>
+                    </Button>
+                    <Button x:Name="Close" Style="{StaticResource TitleIconButton}" ToolTip="Cerrar detalle (Esc)" AutomationProperties.Name="Cerrar detalle">
+                        <Path Style="{StaticResource Glyph}" Data="{StaticResource IconWinCloseGeo}" Width="10" Height="10" Margin="0"/>
+                    </Button>
+                </StackPanel>
+                <Path Style="{StaticResource Glyph}" Data="{StaticResource IconChatGeo}"/>
+                <TextBlock x:Name="Stamp" Style="{StaticResource Meta}" VerticalAlignment="Center"/>
+            </DockPanel>
+            <TextBlock Text="{Binding Label}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" FontSize="14" FontWeight="SemiBold"
+                       MaxHeight="100" Margin="0,6,0,0" ToolTip="{Binding Label}"/>
+            <StackPanel x:Name="Limits">
+                <Border Style="{StaticResource Divider}"/>
+                <UniformGrid Rows="1">
+                    <StackPanel x:Name="Five">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource Glyph}" Data="{StaticResource IconClockGeo}"/>
+                            <TextBlock Text="5 horas" Style="{StaticResource Meta}"/>
+                        </StackPanel>
+                        <TextBlock x:Name="FiveAmount" FontWeight="SemiBold" Margin="0,4,0,0"/>
+                    </StackPanel>
+                    <StackPanel x:Name="Week">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource Glyph}" Data="{StaticResource IconCalendarGeo}"/>
+                            <TextBlock Text="Semanal" Style="{StaticResource Meta}"/>
+                        </StackPanel>
+                        <TextBlock x:Name="WeekAmount" FontWeight="SemiBold" Margin="0,4,0,0"/>
+                    </StackPanel>
+                </UniformGrid>
+                <TextBlock x:Name="Method" Style="{StaticResource Meta}" Margin="0,6,0,0" TextWrapping="Wrap"/>
+            </StackPanel>
+            <Border Style="{StaticResource Divider}"/>
+            <StackPanel Orientation="Horizontal">
+                <Path Style="{StaticResource Glyph}" Data="{StaticResource IconDollarGeo}"/>
+                <TextBlock Text="Equivalente API" Style="{StaticResource Meta}"/>
+            </StackPanel>
+            <TextBlock x:Name="Cost" FontSize="19" FontWeight="SemiBold" Margin="0,4,0,0" ToolTip="{Binding ApiHint}"/>
+            <Grid x:Name="Bar" Height="7" Margin="0,10,0,5"/>
+            <StackPanel x:Name="Breakdown"/>
+            <Border Style="{StaticResource Divider}"/>
+            <StackPanel x:Name="Metrics"/>
+            <Button x:Name="FullDetail" Style="{StaticResource SubtleAccentButton}" Content="Datos técnicos" HorizontalAlignment="Left"
+                    ToolTip="Ver mensajes, cronología y llamadas" Margin="0,14,0,0"/>
+        </StackPanel>
+    </Border>
+</UserControl>

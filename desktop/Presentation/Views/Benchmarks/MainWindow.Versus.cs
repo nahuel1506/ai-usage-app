@@ -13,6 +13,7 @@ using QuotaLab.Modules.Benchmarks.Execution;
 using QuotaLab.Modules.Benchmarks.Storage;
 using QuotaLab.Presentation.Charts;
 using QuotaLab.Presentation.Shared;
+using QuotaLab.Presentation.Views.Benchmarks;
 using static QuotaLab.Core.Formatting.Formatters;
 using SkillMode = QuotaLab.Modules.Benchmarks.Domain.BenchmarkSkillMode;
 
@@ -62,7 +63,6 @@ public partial class MainWindow
     private bool updatingVersusFilters;
 
     private bool IsVersusVisible => BenchmarksPanel.RunningTab;
-    private bool IsValueTabVisible => BenchmarksPanel.ValueTab;
 
     private bool AnySlotUsesSkills => versusSlots.Any(s => s.SkillPaths.Count > 0);
 
@@ -78,12 +78,6 @@ public partial class MainWindow
         }
         return [.. list];
     }
-
-    private (VersusOption Option, SkillMode SkillMode)[] ConfiguredVersusSlots(bool includeHistory = false) =>
-        ConfiguredVersusSlotEntries(includeHistory).Select(s => (s.Option, s.Slot.SkillMode)).ToArray();
-
-    private VersusOption[] ConfiguredVersusOptions(bool includeHistory = false) =>
-        ConfiguredVersusSlots(includeHistory).Select(s => s.Option).ToArray();
 
     private void SelectBenchmarkTab(object sender, SelectionChangedEventArgs e)
     {
@@ -116,29 +110,61 @@ public partial class MainWindow
         RenderVersus();
     }
 
+    private VersusOption? NextContender(VersusOption[] options)
+    {
+        var used = versusSlots.Where(s => s.SkillMode != SkillMode.With)
+            .Select(s => s.OptionKey).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var models = options.Where(o => versusSlots.Any(s => o.Key == s.OptionKey))
+            .Select(o => (o.Provider, o.Model)).ToHashSet();
+        return options.Where(o => !used.Contains(o.Key))
+            .OrderBy(o => models.Contains((o.Provider, o.Model)))
+            .ThenBy(o => versusSlots.Any(s => s.OptionKey == o.Key))
+            .FirstOrDefault();
+    }
+
+    private VersusOption? NextEffort(VersusSlotState source, VersusOption[] options)
+    {
+        var active = options.FirstOrDefault(o => o.Key == source.OptionKey);
+        if (active is null) return null;
+        return options.FirstOrDefault(o => o.Provider == active.Provider && o.Model == active.Model &&
+            o.EffortRaw != active.EffortRaw && !versusSlots.Any(s => s.OptionKey == o.Key));
+    }
+
+    private VersusOption[] RunnableOptions() => versusOptions
+        .Where(o => o.VariantId is not null && CanRunProvider(o.Provider)).ToArray();
+
     private void AddVersusContender(object sender, RoutedEventArgs e)
     {
         if (benchmarkSuiteRunning || versusSlots.Count >= VersusEngine.SlotLetters.Length) return;
-        var used = new HashSet<string>(versusSlots.Select(s => s.OptionKey ?? ""), StringComparer.OrdinalIgnoreCase);
-        var main = ConfiguredVersusOptions().FirstOrDefault();
-        var available = versusOptions.Where(o => o.VariantId is not null && CanRunProvider(o.Provider) && !used.Contains(o.Key)).ToArray();
-        var next = available.FirstOrDefault(o => main is not null && o.FamilyKey == main.FamilyKey && o.Model == main.Model)
-            ?? available.FirstOrDefault(o => o.Provider == main?.Provider)
-            ?? available.FirstOrDefault()
-            ?? main;
-        if (next is null) return;
+        if (NextContender(RunnableOptions()) is not { } next) return;
         versusSlots.Add(new VersusSlotState { OptionKey = next.Key });
         SaveBenchmarkPreferences();
         RenderVersus();
     }
 
-    private void DuplicateVersusContender(int index)
+    private void AddEffortVariant(int index)
     {
         if (benchmarkSuiteRunning || versusSlots.Count >= VersusEngine.SlotLetters.Length) return;
         if (index < 0 || index >= versusSlots.Count) return;
         var src = versusSlots[index];
-        var clone = new VersusSlotState { OptionKey = src.OptionKey };
-        clone.SetSkills(src.SkillPaths, src.CompareAB);
+        var clone = new VersusSlotState();
+        if (NextEffort(src, RunnableOptions()) is { } effort)
+        {
+            clone.OptionKey = effort.Key;
+            clone.SetSkills(src.SkillPaths, src.CompareAB);
+        }
+        else
+        {
+            var active = versusOptions.FirstOrDefault(o => o.Key == src.OptionKey);
+            if (active == null) return;
+            var existing = versusSlots.Where(s => s.OptionKey == src.OptionKey).ToArray();
+            var sets = existing.Select(s => s.SkillPaths.ToArray()).ToList();
+            if (existing.Any(s => s.CompareAB)) sets.Add([]);
+            var paths = SkillPickerDialog.PickVariant(this, active.Model, AvailableBenchmarkSkills(), sets.ToArray());
+            if (paths == null) return;
+            clone.OptionKey = src.OptionKey;
+            clone.SetSkills(paths);
+        }
         versusSlots.Insert(index + 1, clone);
         SaveBenchmarkPreferences();
         RenderVersus();
@@ -235,7 +261,7 @@ public partial class MainWindow
         var weeklyCal = BenchmarkWeeklyCalibration.BuildMap(runs.Where(IsCurrentBenchmark), analyticsMap, providers[ProviderKind.Codex].AccountScope);
 
         versusOptions = VersusEngine.CollectOptions(analyticsMap, runs, versusLiveCatalogs);
-        var available = versusOptions.Where(option => option.VariantId is not null && CanRunProvider(option.Provider)).ToArray();
+        var available = RunnableOptions();
         if (available.Length > 0)
         {
             TryRestoreSavedVersusSlots(available);

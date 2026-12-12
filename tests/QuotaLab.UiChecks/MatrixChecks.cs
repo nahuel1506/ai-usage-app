@@ -62,8 +62,12 @@ internal static class MatrixChecks
         var weekly = Trial("Semanal", "sol", 8, -1, 2, plan: "Free");
         CheckNavigation([.. variants, weekly with { Attempt = weekly.Attempt with { Short = BenchmarkReading.Unavailable } }]);
         var empty = BenchmarkMatrix.Build([], null);
-        if (empty.Length != 0 || new BenchmarkResultsTabView() is not { AnalysisTabs.SelectedIndex: 0 })
+        var results = new BenchmarkResultsTabView();
+        if (empty.Length != 0 || results.AnalysisTabs.SelectedItem != results.MatrixTab)
             throw new InvalidOperationException("La matriz debe abrirse como vista inicial aun sin ejecuciones.");
+        if (!results.AnalysisTabs.Items.Cast<TabItem>().SequenceEqual(
+                [results.MatrixTab, results.BmRankingTab, results.BenchmarkRunsTab]))
+            throw new InvalidOperationException("Resultados solo debe montar la matriz, la clasificación y los registros.");
     }
 
     private static void CheckChart(BenchmarkMatrix matrix)

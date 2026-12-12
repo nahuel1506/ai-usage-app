@@ -41,7 +41,6 @@ public partial class MainWindow
         excludedLeaderboardEfforts.Clear();
         bmLeaderboardPager.Reset();
         bmRunsPager.Reset();
-        bmDeltaPager.Reset();
         recentRunsScope = "all";
         if (imported)
         {
@@ -76,7 +75,6 @@ public partial class MainWindow
         if (ReferenceEquals(sender, ResultsUi.BenchmarkFilterTask)) resultBatchIds = [];
         bmLeaderboardPager.Reset();
         bmRunsPager.Reset();
-        bmDeltaPager.Reset();
         lbDetailOpen = false;
         bmDetailOpen = false;
         if (!ShowingImportedResults) SaveBenchmarkPreferences();
@@ -281,8 +279,12 @@ public partial class MainWindow
             estimateHistory = [];
             estimateByTask = null;
             lastLeaderboardEntries = [];
-            if (BenchmarksUi.BmLibraryTab.IsSelected) BenchmarksUi.Library.ShowNotice("No se pudo leer el historial local de benchmarks.");
-            if (BenchmarksUi.BmJournalTab.IsSelected) RenderExperimentJournal([], "No se pudo leer el historial de pruebas.");
+            if (BenchmarksUi.BmLibraryTab.IsSelected)
+            {
+                BenchmarksUi.Library.History.Update([], [], [], benchmarkApiCosts, benchmarkPriceRevision);
+                BenchmarksUi.Library.ShowNotice("No se pudo leer el historial local de benchmarks.");
+            }
+            if (BenchmarksUi.BmDetailTab.IsSelected) RenderExperimentJournal([], "No se pudo leer el historial de pruebas.");
             ResultsUi.BenchmarkStatus.Text = "No se pudo leer el registro local de benchmarks.";
             ResultsUi.BenchmarkStatus.Visibility = Visibility.Visible;
             return;
@@ -321,7 +323,7 @@ public partial class MainWindow
             RestoreBenchmarkPreferences();
             var savedBm = AppSettings.Load().Benchmarks;
             var currentTaskId = (RunUi.BenchmarkTaskPicker.SelectedItem as TaskTemplate)?.Id ?? savedBm.LastTaskId;
-            var updatedTasks = BenchmarkCatalog.GetEnriched(local.Where(IsCurrentBenchmark), task => task.CanRunIsolated && !task.IsCustom &&
+            var updatedTasks = BenchmarkCatalog.GetEnriched(local.Where(IsCurrentBenchmark), task => task.CanRunIsolated &&
                 (providers[ProviderKind.Codex].Detected || providers[ProviderKind.ClaudeCode].Detected && !task.UsesDocker || task.SupportsAntigravity));
             if (RunUi.BenchmarkTaskPicker.ItemsSource is not TaskTemplate[] existingTasks || !existingTasks.SequenceEqual(updatedTasks))
             {
@@ -354,13 +356,20 @@ public partial class MainWindow
 
         UpdateBenchmarkTaskDetails();
         RefreshPendingQueueBanner();
-        if (BenchmarksUi.BmJournalTab.IsSelected)
+        BenchmarksUi.Library.PendingButton.Visibility = VisibleWhen(!benchmarkSuiteRunning && RunUi.PendingQueueBanner.Visibility == Visibility.Visible);
+        _ = EnsureBenchmarkApiCostsAsync(local);
+        if (BenchmarksUi.BmDetailTab.IsSelected)
         {
             RenderExperimentJournal(local);
             return;
         }
-        if (BenchmarksUi.BmLibraryTab.IsSelected) return;
-        _ = EnsureBenchmarkApiCostsAsync(local);
+        if (BenchmarksUi.BmLibraryTab.IsSelected)
+        {
+            var projects = GetLabJournal().Select(ExperimentJournal.Project).OrderByDescending(p => p.Created).ToArray();
+            BenchmarksUi.Library.History.Update(local, local.Where(IsCurrentBenchmark).ToArray(), projects,
+                benchmarkApiCosts, benchmarkPriceRevision);
+            return;
+        }
         if (isResultsTab)
         {
             UpdateRecentScopeButtons();
@@ -370,38 +379,21 @@ public partial class MainWindow
                 : $"Lote del {rows.Min(r => r.Attempt.Sent).ToLocalTime():dd/MM HH:mm}  ×";
             ResultsUi.BenchmarkFilterTask.Visibility = VisibleWhen(resultBatchIds.Length == 0);
             RenderBenchmarkLeaderboard(rows, local);
-            RenderBenchmarkRunsAndDeltas(rows, providerName);
-            ResultsUi.EnsureVisibleAnalysis();
+            RenderBenchmarkRuns(rows, providerName);
         }
-        if (IsValueTabVisible) RenderBenchmarkValueTab();
     }
 
-    private void RenderBenchmarkRunsAndDeltas(BenchmarkRun[] allRows, string providerName)
+    private void RenderBenchmarkRuns(BenchmarkRun[] allRows, string providerName)
     {
         var windows = ResultWindows(allRows);
         var show5h = benchmarkAxisMode != "api" && windows.HasFiveHours;
         var showWeek = benchmarkAxisMode != "api" && windows.HasWeekly;
         var showApi = benchmarkAxisMode == "api";
-        ResultsUi.DeltaShortCol.Visibility = ResultsUi.RecentShortCol.Visibility = ResultsUi.DriftShortCol.Visibility = VisibleWhen(show5h);
-        ResultsUi.DeltaWeekCol.Visibility = ResultsUi.RecentWeekCol.Visibility = ResultsUi.DriftWeekCol.Visibility = VisibleWhen(showWeek);
-        ResultsUi.DeltaApiCol.Visibility = ResultsUi.RecentApiCol.Visibility = ResultsUi.DriftApiCol.Visibility = VisibleWhen(showApi);
+        ResultsUi.RecentShortCol.Visibility = VisibleWhen(show5h);
+        ResultsUi.RecentWeekCol.Visibility = VisibleWhen(showWeek);
+        ResultsUi.RecentApiCol.Visibility = VisibleWhen(showApi);
 
-        // Los pares A/B necesitan ambas condiciones, incluso si la tabla filtra por una de ellas.
         var taskFilter = ResultsUi.BenchmarkFilterTask.SelectedItem as string;
-        var analysisRuns = FilterLeaderboardModelEffort(BenchmarkExecutionService.FilterRuns(allRows, taskFilter, 0));
-        var deltas = BenchmarkLeaderboardEngine.ComputeSkillDeltas(analysisRuns, ResultApiCosts, lastWeeklyCalibration);
-        ResultsUi.BenchmarkSkillDeltaHistory.Visibility = deltas.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (ResultsUi.BenchmarkSkillDeltaHeaderText is not null)
-            ResultsUi.BenchmarkSkillDeltaHeaderText.Text = $"Impacto de skills · {deltas.Length} {(deltas.Length == 1 ? "par A/B" : "pares A/B")}";
-        var (deltaPage, _) = bmDeltaPager.Slice(deltas);
-        ResultsUi.BenchmarkSkillDeltaGrid.ItemsSource = deltaPage;
-        Paginator.RenderBar(ResultsUi.BmDeltaPagerBar, ResultsUi.BmDeltaPager, ResultsUi.BmDeltaPageInfo, deltas.Length, bmDeltaPager, Paginator.CompactTableSizes, RenderBenchmarks);
-
-        var driftRows = BenchmarkLeaderboardEngine.ComputeVersionDrift(analysisRuns, ResultApiCosts, lastWeeklyCalibration);
-        ResultsUi.BenchmarkDriftCard.Visibility = driftRows.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        if (ResultsUi.BenchmarkDriftHeaderText is not null)
-            ResultsUi.BenchmarkDriftHeaderText.Text = $"Evolución por fecha y versión · {driftRows.Length} {(driftRows.Length == 1 ? "serie" : "series")}";
-        ResultsUi.BenchmarkDriftGrid.ItemsSource = driftRows;
 
         ResultsUi.BenchmarkStatus.Text = ShowingImportedResults || benchmarkCandidate?.Provider != providerName
             ? ""

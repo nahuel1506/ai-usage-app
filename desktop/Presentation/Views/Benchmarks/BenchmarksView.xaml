@@ -11,37 +11,18 @@
         <ControlTemplate x:Key="SinglePane" TargetType="TabControl">
             <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent" ClipToBounds="True"/>
         </ControlTemplate>
-        <Style x:Key="ResultNavigation" TargetType="TabControl" BasedOn="{StaticResource ChatTabs}">
-            <Style.Triggers>
-                <Trigger Property="SelectedIndex" Value="0">
-                    <Setter Property="Template" Value="{StaticResource SinglePane}"/>
-                </Trigger>
-            </Style.Triggers>
-        </Style>
     </UserControl.Resources>
     <Grid Background="{DynamicResource BgSurface}">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto"/>
             <RowDefinition/>
-            <RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <Border x:Name="Navigation" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,0,1" Padding="14,7">
             <WrapPanel VerticalAlignment="Center">
                 <Button x:Name="LibraryButton" Content="Biblioteca" Style="{StaticResource BenchmarkLink}"
-                        local:Ui.HeaderIcon="{StaticResource IconLayersGeo}" Click="OpenLibrary"/>
-                <Button x:Name="JournalButton" Content="Experimentos" Style="{StaticResource BenchmarkLink}"
-                        local:Ui.HeaderIcon="{StaticResource IconListGeo}" Click="OpenJournal"/>
-                <Button x:Name="CompareButton" Content="Comparar" Style="{StaticResource BenchmarkLink}" Margin="5,0,0,0"
-                        local:Ui.HeaderIcon="{StaticResource IconCompareGeo}" Click="OpenResults"/>
+                        local:Ui.HeaderIcon="{StaticResource IconArrowLeftGeo}" Click="OpenLibrary"/>
                 <Button x:Name="TrackingButton" Content="En curso" Style="{StaticResource BenchmarkLink}" Margin="6,0,0,0"
                         local:Ui.HeaderIcon="{StaticResource IconPulseGeo}" Click="Track" Visibility="Collapsed"/>
-                <StackPanel x:Name="Sources" Orientation="Horizontal" Visibility="Collapsed">
-                    <Border Width="1" Background="{DynamicResource BorderSubtle}" Margin="11,6"/>
-                    <Button x:Name="LocalButton" Content="Análisis detallado" Style="{StaticResource BenchmarkLink}"
-                            local:Ui.HeaderIcon="{StaticResource IconBarChartGeo}" Click="OpenAnalysis"/>
-                    <Button x:Name="CommunityButton" Content="Comunidad" Style="{StaticResource BenchmarkLink}" Margin="4,0,0,0"
-                            local:Ui.HeaderIcon="{StaticResource IconCommunityGeo}" Click="OpenCommunity"/>
-                </StackPanel>
             </WrapPanel>
         </Border>
         <TabControl x:Name="BenchmarksTabControl" Grid.Row="1" SelectionChanged="SelectBenchmarkTab" SelectedIndex="0"
@@ -49,7 +30,7 @@
             <TabItem x:Name="BmLibraryTab" Header="Biblioteca">
                 <bm:BenchmarkLibraryView x:Name="Library"/>
             </TabItem>
-            <TabItem x:Name="BmJournalTab" Header="Experimentos">
+            <TabItem x:Name="BmDetailTab" Header="Detalle">
                 <bm:ExperimentJournalView x:Name="Journal"/>
             </TabItem>
             <TabItem x:Name="BmRunTab" Header="Pruebas" local:Ui.HeaderIcon="{StaticResource IconPlayGeo}">
@@ -63,23 +44,7 @@
                     <bm:BenchmarkResultsTabView x:Name="ResultsTab"/>
                 </ScrollViewer>
             </TabItem>
-            <TabItem x:Name="BmCommunityTab" Header="Comunidad" local:Ui.HeaderIcon="{StaticResource IconCommunityGeo}">
-                <bm:CommunityView x:Name="CommunityTab" Margin="18,10,18,0"/>
-            </TabItem>
-            <TabItem x:Name="BmValueTab" Header="Equivalencia del plan" local:Ui.HeaderIcon="{StaticResource IconDollarGeo}">
-                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <bm:BenchmarkValueTabView x:Name="ValueTab" Margin="18,14"/>
-                </ScrollViewer>
-            </TabItem>
         </TabControl>
-        <Border x:Name="JournalFooter" Grid.Row="2" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0"
-                Background="{DynamicResource BgCanvas}" Padding="10,5">
-            <DockPanel LastChildFill="False">
-                <Button x:Name="PlanButton" Content="Mi plan" DockPanel.Dock="Right" Style="{StaticResource BenchmarkLink}"
-                        local:Ui.HeaderIcon="{StaticResource IconDollarGeo}" Click="OpenPlan" ToolTip="Equivalencia y calibración del plan"/>
-                <Button x:Name="FilesButton" Content="Importar y exportar" DockPanel.Dock="Right" Style="{StaticResource BenchmarkLink}"
-                        local:Ui.HeaderIcon="{StaticResource IconDownloadGeo}" Click="OpenFiles"/>
-            </DockPanel>
-        </Border>
+
     </Grid>
 </UserControl>

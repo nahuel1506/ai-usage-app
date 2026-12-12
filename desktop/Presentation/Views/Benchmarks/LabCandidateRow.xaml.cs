@@ -5,7 +5,6 @@ namespace QuotaLab.Presentation.Views.Benchmarks;
 
 public partial class LabCandidateRow : UserControl
 {
-    internal const double CompactWidth = 860;
     public event RoutedEventHandler? RemoveRequested;
     public event RoutedEventHandler? DuplicateRequested;
     public event RoutedEventHandler? CopyFromFirstRequested;
@@ -14,22 +13,12 @@ public partial class LabCandidateRow : UserControl
     public LabCandidateRow()
     {
         InitializeComponent();
+        ModelRow.Configure(Badge, ProviderPicker, ModelPicker, EffortField, SkillsField, Actions);
     }
 
     private void RemoveRow(object sender, RoutedEventArgs e) => RemoveRequested?.Invoke(this, e);
     private void DuplicateRow(object sender, RoutedEventArgs e) => DuplicateRequested?.Invoke(this, e);
     private void CopyFromFirst(object sender, RoutedEventArgs e) => CopyFromFirstRequested?.Invoke(this, e);
-
-    private void FitRow(object sender, SizeChangedEventArgs e)
-    {
-        if (!e.WidthChanged) return;
-        var narrow = e.NewSize.Width < CompactWidth;
-        EffortWidth.Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
-        Grid.SetRow(EffortField, narrow ? 1 : 0);
-        Grid.SetColumn(EffortField, narrow ? 1 : 3);
-        Grid.SetColumnSpan(EffortField, narrow ? 4 : 1);
-        EffortField.Margin = narrow ? new Thickness(0, 8, 0, 0) : new Thickness(0, 0, 10, 0);
-    }
 
     private void OpenSkillPicker(object sender, RoutedEventArgs e)
     {

@@ -52,7 +52,6 @@ public partial class MainWindow
                 RefreshOverview();
                 DrawVisibleCharts();
                 ProcessQuotaAlertsAndTray(sample);
-                if (ResultsUi.Decisions.IsVisible) decisionController?.RefreshBalance();
                 if (IsValueTabVisible && provider == valueProvider) RenderBenchmarkValueTab();
             }
             if (state.Recording && state.Active is { } proc && !state.Stopping && !state.ManualRefreshPending)
@@ -386,7 +385,7 @@ public partial class MainWindow
 
                 var indexedItems = itemsForTask.Select((it, idx) => (Item: it, Index: idx)).ToArray();
                 var lanes = indexedItems.GroupBy(x => (x.Item.Kind, x.Item.QuotaPool.ToLowerInvariant())).ToArray();
-                var parallel = !template.UsesDocker && queue.Parallel && lanes.Length > 1;
+                var parallel = !template.UsesDocker && !template.IsHard51 && queue.Parallel && lanes.Length > 1;
 
                 AppendBenchmarkLog($"{taskPrefix}{taskCustomSpec?.TaskId ?? template.Id} · {itemsForTask.Length} corridas · "
                     + (parallel ? $"{lanes.Length} grupos de cuota en paralelo" : "Ejecución en serie"));
@@ -395,8 +394,8 @@ public partial class MainWindow
                 Directory.CreateDirectory(taskStage);
                 foreach (var tr in liveTrialTrackers)
                 {
-                    tr.SupportsMidRunPause = !template.UsesDocker;
-                    tr.PauseFlagPath = template.UsesDocker ? null : Path.Combine(taskStage, $"pause-{tr.Index}.flag");
+                    tr.SupportsMidRunPause = !template.UsesDocker && !template.IsHard51;
+                    tr.PauseFlagPath = !tr.SupportsMidRunPause ? null : Path.Combine(taskStage, $"pause-{tr.Index}.flag");
                     SyncTrialPauseFlag(tr, benchmarkAllPaused || tr.PausedByUser);
                 }
                 var prereqs = await BenchmarkExecutionService.PreparePrereqsAsync(
@@ -542,7 +541,7 @@ public partial class MainWindow
             RenderLiveProgressStrip();
 
             RefreshPendingQueueBanner();
-            if (MountedBenchmarks?.CommunityTab.IsVisible == true) community?.Refresh();
+            if (MountedBenchmarks?.Library.Community.IsVisible == true) community?.Refresh();
             else if (activePage == "benchmarks") RenderBenchmarks();
         }
     }

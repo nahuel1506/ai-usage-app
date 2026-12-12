@@ -25,169 +25,26 @@ public partial class BenchmarkRunTabView : UserControl
     private void SettingsPopupClosed(object? sender, EventArgs e) =>
         Selector.SetIsSelected(SettingsToggle, false);
 
-    internal void AddContenderCard(
-        Border badge,
-        ComboBox providerPicker,
-        ComboBox modelPicker,
-        Control effortPicker,
-        string runsCaption,
-        Button duplicateBtn,
-        Button? removeBtn,
-        Button skillsBtn,
-        FrameworkElement skillsChipsHost,
-        Button? copyFromABtn,
-        CheckBox abCheck)
+    internal void AddModelRow(Border badge, LabChoiceList provider, ComboBox model, Control effort,
+        Button variant, Button? remove, Button skillsButton, FrameworkElement selectedSkills,
+        Button? copySkills, CheckBox compare)
     {
-        var card = new Border
-        {
-            CornerRadius = new CornerRadius(10),
-            BorderThickness = new Thickness(1),
-            Margin = new Thickness(0, 0, 0, 10),
-        };
-        card.SetResourceReference(Border.BackgroundProperty, "BgCanvas");
-        card.SetResourceReference(Border.BorderBrushProperty, "BorderSubtle");
-
-        var root = new StackPanel();
-
-        // Top row: badge + branded provider combo + branded model combo + effort pills + runs pill + duplicate + remove
-        var topHost = new Grid { Margin = new Thickness(14, 10, 12, 10) };
-        topHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        topHost.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        topHost.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-        topHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0.82, GridUnitType.Star), MinWidth = 112, MaxWidth = 180 });
-        topHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.25, GridUnitType.Star), MinWidth = 128, MaxWidth = 290 });
-        topHost.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        topHost.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        badge.Width = 26;
-        badge.Height = 26;
-        badge.VerticalAlignment = VerticalAlignment.Center;
-        badge.Margin = new Thickness(0, 0, 10, 0);
-        Grid.SetColumn(badge, 0);
-        topHost.Children.Add(badge);
-
-        providerPicker.VerticalAlignment = VerticalAlignment.Center;
-        providerPicker.Margin = new Thickness(0, 0, 8, 0);
-        Grid.SetColumn(providerPicker, 1);
-        topHost.Children.Add(providerPicker);
-
-        modelPicker.VerticalAlignment = VerticalAlignment.Center;
-        modelPicker.Margin = new Thickness(0, 0, 10, 0);
-        Grid.SetColumn(modelPicker, 2);
-        topHost.Children.Add(modelPicker);
-
-        var effortWrap = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 10, 0),
-        };
-        effortWrap.Children.Add(effortPicker);
-        Grid.SetColumn(effortWrap, 3);
-        topHost.Children.Add(effortWrap);
-
-        var actions = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Right,
-        };
-        var runsPill = new Border
-        {
-            CornerRadius = new CornerRadius(99),
-            Padding = new Thickness(8, 2.5, 8, 2.5),
-            Margin = new Thickness(0, 0, 6, 0),
-            VerticalAlignment = VerticalAlignment.Center,
-        };
-        runsPill.SetResourceReference(Border.BackgroundProperty, "BgSurfaceAlt");
-        var runsText = new TextBlock
-        {
-            Text = runsCaption,
-            FontSize = 11.5,
-            Style = (Style)FindResource("Meta"),
-        };
-        runsPill.Child = runsText;
-        actions.Children.Add(runsPill);
-        actions.Children.Add(duplicateBtn);
-        if (removeBtn is not null) actions.Children.Add(removeBtn);
-        Grid.SetColumn(actions, 4);
-        topHost.Children.Add(actions);
-
-        // Integrated bottom strip: per-model skills button + removable chips + copy from A + individual A/B toggle
-        var skillsStrip = new Border
-        {
-            CornerRadius = new CornerRadius(0, 0, 9, 9),
-            BorderThickness = new Thickness(0, 1, 0, 0),
-            Padding = new Thickness(14, 8, 14, 8),
-        };
-        skillsStrip.SetResourceReference(Border.BackgroundProperty, "BgSurfaceAlt");
-        skillsStrip.SetResourceReference(Border.BorderBrushProperty, "BorderSubtle");
-
-        var stripGrid = new Grid();
-        stripGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        stripGrid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
-        stripGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        stripGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
-
-        var leftSkills = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
-        skillsBtn.Margin = new Thickness(0, 0, 8, 0);
-        skillsBtn.VerticalAlignment = VerticalAlignment.Center;
-        leftSkills.Children.Add(skillsBtn);
-        skillsChipsHost.VerticalAlignment = VerticalAlignment.Center;
-        leftSkills.Children.Add(skillsChipsHost);
-        Grid.SetColumn(leftSkills, 0);
-        stripGrid.Children.Add(leftSkills);
-
-        var rightSkills = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            VerticalAlignment = VerticalAlignment.Center,
-            HorizontalAlignment = HorizontalAlignment.Right,
-            Margin = new Thickness(10, 0, 0, 0),
-        };
-        if (copyFromABtn is not null)
-        {
-            copyFromABtn.Margin = new Thickness(0, 0, 10, 0);
-            rightSkills.Children.Add(copyFromABtn);
-        }
-        abCheck.VerticalAlignment = VerticalAlignment.Center;
-        rightSkills.Children.Add(abCheck);
-        Grid.SetColumn(rightSkills, 1);
-        stripGrid.Children.Add(rightSkills);
-
-        skillsStrip.Child = stripGrid;
-
-        root.Children.Add(topHost);
-        root.Children.Add(skillsStrip);
-        card.Child = root;
-
-        // Responsive layout: drop effort pills and A/B strip cleanly on narrower windows.
-        void Layout(bool narrow)
-        {
-            topHost.ColumnDefinitions[3].Width = narrow ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
-            Grid.SetRow(effortWrap, narrow ? 1 : 0);
-            Grid.SetColumn(effortWrap, narrow ? 1 : 3);
-            Grid.SetColumnSpan(effortWrap, narrow ? 4 : 1);
-            effortWrap.Margin = narrow ? new Thickness(0, 8, 0, 0) : new Thickness(0, 0, 10, 0);
-
-            Grid.SetRow(rightSkills, narrow ? 1 : 0);
-            Grid.SetColumn(rightSkills, narrow ? 0 : 1);
-            Grid.SetColumnSpan(rightSkills, narrow ? 2 : 1);
-            rightSkills.HorizontalAlignment = narrow ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-            rightSkills.Margin = narrow ? new Thickness(0, 7, 0, 0) : new Thickness(10, 0, 0, 0);
-        }
-
-        const double compactWidth = 940;
-        var compact = VersusPickersGrid.ActualWidth > 0 && VersusPickersGrid.ActualWidth < compactWidth;
-        Layout(compact);
-        card.SizeChanged += (_, e) =>
-        {
-            if (!e.WidthChanged) return;
-            var narrow = e.NewSize.Width < compactWidth;
-            if (compact != narrow) Layout(compact = narrow);
-        };
-
-        VersusPickersGrid.Children.Add(card);
+        var row = new BenchmarkModelRow();
+        var skills = new WrapPanel();
+        skillsButton.Margin = new Thickness(0, 0, 6, 0);
+        skills.Children.Add(skillsButton);
+        skills.Children.Add(selectedSkills);
+        if (copySkills is not null) skills.Children.Add(copySkills);
+        compare.Margin = new Thickness(4, 4, 4, 4);
+        compare.VerticalAlignment = VerticalAlignment.Center;
+        skills.Children.Add(compare);
+        var actions = new StackPanel { Orientation = Orientation.Horizontal };
+        actions.Children.Add(variant);
+        if (remove is not null) actions.Children.Add(remove);
+        row.Configure(badge, provider, model, effort, skills, actions);
+        var line = new Border { BorderThickness = new Thickness(0, 1, 0, 0), Child = row };
+        line.SetResourceReference(Border.BorderBrushProperty, "BorderSubtle");
+        VersusPickersGrid.Children.Add(line);
     }
 
     internal event RoutedEventHandler? AddVersusContenderRequested;

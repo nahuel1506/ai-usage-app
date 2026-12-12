@@ -116,15 +116,14 @@ internal sealed partial class LabEditorController
         var source = view.SourceBox.Text.Trim();
         view.ProjectButton.Content = source.Length == 0 ? "Elegir carpeta" : "Cambiar";
         var copies = participants.Count == 1 ? "1 copia independiente" : $"{participants.Count} copias independientes";
-        var blindTag = view.Blind.IsChecked == true ? "Votación a ciegas" : "Modelos visibles";
-        var runtimeTag = UseDockerMode ? "Docker activo" : "Sin Docker";
+        var runtimeTag = UseDockerMode ? "Docker" : "Prueba local";
         view.SummaryCount.Text = participants.Count switch
         {
             0 when ready && !loading => "Agregá un modelo para iniciar la prueba.",
             0 => "",
             _ => source.Length == 0
-                ? $"{copies} · {blindTag} · {runtimeTag}"
-                : $"{copies} de {ProjectName(source)} · {blindTag} · {runtimeTag}",
+                ? $"{copies} · {runtimeTag}"
+                : $"{copies} de {ProjectName(source)} · {runtimeTag}",
         };
         var issue = CandidateError;
         if (view.CandidateWarning.Text.Length > 0 && view.Message.Text == view.CandidateWarning.Text && view.Message.Text != issue)

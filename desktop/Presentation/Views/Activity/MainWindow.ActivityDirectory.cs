@@ -134,7 +134,8 @@ public partial class MainWindow
             benchmarkRuns: activityHistory,
             onOpenBenchmarks: () => SelectPage("benchmarks"),
             onOpenProject: SelectProjectFromExplorer,
-            modelHistory: Current.CurrentAnalytics.Get("modelHistory30d"));
+            modelHistory: Current.CurrentAnalytics.Get("modelHistory30d"),
+            accountUsage: activeProvider == ProviderKind.Codex ? Current.CurrentAnalytics.Get("accountUsage") : default);
         RenderActivityWindows(windows, minutes, projectFilter);
         RenderAccountQuotaKpi(minutes);
     }

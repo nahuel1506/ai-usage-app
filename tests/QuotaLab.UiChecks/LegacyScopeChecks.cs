@@ -60,8 +60,8 @@ internal static class LegacyScopeChecks
             if (results.BenchmarkLeaderboardGrid.Items.Count != 1 || results.BenchmarkRunsGrid.Items.Count != 1
                 || !results.BenchmarkFilterTask.Items.Contains("externa") || results.BenchmarkFilterTask.Items.Contains("propia")
                 || results.BenchmarkRunDetailCard.Visibility == Visibility.Visible
-                || results.DecisionTab.Visibility == Visibility.Visible || results.BmUnitApiBtn.Visibility == Visibility.Visible)
-                throw new InvalidOperationException("Importados heredó filtros, detalles, costos o decisiones personales.");
+                || results.BmUnitApiBtn.Visibility == Visibility.Visible)
+                throw new InvalidOperationException("Importados heredó filtros, detalles o costos personales.");
             CheckExports(window, "externa");
 
             Open(view.BmRunTab);

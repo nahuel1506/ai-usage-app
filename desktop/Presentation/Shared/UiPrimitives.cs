@@ -258,10 +258,16 @@ internal static class Ui
         string.Equals(run.RunStatus, "Tiempo agotado", StringComparison.OrdinalIgnoreCase)
         || (run.Evaluation?.Method?.Contains("tiempo agotado", StringComparison.OrdinalIgnoreCase) == true);
 
+    internal static string QualityScore(BenchmarkRun run) =>
+        BenchmarkLeaderboardEngine.RunScorePct(run) is { } score
+            ? score.ToString("0.##", Locale) + " / 100" : "Sin puntaje";
+
     internal static (string Text, Brush Color) FormatVerdict(BenchmarkRun run)
     {
         var scoreSuffix = run.Evaluation is { Completed: { } c, Total: > 0 } ? $" ({c}/{run.Evaluation.Total})" : "";
         var timedOut = IsTimeoutRun(run);
+        if (run.IsOptimization && !timedOut && run.Evaluation is { Completed: int valid, Total: > 0 } evaluation)
+            return ($"Calidad {QualityScore(run)} · {valid}/{evaluation.Total} válidos", Theme("TextPrimary"));
         var isVisual = IsVisualOrManualGrading(run);
         var text = run.Passed switch
         {

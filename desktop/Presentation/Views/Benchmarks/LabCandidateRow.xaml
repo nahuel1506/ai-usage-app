@@ -2,138 +2,81 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:QuotaLab.Presentation.Shared"
-             xmlns:bm="clr-namespace:QuotaLab.Presentation.Views.Benchmarks"
-             SizeChanged="FitRow">
+             xmlns:bm="clr-namespace:QuotaLab.Presentation.Views.Benchmarks">
     <UserControl.Resources>
         <BooleanToVisibilityConverter x:Key="VisibleIf"/>
     </UserControl.Resources>
-    <Border Background="{DynamicResource BgCanvas}" BorderBrush="{DynamicResource BorderSubtle}"
-            BorderThickness="1" CornerRadius="10" Margin="0,0,0,10">
-        <StackPanel>
-            <!-- Top Row: Badge + Branded Provider + Branded Model + Effort Pills + Duplicate/Remove -->
-            <Grid Margin="14,10,12,10">
-                <Grid.ColumnDefinitions>
-                    <ColumnDefinition Width="Auto"/>
-                    <ColumnDefinition Width="0.82*" MinWidth="112" MaxWidth="180"/>
-                    <ColumnDefinition Width="1.25*" MinWidth="128" MaxWidth="290"/>
-                    <ColumnDefinition x:Name="EffortWidth" Width="*"/>
-                    <ColumnDefinition Width="Auto"/>
-                </Grid.ColumnDefinitions>
-                <Grid.RowDefinitions>
-                    <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
-                </Grid.RowDefinitions>
-
-                <Border Width="26" Height="26" CornerRadius="6" Background="{DynamicResource BgSurfaceAlt}"
-                        VerticalAlignment="Center" Margin="0,0,10,0">
-                    <TextBlock Text="{Binding SlotLetter}" FontWeight="SemiBold" FontSize="12"
-                               HorizontalAlignment="Center" VerticalAlignment="Center"
-                               local:Ui.ForegroundKey="{Binding BadgeForegroundKey}"/>
-                </Border>
-
-                <ComboBox x:Name="ProviderPicker" Grid.Column="1" Margin="0,0,8,0" VerticalAlignment="Center"
-                          MinHeight="30" Padding="8,4" FontSize="12.5"
-                          ItemsSource="{Binding Providers}" SelectedItem="{Binding SelectedProvider, Mode=TwoWay}"
-                          ItemTemplate="{StaticResource BrandedChoiceTemplate}" TextSearch.TextPath="Label"
-                          AutomationProperties.Name="{Binding ProviderAutomationName}" ToolTip="{Binding SelectedProvider.Label}"/>
-
-                <ComboBox x:Name="ModelPicker" Grid.Column="2" Margin="0,0,10,0" VerticalAlignment="Center"
-                          MinHeight="30" Padding="8,4" FontSize="12.5"
-                          ItemsSource="{Binding Models}" SelectedItem="{Binding Selected, Mode=TwoWay}"
-                          ItemTemplate="{StaticResource BrandedChoiceTemplate}" TextSearch.TextPath="Label"
-                          AutomationProperties.Name="{Binding ModelAutomationName}" ToolTip="{Binding Selected.Label}"/>
-
-                <StackPanel x:Name="EffortField" Grid.Column="3" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
-                    <bm:LabChoiceList x:Name="EffortList" ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort, Mode=TwoWay}"
-                                      Style="{StaticResource InlineChoices}" DisplayMemberPath="EffortLabel"
-                                      AutomationProperties.Name="{Binding EffortAutomationName}"/>
-                </StackPanel>
-
-                <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
-                    <Button x:Name="DuplicateButton" Style="{StaticResource TitleIconButton}" Width="28" Height="28" Padding="0"
-                            IsEnabled="{Binding CanDuplicate}" Click="DuplicateRow"
-                            ToolTip="Duplicar esta configuración para comparar otro esfuerzo o conjunto de skills"
-                            AutomationProperties.Name="{Binding DuplicateAutomationName}">
-                        <Path Data="{StaticResource IconCopyGeo}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                              StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                              Width="14.5" Height="14.5" Stretch="Uniform"/>
-                    </Button>
-                    <Button x:Name="RemoveButton" Style="{StaticResource TitleIconButton}" Width="28" Height="28" Padding="0" Margin="2,0,0,0"
-                            ToolTip="Quitar esta configuración" AutomationProperties.Name="{Binding RemoveAutomationName}" Click="RemoveRow">
-                        <Path Data="{StaticResource IconTrashGeo}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                              StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                              Width="14.5" Height="14.5" Stretch="Uniform"/>
-                    </Button>
-                </StackPanel>
-            </Grid>
-
-            <!-- Integrated Bottom Skills Strip -->
-            <Border Background="{DynamicResource BgSurfaceAlt}" BorderBrush="{DynamicResource BorderSubtle}"
-                    BorderThickness="0,1,0,0" CornerRadius="0,0,9,9" Padding="14,8">
-                <DockPanel LastChildFill="True">
-                    <Button x:Name="CopyFromFirstButton" DockPanel.Dock="Right" Content="Copiar de A"
-                            Style="{StaticResource SegmentButton}" Padding="7,2" FontSize="11.5" Margin="10,0,0,0"
-                            VerticalAlignment="Center" Click="CopyFromFirst"
-                            Visibility="{Binding CanCopyFromFirst, Converter={StaticResource VisibleIf}}"
-                            ToolTip="Copiar el conjunto de skills elegido en Modelo A"/>
-                    <WrapPanel x:Name="SkillsField" VerticalAlignment="Center">
-                        <Button x:Name="PickSkillsButton" Content="{Binding SkillsButtonCaption}" Click="OpenSkillPicker"
-                                HorizontalAlignment="Left" Padding="10,4" FontSize="12" Margin="0,0,8,0" VerticalAlignment="Center"
-                                local:Ui.HeaderIcon="{StaticResource IconBoltGeo}" ContentTemplate="{StaticResource ActionCaption}"
-                                AutomationProperties.Name="{Binding SkillsAutomationName}" ToolTip="Abrir catálogo para elegir una o varias skills">
-                            <Button.Style>
-                                <Style TargetType="Button" BasedOn="{StaticResource {x:Type Button}}">
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding HasSkills}" Value="True">
-                                            <Setter Property="Background" Value="{DynamicResource BgSurfaceTint}"/>
-                                            <Setter Property="BorderBrush" Value="{DynamicResource BorderTint}"/>
-                                            <Setter Property="Foreground" Value="{DynamicResource AccentPrimary}"/>
-                                            <Setter Property="FontWeight" Value="SemiBold"/>
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </Button.Style>
-                        </Button>
-                        <TextBlock Text="Sin skills" FontSize="12" VerticalAlignment="Center">
-                            <TextBlock.Style>
-                                <Style TargetType="TextBlock" BasedOn="{StaticResource Meta}">
-                                    <Setter Property="Visibility" Value="Visible"/>
-                                    <Style.Triggers>
-                                        <DataTrigger Binding="{Binding HasSkills}" Value="True">
-                                            <Setter Property="Visibility" Value="Collapsed"/>
-                                        </DataTrigger>
-                                    </Style.Triggers>
-                                </Style>
-                            </TextBlock.Style>
-                        </TextBlock>
-                        <ItemsControl ItemsSource="{Binding AssignedSkills}" VerticalAlignment="Center">
-                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                            <ItemsControl.ItemTemplate>
-                                <DataTemplate>
-                                    <Button ToolTip="{Binding Hint}" Click="RemoveSkill" Margin="0,2,5,2" Padding="7,2" FontSize="11.5"
-                                            Style="{StaticResource SegmentButton}" AutomationProperties.Name="{Binding RemoveLabel}">
-                                        <StackPanel Orientation="Horizontal">
-                                            <Ellipse Width="6" Height="6" Margin="0,0,5,0" Fill="{DynamicResource AccentSuccess}" VerticalAlignment="Center">
-                                                <Ellipse.Style>
-                                                    <Style TargetType="Ellipse">
-                                                        <Setter Property="Visibility" Value="Collapsed"/>
-                                                        <Style.Triggers>
-                                                            <DataTrigger Binding="{Binding IsProject}" Value="True">
-                                                                <Setter Property="Visibility" Value="Visible"/>
-                                                            </DataTrigger>
-                                                        </Style.Triggers>
-                                                    </Style>
-                                                </Ellipse.Style>
-                                            </Ellipse>
-                                            <TextBlock Text="{Binding Caption}" VerticalAlignment="Center"/>
-                                        </StackPanel>
-                                    </Button>
-                                </DataTemplate>
-                            </ItemsControl.ItemTemplate>
-                        </ItemsControl>
-                    </WrapPanel>
-                </DockPanel>
+    <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0">
+        <bm:BenchmarkModelRow x:Name="ModelRow">
+            <Border x:Name="Badge" CornerRadius="6" Background="{DynamicResource BgSurfaceAlt}">
+                <TextBlock Text="{Binding SlotLetter}" FontWeight="SemiBold" FontSize="12"
+                           HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource TextMuted}"/>
             </Border>
-        </StackPanel>
+            <bm:LabChoiceList Style="{StaticResource InlineChoices}" x:Name="ProviderPicker" Margin="0,0,8,0" VerticalAlignment="Center"
+                      MinHeight="30" Padding="8,4" FontSize="12.5"
+                      ItemsSource="{Binding Providers}" SelectedItem="{Binding SelectedProvider, Mode=TwoWay}"
+                      ItemTemplate="{StaticResource BenchmarkProviderChoice}" TextSearch.TextPath="Label"
+                      AutomationProperties.Name="{Binding ProviderAutomationName}"/>
+
+            <ComboBox x:Name="ModelPicker" Margin="0,0,10,0" VerticalAlignment="Center"
+                      MinHeight="30" Padding="8,4" FontSize="12.5"
+                      ItemsSource="{Binding Models}" SelectedItem="{Binding Selected, Mode=TwoWay}"
+                      ItemTemplate="{StaticResource BrandedChoiceTemplate}" TextSearch.TextPath="Label"
+                      AutomationProperties.Name="{Binding ModelAutomationName}" ToolTip="{Binding Selected.Label}"/>
+
+            <StackPanel x:Name="EffortField" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
+                <bm:LabChoiceList x:Name="EffortList" ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort, Mode=TwoWay}"
+                                  Style="{StaticResource InlineChoices}" DisplayMemberPath="EffortLabel"
+                                  AutomationProperties.Name="{Binding EffortAutomationName}"/>
+            </StackPanel>
+
+            <StackPanel x:Name="Actions" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
+                <Button x:Name="DuplicateButton" Style="{StaticResource TitleIconButton}" Width="28" Height="28" Padding="0"
+                        IsEnabled="{Binding CanDuplicate}" Click="DuplicateRow"
+                        ToolTip="Probar otro esfuerzo o, si ya están todos, otra combinación de skills"
+                        AutomationProperties.Name="{Binding DuplicateAutomationName}">
+                    <Path Data="{StaticResource IconCopyGeo}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          Width="14.5" Height="14.5" Stretch="Uniform"/>
+                </Button>
+                <Button x:Name="RemoveButton" Style="{StaticResource TitleIconButton}" Width="28" Height="28" Padding="0" Margin="2,0,0,0"
+                        ToolTip="Quitar esta configuración" AutomationProperties.Name="{Binding RemoveAutomationName}" Click="RemoveRow">
+                    <Path Data="{StaticResource IconTrashGeo}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
+                          StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                          Width="14.5" Height="14.5" Stretch="Uniform"/>
+                </Button>
+            </StackPanel>
+
+            <WrapPanel x:Name="SkillsField">
+                <Button x:Name="PickSkillsButton" Content="{Binding SkillsButtonCaption}" Click="OpenSkillPicker"
+                        Padding="10,4" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center" MinWidth="85"
+                        local:Ui.HeaderIcon="{StaticResource IconBoltGeo}" ContentTemplate="{StaticResource ActionCaption}"
+                        AutomationProperties.Name="{Binding SkillsAutomationName}" ToolTip="Elegí skills para esta fila o para todas">
+                    <Button.Style>
+                        <Style TargetType="Button" BasedOn="{StaticResource SegmentButton}">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding HasSkills}" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource AccentPrimary}"/>
+                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Button.Style>
+                </Button>
+                <ItemsControl ItemsSource="{Binding VisibleSkills}" VerticalAlignment="Center">
+                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Button ToolTip="{Binding Hint}" Click="RemoveSkill" Margin="0,2,5,2" Padding="7,2" FontSize="11.5"
+                                    Content="{Binding Caption}" Style="{StaticResource SegmentButton}" AutomationProperties.Name="{Binding RemoveLabel}"/>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <Button Content="Copiar de A" Style="{StaticResource SegmentButton}" Padding="7,2" FontSize="11.5"
+                        VerticalAlignment="Center" Click="CopyFromFirst"
+                        Visibility="{Binding CanCopyFromFirst, Converter={StaticResource VisibleIf}}"
+                        ToolTip="Copiar las skills de A"/>
+            </WrapPanel>
+        </bm:BenchmarkModelRow>
     </Border>
 </UserControl>

@@ -23,12 +23,24 @@ public partial class MainWindow
             var period = HierarchyRenderer.WindowSelection(w, minutes);
             if (period.Key == key) activityWindows[activeProvider] = period;
             var account = period.CalendarWeek ? null : w.Number("usedPct");
-            var usage = projectFilter is null ? account : HierarchyRenderer.ProjectUsage(w, weekly, projectFilter);
-            var empty = projectFilter is not null && usage is null && HierarchyRenderer.WindowProjects(w, weekly, projectFilter).Length == 0;
-            var hint = projectFilter is not null && account.HasValue ? "Cuenta · " + Percent(account) + " usado" : "";
-            if (period.CalendarWeek) hint = "Semana de calendario sin lectura oficial";
-            periods[i] = new(period.Key, period.Label, period.Start, period.End, HierarchyRenderer.IsCurrent(w),
-                weekly, usage, hint, empty);
+            var measured = account;
+            double? estimate = null;
+            var empty = false;
+            var hints = new List<string>();
+            if (projectFilter is not null)
+            {
+                var projects = HierarchyRenderer.WindowProjects(w, weekly, projectFilter);
+                empty = projects.Length == 0;
+                measured = HierarchyRenderer.MeasuredUsage(projects, weekly);
+                var estimatedPp = projects.Sum(p => p.Number(weekly ? "estimatedWeekPp" : "estimated5hPp") ?? 0);
+                if (estimatedPp > 0) estimate = estimatedPp;
+                if (account.HasValue) hints.Add("Cuenta · " + Percent(account) + " usado");
+                AddQuotaParts(hints, measured, estimate);
+                if (projects.Any(p => p.Number(weekly ? "partialWeekPp" : "partial5hPp") > 0)) hints.Add("Medición parcial");
+            }
+            if (period.CalendarWeek) hints.Add("Semana de calendario sin lectura oficial");
+            periods[i] = new(period.Key, period.Label, period.Start, period.End, period.IsCurrent,
+                weekly, measured, string.Join(Environment.NewLine, hints), empty, estimate);
         }
         void Select(string id)
         {
@@ -53,6 +65,13 @@ public partial class MainWindow
             .Select(t => t.Text("reference")).OfType<string>().ToHashSet(StringComparer.Ordinal);
     }
 
+    private static void AddQuotaParts(List<string> hints, double? measured, double? estimated)
+    {
+        if (estimated is not > 0) return;
+        if (measured.HasValue) hints.Add("Cuota medida · " + Percent(measured));
+        hints.Add("Cuota estimada · " + QuotaEstimate.Format(estimated.Value));
+    }
+
     private sealed record ChatQuotaEntry(ChatBlockSelection Selection, JsonElement Window, JsonElement Total)
     {
         internal bool Active => Selection.IsCurrent;
@@ -64,6 +83,9 @@ public partial class MainWindow
             if (accountUsed.HasValue) info.Add("Cuenta · " + Percent(accountUsed) + " usado");
             if (Total.Count("activities") is > 0 and var count)
                 info.Add($"{Number(Total.Count("measured") ?? 0)} de {Number(count)} con medición");
+            var measured = Total.Number("deltaPp");
+            var estimated = Total.Number("estimatedPp");
+            AddQuotaParts(info, measured, estimated);
             if (detail?.State == ActivityReading.Shared) info.Add("Medición compartida");
             if (Total.Count("partial") > 0 || detail?.State == ActivityReading.Partial) info.Add("Medición parcial");
             if (Selection.Minutes == 300 && showWeekly)
@@ -74,8 +96,8 @@ public partial class MainWindow
                 if (weekly.Length > 0) info.Add("Semanal · " + string.Join(" / ", weekly));
             }
             return new(Selection.Key, Selection.Label, Selection.Start, Selection.End, Active,
-                Selection.Minutes == 10080, Total.Number("deltaPp"), string.Join(Environment.NewLine, info),
-                !HasActivity && !Selection.CalendarWeek);
+                Selection.Minutes == 10080, measured, string.Join(Environment.NewLine, info),
+                !HasActivity && !Selection.CalendarWeek, estimated);
         }
     }
 

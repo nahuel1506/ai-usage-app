@@ -9,20 +9,6 @@ namespace QuotaLab.Presentation.Views.Activity;
 
 internal static partial class HierarchyRenderer
 {
-    private sealed record WindowEntry(JsonElement Data, JsonElement[] Items, JsonElement Latest)
-    {
-        public DateTimeOffset? At { get; } = Latest.Date("at");
-        public string? Session => Data.Text("session");
-        public string Title => Data.Text("title") ?? "Chat local";
-        public static WindowEntry FromChat(JsonElement chat)
-        {
-            var items = chat.Rows("items").ToArray();
-            // The collector sorts by usage, not by send time.
-            var latest = items.Length == 0 ? default : items.MaxBy(item => item.Date("at"));
-            return new WindowEntry(chat, items, latest);
-        }
-    }
-
     private static TextBlock Meta(string text) => new()
     {
         Text = text, Style = Ui.FindStyle("Meta"), VerticalAlignment = VerticalAlignment.Center,

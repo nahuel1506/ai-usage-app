@@ -233,6 +233,16 @@ internal static class BenchmarkExecutionService
                 claudeVer = ver.Output;
         }
 
+        if (template.IsHard51)
+        {
+            hooks.OnPhase("HARD-51 · Preparando Docker y verificando archivos antes de medir la cuota…");
+            var script = Collector.FindScript("native_benchmark_runner.py");
+            var prep = await RunProcessAsync(pythonBin!, ["-B", script, "--prepare-hard51", template.NativeTask!, stagedRoot],
+                captureOutput: true, TimeSpan.FromMinutes(30), token, Path.GetDirectoryName(script), hooks: hooks).ConfigureAwait(false);
+            if (prep.ExitCode != 0)
+                throw new InvalidOperationException($"HARD-51 requiere Docker local en modo Linux y acceso a GitHub y GHCR. {prep.Output.Trim()}");
+        }
+
         if (template.UsesDocker && template.HarborTask is { } harborTask)
         {
             hooks.OnPhase($"Verificando Docker Desktop y {bmCfg.HarborPackage}…");
@@ -337,6 +347,9 @@ internal static class BenchmarkExecutionService
         }
         if (ctx.Template.NativeTask is null) return null;
         var timeout = ctx.AgentTimeoutSeconds >= 0 ? ctx.AgentTimeoutSeconds : config.NativeAgentTimeoutSeconds;
+        if (ctx.Template.IsHard51)
+            return new(BenchmarkProtocol.Fingerprint("hard51-local-v1"), ctx.VariantId,
+                timeout is <= 0 or > 3000 ? 3000 : timeout, ctx.SkillsDigest, false);
         var segment = timeout <= 0 ? 0 : Math.Max(30, timeout);
         if (ctx.Provider == ProviderKind.Antigravity)
         {
@@ -463,6 +476,7 @@ internal static class BenchmarkExecutionService
             TimeSpan? outerTimeout = (!string.IsNullOrWhiteSpace(ctx.PauseFlagPath) || agentTimeoutSeconds == 0)
                 ? null
                 : TimeSpan.FromSeconds(Math.Max(bmCfg.NativeAttemptTimeoutSeconds, agentTimeoutSeconds + 360));
+            if (ctx.Template.IsHard51) outerTimeout = TimeSpan.FromMinutes(80);
             var providerArg = isCodex ? "codex" : isClaude ? "claude" : "antigravity";
             var binaryArg = isCodex ? ctx.CodexBinary! : isClaude ? ctx.ClaudeBinary! : ctx.AgyBinary!;
             var artifactsDir = BenchmarkStore.BuildGroupedArtifactsDir(
@@ -504,6 +518,7 @@ internal static class BenchmarkExecutionService
             {
                 args.Add("--task");
                 args.Add(nativeKey);
+                if (ctx.Template.IsHard51) args.AddRange(["--hard51-dir", ctx.StagedRoot]);
             }
             else if (ctx.CustomSpec is { } custom)
             {
@@ -518,16 +533,34 @@ internal static class BenchmarkExecutionService
             }
 
             var runnerPython = ctx.PythonBinary ?? RuntimeManager.InspectById("python").ExecutablePath ?? cfg.ResolvePython();
+            // The offline verifier may take 20 minutes. Start the final quota probe as soon as
+            // the local agent hands off its patch, independently of the verifier's verdict.
+            DateTimeOffset? delivered = null;
+            Task<QuotaSample?>? finalProbe = null;
+            Task<QuotaSample?> Probe(DateTimeOffset at) => before is null ? Task.FromResult<QuotaSample?>(null)
+                : ReadAfterQuotaWithRetryAsync(ctx.Provider, before, ctx.Pool, (long)(at - start).TotalMilliseconds,
+                    bmCfg.QuotaSettleNativeSeconds, hooks, token);
+            var runnerHooks = ctx.Template.IsHard51 ? hooks with
+            {
+                OnLog = (line, prefix) =>
+                {
+                    if (line == "[HARD51_PATCH_READY]" && delivered == null)
+                    {
+                        delivered = DateTimeOffset.UtcNow;
+                        finalProbe = Probe(delivered.Value);
+                        hooks.OnPhase($"{ctx.StepTag} · verificando el parche y midiendo cuota…");
+                        return;
+                    }
+                    hooks.OnLog(line, prefix);
+                }
+            } : hooks;
             var exec = await RunProcessAsync(runnerPython, [.. args],
                 captureOutput: false, outerTimeout, token, adapterDir, streamToLog: true,
-                logPrefix: ctx.LogPrefix, onStarted: TrackRunner, hooks: hooks).ConfigureAwait(false);
-            var ended = DateTimeOffset.UtcNow;
+                logPrefix: ctx.LogPrefix, onStarted: TrackRunner, hooks: runnerHooks).ConfigureAwait(false);
+            var ended = delivered ?? DateTimeOffset.UtcNow;
             var elapsedMs = (long)Math.Max(0, (ended - start).TotalMilliseconds);
-            hooks.OnPhase($"{ctx.StepTag} · midiendo cuota final…");
-            var after = before is not null
-                ? await ReadAfterQuotaWithRetryAsync(ctx.Provider, before, ctx.Pool, elapsedMs,
-                    bmCfg.QuotaSettleNativeSeconds, hooks, token).ConfigureAwait(false)
-                : null;
+            if (finalProbe == null) hooks.OnPhase($"{ctx.StepTag} · midiendo cuota final…");
+            var after = await (finalProbe ?? Probe(ended)).ConfigureAwait(false);
             var concurrent = before is not null && hooks.HasConcurrentActivity(ctx.Provider, before.At, after?.At ?? ended);
 
             var intermediate = before is not null && after is not null
@@ -592,6 +625,12 @@ internal static class BenchmarkExecutionService
         return QuotaSample.From(root, saved: false, provider);
     }
 
+    internal static bool ShouldRetryQuota(double? old5, double? new5, double? oldWeek, double? newWeek)
+    {
+        static bool Changed(double? a, double? b) => a.HasValue && b.HasValue && Math.Abs(a.Value - b.Value) >= 0.0001;
+        return (old5.HasValue || oldWeek.HasValue) && !Changed(old5, new5) && !Changed(oldWeek, newWeek);
+    }
+
     internal static async Task<QuotaSample?> ReadAfterQuotaWithRetryAsync(
         ProviderKind provider,
         QuotaSample before,
@@ -609,8 +648,7 @@ internal static class BenchmarkExecutionService
             var new5 = after.Window(300, pool).Number("usedPercent");
             var oldW = before.Window(10080, pool).Number("usedPercent");
             var newW = after.Window(10080, pool).Number("usedPercent");
-            if (old5.HasValue && new5.HasValue && Math.Abs(new5.Value - old5.Value) < 0.0001
-                && (!oldW.HasValue || !newW.HasValue || Math.Abs(newW.Value - oldW.Value) < 0.0001))
+            if (ShouldRetryQuota(old5, new5, oldW, newW))
             {
                 await Task.Delay(TimeSpan.FromSeconds(AppConfig.Current.Benchmarks.QuotaRetryDelaySeconds), token).ConfigureAwait(false);
                 var retried = await ReadQuotaAsync(provider, hooks.GetCollector).ConfigureAwait(false);

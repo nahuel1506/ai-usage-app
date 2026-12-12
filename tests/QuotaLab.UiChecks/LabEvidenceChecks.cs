@@ -77,7 +77,8 @@ internal static class LabEvidenceChecks
         Show("""
             {"spec":{"blind":false,"mode":"session"},"results":[{"slot":"Original"},{"slot":"A","operations":5,"tokens":122}]}
             """);
-        if (!Read(view.Proposals.Items[0], "Metrics[1].Value").Equals("5 operaciones"))
+        if (!Read(view.Proposals.Items[0], "Metrics[1].Label").Equals("Operaciones") ||
+            !Read(view.Proposals.Items[0], "Metrics[1].Value").Equals("5"))
             throw new Exception("Las operaciones de una sesión se distinguen de las llamadas al modelo.");
         Console.WriteLine("OK · Laboratorio, evidencia, mediciones repetidas y revisión de informes");
     }

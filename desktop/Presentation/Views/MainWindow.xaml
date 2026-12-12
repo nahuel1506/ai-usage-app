@@ -99,6 +99,13 @@
                     <StackPanel Margin="24,18,24,26">
                         <!-- Modular Views -->
                         <ov:OverviewView x:Name="OverviewPanel"/>
+                        <StackPanel x:Name="PlanPanel" Visibility="Collapsed">
+                            <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
+                                <Button x:Name="BackToOverview" Content="← Resumen" Style="{StaticResource SegmentButton}" Margin="0,0,16,0"/>
+                                <TextBlock Text="Mi plan" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                            </StackPanel>
+                            <ContentControl x:Name="PlanContent" HorizontalContentAlignment="Stretch"/>
+                        </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
 

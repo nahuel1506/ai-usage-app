@@ -1,10 +1,5 @@
 using System.Text.Json;
-using System.Windows;
-using System.Windows.Automation;
-using System.Windows.Controls;
-using System.Windows.Media;
 using QuotaLab.Modules.Analytics;
-using QuotaLab.Presentation.Views.Activity;
 
 internal static class ActivityAllocationChecks
 {
@@ -32,14 +27,12 @@ internal static class ActivityAllocationChecks
             }
         });
         var all = ActivityAllocationData.From(window, false, null, null, benchmarkPp: 1.5);
-        if (all.Usage != 31 || all.Balance != 69 || all.Projects.Length != 6 ||
-            !all.Projects.Where(p => p.Usage.HasValue).Select(p => p.Reference).ToHashSet().SetEquals(["a", "b", "c", "d", "e"]) ||
-            all.Unassigned != 5.5 || all.Benchmarks != 1.5 || !all.Reconciles)
+        if (all.Usage != 31 || all.Balance != 69 || all.Unassigned != 5.5 || all.Benchmarks != 1.5 || !all.Reconciles)
             throw new Exception("El reparto perdió el saldo, confundió proyectos homónimos o atribuyó una lectura ausente.");
         if (!all.WeeklyParts.Select(p => p.Usage).SequenceEqual([2.0, 0.25]))
             throw new Exception("Se mezclaron tramos con reinicios semanales distintos.");
         var pinned = ActivityAllocationData.From(window, false, "d", null);
-        if (!pinned.Projects.SequenceEqual(all.Projects) || pinned.Usage != 2 ||
+        if (pinned.Usage != 2 ||
             pinned.Account != 31 || pinned.Unassigned != 7 || pinned.Balance != 69)
             throw new Exception("El proyecto seleccionado debe conservar el reparto de toda la cuenta.");
         var chat = ActivityAllocationData.From(window, false, "a", "s");
@@ -81,51 +74,9 @@ internal static class ActivityAllocationChecks
             ActivityAllocationData.From(JsonSerializer.SerializeToElement(new { hasOfficialWeek = false }), true, null, null).Usage != null)
             throw new Exception("El modo semanal mezcló lecturas cortas o inventó una semana oficial.");
 
-        CheckControls(history, weekly, all);
-    }
-
-    private static void CheckControls(JsonElement history, ActivityAllocationData weekly, ActivityAllocationData data)
-    {
-        var host = new StackPanel();
-        string? selected = null;
-        void Layout(double width)
-        {
-            host.Measure(new Size(width, double.PositiveInfinity));
-            host.Arrange(new Rect(0, 0, width, host.DesiredSize.Height));
-            host.UpdateLayout();
-        }
-        host.Children.Add(ActivityAllocation.Figures(ActivityAllocationData.From(default, false, "a", "s", history), false, true));
-        Layout(480);
-        if (Descendants<Button>(host).Any() || !Descendants<TextBlock>(host).Any(t => t.Text == "Medición parcial"))
-            throw new Exception("El chat sin jerarquía debería mostrar solo sus métricas y su cobertura.");
-        host.Children.Clear();
-        host.Children.Add(ActivityAllocation.Figures(weekly, true, true));
-        Layout(500);
-        var texts = Descendants<TextBlock>(host).Select(t => t.Text).ToArray();
-        if (!texts.Contains("Uso semanal") || texts.Contains("Semanal del tramo"))
-            throw new Exception("La semana mostró indicadores de una ventana de 5 h.");
-
-        host.Children.Clear();
-        host.Children.Add(ActivityAllocation.ProjectList(data.Projects, false, id => selected = id));
-        Layout(440);
-        Button Named(string name) => Descendants<Button>(host).Single(b => AutomationProperties.GetName(b) == name);
-        Named("Página siguiente").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Layout(440);
-        Named("Sin lectura · Sin medición").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        if (selected != "f") throw new Exception("El reparto omitió un proyecto sin medición de la segunda página.");
-        Descendants<TextBox>(host).Single().Text = "pagina";
-        Layout(440);
-        if (Descendants<TextBlock>(host).Count(t => t.Text == "Página") != 2 || Named("Página siguiente").IsEnabled)
-            throw new Exception("La búsqueda del reparto no reinició la página o perdió coincidencias sin tildes.");
-    }
-
-    private static IEnumerable<T> Descendants<T>(DependencyObject root) where T : DependencyObject
-    {
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
-        {
-            var child = VisualTreeHelper.GetChild(root, i);
-            if (child is T match) yield return match;
-            foreach (var nested in Descendants<T>(child)) yield return nested;
-        }
+        var estimated = all with { Estimated = 2 };
+        if (estimated.MeasuredAccount != 24 || estimated.EstimatedAccount != 2 || estimated.RemainingAfterEstimates != 3.5 ||
+            (all with { Estimated = 10 }).RemainingAfterEstimates != 0 || (all with { Estimated = 10 }).EstimatedAccount != 5.5)
+            throw new Exception("Las estimaciones deben descontarse una sola vez del remanente y respetar los benchmarks.");
     }
 }

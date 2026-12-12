@@ -57,8 +57,6 @@ public partial class BenchmarkResultsTabView : UserControl
     internal event RoutedEventHandler? SelectClaudeLeaderboardModelsRequested;
     internal event RoutedEventHandler? SelectCodexLeaderboardModelsRequested;
     internal event RoutedEventHandler? SelectRecentRunsScopeRequested;
-    internal event RoutedEventHandler? SelectHeatmapFilterRequested;
-    internal event RoutedEventHandler? ExpandTestHeatmapRequested;
     internal event MouseButtonEventHandler? ClickBenchmarkRunRowRequested;
     internal event MouseButtonEventHandler? ClickLeaderboardRowRequested;
     internal event SelectionChangedEventHandler? FilterBenchmarksRequested;
@@ -81,7 +79,6 @@ public partial class BenchmarkResultsTabView : UserControl
     private void SelectClaudeLeaderboardModels(object sender, RoutedEventArgs e) => SelectClaudeLeaderboardModelsRequested?.Invoke(sender, e);
     private void SelectCodexLeaderboardModels(object sender, RoutedEventArgs e) => SelectCodexLeaderboardModelsRequested?.Invoke(sender, e);
     private void SelectRecentRunsScope(object sender, RoutedEventArgs e) => SelectRecentRunsScopeRequested?.Invoke(sender, e);
-    private void SelectHeatmapFilter(object sender, RoutedEventArgs e) => SelectHeatmapFilterRequested?.Invoke(sender, e);
     private void ScatterVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
         if (e.NewValue is true) Dispatcher.InvokeAsync(() => ToggleBenchmarkParetoRequested?.Invoke(sender, new RoutedEventArgs()),
@@ -102,12 +99,6 @@ public partial class BenchmarkResultsTabView : UserControl
         Dispatcher.InvokeAsync(() => BmResultFiles.BringIntoView(), System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
-    internal void EnsureVisibleAnalysis()
-    {
-        if (AnalysisTabs.SelectedItem is not TabItem { Visibility: Visibility.Visible })
-            AnalysisTabs.SelectedItem = AnalysisTabs.Items.OfType<TabItem>().First(tab => tab.Visibility == Visibility.Visible);
-    }
-
     private void OpenAnalysis(object sender, SelectionChangedEventArgs e)
     {
         if (e.OriginalSource != AnalysisTabs || MatrixTab is null) return;
@@ -116,8 +107,6 @@ public partial class BenchmarkResultsTabView : UserControl
         MatrixScopeBox.Visibility = matrix ? Visibility.Visible : Visibility.Collapsed;
         BmMatrixPlot.Visibility = matrix && MatrixGrid?.Children.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         ComparisonRequested?.Invoke(MatrixTab, new RoutedEventArgs());
-        if (AnalysisTabs.SelectedItem == BenchmarkHeatmapCard)
-            ExpandTestHeatmapRequested?.Invoke(sender, e);
     }
 
     private void ClickBenchmarkRunRow(object sender, MouseButtonEventArgs e) => ClickBenchmarkRunRowRequested?.Invoke(sender, e);

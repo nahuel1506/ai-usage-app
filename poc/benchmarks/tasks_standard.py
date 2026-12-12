@@ -1,4 +1,4 @@
-"""Registry and staging helpers for curated native benchmark tasks (Frontier + Extreme)."""
+"""Registry and staging helpers for curated native benchmark tasks."""
 
 from __future__ import annotations
 
@@ -8,11 +8,12 @@ from .task_spec import NativeTask
 
 
 def _load_native_tasks() -> dict[str, NativeTask]:
+    from .optimization import OPTIMIZATION_NATIVE_TASKS
     from .tasks_extreme import EXTREME_NATIVE_TASKS
     from .tasks_frontier import FRONTIER_NATIVE_TASKS
 
     tasks: dict[str, NativeTask] = {}
-    for registry in (FRONTIER_NATIVE_TASKS, EXTREME_NATIVE_TASKS):
+    for registry in (FRONTIER_NATIVE_TASKS, EXTREME_NATIVE_TASKS, OPTIMIZATION_NATIVE_TASKS):
         for key, spec in registry.items():
             tasks[key] = spec
     return tasks

@@ -14,35 +14,32 @@ public partial class MainWindow
     private BenchmarksView BenchmarksUi => BenchmarksPanel.Open();
     private BenchmarkRunTabView RunUi => BenchmarksUi.RunTab;
     private BenchmarkResultsTabView ResultsUi => BenchmarksUi.ResultsTab;
-    private BenchmarkValueTabView ValueUi => BenchmarksUi.ValueTab;
 
     private void SyncBenchmarkProviders(BenchmarksView? view)
     {
+        SyncPlanProviders();
         if (view is null) return;
         view.ShowProviders(providers[ProviderKind.Codex].Detected,
             providers[ProviderKind.Antigravity].Detected, providers[ProviderKind.ClaudeCode].Detected);
-        view.SelectValueProvider(valueProvider.Tag());
     }
 
     private enum BenchmarkChange { Reading, Scope, Analytics }
 
     private void RefreshBenchmarkData(ProviderKind provider, BenchmarkChange change)
     {
+        if (IsValueTabVisible && provider == valueProvider) RenderBenchmarkValueTab();
         if (activePage != "benchmarks") return;
-        if (MountedBenchmarks?.BmCommunityTab.IsSelected == true)
+        if (change == BenchmarkChange.Scope)
         {
-            if (change == BenchmarkChange.Scope) community?.Refresh();
-            return;
+            if (MountedBenchmarks?.Library.Community.IsVisible == true) community?.Refresh();
+            RenderBenchmarkWorkspace();
         }
-        if (change == BenchmarkChange.Scope) RenderBenchmarkWorkspace();
         else if (IsVersusVisible && change == BenchmarkChange.Analytics) RenderVersus();
-        else if (IsValueTabVisible && provider == valueProvider) RenderBenchmarkValueTab();
-        if (ResultsUi.Decisions.IsVisible) decisionController?.RefreshBalance();
     }
 
     private void RenderBenchmarkWorkspace()
     {
-        if (MountedBenchmarks?.BmCommunityTab.IsSelected == true) return;
+        // Both ranking sources share the library. Keep the local account current while viewing contributions.
         RenderBenchmarks();
         if (IsVersusVisible) RenderVersus();
     }
@@ -65,8 +62,8 @@ public partial class MainWindow
     {
         SyncBenchmarkProviders(view);
         InitializeLaboratory(view);
-        community = new CommunityController(view.CommunityTab, new CommunityStore(AppConfig.Current.DataDir),
-            () => providers.ToDictionary(p => p.Key, p => p.Value.AccountScope), OpenBenchmarkLibrary);
+        community = new CommunityController(view.Library.Community, new CommunityStore(AppConfig.Current.DataDir),
+            () => providers.ToDictionary(p => p.Key, p => p.Value.AccountScope), view.Library.ReturnToCatalog);
         WireExperimentJournal(view);
         view.SelectBenchmarkTabRequested += SelectBenchmarkTab;
 
@@ -133,8 +130,6 @@ public partial class MainWindow
         view.ResultsTab.SelectClaudeLeaderboardModelsRequested += SelectClaudeLeaderboardModels;
         view.ResultsTab.SelectCodexLeaderboardModelsRequested += SelectCodexLeaderboardModels;
         view.ResultsTab.SelectRecentRunsScopeRequested += SelectRecentRunsScope;
-        view.ResultsTab.SelectHeatmapFilterRequested += SelectHeatmapFilter;
-        view.ResultsTab.ExpandTestHeatmapRequested += ExpandTestHeatmap;
         view.ResultsTab.ClickBenchmarkRunRowRequested += ClickBenchmarkRunRow;
         view.ResultsTab.ClickLeaderboardRowRequested += ClickLeaderboardRow;
         view.ResultsTab.FilterBenchmarksRequested += FilterBenchmarks;
@@ -142,10 +137,5 @@ public partial class MainWindow
         view.ResultsTab.SelectLeaderboardEntryRequested += SelectLeaderboardEntry;
         view.ResultsTab.ChartSizeChangedRequested += ChartSizeChanged;
 
-        view.ValueTab.ClickTranslatePresetRequested += ClickTranslatePreset;
-        view.ValueTab.SelectValueProviderRequested += SelectValueProvider;
-        view.ValueTab.SelectValueCalibSourceRequested += SelectValueCalibSource;
-        view.ValueTab.EditBenchmarkValueMonthlyRequested += EditBenchmarkValueMonthly;
-        view.ValueTab.EditValueTranslateUsdRequested += EditValueTranslateUsd;
     }
 }

@@ -4,7 +4,69 @@ import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline';
 import { loadAppConfig } from '../../shared/config.mjs';
 
-const allowed = new Set(['initialize', 'initialized', 'account/read', 'account/rateLimits/read', 'project/list', 'thread/list', 'model/list']);
+const allowed = new Set(['initialize', 'initialized', 'account/read', 'account/rateLimits/read', 'account/usage/read', 'project/list', 'thread/list', 'model/list']);
+
+function isoFromUnixSec(value) {
+  return Number.isSafeInteger(value) && value > 0 && value < 253402300800
+    ? new Date(value * 1000).toISOString() : null;
+}
+
+function nonNegInt(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+export function parseRateLimitMeta(result) {
+  if (!result || typeof result !== 'object') {
+    return { accountId: null, ordinaryUsageAllowed: null, rateLimitReachedType: null, resetCredits: null };
+  }
+  const accountId = typeof result.accountId === 'string' && result.accountId.trim()
+    ? result.accountId.trim() : null;
+  const ordinaryUsageAllowed = typeof result.ordinaryUsageAllowed === 'boolean'
+    ? result.ordinaryUsageAllowed : null;
+  const rawReached = result.rateLimits?.rateLimitReachedType
+    ?? Object.values(result.rateLimitsByLimitId ?? {}).find(row => typeof row?.rateLimitReachedType === 'string')?.rateLimitReachedType
+    ?? null;
+  const rateLimitReachedType = typeof rawReached === 'string' && rawReached.trim() ? rawReached.trim() : null;
+
+  let resetCredits = null;
+  const rawCredits = result.rateLimitResetCredits;
+  if (rawCredits && typeof rawCredits === 'object' && nonNegInt(rawCredits.availableCount) !== null) {
+    const items = Array.isArray(rawCredits.credits)
+      ? rawCredits.credits.slice(0, 20).map(item => ({
+          id: typeof item?.id === 'string' ? item.id : null,
+          title: typeof item?.title === 'string' && item.title.trim() ? item.title.trim() : null,
+          description: typeof item?.description === 'string' && item.description.trim() ? item.description.trim() : null,
+          status: typeof item?.status === 'string' ? item.status : null,
+          grantedAt: isoFromUnixSec(item?.grantedAt),
+          expiresAt: isoFromUnixSec(item?.expiresAt),
+        })).filter(item => item.id || item.title || item.status)
+      : [];
+    resetCredits = { availableCount: rawCredits.availableCount, credits: items };
+  }
+  return { accountId, ordinaryUsageAllowed, rateLimitReachedType, resetCredits };
+}
+
+export function parseAccountUsage(result) {
+  if (!result || typeof result !== 'object') return null;
+  const rawSummary = result.summary && typeof result.summary === 'object' ? result.summary : {};
+  const summary = {
+    lifetimeTokens: nonNegInt(rawSummary.lifetimeTokens),
+    peakDailyTokens: nonNegInt(rawSummary.peakDailyTokens),
+    longestRunningTurnSec: nonNegInt(rawSummary.longestRunningTurnSec),
+    currentStreakDays: nonNegInt(rawSummary.currentStreakDays),
+    longestStreakDays: nonNegInt(rawSummary.longestStreakDays),
+  };
+  const dailyUsageBuckets = Array.isArray(result.dailyUsageBuckets)
+    ? result.dailyUsageBuckets
+        .filter(row => typeof row?.startDate === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(row.startDate) && nonNegInt(row.tokens) !== null)
+        .map(row => ({ startDate: row.startDate, tokens: row.tokens }))
+        .sort((a, b) => a.startDate.localeCompare(b.startDate))
+        .slice(-400)
+    : [];
+  const hasSummary = Object.values(summary).some(value => value !== null);
+  if (!hasSummary && dailyUsageBuckets.length === 0) return null;
+  return { summary, dailyUsageBuckets };
+}
 
 function windowAt(pool, slot, row) {
   const used = row?.usedPercent ?? row?.used_percent;
@@ -173,16 +235,28 @@ export async function openCodex(executable, cwd, projects = false) {
         const ratePlan = result?.rateLimits?.planType ?? result?.rateLimits?.plan_type
           ?? rateRow?.planType ?? rateRow?.plan_type
           ?? null;
+        const meta = parseRateLimitMeta(result);
         return {
-          accountId: result?.accountId ?? null,
+          accountId: meta.accountId ?? (typeof account?.accountId === 'string' && account.accountId ? account.accountId : null),
           sample: {
             source: 'codex-app-server',
             observedAt: new Date().toISOString(),
             readMs: Date.now() - started,
             plan: ratePlan ?? account.planType ?? null,
             windows: windowsFrom(result),
+            ...(meta.ordinaryUsageAllowed !== null ? { ordinaryUsageAllowed: meta.ordinaryUsageAllowed } : {}),
+            ...(meta.rateLimitReachedType ? { rateLimitReachedType: meta.rateLimitReachedType } : {}),
+            ...(meta.resetCredits ? { resetCredits: meta.resetCredits } : {}),
           },
         };
+      },
+      async accountUsage() {
+        try {
+          const result = await request('account/usage/read', {});
+          return parseAccountUsage(result);
+        } catch {
+          return null;
+        }
       },
     };
   } catch (error) {

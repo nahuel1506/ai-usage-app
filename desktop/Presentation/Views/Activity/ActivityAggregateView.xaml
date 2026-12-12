@@ -1,8 +1,7 @@
 <UserControl x:Class="QuotaLab.Presentation.Views.Activity.ActivityAggregateView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:act="clr-namespace:QuotaLab.Presentation.Views.Activity"
-             xmlns:local="clr-namespace:QuotaLab.Presentation.Shared">
+             xmlns:act="clr-namespace:QuotaLab.Presentation.Views.Activity">
     <Border Style="{StaticResource Section}">
         <StackPanel>
             <act:ActivityPeriodRibbon x:Name="AccountPeriods" Visibility="Collapsed"/>

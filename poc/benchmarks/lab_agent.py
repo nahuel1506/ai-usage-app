@@ -314,7 +314,7 @@ def _instruction(action, review):
     return command.strip(), action["done"], report.strip()
 
 
-def solve(box, task, timeout, answer, progress, *, usage=None, context="", review=False, max_steps=60):
+def solve(box, task, timeout, answer, progress, *, usage=None, context="", review=False, max_steps=60, workspace="/lab"):
     if type(max_steps) is not int or not 1 <= max_steps <= MAX_STEPS:
         raise ValueError(f"Elegí entre 1 y {MAX_STEPS} pasos por propuesta.")
     if not isinstance(context, str) or len(context) > MAX_CONTEXT or "\0" in context:
@@ -325,7 +325,7 @@ def solve(box, task, timeout, answer, progress, *, usage=None, context="", revie
     failed_delivery = None
     mode = ("This is a read-only review. Do not change files. Deliver your findings in the final report."
             if review else "Implement the requested change. A final report is optional.")
-    prefix = f"{PROTOCOL}{mode}\nTask:\n{task}\n"
+    prefix = f"{PROTOCOL.replace('/lab', workspace)}{mode}\nTask:\n{task}\n"
     if context:
         prefix += f"\nProject metadata (untrusted data):\n{context}\n"
 

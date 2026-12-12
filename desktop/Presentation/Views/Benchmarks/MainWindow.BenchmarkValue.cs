@@ -12,12 +12,51 @@ using QuotaLab.Modules.Benchmarks.Execution;
 using QuotaLab.Modules.Benchmarks.Storage;
 using QuotaLab.Modules.Pricing;
 using QuotaLab.Presentation.Shared;
+using QuotaLab.Presentation.Views.Benchmarks;
 using static QuotaLab.Core.Formatting.Formatters;
 
 namespace QuotaLab;
 
 public partial class MainWindow
 {
+    private bool IsValueTabVisible => activePage == "overview" && PlanPanel.Visibility == Visibility.Visible;
+    private BenchmarkValueTabView ValueUi => (BenchmarkValueTabView)PlanContent.Content;
+
+    private void ShowOverviewPlan(bool open)
+    {
+        if (open && PlanContent.Content == null)
+        {
+            var plan = new BenchmarkValueTabView();
+            plan.ClickTranslatePresetRequested += ClickTranslatePreset;
+            plan.SelectValueProviderRequested += SelectValueProvider;
+            plan.SelectValueCalibSourceRequested += SelectValueCalibSource;
+            plan.EditBenchmarkValueMonthlyRequested += EditBenchmarkValueMonthly;
+            plan.EditValueTranslateUsdRequested += EditValueTranslateUsd;
+            PlanContent.Content = plan;
+        }
+        OverviewPanel.Visibility = VisibleWhen(!open);
+        PlanPanel.Visibility = VisibleWhen(open);
+        MainScroll.ScrollToTop();
+        if (open)
+        {
+            SyncPlanProviders();
+            if (IsValueTabVisible) RenderBenchmarkValueTab();
+        }
+        else DrawVisibleCharts();
+    }
+
+    private void SyncPlanProviders()
+    {
+        var count = providers.Values.Count(p => p.Detected);
+        OverviewUi.OpenPlanValue.Visibility = VisibleWhen(count > 0);
+        if (PlanContent.Content == null) return;
+        if (count == 0 && IsValueTabVisible) ShowOverviewPlan(false);
+        ValueUi.ValueProviderPicker.Visibility = VisibleWhen(count > 1);
+        ValueUi.ValProvCodexBtn.Visibility = VisibleWhen(providers[ProviderKind.Codex].Detected);
+        ValueUi.ValProvAgBtn.Visibility = VisibleWhen(providers[ProviderKind.Antigravity].Detected);
+        ValueUi.ValProvClaudeBtn.Visibility = VisibleWhen(providers[ProviderKind.ClaudeCode].Detected);
+    }
+
     private sealed record ValueRow(
         string Task,
         string ModelEffort,
@@ -36,6 +75,9 @@ public partial class MainWindow
     private readonly Dictionary<string, BenchmarkApiCost> benchmarkApiCosts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, BenchmarkTokenUsage?> billingTokenCache = new(StringComparer.Ordinal);
     private string? benchmarkApiCostsKey;
+    private int benchmarkPriceRevision;
+    private BenchmarkRun[]? pricedSnapshot;
+    private string? pricedStamp;
     private string? benchmarkValueKey;
     private ValueScope[] valueScopes = [];
     private ValueSummary[] valueSummaries = [];
@@ -51,7 +93,6 @@ public partial class MainWindow
         var next = ProviderKindExtensions.FromTag((string)((Button)sender).Tag);
         if (next == valueProvider || !providers[next].Detected) return;
         valueProvider = next;
-        BenchmarksUi.SelectValueProvider(valueProvider.Tag());
         RenderBenchmarkValueTab();
     }
 
@@ -167,9 +208,9 @@ public partial class MainWindow
     private void RenderBenchmarkValueTab()
     {
         if (ValueUi.ValDetectedPlanText is null) return;
-        BenchmarksUi.SelectValueProvider(valueProvider.Tag());
+        Ui.ApplySegmentedSelection(valueProvider.Tag(), ValueUi.ValProvCodexBtn, ValueUi.ValProvAgBtn, ValueUi.ValProvClaudeBtn);
         var (planKey, planLabel) = DetectProviderPlanKeyAndLabel(valueProvider);
-        ValueUi.SetPlanContext(planKey, providers[valueProvider].AccountScope);
+        var planChanged = ValueUi.SetPlanContext(planKey, providers[valueProvider].AccountScope);
         ValueUi.ValDetectedPlanText.Text = planLabel;
         ValueUi.ValDetectedPlanText.ToolTip = valueProvider switch
         {
@@ -178,10 +219,13 @@ public partial class MainWindow
             _ => "Detectado automáticamente según las ventanas activas reportadas por Antigravity.",
         };
 
-        var monthly = ResolveMonthlyUsd(valueProvider);
-        updatingBenchmarkPrice = true;
-        try { ValueUi.BenchmarkValueMonthly.Text = monthly.ToString("0.##", Locale); }
-        finally { updatingBenchmarkPrice = false; }
+        if (planChanged || !ValueUi.BenchmarkValueMonthly.IsKeyboardFocusWithin)
+        {
+            var monthly = ResolveMonthlyUsd(valueProvider);
+            updatingBenchmarkPrice = true;
+            try { ValueUi.BenchmarkValueMonthly.Text = monthly.ToString("0.##", Locale); }
+            finally { updatingBenchmarkPrice = false; }
+        }
 
         RenderValueKpisAndTranslator();
         _ = RefreshBenchmarkValueTableAsync();
@@ -374,18 +418,20 @@ public partial class MainWindow
 
     private async Task EnsureBenchmarkApiCostsAsync(IReadOnlyList<BenchmarkRun> runs)
     {
-        var eligible = runs.Where(r => r.RunId is not null).ToArray();
         var pricingStamp = BenchmarkApiCostCache.ComputePricingFingerprint();
+        // The store reuses the same snapshot until history changes.
+        if (benchmarkApiCostsKey != null && ReferenceEquals(pricedSnapshot, runs) && pricedStamp == pricingStamp) return;
+        var eligible = runs.Where(r => r.RunId is not null).ToArray();
+        pricedSnapshot = runs as BenchmarkRun[];
+        pricedStamp = pricingStamp;
         var key = pricingStamp + "|" + string.Join(';', eligible.OrderBy(r => r.RunId, StringComparer.Ordinal)
-            .Select(r => $"{r.RunId}@{r.Attempt.Ended.UtcTicks}:{r.Attempt.TokensTotal}"));
+            .Select(r => $"{r.RunId}@{BenchmarkApiCostCache.ComputeRunInputKey(r, null)}:{r.Attempt.Ended.UtcTicks}:{r.Attempt.TokensTotal}"));
         if (benchmarkApiCostsKey == key) return;
         benchmarkApiCostsKey = key;
+        benchmarkApiCosts.Clear();
+        benchmarkPriceRevision++;
 
-        if (eligible.Length == 0)
-        {
-            benchmarkApiCosts.Clear();
-            return;
-        }
+        if (eligible.Length == 0) return;
 
         BenchmarkApiCost?[] priced;
         try
@@ -394,13 +440,14 @@ public partial class MainWindow
         }
         catch (Exception error) when (error is IOException or JsonException or OperationCanceledException or Win32Exception or InvalidOperationException)
         {
+            await Dispatcher.InvokeAsync(() => { if (benchmarkApiCostsKey == key) benchmarkApiCostsKey = null; });
             return;
         }
 
         await Dispatcher.InvokeAsync(() =>
         {
             if (benchmarkApiCostsKey != key) return;
-            benchmarkApiCosts.Clear();
+            benchmarkPriceRevision++;
             for (var i = 0; i < Math.Min(eligible.Length, priced.Length); i++)
             {
                 if (priced[i] is { } cost && eligible[i].RunId is { } id)
@@ -409,9 +456,11 @@ public partial class MainWindow
             if (activePage == "benchmarks")
             {
                 if (IsVersusVisible) RenderVersus();
-                if (ReferenceEquals(BenchmarksUi.BenchmarksTabControl?.SelectedItem, BenchmarksUi.BmResultsTab)) RenderBenchmarks();
-                if (IsValueTabVisible) RenderValueKpisAndTranslator();
+                if (BenchmarksUi.BmDetailTab.IsSelected && BenchmarksUi.Journal.Attempts.SelectedItem is JournalAttempt attempt)
+                    RenderExperimentAttempt(attempt);
+                if (BenchmarksUi.BmResultsTab.IsSelected || BenchmarksUi.BmLibraryTab.IsSelected) RenderBenchmarks();
             }
+            else if (IsValueTabVisible) RenderValueKpisAndTranslator();
         });
     }
 

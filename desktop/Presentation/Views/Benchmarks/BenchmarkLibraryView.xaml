@@ -1,11 +1,12 @@
 <UserControl x:Class="QuotaLab.Presentation.Views.Benchmarks.BenchmarkLibraryView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:bm="clr-namespace:QuotaLab.Presentation.Views.Benchmarks"
              xmlns:ui="clr-namespace:QuotaLab.Presentation.Shared"
              Foreground="{DynamicResource TextPrimary}">
     <UserControl.Resources>
         <DataTemplate x:Key="TaskGroup">
-            <Border Margin="0,0,24,18" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="0,9,0,0">
+            <Border Margin="0,0,20,12" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="0,9,0,0">
                 <StackPanel>
                     <StackPanel Orientation="Horizontal" Margin="3,0,0,5">
                         <Path Width="16" Height="16" VerticalAlignment="Center" StrokeThickness="1.5" StrokeLineJoin="Round"
@@ -15,9 +16,25 @@
                     <ItemsControl ItemsSource="{Binding Tasks}">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <Button Style="{StaticResource SegmentButton}" HorizontalContentAlignment="Left"
-                                        Foreground="{DynamicResource TextPrimary}" FontSize="13" FontWeight="Normal" Padding="26,6,8,6"
-                                        Content="{Binding Name}" ToolTip="{Binding Hint}" Click="ChooseTask"/>
+                                <DockPanel Margin="0,1">
+                                    <Button DockPanel.Dock="Right" Style="{StaticResource SegmentButton}" Content="{Binding Detail}"
+                                            Padding="7,5" FontSize="12" ToolTip="{Binding HistoryHint}" Click="ChooseHistory"
+                                            Visibility="{Binding HistoryVisibility}" ui:Ui.HeaderIcon="{StaticResource IconClockGeo}"
+                                            ContentTemplate="{StaticResource ActionCaption}"/>
+                                    <Button Style="{StaticResource SegmentButton}" HorizontalContentAlignment="Stretch"
+                                            Foreground="{DynamicResource TextPrimary}" FontSize="13" FontWeight="Normal" Padding="6,7"
+                                            ToolTip="{Binding Hint}" Click="ChooseTask" HorizontalAlignment="Stretch">
+                                        <DockPanel>
+                                            <Path DockPanel.Dock="Left" Width="14" Height="14" Margin="0,0,7,0" Stretch="Uniform"
+                                                  Stroke="{DynamicResource TextMuted}" StrokeThickness="1.25" Data="{Binding ActionIcon}"/>
+                                            <StackPanel VerticalAlignment="Center">
+                                                <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis"/>
+                                                <TextBlock Text="{Binding Recent}" Visibility="{Binding RecentVisibility}" Style="{StaticResource Meta}"
+                                                           Margin="0,2,0,0" TextWrapping="Wrap"/>
+                                            </StackPanel>
+                                        </DockPanel>
+                                    </Button>
+                                </DockPanel>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
@@ -28,34 +45,113 @@
             <UniformGrid Columns="{Binding GroupColumns, RelativeSource={RelativeSource AncestorType=UserControl}}"/>
         </ItemsPanelTemplate>
     </UserControl.Resources>
-    <ScrollViewer x:Name="CatalogScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" SizeChanged="ResizeGroups">
-        <Grid Margin="24,20,24,12" MaxWidth="1220" VerticalAlignment="Top">
-            <StackPanel>
-                <DockPanel LastChildFill="True" Margin="0,0,0,18">
-                    <Button x:Name="ProjectButton" DockPanel.Dock="Right" VerticalAlignment="Center"
-                            Content="Usar mi proyecto" ui:Ui.HeaderIcon="{StaticResource IconFolderGeo}"
-                            ContentTemplate="{StaticResource ActionCaption}" Padding="12,7" Click="ChooseProject"/>
-                    <TextBlock Text="Biblioteca de tareas" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                </DockPanel>
-                <DockPanel Margin="0,0,0,18">
-                    <Button x:Name="QueueButton" DockPanel.Dock="Right" Content="Preparar lote" VerticalAlignment="Center"
-                            Style="{StaticResource SegmentButton}" ui:Ui.HeaderIcon="{StaticResource IconListGeo}"
-                            ContentTemplate="{StaticResource ActionCaption}" Click="ChooseQueue"/>
-                    <WrapPanel VerticalAlignment="Center">
-                        <Grid Width="275" Margin="0,0,14,0">
-                            <TextBox x:Name="Search" Padding="31,7,7,7" TextChanged="SearchTasks" AutomationProperties.Name="Buscar tarea o tema"/>
-                            <Path Data="{StaticResource IconSearchGeo}" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.5"
-                                  Width="16" Height="16" HorizontalAlignment="Left" Margin="9,0,0,0" IsHitTestVisible="False"/>
-                            <TextBlock x:Name="SearchHint" Text="Buscar tarea o tema" Foreground="{DynamicResource TextMuted}" FontSize="12"
-                                       Margin="32,0,5,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
-                        </Grid>
-                        <TextBlock x:Name="TaskCount" Style="{StaticResource Meta}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
-                    </WrapPanel>
-                </DockPanel>
-                <TextBlock x:Name="Notice" Style="{StaticResource Meta}" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,9"/>
-                <ItemsControl x:Name="NativeGroups" ItemTemplate="{StaticResource TaskGroup}" ItemsPanel="{StaticResource GroupLayout}"/>
-                <ItemsControl x:Name="OtherGroups" ItemTemplate="{StaticResource TaskGroup}" ItemsPanel="{StaticResource GroupLayout}"/>
-            </StackPanel>
-        </Grid>
-    </ScrollViewer>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition/>
+        </Grid.RowDefinitions>
+        <TextBlock x:Name="Notice" Style="{StaticResource Meta}" TextWrapping="Wrap" Visibility="Collapsed" Margin="24,12,24,0"/>
+        <ScrollViewer Grid.Row="1" x:Name="CatalogScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" SizeChanged="ResizeGroups">
+            <Grid Margin="24,20,24,12" MaxWidth="1660" VerticalAlignment="Top">
+                <StackPanel>
+                    <DockPanel Margin="0,0,0,18">
+                        <WrapPanel x:Name="Commands" DockPanel.Dock="Right" VerticalAlignment="Center">
+                        <Button x:Name="PendingButton" Visibility="Collapsed" Content="Retomar lote" Margin="0,0,8,0" Padding="9,7"
+                                Style="{StaticResource SegmentButton}" ui:Ui.HeaderIcon="{StaticResource IconPlayGeo}"
+                                ContentTemplate="{StaticResource ActionCaption}"/>
+                        <Button x:Name="FilesButton" Content="Importar y exportar" Margin="0,0,8,0" Padding="9,7"
+                                Style="{StaticResource SegmentButton}" ui:Ui.HeaderIcon="{StaticResource IconDownloadGeo}"
+                                ContentTemplate="{StaticResource ActionCaption}" Click="OpenFiles"/>
+                        <Button x:Name="RankingButton" Content="Ranking" Margin="0,0,8,0" Padding="9,7"
+                                Style="{StaticResource SegmentButton}" ui:Ui.HeaderIcon="{StaticResource IconTrophyGeo}"
+                                ContentTemplate="{StaticResource ActionCaption}" Click="ChooseRanking"/>
+                        <Button x:Name="CustomButton" Content="Crear prueba" Margin="0,0,8,0" Padding="9,7" Visibility="Collapsed"
+                                ui:Ui.HeaderIcon="{StaticResource IconPromptGeo}" ToolTip="Escribir una consigna sin proyecto"
+                                ContentTemplate="{StaticResource ActionCaption}" Click="ChooseCustom"/>
+                        <Button x:Name="ProjectButton" Style="{StaticResource PrimaryButton}" VerticalAlignment="Center"
+                                Content="Usar mi proyecto" ui:Ui.HeaderIcon="{StaticResource IconFolderGeo}"
+                                ContentTemplate="{StaticResource ActionCaption}" Padding="12,7" Click="ChooseProject"/>
+                        </WrapPanel>
+                        <TextBlock Text="Biblioteca" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                    </DockPanel>
+                    <DockPanel Margin="0,0,0,18">
+                        <Button x:Name="HistoryButton" DockPanel.Dock="Right" Content="Historial" VerticalAlignment="Center"
+                                Style="{StaticResource SegmentButton}" ui:Ui.HeaderIcon="{StaticResource IconClockGeo}"
+                                ContentTemplate="{StaticResource ActionCaption}" Click="ChooseJournal" Visibility="Collapsed"/>
+                        <Button x:Name="QueueButton" DockPanel.Dock="Right" Content="Preparar lote" VerticalAlignment="Center"
+                                Style="{StaticResource SegmentButton}" ui:Ui.HeaderIcon="{StaticResource IconListGeo}"
+                                ContentTemplate="{StaticResource ActionCaption}" Click="ChooseQueue"/>
+                        <WrapPanel VerticalAlignment="Center">
+                            <Grid MaxWidth="275" Width="245" Margin="0,0,12,0">
+                                <TextBox x:Name="Search" Padding="31,7,7,7" TextChanged="SearchTasks" AutomationProperties.Name="Buscar tarea, proyecto o modelo"/>
+                                <Path Data="{StaticResource IconSearchGeo}" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.5"
+                                      Width="16" Height="16" HorizontalAlignment="Left" Margin="9,0,0,0" IsHitTestVisible="False"/>
+                                <TextBlock x:Name="SearchHint" Text="Buscar tarea, proyecto o modelo" Foreground="{DynamicResource TextMuted}" FontSize="12"
+                                           Margin="32,0,5,0" VerticalAlignment="Center" IsHitTestVisible="False"/>
+                            </Grid>
+                            <Button x:Name="Hard51Button" Style="{StaticResource SegmentButton}" Margin="0,0,12,0"
+                                    Padding="9,6" Click="ChooseHard51" Visibility="Collapsed"
+                                    ToolTip="SWE-bench Pro V2 · 51 casos de repositorios reales en Docker local"/>
+                            <TextBlock x:Name="TaskCount" Style="{StaticResource Meta}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                        </WrapPanel>
+                    </DockPanel>
+                    <DockPanel>
+                        <Border x:Name="HistoryPane" DockPanel.Dock="Right" Width="308" Margin="12,0,0,0" Padding="18,8,0,0"
+                                BorderThickness="1,0,0,0" BorderBrush="{DynamicResource BorderSubtle}" Visibility="Collapsed">
+                            <StackPanel>
+                                <TextBlock FontSize="15" Text="Historial" FontWeight="SemiBold" Margin="6,0,0,8"/>
+                                <ListBox x:Name="HistoryList" MaxHeight="590" BorderThickness="0" Background="Transparent"
+                                         ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch"
+                                         VirtualizingPanel.VirtualizationMode="Recycling" AutomationProperties.Name="Historial de pruebas y proyectos">
+                                    <ListBox.ItemContainerStyle>
+                                        <Style TargetType="ListBoxItem">
+                                            <Setter Property="Focusable" Value="False"/>
+                                            <Setter Property="Template">
+                                                <Setter.Value><ControlTemplate TargetType="ListBoxItem"><ContentPresenter/></ControlTemplate></Setter.Value>
+                                            </Setter>
+                                        </Style>
+                                    </ListBox.ItemContainerStyle>
+                                    <ListBox.ItemTemplate>
+                                        <DataTemplate>
+                                            <Button Style="{StaticResource SegmentButton}" Click="OpenEntry" ToolTip="{Binding Metadata}"
+                                                    Padding="6,8" HorizontalContentAlignment="Stretch" HorizontalAlignment="Stretch">
+                                                <DockPanel>
+                                                    <Path Width="16" Height="16" Data="{Binding Icon}" Stroke="{Binding Ink}" VerticalAlignment="Top" StrokeThickness="1.5" Margin="0,2,10,0"/>
+                                                    <StackPanel>
+                                                        <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" Foreground="{DynamicResource TextPrimary}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock Text="{Binding Summary}" Style="{StaticResource Meta}" FontWeight="Normal" TextTrimming="CharacterEllipsis" Margin="0,3,0,0"/>
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </Button>
+                                        </DataTemplate>
+                                    </ListBox.ItemTemplate>
+                                </ListBox>
+                            </StackPanel>
+                        </Border>
+                        <StackPanel>
+                    <ItemsControl x:Name="NativeGroups" ItemTemplate="{StaticResource TaskGroup}" ItemsPanel="{StaticResource GroupLayout}"/>
+                    <ItemsControl x:Name="OtherGroups" ItemTemplate="{StaticResource TaskGroup}" ItemsPanel="{StaticResource GroupLayout}"/>
+                        </StackPanel>
+                    </DockPanel>
+                </StackPanel>
+            </Grid>
+        </ScrollViewer>
+        <DockPanel x:Name="Detail" Grid.Row="1" Visibility="Collapsed">
+            <Button x:Name="BackButton" DockPanel.Dock="Top" HorizontalAlignment="Left" Margin="16,10,0,0"
+                    Style="{StaticResource SegmentButton}" Click="GoBack"/>
+            <WrapPanel x:Name="RankingSources" DockPanel.Dock="Top" Margin="24,10,24,2" Visibility="Collapsed">
+                <Button x:Name="PersonalButton" Content="Mis resultados" Style="{StaticResource SegmentButton}"
+                        Padding="12,6" Click="PickSource"/>
+                <Button x:Name="CommunityButton" Content="Comunidad" Style="{StaticResource SegmentButton}"
+                        Padding="12,6" Click="PickSource" Margin="4,0,0,0" ui:Ui.HeaderIcon="{StaticResource IconCommunityGeo}"
+                        ContentTemplate="{StaticResource ActionCaption}"/>
+            </WrapPanel>
+            <Grid>
+            <bm:CommunityView x:Name="Community" Margin="24,14,24,0" Visibility="Collapsed"/>
+            <ScrollViewer x:Name="ContentScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <ContentControl x:Name="Results" Margin="24,12" HorizontalContentAlignment="Stretch"/>
+            </ScrollViewer>
+            </Grid>
+        </DockPanel>
+    </Grid>
 </UserControl>

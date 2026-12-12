@@ -14,6 +14,39 @@
   "tasks": [
     {
       "kind": "native",
+      "key": "polyomino-layout-v1",
+      "category": "Optimización avanzada",
+      "queueLabel": "Empaquetado de poliominós",
+      "runtime": "python",
+      "label": "[Optimización · Nativo] Empaquetado de poliominós (Python)",
+      "checks": "Ubicá entre 24 y 640 piezas sin solaparlas. La calidad mide el porcentaje ocupado del rectángulo envolvente. Promedio de 12 casos ocultos, con 6 s por caso. Las respuestas inválidas puntúan cero.",
+      "difficultyRank": 1,
+      "difficultyLabel": "Optimización · Densidad"
+    },
+    {
+      "kind": "native",
+      "key": "rail-network-v1",
+      "category": "Optimización avanzada",
+      "queueLabel": "Red ferroviaria",
+      "runtime": "python",
+      "label": "[Optimización · Nativo] Red ferroviaria (Python)",
+      "checks": "Conectá pasajeros y reinvertí los ingresos durante 800 turnos. La calidad mide la ganancia neta sobre el ingreso máximo teórico, con un mínimo de cero. Promedio de 12 casos ocultos, con 6 s por caso. Las respuestas inválidas puntúan cero.",
+      "difficultyRank": 1,
+      "difficultyLabel": "Optimización · Ganancia"
+    },
+    {
+      "kind": "native",
+      "key": "cycle-scheduler-v1",
+      "category": "Optimización avanzada",
+      "queueLabel": "Planificación por ciclos",
+      "runtime": "python",
+      "label": "[Optimización · Nativo] Planificación por ciclos (Python)",
+      "checks": "Ordená hasta 2400 instrucciones con latencias, dependencias y límites por puerto. La calidad compara una cota inferior con los ciclos utilizados. Promedio de 12 casos ocultos, con 6 s por caso. Las respuestas inválidas puntúan cero.",
+      "difficultyRank": 1,
+      "difficultyLabel": "Optimización · Eficiencia"
+    },
+    {
+      "kind": "native",
       "key": "lossless-codec-frontier",
       "category": "Algoritmos y optimización",
       "queueLabel": "Compresión binaria",

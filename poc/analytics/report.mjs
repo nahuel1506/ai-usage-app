@@ -5,10 +5,11 @@ import {
   antigravityRequestPool, empiricalWeeklyCalibration, isIsolatedObservation, quotaObservations, quotaWindowHistory,
   sessionQuotaHistory, turnQuotaLedger,
 } from './interaction-quota.mjs';
-import { aggregateCosts, normalizeTokens, priceRequest, pricingCatalogStatus } from './pricing.mjs';
+import { aggregateCosts, normalizeTokens, pricingCatalogStatus } from './pricing.mjs';
+import { estimateSharedQuota } from './quota-estimates.mjs';
 import { promptQuotaProfile } from './quota-explorer.mjs';
 import {
-  buildModelEffortComparison, buildPeriodRollups, isQuestion,
+  buildModelEffortComparison, buildPeriodRollups, getPricedRequest, isQuestion,
   modelEffortLabels, requestTokens, resolveReqEffort, resolveReqModel, summarizeRequests,
 } from './cost-analytics.mjs';
 
@@ -87,11 +88,7 @@ export function changesBetween(previous, current, history) {
 export function requestSummary(history, since, until, provider = 'codex') {
   const requests = [...history.requests.values()].filter(row => row.time > since && row.time <= until);
   const sameRequests = requests.filter(row => row.scope === 'same');
-  const pricedSame = sameRequests.map(req => {
-    const turn = history.turns.get(req.turn);
-    const model = req.model ?? (turn?.models?.length === 1 ? turn.models[0] : null);
-    return priceRequest(req.usage, model, { provider, at: req.time });
-  });
+  const pricedSame = interactionPrices(sameRequests, null, history, provider);
   const summary = summarizeRequests(sameRequests, provider);
   return {
     since: new Date(since).toISOString(), until: new Date(until).toISOString(),
@@ -164,6 +161,42 @@ function quotaGroup({ reference, members, requests }, history, provider, until) 
   return { turn, messages, started, sent, knownEnd, requests, quotaTurn, requestsByPool };
 }
 
+// Use the same pricing rule as the selected chat, including subagents that
+// inherit their parent's model. Don't cache an inferred model as an observed one.
+function interactionPrices(requests, turn, history, provider, cache) {
+  return requests.map(req => {
+    const model = resolveReqModel(req, history.turns.get(req.turn));
+    if (model === 'Sin identificar' && turn?.models?.length === 1)
+      return getPricedRequest(req, turn.models[0], provider);
+    return getPricedRequest(req, model, provider, cache);
+  });
+}
+
+function promptUsage(calls, turn, history, provider, cache) {
+  const { tokensObserved, tokenSamples } = summarizeRequests(calls, provider);
+  const { usd, pricedRequests, totalRequests, breakdown } =
+    aggregateCosts(interactionPrices(calls, turn, history, provider, cache));
+  return { observedRequests: calls.length, tokensObserved, tokenSamples,
+    apiCost: { usd, pricedRequests, totalRequests, breakdown } };
+}
+
+// Calls are sorted by time and belong to exactly one [start, end) interval
+// per quota scale. Only send an override when the whole prompt would overcount.
+function splitWindowUsage(windows, groups, history, provider) {
+  if (!windows.length) return;
+  const byId = new Map(groups.map(g => [g.quotaTurn.reference, g]));
+  for (const window of windows) {
+    for (const row of window.records) {
+      if (!row.question) continue;
+      const group = byId.get(row.reference);
+      const calls = group.requestsByPool?.get(window.pool) ?? group.requests;
+      if (!calls.length || (calls[0].time >= window.start && calls.at(-1).time < window.end)) continue;
+      const slice = calls.filter(req => req.time >= window.start && req.time < window.end);
+      row.usage = promptUsage(slice, group.turn, history, provider);
+    }
+  }
+}
+
 export function prepareQuotaReport(history, until, provider, live, quotaOptions) {
   const series = quotaObservations(history, live, until, quotaOptions);
   const groups = interactionGroups(history, -Infinity, until)
@@ -171,7 +204,10 @@ export function prepareQuotaReport(history, until, provider, live, quotaOptions)
   const turns = groups.map(group => group.quotaTurn);
   const windows = quotaWindowHistory(series, turns, history, until);
   const rootByMember = new Map(turns.flatMap(turn => [...turn.members].map(member => [member, turn.reference])));
-  return { series, groups, windows, rootByMember, impacts: turnQuotaLedger(series, turns, history, windows) };
+  const impacts = turnQuotaLedger(series, turns, history, windows);
+  estimateSharedQuota(windows, groups, history, provider, impacts);
+  splitWindowUsage(windows, groups, history, provider);
+  return { series, groups, windows, rootByMember, impacts };
 }
 
 function rollingModelQuota(prompts, impacts, until) {
@@ -186,19 +222,24 @@ function rollingModelQuota(prompts, impacts, until) {
     const group = groups.get(key) ?? { pool, model, effort, prompts: 0, fiveHours: [], weekly: [] };
     groups.set(key, group);
     group.prompts++;
-    if (readings.fiveHours !== undefined) group.fiveHours.push(readings.fiveHours);
-    if (readings.weekly !== undefined) group.weekly.push(readings.weekly);
+    for (const field of ['fiveHours', 'weekly']) {
+      const impact = readings[field];
+      if (impact && isIsolatedObservation(impact)) group[field].push(impact.deltaPp);
+      if (impact?.estimate) {
+        group[field + 'EstimatedPp'] = (group[field + 'EstimatedPp'] ?? 0) + impact.estimate.pp;
+      }
+    }
   }
 
-  function summarize(values) {
+  function summarize(values, estimatedPp) {
     const measured = values.length;
     values.sort((a, b) => a - b);
     const median = measured ? (values[Math.floor((measured - 1) / 2)] + values[Math.floor(measured / 2)]) / 2 : null;
-    return { median, measured };
+    return { median, measured, ...(estimatedPp != null ? { estimatedPp } : {}) };
   }
 
-  const finish = groups => [...groups.values()].map(({ fiveHours, weekly, ...group }) =>
-    ({ ...group, fiveHours: summarize(fiveHours), weekly: summarize(weekly) }));
+  const finish = groups => [...groups.values()].map(({ fiveHours, weekly, fiveHoursEstimatedPp, weeklyEstimatedPp, ...group }) =>
+    ({ ...group, fiveHours: summarize(fiveHours, fiveHoursEstimatedPp), weekly: summarize(weekly, weeklyEstimatedPp) }));
 
   for (const prompt of prompts.values()) {
     if (prompt.time <= since || prompt.time > until) continue;
@@ -209,13 +250,60 @@ function rollingModelQuota(prompts, impacts, until) {
     const observations = impacts.get(prompt.reference) ?? [];
     for (const [pool, label] of pools) {
       const forBucket = minutes => observations.find(row => (row.pool ?? 'codex') === pool
-        && row.minutes === minutes && isIsolatedObservation(row))?.deltaPp;
+        && row.minutes === minutes);
       const readings = { fiveHours: forBucket(300), weekly: forBucket(10080) };
       add(account, pool, label, readings);
       add(project, pool, label, readings);
     }
   }
   return { account: finish(account), projects: Object.fromEntries([...projects].map(([key, groups]) => [key, finish(groups)])) };
+}
+
+export function summarizeAccountUsage(accountUsage, history, until = Date.now(), provider = 'codex') {
+  if (!accountUsage || typeof accountUsage !== 'object') return null;
+  const rawBuckets = Array.isArray(accountUsage.dailyUsageBuckets) ? accountUsage.dailyUsageBuckets : [];
+  const summary = accountUsage.summary ?? null;
+  if (!summary && rawBuckets.length === 0) return null;
+
+  // Aggregate same-account local request tokens by UTC date (YYYY-MM-DD) to match server dailyUsageBuckets.
+  const localByDate = new Map();
+  for (const req of history?.requests?.values?.() ?? []) {
+    if (req.scope !== 'same' || !Number.isFinite(req.time) || req.time > until) continue;
+    const tokens = requestTokens(req.usage, provider);
+    if (!Number.isFinite(tokens) || tokens <= 0) continue;
+    const dateKey = new Date(req.time).toISOString().slice(0, 10);
+    localByDate.set(dateKey, (localByDate.get(dateKey) ?? 0) + tokens);
+  }
+
+  const cutoff30 = new Date(until - 30 * 86_400_000).toISOString().slice(0, 10);
+  const cutoff7 = new Date(until - 7 * 86_400_000).toISOString().slice(0, 10);
+  const dailyBuckets = rawBuckets
+    .filter(row => row.startDate >= cutoff30)
+    .map(row => {
+      const serverTokens = Math.max(0, Math.round(row.tokens));
+      const localTokens = Math.max(0, Math.round(localByDate.get(row.startDate) ?? 0));
+      const delta = serverTokens - localTokens;
+      const remoteTokens = delta > Math.max(100_000, serverTokens * 0.02) ? delta : 0;
+      return { date: row.startDate, serverTokens, localTokens, remoteTokens };
+    });
+
+  function rollup(rows) {
+    let serverTokens = 0, localTokens = 0, remoteTokens = 0;
+    for (const row of rows) {
+      serverTokens += row.serverTokens;
+      localTokens += row.localTokens;
+      remoteTokens += row.remoteTokens;
+    }
+    const remoteSharePct = serverTokens > 0 ? Math.round((remoteTokens / serverTokens) * 1000) / 10 : 0;
+    return { serverTokens, localTokens, remoteTokens, remoteSharePct };
+  }
+
+  return {
+    summary,
+    last7d: rollup(dailyBuckets.filter(row => row.date >= cutoff7)),
+    last30d: rollup(dailyBuckets),
+    dailyBuckets,
+  };
 }
 
 export function analyticsSummary(history, until, provider = 'codex', live = [], quotaOptions = undefined, prepared = undefined, options = undefined) {
@@ -237,6 +325,7 @@ export function analyticsSummary(history, until, provider = 'codex', live = [], 
   const resolveTurnRoot = key => rootByMember.get(key) ?? key;
   const turnQuotaMap = new Map();
   const windowPrompts = new Map();
+  const pricedCache = new WeakMap();
   for (const { turn, requests, sent, messages, quotaTurn, requestsByPool, started, knownEnd } of groups) {
     const { reference, session, question, firstRequest } = quotaTurn;
     if (quotaTurn.pool) turnQuotaMap.set(reference, impacts.get(reference));
@@ -244,12 +333,12 @@ export function analyticsSummary(history, until, provider = 'codex', live = [], 
     function describeCalls(calls) {
       const main = calls.find(req => req.turn === reference) ?? calls[0];
       const source = history.turns.get(main?.turn) ?? turn;
-      const totals = calls.map(req => requestTokens(req.usage, provider)).filter(Number.isFinite);
+      // A prompt can appear in several rollups. Price only visible history once.
+      let usage;
       return {
         model: resolveReqModel(main ?? {}, source),
         effort: resolveReqEffort(main ?? {}, source),
-        steps: calls.length,
-        tokens: totals.length ? totals.reduce((sum, total) => sum + total, 0) : null,
+        usage: () => usage ??= promptUsage(calls, turn, history, provider, pricedCache),
       };
     }
     windowPrompts.set(reference, {
@@ -267,13 +356,16 @@ export function analyticsSummary(history, until, provider = 'codex', live = [], 
   }
 
   const labels = modelEffortLabels(sameRequests, history, resolveTurnRoot);
-  const pricedCache = new WeakMap();
   const periodOpts = { desktopLean: Boolean(options?.desktopLean) };
+  const officialUsage = options?.accountUsage
+    ? summarizeAccountUsage(options.accountUsage, history, until, provider)
+    : null;
   return {
     catalog: pricingCatalogStatus(),
     modelHistory30d: rollingModelQuota(windowPrompts, impacts, until),
     promptQuota: hasAnyQuota ? promptQuotaProfile(series, groups, impacts, until, provider) : [],
     quotaCalibration: hasAnyQuota ? empiricalWeeklyCalibration(series) : [],
+    ...(officialUsage ? { accountUsage: officialUsage } : {}),
     periods: buildPeriodRollups(
       sameRequests, history, until, provider, projectNames, sessionProjects, sessionTitles,
       turnQuotaMap, resolveTurnRoot, measuredWindows, windowPrompts, labels, pricedCache, periodOpts,
@@ -339,13 +431,7 @@ function interactionRow(group, history, provider, until, bySession, quota, summa
   const { reference, members, question, firstRequest: firstActivity, lastRequest: lastActivity } = quotaTurn;
   const firstMain = requests.find(request => request.turn === reference);
   const confirmedMessages = messages.length || (question ? 1 : 0);
-  const pricedAll = requests.map(request => {
-    const reqTurn = history.turns.get(request.turn);
-    const model = request.model
-      ?? (reqTurn?.models?.length === 1 ? reqTurn.models[0] : null)
-      ?? (turn?.models?.length === 1 ? turn.models[0] : null);
-    return priceRequest(request.usage, model, { provider, at: request.time });
-  });
+  const pricedAll = interactionPrices(requests, turn, history, provider);
   const summary = summarizeRequests(requests, provider);
   const apiCost = aggregateCosts(pricedAll, summary.tokenComposition);
   const recentSliceStart = Math.max(0, requests.length - 80);

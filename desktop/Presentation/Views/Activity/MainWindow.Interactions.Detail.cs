@@ -55,7 +55,9 @@ public partial class MainWindow
         Current.TurnDetailRequest = null;
         activeModalPrompt = null;
         var grid = ChatUi?.InteractionsGrid;
-        grid?.UnselectAll();
+        if (ChatUi?.InspectedKey is null) grid?.UnselectAll();
+        else if (restoreRow is not null && promptRows.Find(r => r.Key == restoreRow.Key) is { } current)
+            InspectPrompt(current);
         PromptDetailModal?.Dismiss(() =>
         {
             if (restoreRow is null || grid?.IsVisible != true ||
@@ -405,13 +407,8 @@ public partial class MainWindow
             costs.Add(available);
         if (coverage.Usd.HasValue)
         {
-            var bd = apiCost.Get("breakdown");
-            foreach (var (field, label) in new[]
-            {
-                ("inputUsd", "Entrada"), ("cacheReadUsd", "Lectura de caché"),
-                ("cacheWriteUsd", "Escritura de caché"), ("outputUsd", "Salida")
-            })
-                if (bd.Number(field) is { } amount) costs.Add($"{label} {Money(amount)}");
+            foreach (var part in PromptInspection.CostParts(apiCost))
+                costs.Add($"{part.Label} {part.Price}");
             if (apiCost.Number("cacheSavingsUsd") is > 0 and var savings) costs.Add($"Ahorro de caché {Money(savings)}");
             if (apiCost.Count("longContextRequests") is > 0 and var longContexts)
                 costs.Add($"{Number(longContexts)} con tarifa de contexto largo");
@@ -425,7 +422,15 @@ public partial class MainWindow
     {
         var fullAmount = amount.Text;
         var fullTip = card.ToolTip as string;
-        SetImpactValue(amount, slice.Value, slice.IsShared);
+        if (slice.Estimate is { } estimate)
+        {
+            if (fullAmount == estimate.Amount && explanation.Text.Contains(estimate.Method)) return;
+            ShowEstimate(estimate, slice.AccountDelta, card, amount, explanation);
+            readings.Visibility = Visibility.Collapsed;
+            card.ToolTip = $"{slice.Hint}\n\nTurno completo · {fullAmount}\n{fullTip}";
+            return;
+        }
+        SetImpactValue(amount, slice.AccountDelta ?? slice.Value, slice.IsShared);
         if (slice.CrossedReset) amount.Text = slice.Text;
         if (fullAmount == amount.Text && slice.Status != "Parcial") return;
         if (fullAmount == amount.Text && readings.Visibility == Visibility.Visible)
@@ -433,8 +438,20 @@ public partial class MainWindow
         else
             readings.Visibility = Visibility.Collapsed;
         explanation.Visibility = Visibility.Visible;
-        explanation.Text = slice.Status == "Parcial" ? "Parcial · ventana elegida" : "Ventana elegida";
+        explanation.Text = slice.IsShared ? "Compartida · ventana elegida" :
+            slice.Status == "Parcial" ? "Parcial · ventana elegida" : "Ventana elegida";
         card.ToolTip = $"{slice.Hint}\n\nTurno completo · {fullAmount}\n{fullTip}";
+    }
+
+    private static void ShowEstimate(QuotaEstimate estimate, double? account, Border card, TextBlock amount, TextBlock explanation)
+    {
+        amount.FontSize = 20;
+        amount.Text = estimate.Amount;
+        amount.SetResourceReference(TextBlock.ForegroundProperty, "AccentPrimary");
+        explanation.Text = $"Estimada · {estimate.Method}\nCuenta {Percent(account)} en conjunto\n{estimate.Reliability}";
+        explanation.TextWrapping = TextWrapping.Wrap;
+        explanation.Visibility = Visibility.Visible;
+        card.ToolTip = $"{estimate.Hint}\n{card.ToolTip}";
     }
 
     private static void SetImpactValue(TextBlock amount, double? delta, bool isShared)
@@ -442,6 +459,7 @@ public partial class MainWindow
         amount.FontSize = isShared || delta is null ? 15 : 22;
         amount.Text = (isShared, delta) switch
         {
+            (true, not null) => $"Cuenta {Percent(delta)}",
             (true, _) => "Compartida",
             (_, null) => "Sin lectura",
             (_, 0) => "0 %",
@@ -507,7 +525,7 @@ public partial class MainWindow
             card.ToolTip = "El turno cruzó un reinicio. Los porcentajes corresponden a cuotas distintas.";
             return;
         }
-        SetImpactValue(amount, status is "partial" or "observed" ? delta : null, isShared);
+        SetImpactValue(amount, status is "partial" or "observed" or "shared" ? delta : null, isShared);
 
         var first = ChatPromptRows.AvailableReading(before);
         var last = ChatPromptRows.AvailableReading(after);
@@ -522,7 +540,7 @@ public partial class MainWindow
 
         explanation.Text = status switch
         {
-            "discontinuity" => "Reinicio / cambio de cuenta",
+            "discontinuity" => "Lecturas incompatibles",
             "unavailable" or null => "Sin lecturas comparables",
             "coverage-incomplete" => "Cobertura incompleta",
             "shared" => others > 0 ? $"Cuenta · {Number(others + 1)} turnos simultáneos" : "Actividad simultánea",
@@ -534,7 +552,7 @@ public partial class MainWindow
         };
 
         if (isShared && delta.HasValue)
-            explanation.Text = $"Cuenta · bajó {Percent(delta)} en conjunto";
+            explanation.Text = status == "partial" ? "Compartida · lectura parcial" : "Compartida entre varios turnos";
         explanation.Visibility = VisibleWhen(readings.Visibility != Visibility.Visible || explanation.Text != "Medida");
         var tipParts = new List<string>();
         if (before.Date("at") is { } bt && after.Date("at") is { } at)
@@ -554,5 +572,7 @@ public partial class MainWindow
         if (fluctuated)
             tipParts.Add("La cuota fluctuó entre lecturas. Se muestra la baja neta.");
         card.ToolTip = string.Join("\n", tipParts);
+        if (QuotaEstimate.Read(impact) is { } estimate)
+            ShowEstimate(estimate, delta, card, amount, explanation);
     }
 }

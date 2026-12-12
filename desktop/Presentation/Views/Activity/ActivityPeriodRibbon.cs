@@ -3,20 +3,18 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
-using static QuotaLab.Core.Formatting.Formatters;
 
 namespace QuotaLab.Presentation.Views.Activity;
 
 internal sealed partial class ActivityPeriodRibbon : UserControl
 {
-    private sealed record Slot(ActivityPeriod Period, string Stamp, int Index);
+    private sealed record Slot(ActivityPeriod Period, int Index);
 
     private IReadOnlyList<ActivityPeriod> periods = [];
     private string? selected;
     private Action<string>? select;
     private Action<bool>? setWeekly;
     private Action<int>? moved;
-    private bool reversed;
     private int start = -1;
     private int pageSize;
     private bool Pinned => periods.Count > 0 && periods[^1].Current;
@@ -51,16 +49,18 @@ internal sealed partial class ActivityPeriodRibbon : UserControl
         setWeekly = switchWeekly;
         moved = moveViewport;
         start = viewportStart;
-        var parent = chatName is not null && projectName is not null;
-        ParentProject.Visibility = parent ? Visibility.Visible : Visibility.Collapsed;
-        ParentLabel.Text = parent ? projectName : "";
-        ParentProject.ToolTip = parent ? $"Volver a {projectName}" : null;
-        AutomationProperties.SetName(ParentProject, parent ? $"Volver a {projectName}" : "");
-        Title.Text = chatName ?? projectName ?? (both ? "Consumo de la cuenta" : weekly ? "Consumo semanal" : "Consumo de 5 h");
-        Folder.Visibility = ProjectUnit.Visibility = projectName is null || chatName is not null ? Visibility.Collapsed : Visibility.Visible;
-        Unit.Text = both ? "Cuota del proyecto" : weekly ? "Cuota semanal" : "Cuota de 5 h";
+        var parent = chatName is not null ? projectName : projectName is not null ? "Todos los proyectos" : null;
+        ParentProject.Visibility = parent is not null ? Visibility.Visible : Visibility.Collapsed;
+        ParentLabel.Text = parent ?? "";
+        ParentProject.ToolTip = parent is not null ? $"Volver a {parent}" : null;
+        ParentIcon.Data = (System.Windows.Media.Geometry)FindResource(chatName is null ? "IconLayersGeo" : "IconFolderGeo");
+        AutomationProperties.SetName(ParentProject, parent is not null ? $"Volver a {parent}" : "");
+        Title.Text = chatName ?? projectName ?? "Todos los proyectos";
         AutomationProperties.SetName(Slots, "Períodos de " + (chatName ?? projectName ?? "la cuenta"));
         Scales.Visibility = both ? Visibility.Visible : Visibility.Collapsed;
+        SingleScale.Visibility = !both && (periods.Count > 0 || chatName is null) ? Visibility.Visible : Visibility.Collapsed;
+        SingleScale.Text = weekly ? "Solo semanal" : "Solo 5 h";
+        SingleIcon.Data = (System.Windows.Media.Geometry)FindResource(weekly ? "IconCalendarGeo" : "IconClockGeo");
         Selector.SetIsSelected(Hours, !weekly);
         Selector.SetIsSelected(Weeks, weekly);
         Refresh(followSelection);
@@ -71,34 +71,26 @@ internal sealed partial class ActivityPeriodRibbon : UserControl
         if (!Selector.GetIsSelected((Button)sender)) setWeekly?.Invoke(sender == Weeks);
     }
 
-    private void Reverse(object sender, RoutedEventArgs e)
-    {
-        reversed = !reversed;
-        Refresh(false);
-    }
-
     private void Page(object sender, RoutedEventArgs e)
     {
         // Page by historical periods only. The current period remains pinned.
-        var older = (sender == RightPage) != reversed;
-        Choose(older ? start - 1 : Math.Min(HistoryCount - 1, start + 2 * pageSize - 1));
+        Choose(sender == RightPage ? start - 1 : Math.Min(HistoryCount - 1, start + 2 * pageSize - 1));
     }
 
     private void NavigatePeriods(object sender, KeyEventArgs e)
     {
         if (Keyboard.Modifiers != ModifierKeys.None || e.OriginalSource is not Button { DataContext: Slot slot }) return;
-        var right = reversed ? 1 : -1;
         var target = e.Key switch
         {
             Key.Home => periods.Count - 1,
             Key.End => 0,
-            Key.Left => slot.Index - right,
-            Key.Right => slot.Index + right,
+            Key.Left => slot.Index + 1,
+            Key.Right => slot.Index - 1,
             _ => (int?)null
         };
         if (target is not { } index) return;
         e.Handled = true;
-        if (slot.Period.Current && index == slot.Index - 1 && e.Key is Key.Left or Key.Right)
+        if (slot.Period.Current && index == slot.Index - 1 && e.Key == Key.Right)
             index = start + pageSize - 1;
         Choose(index);
     }
@@ -120,15 +112,14 @@ internal sealed partial class ActivityPeriodRibbon : UserControl
     private void Refresh(bool followSelection)
     {
         var width = ActualWidth > 0 ? ActualWidth : 764;
-        var capacity = Math.Max(2, (int)(width / (width >= 900 ? 138 : 124)));
+        var capacity = Math.Max(2, (int)((width - 72) / 144));
         var size = Math.Min(HistoryCount, capacity - (Pinned ? 1 : 0));
         var last = HistoryCount - size;
         var previous = start;
         var target = periods.Count - 1;
         while (target >= 0 && periods[target].Key != selected) target--;
 
-        // Keep the position chronological even when the order on screen is reversed.
-        // Page boundaries are counted from the latest date, even when drawing in reverse.
+        // The data arrives in chronological order, but pages start at the newest period.
         var resized = pageSize != size;
         pageSize = size;
         var outsidePage = target >= 0 && target < HistoryCount && (target < start || target >= start + size);
@@ -139,26 +130,19 @@ internal sealed partial class ActivityPeriodRibbon : UserControl
         }
 
         Rail.Visibility = periods.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        ReverseOrder.Visibility = periods.Count > 1 ? Visibility.Visible : Visibility.Collapsed;
-        var edge = Pinned ? "actual" : "más reciente";
-        AutomationProperties.SetName(ReverseOrder, $"Mostrar el período {edge} a la " + (reversed ? "izquierda" : "derecha"));
         Pager.Visibility = last > 0 ? Visibility.Visible : Visibility.Collapsed;
-        var older = reversed ? LeftPage : RightPage;
-        var newer = reversed ? RightPage : LeftPage;
-        older.IsEnabled = start > 0;
-        newer.IsEnabled = start < last;
-        AutomationProperties.SetName(older, "Períodos anteriores");
-        AutomationProperties.SetName(newer, "Períodos más recientes");
+        RightPage.IsEnabled = start > 0;
+        LeftPage.IsEnabled = start < last;
 
-        RenderSlots(width);
+        RenderSlots();
         if (previous != start && periods.Count > 0) moved?.Invoke(start);
     }
 
-    private void RenderSlots(double width)
+    private void RenderSlots()
     {
         var indexes = Enumerable.Range(start, pageSize).ToList();
         if (Pinned) indexes.Add(periods.Count - 1);
-        if (!reversed) indexes.Reverse();
+        indexes.Reverse();
         VisiblePeriods = indexes.Select(i => periods[i]).ToArray();
         while (Slots.Children.Count > indexes.Count) Slots.Children.RemoveAt(Slots.Children.Count - 1);
         for (var i = 0; i < indexes.Count; i++)
@@ -172,10 +156,9 @@ internal sealed partial class ActivityPeriodRibbon : UserControl
             var button = (Button)Slots.Children[i];
             var item = VisiblePeriods[i];
             var active = item.Key == selected;
-            var slot = new Slot(item, Stamp(item), indexes[i]);
+            var slot = new Slot(item, indexes[i]);
             if (!slot.Equals(button.DataContext)) button.DataContext = slot;
             button.BorderThickness = i == 0 ? default : new Thickness(1, 0, 0, 0);
-            button.FontSize = width < 640 ? 18 : 20;
             button.Tag = item.Key;
             Selector.SetIsSelected(button, active);
             var name = item.Label + (item.Current ? " · En curso" : "") + " · " + item.ValueLabel +
@@ -183,15 +166,5 @@ internal sealed partial class ActivityPeriodRibbon : UserControl
             AutomationProperties.SetName(button, name);
             button.ToolTip = item.Hint.Length > 0 ? name + Environment.NewLine + item.Hint : name;
         }
-    }
-
-    private static string Stamp(ActivityPeriod period)
-    {
-        if (period.Start is not { } start) return period.Label;
-        var local = start.ToLocalTime();
-        if (!period.Weekly) return period.Current ? local.ToString("HH:mm", Locale)
-            : local.ToString("d MMM", Locale).TrimEnd('.') + $"  {local:HH:mm}";
-        return period.End is { } end && local.Month != end.ToLocalTime().Month
-            ? $"{local:d'/'MM}–{end.ToLocalTime():d'/'MM}" : period.Interval;
     }
 }

@@ -9,6 +9,8 @@ internal sealed class LibraryTask(TaskTemplate task)
     public string Name { get; } = GuideTask.Describe(task).Name;
     public string Hint => task.TooltipText;
     internal string Id => task.Id;
+    internal bool IsHard51 => task.IsHard51;
+    internal string Section => IsHard51 ? Name.Split(" · ", 2)[0] : Group;
     internal bool IsNative => task.NativeTask != null;
     internal bool CanQueue => !task.IsCustom;
     internal string Group => task.UsesDocker ? "Terminal-Bench" : task.Category;

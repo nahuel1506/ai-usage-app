@@ -6,9 +6,8 @@ using System.Windows.Media;
 using System.Windows.Shapes;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
-using QuotaLab.Presentation.Charts;
 using QuotaLab.Presentation.Shared;
-using SkillMode = QuotaLab.Modules.Benchmarks.Domain.BenchmarkSkillMode;
+using QuotaLab.Presentation.Views.Benchmarks;
 
 namespace QuotaLab;
 
@@ -19,7 +18,7 @@ public partial class MainWindow
         var usedKeys = new HashSet<string>(versusSlots.Select(s => s.OptionKey ?? ""), StringComparer.OrdinalIgnoreCase);
         var canAdd = !benchmarkSuiteRunning && !loadingVersusCatalogs
             && versusSlots.Count < VersusEngine.SlotLetters.Length
-            && options.Length > 0;
+            && NextContender(options) is not null;
         var baseModelEfforts = BaseEffortOptions();
         var allBaseEffortsLoaded = baseModelEfforts.Length > 1
             && baseModelEfforts.All(e => usedKeys.Contains(e.Key))
@@ -37,7 +36,7 @@ public partial class MainWindow
             if (showSweep)
             {
                 var main = baseModelEfforts[0];
-                RunUi.SweepAllEffortsBtn.Content = $"Comparar esfuerzos de A ({baseModelEfforts.Length})";
+                RunUi.SweepAllEffortsBtn.Content = $"Todos los esfuerzos ({baseModelEfforts.Length})";
                 RunUi.SweepAllEffortsBtn.ToolTip = $"Revisar los niveles de {main.Model} antes de cambiar las filas.";
                 RunUi.EffortPreviewText.Text = $"{main.Model}   ·   {string.Join("   ·   ", baseModelEfforts.Select(o => o.EffortLabel))}";
                 RunUi.EffortPreviewChange.Text = versusSlots.Count > 1
@@ -91,10 +90,11 @@ public partial class MainWindow
                 ? providerChoices.FirstOrDefault(p => p.Provider == currentOpt.Provider) ?? providerChoices.FirstOrDefault()
                 : providerChoices.FirstOrDefault();
 
-            var providerPicker = new ComboBox
+            var providerPicker = new LabChoiceList
             {
+                Style = Ui.FindStyle("InlineChoices"),
                 ItemsSource = providerChoices,
-                ItemTemplate = brandedTemplate,
+                ItemTemplate = (DataTemplate)FindResource("BenchmarkProviderChoice"),
                 SelectedItem = selectedProvider,
                 IsEnabled = !benchmarkSuiteRunning && options.Length > 0,
                 MinHeight = 30,
@@ -103,7 +103,6 @@ public partial class MainWindow
             };
             TextSearch.SetTextPath(providerPicker, nameof(VersusProviderChoice.Label));
             AutomationProperties.SetName(providerPicker, $"Proveedor de {letter}");
-            providerPicker.ToolTip = selectedProvider?.Label;
 
             var activeProvider = selectedProvider?.Provider ?? currentOpt?.Provider ?? ProviderKind.Codex;
             var providerModels = options
@@ -138,7 +137,7 @@ public partial class MainWindow
                     o.Provider == activeProvider
                     && string.Equals(o.Model, activeModel, StringComparison.OrdinalIgnoreCase)).ToArray();
 
-            var effortPicker = new ListBox { Style = Ui.FindStyle("InlineChoices") };
+            var effortPicker = new LabChoiceList { Style = Ui.FindStyle("InlineChoices") };
             effortPicker.ItemsSource = modelEfforts;
             effortPicker.DisplayMemberPath = nameof(VersusOption.EffortLabel);
             effortPicker.SelectedItem = currentOpt is not null
@@ -184,9 +183,8 @@ public partial class MainWindow
                 }
             };
 
-            effortPicker.SelectionChanged += (_, args) =>
+            effortPicker.SelectionChanged += (_, _) =>
             {
-                if (Ui.RestoreRequiredChoice(effortPicker, args)) return;
                 if (effortPicker.SelectedItem is VersusOption chosenOpt && !chosenOpt.Key.Equals(slot.OptionKey, StringComparison.OrdinalIgnoreCase))
                 {
                     slot.OptionKey = chosenOpt.Key;
@@ -195,17 +193,19 @@ public partial class MainWindow
                 }
             };
 
-            var duplicateBtn = BuildCardIconButton(
+            var variantBtn = BuildModelIconButton(
                 "IconCopyGeo",
-                $"Duplicar configuración {letter}",
-                "Duplicar esta configuración para comparar otro esfuerzo o conjunto de skills",
-                !benchmarkSuiteRunning && versusSlots.Count < VersusEngine.SlotLetters.Length);
-            duplicateBtn.Click += (_, _) => DuplicateVersusContender(index);
+                $"Otra variante de {letter}",
+                NextEffort(slot, options) is { } next
+                    ? $"Probar también en {next.EffortLabel} con las mismas skills"
+                    : "Probar el mismo esfuerzo con otras skills",
+                !benchmarkSuiteRunning && currentOpt != null && versusSlots.Count < VersusEngine.SlotLetters.Length);
+            variantBtn.Click += (_, _) => AddEffortVariant(index);
 
             Button? removeBtn = null;
             if (versusSlots.Count > 1)
             {
-                removeBtn = BuildCardIconButton(
+                removeBtn = BuildModelIconButton(
                     "IconTrashGeo",
                     $"Quitar configuración {letter}",
                     $"Quitar configuración {letter}",
@@ -224,8 +224,8 @@ public partial class MainWindow
             var skillCount = slot.SkillPaths.Count;
             var skillsBtn = new Button
             {
-                Content = skillCount > 0 ? $"Skills ({skillCount})" : "Elegir skills…",
-                Style = skillCount > 0 ? Ui.FindStyle("SubtleAccentButton") : (Style)FindResource(typeof(Button)),
+                Content = skillCount > 0 ? $"Skills ({skillCount})" : "Elegir skills",
+                Style = skillCount > 0 ? Ui.FindStyle("SubtleAccentButton") : Ui.FindStyle("SegmentButton"),
                 Padding = new Thickness(10, 4, 10, 4),
                 FontSize = 12,
                 IsEnabled = !benchmarkSuiteRunning,
@@ -237,19 +237,9 @@ public partial class MainWindow
             skillsBtn.Click += (_, _) => OpenSlotSkillsPicker(index);
 
             var chipsHost = new WrapPanel { VerticalAlignment = VerticalAlignment.Center };
-            if (skillCount == 0)
+            if (skillCount > 0)
             {
-                chipsHost.Children.Add(new TextBlock
-                {
-                    Text = "Sin skills",
-                    Style = Ui.FindStyle("Meta"),
-                    FontSize = 12,
-                    VerticalAlignment = VerticalAlignment.Center,
-                });
-            }
-            else
-            {
-                const int maxVisibleChips = 5;
+                const int maxVisibleChips = 2;
                 var visiblePaths = slot.SkillPaths.Take(maxVisibleChips).ToArray();
                 foreach (var skillPath in visiblePaths)
                 {
@@ -320,7 +310,8 @@ public partial class MainWindow
 
             var abCheck = new CheckBox
             {
-                Content = "Comparar A/B (con y sin)",
+                Content = "Probar también sin skills",
+                Visibility = VisibleWhen(skillCount > 0),
                 IsChecked = skillCount > 0 && slot.CompareAB,
                 IsEnabled = !benchmarkSuiteRunning && skillCount > 0,
                 FontSize = 12,
@@ -337,15 +328,13 @@ public partial class MainWindow
                 RenderVersus();
             };
 
-            var runsPerRound = slot.SkillMode == SkillMode.Compare ? 2 : 1;
-            var runsCaption = runsPerRound == 1 ? "1 corrida" : $"{runsPerRound} corridas";
-            var badge = Ui.BuildBadge(letter, "BgSurfaceAlt", ChartRenderer.SeriesColorKey(index));
-            RunUi.AddContenderCard(badge, providerPicker, modelPicker, effortPicker, runsCaption, duplicateBtn, removeBtn,
+            var badge = Ui.BuildBadge(letter, "BgSurfaceAlt", "TextMuted");
+            RunUi.AddModelRow(badge, providerPicker, modelPicker, effortPicker, variantBtn, removeBtn,
                 skillsBtn, chipsHost, copyFromABtn, abCheck);
         }
     }
 
-    private Button BuildCardIconButton(string iconKey, string automationName, string toolTip, bool enabled)
+    private Button BuildModelIconButton(string iconKey, string automationName, string toolTip, bool enabled)
     {
         var path = new Path
         {

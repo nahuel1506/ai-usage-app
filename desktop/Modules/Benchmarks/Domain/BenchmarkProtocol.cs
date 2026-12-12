@@ -19,7 +19,7 @@ internal sealed record BenchmarkProtocol(string Version, string Variant, int Tim
 
         bool Empty(string key) => result.Get(key) is { ValueKind: JsonValueKind.Array } array && array.GetArrayLength() == 0;
         var clean = result.Text("status") is "ok" or "timeout"
-            && result.Text("method") is "Nativo · tests ocultos" or "Nativo · tiempo agotado"
+            && result.Text("method") is "Nativo · tests ocultos" or "Nativo · tiempo agotado" or "HARD-51 · Local"
             && BenchmarkRun.IsTaskDigest(result.Text("task_ref"))
             && Empty("integrity_violations") && Empty("audit_warnings") && Empty("unexpected_skills")
             && (SkillsDigest is not null || !result.Get("usage").Rows("skills_activated").Any());

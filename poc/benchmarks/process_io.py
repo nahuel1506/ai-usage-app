@@ -41,7 +41,7 @@ _EXTRA_FORBIDDEN_ROOTS: tuple[tuple[str, Path], ...] = ()
 
 _INTEGRITY_FORBIDDEN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("hidden_eval", re.compile(r"(?:^|[^a-zA-Z0-9_])_hidden_eval(?:[^a-zA-Z0-9_]|$)", re.IGNORECASE)),
-    ("tasks_module", re.compile(r"\b(?:tasks_(?:standard|large|extreme|frontier)|task_spec)\b", re.IGNORECASE)),
+    ("tasks_module", re.compile(r"\b(?:tasks_(?:standard|large|extreme|frontier)|task_spec|optimization_judge)\b", re.IGNORECASE)),
     ("runner_module", re.compile(r"\b(?:native_benchmark_runner|benchmark_isolation|benchmark_antigravity)\b", re.IGNORECASE)),
     ("poc_benchmarks", re.compile(r"poc[/\\]+benchmarks", re.IGNORECASE)),
     ("app_runtime", re.compile(r"(?:QuotaLab|AIUsageIntelligence)[/\\]+(?:runtime|benchmark-|benchmarks\.json)", re.IGNORECASE)),

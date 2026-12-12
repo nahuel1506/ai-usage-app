@@ -5,26 +5,17 @@ namespace QuotaLab.Presentation.Views.Benchmarks;
 
 public partial class ExperimentJournalView : UserControl
 {
-    private readonly DataTemplate wideAttempt;
-
-    public ExperimentJournalView()
-    {
-        InitializeComponent();
-        wideAttempt = Attempts.ItemTemplate;
-    }
+    public ExperimentJournalView() => InitializeComponent();
 
     private void FitDetail(object sender, SizeChangedEventArgs e)
     {
         if (!e.WidthChanged) return;
-        var narrow = e.NewSize.Width < 620;
-        Attempts.ItemTemplate = narrow ? (DataTemplate)Resources["CompactAttempt"] : wideAttempt;
-        ResultHeadings.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
+        var narrow = e.NewSize.Width < 800;
+        DockPanel.SetDock(ReviewRail, narrow ? Dock.Top : Dock.Right);
+        ReviewRail.Width = narrow ? double.NaN : 300;
+        ReviewRail.Margin = narrow ? new Thickness(0,0,0,16) : new Thickness(22,0,0,0);
+        if (Comparison.Visibility == Visibility.Visible) RenderOverview();
         DockPanel.SetDock(RepeatButton, narrow ? Dock.Bottom : Dock.Right);
-        DockPanel.SetDock(BalancePanel, narrow ? Dock.Bottom : Dock.Right);
-        BalancePanel.HorizontalAlignment = narrow ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-        BalancePanel.Margin = narrow ? new Thickness(0, 12, 0, 0) : new Thickness(18, 0, 0, 0);
-        BalancePanel.BorderThickness = narrow ? new Thickness(0) : new Thickness(1, 0, 0, 0);
-        BalancePanel.Padding = narrow ? new Thickness(0) : new Thickness(16, 0, 0, 0);
         RepeatButton.Margin = narrow ? new Thickness(0, 10, 0, 0) : new Thickness(12, 0, 0, 0);
     }
 
@@ -34,62 +25,54 @@ public partial class ExperimentJournalView : UserControl
     internal event Action<JournalEntry>? RepeatRequested;
     internal event Action<JournalAttempt>? AttemptSelected;
 
-    private JournalEntry[] entries = [];
-    private bool updating;
+    internal JournalEntry? SelectedEntry { get; private set; }
     private string? requestedSelection;
+    private JournalRequest? requestedRun;
+
+    internal void SelectEntry(string id)
+    {
+        requestedSelection = id;
+        requestedRun = null;
+        DetailScroll.ScrollToHome();
+    }
+
+    internal void RequestRun(JournalRequest run)
+    {
+        requestedRun = run;
+        requestedSelection = null;
+        DetailScroll.ScrollToHome();
+    }
+
+    internal JournalRequest? TakeRequestedRun()
+    {
+        var result = requestedRun;
+        requestedRun = null;
+        return result;
+    }
+
     internal string? RecoveryError { get; set; }
 
     internal void Populate(JournalEntry[] history, string? readError)
     {
-        entries = history;
-        FollowUp.Visibility = Resume.Visibility;
+        var key = requestedSelection ?? SelectedEntry?.Id;
+        SelectedEntry = requestedRun is { } run ? history.FirstOrDefault(run.Matches)
+            : key != null ? history.FirstOrDefault(item => item.Id == key) : history.FirstOrDefault();
+        if (SelectedEntry == null)
+        {
+            requestedRun = null;
+            readError ??= "La corrida o el proyecto ya no está disponible.";
+            ShowCatalog();
+        }
+        else
+        {
+            requestedSelection = SelectedEntry.Id;
+            ExperimentSelected?.Invoke(SelectedEntry);
+        }
         readError ??= RecoveryError;
         ErrorNotice.Text = readError ?? "";
         ErrorNotice.Visibility = readError is null ? Visibility.Collapsed : Visibility.Visible;
-        RefreshList();
-    }
-
-    private void Filter(object sender, TextChangedEventArgs e)
-    {
-        if (Experiments is not null) RefreshList();
-    }
-
-    private void RefreshList()
-    {
-        var query = Search.Text.Trim();
-        SearchHint.Visibility = Search.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
-        var key = requestedSelection ?? (Experiments.SelectedItem as JournalEntry)?.Id;
-        var matches = query.Length == 0 ? entries : entries.Where(r => r.Matches(query)).ToArray();
-        updating = true;
-        try
-        {
-            Experiments.ItemsSource = matches;
-            Experiments.SelectedItem = matches.FirstOrDefault(r => r.Id == key) ?? matches.FirstOrDefault();
-            if ((Experiments.SelectedItem as JournalEntry)?.Id == requestedSelection) requestedSelection = null;
-        }
-        finally { updating = false; }
-        var selected = Experiments.SelectedItem as JournalEntry;
-        Empty.Visibility = selected == null ? Visibility.Visible : Visibility.Collapsed;
-        Detail.Visibility = selected == null ? Visibility.Collapsed : Visibility.Visible;
-        if (selected != null)
-        {
-            ExperimentSelected?.Invoke(selected);
-            return;
-        }
-        ShowCatalog();
-        var searching = query.Length > 0;
-        EmptyTitle.Text = searching ? "Sin coincidencias" : FollowUp.Visibility == Visibility.Visible ? "Seguimiento" : "Tu primera prueba";
-        EmptyHint.Text = searching ? "Probá con otra tarea o modelo."
-            : FollowUp.Visibility == Visibility.Visible ? "Elegí una prueba pendiente de la lista para continuar."
-            : "Elegí una tarea del catálogo o probá un cambio sobre una copia de tu proyecto. Acá vas a poder comparar aciertos, cuota y tiempo.";
-        EmptyButton.Visibility = searching || FollowUp.Visibility == Visibility.Visible ? Visibility.Collapsed : Visibility.Visible;
-    }
-
-    private void SelectExperiment(object sender, SelectionChangedEventArgs e)
-    {
-        if (updating || Experiments.SelectedItem is not JournalEntry selected) return;
-        DetailScroll.ScrollToHome();
-        ExperimentSelected?.Invoke(selected);
+        Empty.Visibility = SelectedEntry == null ? Visibility.Visible : Visibility.Collapsed;
+        Detail.Visibility = SelectedEntry == null ? Visibility.Collapsed : Visibility.Visible;
     }
 
     private void SelectAttempt(object sender, SelectionChangedEventArgs e)
@@ -100,12 +83,7 @@ public partial class ExperimentJournalView : UserControl
     private void Start(object sender, RoutedEventArgs e) => NewRequested?.Invoke();
     private void RequestTracking(object sender, RoutedEventArgs e) => TrackingRequested?.Invoke();
 
-    internal void SelectProject(string id)
-    {
-        requestedSelection = $"lab:{id}";
-        if (Search.Text.Length > 0) Search.Clear();
-        else RefreshList();
-    }
+    internal void SelectProject(string id) => SelectEntry($"lab:{id}");
 
     internal void ShowCatalog()
     {
@@ -124,6 +102,6 @@ public partial class ExperimentJournalView : UserControl
 
     private void Repeat(object sender, RoutedEventArgs e)
     {
-        if (Experiments.SelectedItem is JournalEntry selected) RepeatRequested?.Invoke(selected);
+        if (SelectedEntry is { } selected) RepeatRequested?.Invoke(selected);
     }
 }

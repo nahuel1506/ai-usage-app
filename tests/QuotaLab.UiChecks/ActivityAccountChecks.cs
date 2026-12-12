@@ -16,12 +16,12 @@ internal static class ActivityAccountChecks
     {
         var week = JsonSerializer.Deserialize<JsonElement>("""
             {"windowId":"w","active":true,"usedPct":52,"hasOfficialWeek":true,
-             "weeklyProjects":[{"project":"Rentora","projectReference":"p","dropWeek":6,"chats":[
-               {"session":"one","title":"Uno","dropWeek":6,"items":[
-                 {"model":"Gemini 4 Neon","effort":"high","statusWeek":"observed","dropWeek":0,"durationMs":60000},
+             "weeklyProjects":[{"project":"Rentora","projectReference":"p","dropWeek":6,"estimatedWeekPp":1.25,"chats":[
+               {"session":"one","title":"Uno","dropWeek":6,"estimatedWeekPp":1.25,"items":[
+                 {"model":"Gemini 4 Neon","effort":"high","statusWeek":"observed","dropWeek":0,"durationMs":60000,"tokens":1250,"apiCost":{"usd":1.5,"pricedRequests":2,"totalRequests":3}},
                  {"model":"Gemini 4 Neon","effort":"high","statusWeek":"observed","dropWeek":2,"durationMs":120000},
                  {"model":"Gemini 4 Neon","effort":"high","statusWeek":"partial","dropWeek":4},
-                 {"model":"Gemini 4 Neon","effort":"high","statusWeek":"shared","dropWeek":null}]},
+                 {"model":"Gemini 4 Neon","effort":"high","statusWeek":"shared","dropWeek":null,"estimatedWeekPp":1.25}]},
                {"session":"two","title":"Dos","items":[
                  {"model":"Gemini 4 Neon","effort":"low","statusWeek":"shared","durationMs":0}]}]}],
              "blocks5h":[{"windowId":"b","usedPct":41,"projects":[{"project":"Otro","drop5h":7,"chats":[
@@ -56,30 +56,39 @@ internal static class ActivityAccountChecks
         foreach (var width in new[] { 460, 745, 1340 })
         {
             Draw(week, true, width);
-            if (!Has("Esta semana") || !Has("52 %") || !Has("48 % disponible") || !Has("46 %") ||
-                !Has("2 chats") || !Has("5 prompts") || !Has("Modelos y esfuerzo") || !Has("Sin atribuir"))
+            var budget = Row("Ver mediciones de la cuenta");
+            if (!Cell(budget, "6 %") || !Cell(budget, "Disponible") || !Cell(budget, "48 %") ||
+                !Cell(budget, "44,75 %") || !Cell(budget, "1,25 %") || !Cell(budget, "Sin atribuir") ||
+                !Has("1 proyecto") || !Has("US$1,50 · parcial") || !Has("Modelos y esfuerzo") ||
+                !AutomationProperties.GetHelpText(Row("Abrir proyecto Rentora")).Contains("2 chats"))
                 throw new Exception("Bitácora debe mostrar el reparto y el alcance completo de la semana seleccionada.");
             var high = Row("Gemini 4 Neon · Alto");
             var low = Row("Gemini 4 Neon · Bajo");
+            if (!Cell(high, "≈ 1,25 %") || !Cell(Row("Abrir proyecto Rentora"), "≈ 1,25 %"))
+                throw new Exception("Falta el desglose estimado en modelos o proyectos.");
             CheckMark(high, "GeminiModelMark");
             CheckMark(low, "GeminiModelMark");
-            if (!Cell(high, "2 de 4") || !Cell(high, "1 %") || !Cell(high, "1 min 30 s") ||
-                !Cell(low, "0 de 1") || !Cell(low, "—") || !Cell(low, "0 s"))
+            if (!Cell(high, "6 %") || !Cell(high, "$1,50*") ||
+                !AutomationProperties.GetName(high).Contains("2 de 4 con medición completa") ||
+                !AutomationProperties.GetName(high).Contains("Mediana por prompt · 1 %") ||
+                !AutomationProperties.GetName(high).Contains("1 min 30 s") ||
+                !AutomationProperties.GetName(low).Contains("0 de 1") || !Cell(low, "—") ||
+                !AutomationProperties.GetName(low).Contains("0 s"))
                 throw new Exception("Se mezclaron esfuerzos, lecturas incompletas o duraciones ausentes en la Bitácora.");
         }
         Draw(week, false);
         var shortRow = Row("gpt-6.2-sol · Medio");
-        if (!Cell(shortRow, "2 h 48 min 8 s"))
+        if (!AutomationProperties.GetName(shortRow).Contains("2 h 48 min 8 s"))
             throw new Exception("La duración media debe conservar las unidades al pasar de una hora.");
         CheckMark(shortRow, "OpenAiModelMark");
         CheckMark(Row("gpt-6.2-astra · Alto"), "OpenAiModelMark");
         CheckMark(Row("Claude Sonnet · Alto"), "ClaudeModelMark");
         CheckMark(Row("Orchestrator Gemini · Alto"), null);
         CheckMark(Row("Modelo local · Bajo"), null);
-        if (!Cell(shortRow, "7 %") || !Cell(shortRow, "1 de 1") || !Has("41 %") || Has("Rentora") || Has("Gemini 4 Neon"))
+        if (!Cell(shortRow, "7 %") || !AutomationProperties.GetName(shortRow).Contains("1 de 1") || !Has("59 %") || Has("Rentora") || Has("Gemini 4 Neon"))
             throw new Exception("El cambio a 5 h dejó proyectos o métricas de otra ventana.");
         Draw(JsonSerializer.Deserialize<JsonElement>("""{"hasOfficialWeek":false,"usedPct":0,"directProjects":[]}"""), true);
-        if (Has("0 %") || Has("100 % disponible") || Has("Modelos y esfuerzo") || !Has("Sin lectura"))
+        if (Has("0 %") || Has("100 % disponible") || Has("Modelos y esfuerzo") || !Has("Sin lectura de la cuenta"))
             throw new Exception("Un período sin lectura oficial aparenta tener consumo medido.");
 
         var many = JsonSerializer.SerializeToElement(new
@@ -92,13 +101,13 @@ internal static class ActivityAccountChecks
             })
         });
         Draw(many, true);
-        if (!Has("2 proyectos más") || !Cell(Row("Ver el resto"), "3 %") || !Has("Carpeta 7") || Has("Carpeta 1") ||
-            !Descendants<ActivityAccountRing>(host).Single().Focusable)
-            throw new Exception("El gráfico debe conservar el uso de otras páginas y permitir abrir el detalle con teclado.");
+        if (!Has("7 proyectos") || !Has("Carpeta 7") || Has("Carpeta 1") ||
+            !Row("Ver mediciones de la cuenta").Focusable || !Cell(Row("Ver mediciones de la cuenta"), "28 %"))
+            throw new Exception("La barra debe incluir todas las páginas y poder abrirse con teclado.");
         Row("Siguiente página de proyectos").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        if (!Has("5 proyectos más") || !Cell(Row("Ver el resto"), "25 %") || Has("Carpeta 7") || !Has("Carpeta 1") ||
-            !Has("30 %") || !Has("2 %") || Descendants<ActivityAccountRing>(host).Count() != 1)
-            throw new Exception("Al paginar cambió el total de la cuenta o quedó el reparto de la página anterior.");
+        if (Has("Carpeta 7") || !Has("Carpeta 1") || !Cell(Row("Ver mediciones de la cuenta"), "28 %") ||
+            !Cell(Row("Ver mediciones de la cuenta"), "2 %") || !Cell(Row("Ver mediciones de la cuenta"), "70 %"))
+            throw new Exception("Al paginar cambió el total de la cuenta.");
 
         CheckModelHistory();
         Console.WriteLine("OK · Bitácora de la cuenta, mediciones aisladas, duraciones y cambios de escala");

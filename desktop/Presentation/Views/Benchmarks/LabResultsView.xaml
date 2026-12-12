@@ -5,6 +5,12 @@
              xmlns:bm="clr-namespace:QuotaLab.Presentation.Views.Benchmarks"
              Foreground="{DynamicResource TextPrimary}">
     <UserControl.Resources>
+        <ControlTemplate x:Key="ReviewPane" TargetType="Expander">
+            <ContentPresenter x:Name="Body" Visibility="Collapsed" ContentSource="Content"/>
+            <ControlTemplate.Triggers>
+                <Trigger Property="IsExpanded" Value="True"><Setter TargetName="Body" Property="Visibility" Value="Visible"/></Trigger>
+            </ControlTemplate.Triggers>
+        </ControlTemplate>
         <BooleanToVisibilityConverter x:Key="ShowIf"/>
         <ControlTemplate x:Key="SingleDetail" TargetType="TabControl">
             <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent"/>
@@ -31,6 +37,9 @@
                         <Setter Property="BorderThickness" Value="0,1,0,0"/>
                         <Setter Property="Padding" Value="0,11,0,13"/>
                         <Style.Triggers>
+                            <DataTrigger Binding="{Binding Chosen}" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource BgCanvas}"/>
+                            </DataTrigger>
                             <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=ItemsControl}}" Value="2">
                                 <Setter Property="Padding" Value="0,11,14,13"/>
                             </DataTrigger>
@@ -52,30 +61,35 @@
                                 local:Ui.HeaderIcon="{StaticResource IconFolderGeo}" ContentTemplate="{StaticResource ActionCaption}"/>
                         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="14" VerticalAlignment="Center" TextWrapping="Wrap"/>
                     </DockPanel>
+                    <Grid><Grid.RowDefinitions><RowDefinition Height="Auto" SharedSizeGroup="SummaryHeight"/></Grid.RowDefinitions>
                     <TextBlock Style="{StaticResource Meta}" Text="{Binding Summary}" ToolTip="{Binding SkillsHint}"
                                Visibility="{Binding HasSummary, Converter={StaticResource ShowIf}}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    </Grid>
                     <TextBlock Text="{Binding Error}" Foreground="{DynamicResource AccentDanger}" TextWrapping="Wrap"
                                Visibility="{Binding Failed, Converter={StaticResource ShowIf}}" Margin="0,6,0,0"/>
+                    <Grid><Grid.RowDefinitions><RowDefinition Height="Auto" SharedSizeGroup="ReportHeight"/></Grid.RowDefinitions>
                     <TextBox Text="{Binding Report, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap"
                              Visibility="{Binding HasReport, Converter={StaticResource ShowIf}}" MaxHeight="244"
                              VerticalScrollBarVisibility="Auto" Style="{x:Null}" Background="Transparent" BorderThickness="0"
                              Foreground="{DynamicResource TextPrimary}" FontSize="13" Padding="0,7,0,0"
                              AutomationProperties.Name="{Binding ReportCaption}"/>
+                    </Grid>
                     <ItemsControl x:Name="MetricList" ItemsSource="{Binding Metrics}" Margin="0,6,0,0"
                                   Visibility="{Binding HasMetrics, Converter={StaticResource ShowIf}}">
-                        <ItemsControl.ItemsPanel>
-                            <ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate>
-                        </ItemsControl.ItemsPanel>
+
                         <ItemsControl.ItemTemplate>
                             <DataTemplate>
-                                <StackPanel Orientation="Horizontal" Margin="0,0,12,4" ToolTip="{Binding Label}"
+                                <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="0,8" ToolTip="{Binding Label}"
                                             AutomationProperties.Name="{Binding Description}">
+                                    <DockPanel>
                                     <Viewbox Width="13" Height="13" Margin="0,0,4,0">
                                         <Path Width="16" Height="16" Stroke="{DynamicResource TextMuted}" Data="{Binding Icon}"
                                               StrokeThickness="1.5" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                                     </Viewbox>
-                                    <TextBlock Text="{Binding Value}" FontSize="12" VerticalAlignment="Center"/>
-                                </StackPanel>
+                                    <TextBlock Text="{Binding Label}" Style="{StaticResource Meta}" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding Value}" FontWeight="SemiBold" TextAlignment="Right" TextWrapping="Wrap"/>
+                                    </DockPanel>
+                                </Border>
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
@@ -87,33 +101,6 @@
                                 HorizontalAlignment="Left" Padding="4,3" ToolTip="{Binding DiffTitle}"
                                 local:Ui.HeaderIcon="{StaticResource IconListGeo}" ContentTemplate="{StaticResource ActionCaption}"/>
                     </DockPanel>
-                    <ItemsControl x:Name="FilePreview" ItemsSource="{Binding FilePreview}"
-                                  Visibility="{Binding ShowsFiles, Converter={StaticResource ShowIf}}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <Border Padding="0,5" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0">
-                                    <DockPanel>
-                                        <TextBlock Text="{Binding Status}" DockPanel.Dock="Right" Margin="8,0,0,0">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock" BasedOn="{StaticResource Meta}">
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding Status}" Value="Nuevo">
-                                                            <Setter Property="Foreground" Value="{DynamicResource AccentSuccess}"/>
-                                                        </DataTrigger>
-                                                        <DataTrigger Binding="{Binding Status}" Value="Eliminado">
-                                                            <Setter Property="Foreground" Value="{DynamicResource AccentDanger}"/>
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
-                                        <TextBlock Text="{Binding Path}" ToolTip="{Binding Path}" TextTrimming="CharacterEllipsis"
-                                                   FontFamily="Cascadia Mono, Consolas" FontSize="12" FontWeight="Normal"/>
-                                    </DockPanel>
-                                </Border>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
                     <TextBlock Text="Sin archivos modificados" Style="{StaticResource Meta}" Margin="0,6,0,0"
                                Visibility="{Binding ShowsNoFiles, Converter={StaticResource ShowIf}}"/>
                 </StackPanel>
@@ -225,6 +212,11 @@
                     <Setter TargetName="Patch" Property="Visibility" Value="Collapsed"/>
                     <Setter TargetName="AlignedLines" Property="Visibility" Value="Visible"/>
                 </DataTrigger>
+                <DataTrigger Binding="{Binding SelectedItem.Status, ElementName=Files}" Value="Nuevo">
+                    <Setter TargetName="Patch" Property="Visibility" Value="Visible"/>
+                    <Setter TargetName="AlignedLines" Property="Visibility" Value="Collapsed"/>
+                    <Setter TargetName="ShowPatch" Property="Visibility" Value="Collapsed"/>
+                </DataTrigger>
             <Trigger SourceName="ShowPatch" Property="IsChecked" Value="True">
                 <Setter TargetName="Patch" Property="Visibility" Value="Visible"/>
                 <Setter TargetName="AlignedLines" Property="Visibility" Value="Collapsed"/>
@@ -233,15 +225,18 @@
         </DataTemplate>
     </UserControl.Resources>
     <ScrollViewer x:Name="Scroller" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="0,0,8,14">
+        <StackPanel Margin="0,0,8,14" MaxWidth="1390">
+            <Button x:Name="BackToComparison" Content="←  Comparación" Click="ReturnToComparison" Visibility="Collapsed"
+                    Style="{StaticResource SegmentButton}" HorizontalAlignment="Left" Margin="0,0,0,10"/>
             <DockPanel Margin="0,0,0,14">
-                <StackPanel DockPanel.Dock="Right" Margin="8,0,0,0" VerticalAlignment="Top">
+                <WrapPanel x:Name="TopActions" DockPanel.Dock="Right" Margin="8,0,0,0" VerticalAlignment="Top">
+                    <Button Content="Consigna" Click="ShowPrompt" Style="{StaticResource SegmentButton}" Margin="0,0,8,0"/>
                     <Button x:Name="SaveCopiesButton" Style="{StaticResource PrimaryButton}" Content="Guardar y abrir copias"
                             ContentTemplate="{StaticResource ActionCaption}" local:Ui.HeaderIcon="{StaticResource IconFolderGeo}" Visibility="Collapsed"/>
                     <Button x:Name="OpenCopiesButton" Content="Copias de pruebas" Style="{StaticResource SegmentButton}"
                             AutomationProperties.Name="Abrir la carpeta con todas las copias" Visibility="Collapsed"
                             ContentTemplate="{StaticResource ActionCaption}" local:Ui.HeaderIcon="{StaticResource IconFolderGeo}"/>
-                </StackPanel>
+                </WrapPanel>
                 <StackPanel>
                     <TextBlock x:Name="Title" FontSize="21" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                                ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
@@ -250,46 +245,10 @@
             </DockPanel>
             <TextBlock x:Name="Notice" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Margin="0,0,0,10" Visibility="Collapsed"/>
             <StackPanel x:Name="Comparison">
-                <TextBlock x:Name="EvidenceScope" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,0,0,9"/>
-                <ItemsControl x:Name="Proposals" Tag="1" AlternationCount="2" ItemTemplate="{StaticResource ProposalSummary}" SizeChanged="FitProposals">
-                    <ItemsControl.Style>
-                        <Style TargetType="ItemsControl">
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="2">
-                                    <Setter Property="ItemsPanel">
-                                        <Setter.Value><ItemsPanelTemplate><UniformGrid Columns="2"/></ItemsPanelTemplate></Setter.Value>
-                                    </Setter>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </ItemsControl.Style>
-                </ItemsControl>
-                <TextBlock x:Name="InlineQuotaHint" Text="Compará solo cuotas con lecturas equivalentes."
-                           Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,0,0,8" Visibility="Collapsed"/>
-                <StackPanel x:Name="MetricsPanel" Margin="0,0,0,12">
-                    <ContentControl Style="{StaticResource SectionHeading}" Content="Mediciones" local:Ui.HeaderIcon="{StaticResource IconBarChartGeo}" Margin="0,0,0,6"/>
-                                        <StackPanel TextElement.Foreground="{DynamicResource TextPrimary}" TextElement.FontWeight="Normal">
-                                            <DataGrid x:Name="Metrics" AutomationProperties.Name="Resultados de todas las propuestas" Style="{StaticResource ChatQuotaGrid}" CanUserSortColumns="True" MaxHeight="380"
-                      ScrollViewer.HorizontalScrollBarVisibility="Auto">
-                <DataGrid.Columns>
-                    <DataGridTextColumn Header="Propuesta" local:Ui.HeaderIcon="{StaticResource IconModelGeo}" Binding="{Binding Label}" Width="Auto" MinWidth="132"/>
-                    <DataGridTextColumn x:Name="ShortColumn" Header="5 h" Binding="{Binding Short}" Width="Auto" ElementStyle="{StaticResource QuotaValueCell}"/>
-                    <DataGridTextColumn x:Name="WeekColumn" Header="Semanal" Binding="{Binding Week}" Width="Auto" ElementStyle="{StaticResource QuotaValueCell}"/>
-                    <DataGridTextColumn x:Name="ChecksColumn" Header="Verificaciones" local:Ui.HeaderIcon="{StaticResource IconCheckGeo}" Binding="{Binding Tests}" Width="Auto"/>
-                    <DataGridTextColumn x:Name="PerformanceColumn" Header="Tiempo del comando" Binding="{Binding Performance}" Width="Auto"/>
-                    <DataGridTextColumn x:Name="GradeColumn" Header="Tu nota" Binding="{Binding Grade}" Width="Auto"/>
-                    <DataGridTextColumn x:Name="DurationColumn" Header="Tiempo del agente" local:Ui.HeaderIcon="{StaticResource IconTimerGeo}" Binding="{Binding Duration}" Width="Auto"/>
-                    <DataGridTextColumn x:Name="CallsColumn" Header="Pasos" Binding="{Binding Calls}" Width="Auto"/>
-                    <DataGridTextColumn x:Name="TokensColumn" Header="Tokens" Binding="{Binding Tokens}" Width="Auto"/>
-                    <DataGridTextColumn x:Name="PlanColumn" Header="Plan" Binding="{Binding Plan}" Width="Auto"/>
-                </DataGrid.Columns>
-                                            </DataGrid>
-                                            <TextBlock Text="Solo se comparan cuotas con lecturas equivalentes."
-                       x:Name="MetricsHint" Style="{StaticResource Meta}" Margin="0,8,0,0"/>
-                                        </StackPanel>
-                </StackPanel>
-                <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="0,10,0,5">
+                <StackPanel x:Name="Overview">
+                <Border Background="{DynamicResource BgCanvas}" CornerRadius="7" Padding="14,12" Margin="0,0,0,16">
                     <DockPanel>
+                        <Button x:Name="EditReview" Content="Editar evaluación" Click="EditVote" Style="{StaticResource SegmentButton}" DockPanel.Dock="Right" VerticalAlignment="Center"/>
                         <WrapPanel x:Name="VotePair" Visibility="Collapsed">
                             <WrapPanel.Style>
                                 <Style TargetType="WrapPanel">
@@ -314,18 +273,57 @@
                                     ToolTip="Elegir que ninguna propuesta sirve"/>
                         </WrapPanel>
                         <StackPanel>
-                            <StackPanel x:Name="CopyInstructions" Visibility="Collapsed">
-                                <ContentControl Style="{StaticResource SectionHeading}" Content="Prueba manual"
-                                                local:Ui.HeaderIcon="{StaticResource IconCheckGeo}"/>
-                                <TextBlock Text="Levantá cada copia con el procedimiento habitual del proyecto. Probá el mismo caso en ambas."
-                                           Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,3,0,0"/>
-                            </StackPanel>
+                            <TextBlock x:Name="Verdict" FontSize="16" FontWeight="SemiBold" TextWrapping="Wrap"/>
                             <TextBlock x:Name="VoteHint" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,3,0,0"/>
-                            <TextBlock x:Name="Verdict" FontWeight="SemiBold" Foreground="{DynamicResource AccentSuccess}" Margin="0,4,0,0"/>
+                            <TextBlock x:Name="ReviewNote" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" Margin="0,4,0,0" TextWrapping="Wrap" MaxHeight="60" TextTrimming="CharacterEllipsis"/>
                         </StackPanel>
                     </DockPanel>
                 </Border>
-                <Expander x:Name="ReviewSection" Header="Mi evaluación" Margin="0,3,0,10">
+                <TextBlock x:Name="EvidenceScope" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,0,0,9"/>
+                <ItemsControl Grid.IsSharedSizeScope="True" x:Name="Proposals" Tag="1" AlternationCount="2" ItemTemplate="{StaticResource ProposalSummary}" SizeChanged="FitProposals">
+                    <ItemsControl.Style>
+                        <Style TargetType="ItemsControl">
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource Self}}" Value="2">
+                                    <Setter Property="ItemsPanel">
+                                        <Setter.Value><ItemsPanelTemplate><UniformGrid Columns="2"/></ItemsPanelTemplate></Setter.Value>
+                                    </Setter>
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </ItemsControl.Style>
+                </ItemsControl>
+                <TextBlock x:Name="InlineQuotaHint" Text="Compará solo cuotas con lecturas equivalentes."
+                           Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,0,0,8" Visibility="Collapsed"/>
+                <StackPanel x:Name="MetricsPanel" Margin="0,0,0,12">
+                    <ContentControl Style="{StaticResource SectionHeading}" Content="Mediciones" local:Ui.HeaderIcon="{StaticResource IconBarChartGeo}" Margin="0,0,0,6"/>
+                                        <StackPanel TextElement.Foreground="{DynamicResource TextPrimary}" TextElement.FontWeight="Normal">
+                                            <DataGrid x:Name="Metrics" AutomationProperties.Name="Resultados de todas las propuestas" Style="{StaticResource ChatQuotaGrid}" CanUserSortColumns="True" MaxHeight="380"
+                      ScrollViewer.HorizontalScrollBarVisibility="Auto">
+                <DataGrid.Columns>
+                    <DataGridTextColumn Header="Propuesta" local:Ui.HeaderIcon="{StaticResource IconModelGeo}" Binding="{Binding Label}" Width="Auto" MinWidth="132"/>
+                    <DataGridTextColumn x:Name="ShortColumn" Header="Uso 5 h" Binding="{Binding Short}" Width="Auto" ElementStyle="{StaticResource QuotaValueCell}"/>
+                    <DataGridTextColumn x:Name="WeekColumn" Header="Uso semanal" Binding="{Binding Week}" Width="Auto" ElementStyle="{StaticResource QuotaValueCell}"/>
+                    <DataGridTextColumn x:Name="ChecksColumn" Header="Verificaciones" local:Ui.HeaderIcon="{StaticResource IconCheckGeo}" Binding="{Binding Tests}" Width="Auto"/>
+                    <DataGridTextColumn x:Name="PerformanceColumn" Header="Tiempo del comando" Binding="{Binding Performance}" Width="Auto"/>
+                    <DataGridTextColumn x:Name="GradeColumn" Header="Tu nota" Binding="{Binding Grade}" Width="Auto"/>
+                    <DataGridTextColumn x:Name="DurationColumn" Header="Tiempo del agente" local:Ui.HeaderIcon="{StaticResource IconTimerGeo}" Binding="{Binding Duration}" Width="Auto"/>
+                    <DataGridTextColumn x:Name="CallsColumn" Header="Pasos" Binding="{Binding Calls}" Width="Auto"/>
+                    <DataGridTextColumn x:Name="TokensColumn" Header="Tokens" Binding="{Binding Tokens}" Width="Auto"/>
+                    <DataGridTextColumn x:Name="PlanColumn" Header="Plan" Binding="{Binding Plan}" Width="Auto"/>
+                </DataGrid.Columns>
+                                            </DataGrid>
+                                            <TextBlock Text="Solo se comparan cuotas con lecturas equivalentes."
+                       x:Name="MetricsHint" Style="{StaticResource Meta}" Margin="0,8,0,0"/>
+                                        </StackPanel>
+                </StackPanel>
+                <WrapPanel Margin="0,8,0,8">
+                    <Button x:Name="FilesAction" Content="Revisar archivos" Click="ShowFiles" Style="{StaticResource SegmentButton}"/>
+                    <Button x:Name="TestsAction" Content="Ver pruebas" Click="ShowTests" Style="{StaticResource SegmentButton}"/>
+                    <Button x:Name="PreviewAction" Content="Vista previa" Click="ShowPreview" Style="{StaticResource SegmentButton}"/>
+                </WrapPanel>
+                </StackPanel>
+                <Expander Template="{StaticResource ReviewPane}" x:Name="ReviewSection" Header="Mi evaluación" Margin="0,3,0,10">
                     <Border Style="{StaticResource SectionInset}">
                         <StackPanel TextElement.Foreground="{DynamicResource TextPrimary}" TextElement.FontWeight="Normal">
                             <TextBlock x:Name="ReviewHelp" Style="{StaticResource Meta}" TextWrapping="Wrap"/>
@@ -342,7 +340,7 @@
                         </StackPanel>
                     </Border>
                 </Expander>
-                <Expander x:Name="TechnicalDetails" Header="Archivos y verificaciones" Margin="0,3,0,10">
+                <Expander Template="{StaticResource ReviewPane}" x:Name="TechnicalDetails" Header="Archivos y verificaciones" Margin="0,3,0,10">
                     <StackPanel>
                         <WrapPanel x:Name="ComparedVersions" Margin="0,2,0,8">
                             <bm:LabChoiceList x:Name="LeftPicker" Style="{StaticResource InlineChoices}" DisplayMemberPath="SelectionLabel"
@@ -353,12 +351,28 @@
 
                     <TabControl Style="{StaticResource ChatTabs}" x:Name="DetailTabs">
                         <TabItem x:Name="ChangesTab" Header="Archivos modificados" local:Ui.HeaderIcon="{StaticResource IconCompareGeo}">
-                            <StackPanel>
-                                <bm:LabChoiceList x:Name="FileProposalPicker" Style="{StaticResource InlineChoices}" DisplayMemberPath="Label"
+                            <DockPanel x:Name="FileWorkspace" SizeChanged="FitWorkspace">
+                                <StackPanel x:Name="ReviewRail" DockPanel.Dock="Right" Width="240" Margin="18,0,0,0">
+                                <TextBlock Text="Copias" Style="{StaticResource CardTitle}" Margin="0,0,0,8"/>
+                                <bm:LabChoiceList x:Name="FileProposalPicker" Style="{StaticResource InlineChoices}" DisplayMemberPath="Name"
                                                   AutomationProperties.Name="Propuesta para ver sus archivos" Margin="0,4,0,9"/>
+                                <TextBlock Text="{Binding SelectedItem.Summary,ElementName=FileProposalPicker}" TextWrapping="Wrap" Style="{StaticResource Meta}"/>
+                                <ItemsControl ItemsSource="{Binding SelectedItem.Metrics,ElementName=FileProposalPicker}" Margin="0,10">
+                                    <ItemsControl.ItemTemplate><DataTemplate><DockPanel Margin="0,4">
+                                        <TextBlock Text="{Binding Label}" Style="{StaticResource Meta}"/>
+                                        <TextBlock Text="{Binding Value}" TextAlignment="Right" TextWrapping="Wrap"/>
+                                    </DockPanel></DataTemplate></ItemsControl.ItemTemplate>
+                                </ItemsControl>
+                                <WrapPanel DataContext="{Binding SelectedItem,ElementName=FileProposalPicker}">
+                                    <Button Content="Abrir carpeta" Visibility="{Binding CanOpenFolder,Converter={StaticResource ShowIf}}" Click="OpenFolder"/>
+                                    <Button Content="Ver página" Visibility="{Binding HasPage,Converter={StaticResource ShowIf}}" Click="OpenPage"/>
+                                </WrapPanel>
+                                </StackPanel>
+                                <StackPanel>
                                 <ContentControl x:Name="FileDiff" ContentTemplate="{StaticResource Diff}"/>
                                 <ContentControl x:Name="ProposalExport" ContentTemplate="{StaticResource ExportOptions}"/>
-                            </StackPanel>
+                                </StackPanel>
+                            </DockPanel>
                         </TabItem>
                         <TabItem x:Name="TestsTab" Header="Pruebas" local:Ui.HeaderIcon="{StaticResource IconCheckGeo}">
                         <StackPanel TextElement.Foreground="{DynamicResource TextPrimary}" TextElement.FontWeight="Normal">
@@ -409,7 +423,7 @@
                     </StackPanel>
                 </Expander>
             </StackPanel>
-            <Expander x:Name="PromptDetails" Header="Consigna" Margin="0,3,0,10">
+            <Expander Template="{StaticResource ReviewPane}" x:Name="PromptDetails" Header="Consigna" Margin="0,3,0,10">
                 <StackPanel Margin="0,6,0,0">
                     <TextBlock x:Name="Revision" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,0,0,5"/>
                     <TextBox x:Name="Prompt" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="220" VerticalScrollBarVisibility="Auto"
@@ -417,7 +431,7 @@
                              FontSize="13" Padding="0" AutomationProperties.Name="Consigna compartida"/>
                 </StackPanel>
             </Expander>
-            <DockPanel Margin="0,12,0,0">
+            <DockPanel x:Name="Footer" Margin="0,12,0,0">
                 <Button x:Name="RepeatButton" Content="Repetir" Style="{StaticResource SegmentButton}" DockPanel.Dock="Right"
                         local:Ui.HeaderIcon="{StaticResource IconResetGeo}" ContentTemplate="{StaticResource ActionCaption}"
                         ToolTip="Preparar una nueva corrida con esta configuración"/>

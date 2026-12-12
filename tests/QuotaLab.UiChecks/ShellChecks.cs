@@ -63,7 +63,7 @@ internal static class ShellChecks
             var originalAccent = window.FindResource("AccentPrimary");
             settings.PaletteChoices.SelectedValue = otherPalette;
             if (Equals(originalAccent, window.FindResource("AccentPrimary")) ||
-                !Equals(QuotaLab.Presentation.Views.Activity.ActivityAllocation.Colors[0], window.FindResource("AccentPrimary")))
+                !Equals(QuotaLab.Presentation.Shared.Ui.Theme("AccentPrimary"), window.FindResource("AccentPrimary")))
                 throw new InvalidOperationException("Las series de Chats deben seguir la paleta elegida en General.");
             settings.PaletteChoices.SelectedValue = savedPalette;
             var threshold = settings.LowQuotaThreshold;
@@ -103,19 +103,14 @@ internal static class ShellChecks
             if (view.ResultsTab.BenchmarkStatus.Visibility != Visibility.Visible ||
                 !view.ResultsTab.BenchmarkStatus.Text.Contains("recuperar"))
                 throw new InvalidOperationException("Se perdió el aviso de recuperación al abrir Benchmarks.");
-            if (view.BmValueTab.Visibility != Visibility.Collapsed)
-                throw new InvalidOperationException("Equivalencia del plan quedó visible sin agentes detectados.");
+            if (window.PlanContent.Content != null)
+                throw new InvalidOperationException("El plan no debe montarse al abrir Benchmarks.");
             view.ShowProviders(true, false, false);
-            if (view.BmValueTab.Visibility != Visibility.Visible || view.ValueTab.ValueProviderPicker.Visibility != Visibility.Collapsed
-                || view.ResultsTab.CodexLeaderboardFilter.Visibility != Visibility.Visible)
-                throw new InvalidOperationException("Con un agente faltan sus resultados o sobra el selector.");
+            if (view.ResultsTab.CodexLeaderboardFilter.Visibility != Visibility.Visible)
+                throw new InvalidOperationException("Faltan resultados de Codex.");
             view.ShowProviders(false, true, true);
-            if (view.ValueTab.ValueProviderPicker.Visibility != Visibility.Visible
-                || view.ResultsTab.CodexLeaderboardFilter.Visibility != Visibility.Collapsed)
+            if (view.ResultsTab.CodexLeaderboardFilter.Visibility != Visibility.Collapsed)
                 throw new InvalidOperationException("Los filtros no siguieron el cambio de agentes.");
-            view.BmValueTab.IsSelected = true;
-            view.ShowProviders(false, false, false);
-            if (!view.BmResultsTab.IsSelected) throw new InvalidOperationException("Quedó seleccionada una pestaña oculta.");
             view.RunTab.BenchmarkTaskId.Text = "borrador";
             view.BenchmarksTabControl.SelectedItem = view.BmLabTab;
             Navigate(window, "OverviewNav");

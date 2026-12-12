@@ -7,6 +7,11 @@ using static QuotaLab.Core.Formatting.Formatters;
 
 namespace QuotaLab.Presentation.Views.Benchmarks;
 
+internal sealed record JournalRequest(BenchmarkRun Run)
+{
+    internal bool Matches(JournalEntry entry) => entry.Runs.Any(r => r.SameEntry(Run));
+}
+
 internal sealed record JournalEntry(
     string Id, string Name, string Summary, DateTimeOffset Created, string Metadata,
     BenchmarkRun[] Runs, string IconKey, string Color, string? LabId = null, bool LabRunning = false, string? Category = null)
@@ -31,11 +36,9 @@ internal sealed record JournalAttempt(BenchmarkRun Run, int Index, QuotaAvailabi
     public string Description => $"{Attempt.Provider} · {Model}\n{(Attempt.HasSkills ? Attempt.NormalizedSkills : Condition)}";
     public string Verdict => Ui.FormatVerdict(Run).Text;
     private BenchmarkEvaluation? Scored => Run.Evaluation is { Completed: >= 0, Total: > 0 } e && e.Completed <= e.Total ? e : null;
-    public string Score => Scored is { } e ? $"{e.Completed}/{e.Total}" : Verdict;
-    public string Rate => Scored is { } e ? Percent(100.0 * e.Completed!.Value / e.Total!.Value) : "";
-    public Visibility BarVisible => Scored is null ? Visibility.Collapsed : Visibility.Visible;
-    public GridLength Filled => new(Scored?.Completed ?? 0, GridUnitType.Star);
-    public GridLength Remaining => new((Scored?.Total - Scored?.Completed) ?? 1, GridUnitType.Star);
+    public string Score => Run.IsOptimization ? Ui.QualityScore(Run) : Scored is { } e ? $"{e.Completed}/{e.Total}" : Verdict;
+    public string Rate => Scored is not { } e ? "" : Run.IsOptimization
+        ? $"{e.Completed}/{e.Total} válidos" : Percent(100.0 * e.Completed!.Value / e.Total!.Value);
     public string Weekly => Ui.FormatReading(Attempt.Measurement(true));
     public string Short => Ui.FormatReading(Attempt.Measurement(false));
     public Visibility FiveVisible => Windows.HasFiveHours ? Visibility.Visible : Visibility.Collapsed;
@@ -76,11 +79,22 @@ internal static class ExperimentJournal
             var metadata = $"{origin} · {provider} · {date.ToLocalTime():dd/MM/yyyy HH:mm}";
             var (icon, ink) = running ? ("IconPulseGeo", "AccentPrimary")
                 : interrupted ? ("IconPauseGeo", "AccentAmber")
+                : first.IsOptimization && runs.All(r => r.Evaluation?.ValidQuality != null) ? ("IconBarChartGeo", "AccentPrimary")
                 : runs.All(r => r.Passed == true) ? ("IconCheckGeo", "AccentSuccess")
                 : runs.Any(r => r.Passed == false) ? ("IconFailureGeo", "AccentAmber")
                 : ("IconTaskGeo", "TextMuted");
             if (running) summary = "En curso";
             else if (interrupted) summary = "Interrumpido";
+            else if (!capture && runs.All(r => r.Evaluation != null && r.TaskVersion == first.TaskVersion))
+            {
+                var scores = runs.Select(BenchmarkLeaderboardEngine.RunScorePct).ToArray();
+                if (scores.All(v => v.HasValue))
+                {
+                    var low = scores.Min()!.Value.ToString("0.##", Locale);
+                    var high = scores.Max()!.Value.ToString("0.##", Locale);
+                    summary += low == high ? $" · {high} pts" : $" · {low}–{high} pts";
+                }
+            }
             history.Add(new(key, name, $"{When(date)} · {summary}", date, metadata, runs, icon, ink));
         }
     }

@@ -324,7 +324,8 @@ internal static class VersusEngine
             .ToArray();
 
         var latest = matchedBm.FirstOrDefault();
-        var bmEval = matchedBm.Count(r => r.Passed.HasValue);
+        var bmEval = matchedBm.Count(r => r.IsOptimization
+            ? BenchmarkLeaderboardEngine.RunScorePct(r).HasValue : r.Passed.HasValue);
         var bmPass = matchedBm.Count(r => r.Passed == true);
         double? bmPassRate = bmEval > 0 ? 100.0 * bmPass / bmEval : null;
 
@@ -391,7 +392,18 @@ internal static class VersusEngine
         }
 
         var singleRunWithTests = isConcreteRace && !medians && snapshots.Any(s => s.BmTestsTotal > 0);
-        if (singleRunWithTests)
+        if (isConcreteRace && snapshots.Any(s => s.LatestRun?.IsOptimization == true))
+        {
+            double? Quality(VersusContenderSnapshot s) =>
+                s.BmEvaluated > 0 && s.BmEvaluated == s.BmRuns && s.Runs is { Length: > 0 }
+                    ? s.Runs.Average(BenchmarkLeaderboardEngine.RunScorePct) : null;
+            AddComparisonRow(rows, snapshots, medians ? "Calidad media" : "Calidad",
+                Quality, s => Quality(s) is { } quality ? Percent(quality) : RunStatusText(s),
+                lowerIsBetter: false, isPercentPoint: true, compare: comparableTests);
+            rows.Add(new VersusMatrixRow("Instancias válidas", snapshots.Select(s => s.BmTestsTotal > 0
+                ? $"{s.BmTestsPassed}/{s.BmTestsTotal}" : RunStatusText(s)).ToArray(), "", null));
+        }
+        else if (singleRunWithTests)
         {
             AddComparisonRow(rows, snapshots,
                 "Resultado",

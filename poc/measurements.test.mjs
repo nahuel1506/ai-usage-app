@@ -85,6 +85,10 @@ test('una lectura vacía deja el importe ausente y el cero explícito se puede t
   assert.equal(zero.maxContextTokens, 0);
   assert.equal(zero.apiCost.usd, 0);
   assert.equal(zero.apiCost.pricedRequests, 1);
+  const period = analyticsSummary(history, until, 'codex', [], undefined, prepared, { desktopLean: true }).periods['30d'];
+  const items = period.quotaHierarchy[0].directProjects[0].chats[0].items;
+  assert.deepEqual(items.map(i => [i.reference, i.tokens, i.apiCost.usd, i.apiCost.pricedRequests]),
+    [['zero', 0, 0, 1], ['missing', 100, null, 0]]);
 });
 
 test('los totales declarados se conservan sin inventar un desglose de lecturas incompletas o contradictorias', () => {
@@ -202,6 +206,8 @@ test('un mismo prompt con llamadas de dos grupos conserva solo los pasos y token
     const week = period.quotaHierarchy.find(w => w.pool === pool);
     const item = week.blocks5h[0].projects[0].chats[0].items[0];
     assert.deepEqual([item.steps, item.tokens, item.model], [1, tokens, model]);
+    assert.deepEqual(item.apiCost, { usd: detail.byPool[pool].apiCost.usd, pricedRequests: 1, totalRequests: 1 });
+    assert.equal(item.tokenSamples, 1);
     const row = period.byPool[pool].byModelEffort[0];
     assert.deepEqual([row.requests, row.tokens, row.avgStepsPerTurn], [1, tokens, 1]);
     assert.equal(row.measured5hTurns, 0);

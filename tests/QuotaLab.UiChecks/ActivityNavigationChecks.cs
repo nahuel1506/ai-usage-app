@@ -130,7 +130,7 @@ internal static class ActivityNavigationChecks
                 throw new Exception("La semana del proyecto usó la cuota de la cuenta o perdió el proyecto.");
             Click(aggregate.AccountPeriods.Hours);
             Click(aggregate.AccountPeriods.PeriodButtons.Single(b => Equals(b.Tag, "w0")));
-            Click(view.NavUp);
+            Click(aggregate.AccountPeriods.ParentProject);
             Click(view.NavBack);
             if (state.SelectedProject != "p" || !view.NavForward.IsEnabled)
                 throw new Exception("Atrás perdió el proyecto visitado.");
@@ -139,7 +139,7 @@ internal static class ActivityNavigationChecks
                 throw new Exception("Adelante no volvió a todos los proyectos.");
             if (!Active("*")) throw new Exception("Falta señalar la raíz actual.");
             Click(Find("Abrir proyecto Demo"));
-            Click(Find("Ordenar por actividad más reciente"));
+            Click(Find("Ordenar por mayor uso"));
             Click(Find("Abrir chat Optimizar"));
             void CheckChat()
             {
@@ -154,7 +154,7 @@ internal static class ActivityNavigationChecks
             bool ChatText(string label) => Descendants<TextBlock>(chat).Any(t => t.Text == label);
             if (view.ScopeHeading.Visibility != Visibility.Collapsed ||
                 ChatPeriods().Title.Text != activity[0].Item2 || !ChatText("Modelos y esfuerzo") ||
-                !ChatText("3 min 45 s") || !ChatText("1 de 1") || !ChatText("1 prompt"))
+                !ChatText("3 min 45 s") || !ChatText("8 %") || !ChatText("1 prompt"))
                 throw new Exception("El chat debe reunir sus períodos, prompts, duración y modelos en una misma vista.");
             Click(TreeButton("p", "Caret"));
             if (!Active("p") || state.SelectedChatFilter != "a" || tree.ExplorerTreePanel.Items.OfType<ExplorerRow>().Any(r => r.IsChat))
@@ -180,9 +180,16 @@ internal static class ActivityNavigationChecks
             if (state.PromptDetailOpen) throw new Exception("El refresco o la selección abrió el detalle.");
             ChatOptionsChecks.ClickRow(chat.InteractionsGrid, 0);
             Layout();
+            if (state.PromptDetailOpen || chat.InspectedKey != "t1" || chat.Inspector.Visibility != Visibility.Visible)
+                throw new Exception("Un clic debe abrir el inspector en la lista.");
+            if (chat.Inspector.FiveAmount.Text != "8 %" || chat.Inspector.WeekAmount.Text != "2 %" ||
+                chat.ApiTotal.Text != "—" || chat.Inspector.Cost.Text != "—")
+                throw new Exception("El inspector mezcló ventanas o inventó un importe sin tarifa.");
+            Click(chat.Inspector.FullDetail);
+            Layout();
             if (!state.PromptDetailOpen || window.PromptDetailModal.Visibility != Visibility.Visible ||
                 window.PromptDetailModal.FindName("OpenChatBtn") is not null)
-                throw new Exception("El clic no abrió directamente el detalle del prompt del chat.");
+                throw new Exception("El inspector perdió el acceso al detalle técnico.");
             var detail = window.PromptDetailModal;
             detail.TokenTab.IsSelected = true;
             Layout();
@@ -196,11 +203,12 @@ internal static class ActivityNavigationChecks
             Click(window.PromptDetailModal.CloseDetailButton);
             if (state.PromptDetailOpen) throw new Exception("El detalle quedó abierto después de cerrarlo.");
             Click(ChatPeriods().Weeks);
-            if (state.SelectedChatBlock?.Key != "wk") throw new Exception("No se conservó el período al pasar a semanal.");
+            if (state.SelectedChatBlock?.Key != "wk" || chat.InspectedKey != "t1")
+                throw new Exception("No se conservó el período del prompt inspeccionado al pasar a semanal.");
             Click(chat.HistoryButton);
             if (state.SelectedChatBlock is not null || chat.InteractionsGrid.Items.Count != 2)
                 throw new Exception("Todo el historial debe mostrar los turnos de todas las ventanas.");
-            if (ChatPeriods().Rail.Visibility != Visibility.Collapsed || !ChatText("Bajo") || !ChatText("Alto"))
+            if (ChatPeriods().Rail.Visibility != Visibility.Collapsed || !ChatText("Modelo de prueba · Bajo") || !ChatText("Modelo de prueba · Alto"))
                 throw new Exception("El historial del chat debe incluir los modelos de todos sus prompts.");
             Click(ChatPeriods().Hours);
             if (state.SelectedChatBlock is not null || chat.InteractionsGrid.Items.Count != 2)
@@ -209,17 +217,17 @@ internal static class ActivityNavigationChecks
             CheckChat();
             chat.SearchBox.Text = "ningún resultado";
             Click(chat.HistoryButton);
-            if (chat.InteractionsGrid.Items.Count != 0 || !ChatText("Bajo") || !ChatText("Alto") || !ChatText("Todo el historial"))
+            if (chat.InteractionsGrid.Items.Count != 0 || !ChatText("Modelo de prueba · Bajo") || !ChatText("Modelo de prueba · Alto") || !Descendants<TextBlock>(chat.ChatModels).Any(t => t.Text.StartsWith("Todo el historial")))
                 throw new Exception("La búsqueda de prompts alteró la tabla de modelos del historial.");
             chat.CloseSearch();
             Click(ChatPeriods().Weeks);
             Click(chat.HistoryButton);
-            if (state.SelectedChatBlock?.Key != "wk" || chat.InteractionsGrid.Items.Count != 1 || ChatText("Bajo"))
+            if (state.SelectedChatBlock?.Key != "wk" || chat.InteractionsGrid.Items.Count != 1 || ChatText("Modelo de prueba · Bajo"))
                 throw new Exception("Volver del historial no recuperó el período y sus modelos.");
             Click(chat.HistoryButton);
             Click(view.NavBack);
             if (state.SelectedChatFilter != "*" || state.SelectedProject != "p" ||
-                Find("Ordenar por mayor uso") == null ||
+                !Descendants<TextBlock>(Find("Ordenar por mayor uso")).Any(t => t.Text == "Cuota 5 h ↓") ||
                 !ProjectPeriodSelected("w0"))
                 throw new Exception("Volver debe restaurar el ámbito, la unidad, el orden y la ventana.");
             Click(view.NavForward);
@@ -301,9 +309,17 @@ internal static class ActivityNavigationChecks
             chat.SearchBox.Clear();
             state.PromptsPager.PageSize = 1;
             Click(chat.HistoryButton);
-            if (chat.InteractionsGrid.Items.Count != 1 || !ChatText("Bajo") || !ChatText("Alto"))
+            if (chat.InteractionsGrid.Items.Count != 1 || !ChatText("Modelo de prueba · Bajo") || !ChatText("Modelo de prueba · Alto"))
                 throw new Exception("La página de prompts limitó el desglose de modelos del historial.");
             ChatOptionsChecks.ClickRow(chat.InteractionsGrid, 0);
+            Layout();
+            Click(chat.Inspector.Next);
+            Layout();
+            if (chat.InspectedKey != "t1" || state.PromptsPager.Page != 1 || state.PromptDetailOpen)
+                throw new Exception("El inspector no avanzó al otro prompt al cruzar una página.");
+            Click(chat.Inspector.Previous);
+            Layout();
+            Click(chat.Inspector.FullDetail);
             Layout();
             Click(window.PromptDetailModal.NextPromptBtn);
             if (!state.PromptDetailOpen || state.PromptsPager.Page != 1 ||

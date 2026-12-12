@@ -22,7 +22,7 @@ internal static class BenchmarkGuideChecks
         Layout(view, 940);
         if (!Shown(view, view.GuideTaskTitle) || view.GuideTaskTitle.Text != "Buscar clientes" ||
             !view.GuideTaskDetail.Text.Contains("Node.js") || !view.GuideTaskDetail.Text.Contains("12 pruebas ocultas") ||
-            !Shown(view, view.VersusPickersGrid) || !Shown(view, view.SettingsToggle) ||
+            !Shown(view, view.VersusPickersGrid) || !Shown(view, view.BenchmarkRoundsInput) || !Shown(view, view.SettingsToggle) ||
             !Shown(view, view.BenchmarkRunButton) || !Equals(view.BenchmarkRunButton.Content, "Iniciar prueba"))
             throw new InvalidOperationException("La tarea, los modelos, los ajustes y el inicio deben estar juntos al abrir la preparación.");
         if (Shown(view, view.BenchmarkTaskPicker))
@@ -62,6 +62,24 @@ internal static class BenchmarkGuideChecks
 
         CheckSummary(view, task, option);
         CheckCompactLayout(view);
+        CheckSkillVariants();
+    }
+
+    private static void CheckSkillVariants()
+    {
+        var a = new SkillOption("Revisar", "a/SKILL.md", "a", "Local", "Código");
+        var b = new SkillOption("Probar", "b/SKILL.md", "b", "Local", "Código");
+        var picker = new SkillPickerDialog("Nueva variante", [a, b], [], existingSets: [[], [a.FilePath]]);
+        if (picker.ApplyButton.IsEnabled)
+            throw new InvalidOperationException("No se debe repetir una corrida sin skills.");
+        picker.SearchBox.Text = a.Name;
+        picker.ToggleVisibleButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (picker.ApplyButton.IsEnabled)
+            throw new InvalidOperationException("Ya se está probando ese modelo con esa skill.");
+        picker.SearchBox.Text = b.Name;
+        picker.ToggleVisibleButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (!picker.ApplyButton.IsEnabled || picker.SelectedSkills.Length != 2)
+            throw new InvalidOperationException("Se debe poder comparar un nuevo conjunto de skills.");
     }
 
     internal static void CheckModelEditing(BenchmarkRunTabView editor)
@@ -72,13 +90,15 @@ internal static class BenchmarkGuideChecks
             return Program.Descendants<T>(editor.VersusPickersGrid).Single(field => AutomationProperties.GetName(field) == name);
         }
 
+        if (Field<LabChoiceList>("Proveedor de A").SelectedItem == null)
+            throw new InvalidOperationException("La fila debe indicar el proveedor activo antes de agregar otro modelo.");
         Click(editor, "AddVersusContenderBtn");
         if (editor.GuideTotal.Text != "4" || Field<ListBox>("Esfuerzo de B").SelectedItem is not VersusOption { VariantId: "low-id" })
             throw new InvalidOperationException("Agregar modelo debe conservar A y ofrecer otra configuración disponible.");
 
         // Sin skills, el checkbox A/B debe estar deshabilitado y el botón de catálogo visible por fila.
         var abB = Field<CheckBox>("Comparar A/B de B");
-        if (abB.IsEnabled || Field<Button>("Elegir skills de B").Visibility != Visibility.Visible)
+        if (abB.Visibility != Visibility.Collapsed || abB.IsEnabled || Field<Button>("Elegir skills de B").Visibility != Visibility.Visible)
             throw new InvalidOperationException("Cada fila debe exponer su selector individual de skills y deshabilitar A/B si no tiene skills.");
 
         // Asignar skill solo a B (simulando selección desde el modal) y activar A/B en B.
@@ -108,15 +128,24 @@ internal static class BenchmarkGuideChecks
             Field<CheckBox>("Comparar A/B de A").IsChecked != true)
             throw new InvalidOperationException("Quitar A debe conservar el esfuerzo y las skills de la configuración restante.");
 
-        // Duplicar A crea B idéntico y exige cambiar modelo/esfuerzo/skills antes de iniciar.
-        Field<Button>("Duplicar configuración A").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        // Crear una variante conserva las skills y elige un esfuerzo libre.
+        Field<Button>("Otra variante de A").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var effortB = Field<ListBox>("Esfuerzo de B");
+        if (effortB.SelectedItem is not VersusOption { VariantId: "high-id" } ||
+            !editor.BenchmarkRunButton.IsEnabled || editor.GuideTotal.Text != "8")
+            throw new InvalidOperationException("La variante debe usar un esfuerzo libre y conservar la comparación de skills.");
+        effortB.SelectedItem = effortB.Items.OfType<VersusOption>().Single(option => option.VariantId == "low-id");
         if (editor.BenchmarkRunButton.IsEnabled)
-            throw new InvalidOperationException("Dos configuraciones exactamente iguales (mismo modelo, esfuerzo y skills) no deben habilitar el inicio.");
-
-        // Quitar la skill de B lo hace distinto de A (mismo modelo/esfuerzo, distintas skills) y vuelve a habilitar el inicio.
+            throw new InvalidOperationException("Dos configuraciones idénticas no deben habilitar el inicio.");
         Field<Button>($"Quitar skill {available[0].Skill.Name} de B").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        if (!editor.BenchmarkRunButton.IsEnabled || editor.GuideTotal.Text != "6")
-            throw new InvalidOperationException("Mismo modelo y esfuerzo con distintas skills debe ser una comparación válida.");
+        if (editor.BenchmarkRunButton.IsEnabled)
+            throw new InvalidOperationException("La variante sin skills ya está incluida en la comparación de A.");
+
+        var compare = Field<CheckBox>("Comparar A/B de A");
+        compare.IsChecked = false;
+        compare.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
+        if (!editor.BenchmarkRunButton.IsEnabled || editor.GuideTotal.Text != "4")
+            throw new InvalidOperationException("Con y sin skills en filas diferentes deben ser válidas.");
 
         Field<Button>("Quitar configuración B").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         effort = Field<ListBox>("Esfuerzo de A");
@@ -153,12 +182,11 @@ internal static class BenchmarkGuideChecks
             Style = (Style)view.FindResource("InlineChoices"),
             ItemsSource = new[] { "Mínimo", "Bajo", "Medio", "Alto", "Muy alto", "Máximo" }
         };
-        view.AddContenderCard(
+        view.AddModelRow(
             new Border(),
-            new ComboBox(),
+            new LabChoiceList { Style = (Style)view.FindResource("InlineChoices"), ItemsSource = new[] { "Codex", "Claude" } },
             new ComboBox(),
             levels,
-            "1 corrida",
             new Button { Width = 28, Height = 28 },
             new Button { Width = 28, Height = 28 },
             new Button { Content = "Elegir skills…" },

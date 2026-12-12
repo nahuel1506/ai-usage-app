@@ -102,6 +102,8 @@ internal static class CommunityRanking
     {
         if (entry?.Context is not { } c || !Hex(entry.Id, 64) || !Hex(entry.Source, 32) ||
             c.Task is not { Length: > 0 and <= 128 } || !TaskId.IsMatch(c.Task)
+            // The community v1 format carries counts only. Never publish validity as quality.
+            || BenchmarkRun.IsOptimizationTask(c.Task)
             || requireCatalog && !Tasks.Value.Contains(c.Task) || !BenchmarkRun.IsTaskDigest(c.Version)
             || !c.Version.StartsWith("sha256:", StringComparison.Ordinal) || !Hex(c.Version[7..], 64)
             || !Hex(c.Protocol, 64) || c.Skills is not null && !Hex(c.Skills, 64)) return false;

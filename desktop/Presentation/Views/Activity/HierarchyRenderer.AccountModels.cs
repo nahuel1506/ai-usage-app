@@ -19,12 +19,10 @@ internal static partial class HierarchyRenderer
         AddPageButtons(tools, "modelos", pager, models.Length, redraw);
         DockPanel.SetDock(tools, Dock.Right);
         title.Children.Add(tools);
-        if (scope is not null)
-        {
-            var context = AccountText(scope, muted: true);
-            DockPanel.SetDock(context, Dock.Right);
-            title.Children.Add(context);
-        }
+        var units = hasQuota ? weekly ? "Semanal · API en USD" : "Cuota 5 h · API en USD" : "API en USD";
+        var context = AccountText(scope is null ? units : $"{scope} · {units}", muted: true);
+        DockPanel.SetDock(context, Dock.Right);
+        title.Children.Add(context);
         title.Children.Add(Ui.Icon("IconModelGeo", Ui.Theme("TextMuted"), 16, new Thickness(0, 0, 8, 0)));
         var heading = AccountText("Modelos y esfuerzo", bold: true);
         heading.FontSize = 15;
@@ -33,79 +31,54 @@ internal static partial class HierarchyRenderer
 
         var table = new StackPanel();
         body.Children.Add(table);
-        int previous = -1;
+        var maximum = models.Max(m => (m.MeasuredPp ?? 0) + m.Estimated);
+        var layout = -1;
         void Draw(double width)
         {
-            var layout = width < 520 ? 0 : width < 700 ? 1 : 2;
-            if (layout == previous) return;
-            previous = layout;
+            var next = width < 560 ? 0 : width < 735 ? 1 : 2;
+            if (next == layout) return;
+            layout = next;
+            context.Visibility = width < 540 && scope is null ? Visibility.Collapsed : Visibility.Visible;
             table.Children.Clear();
-
-            Grid Line()
-            {
-                var row = new Grid { MinHeight = layout == 0 ? 46 : 35 };
-                void Column(double stars, int min) => row.ColumnDefinitions.Add(new ColumnDefinition
-                {
-                    Width = new GridLength(stars, GridUnitType.Star), MinWidth = min
-                });
-                Column(1.45, 0);
-                Column(layout == 0 ? 0 : .74, layout == 0 ? 0 : 67);
-                Column(layout == 0 ? 0 : .65, layout == 0 ? 0 : layout == 1 ? 92 : 122);
-                Column(.79, 80);
-                if (hasQuota) Column(.72, 97);
-                return row;
-            }
-
-            var head = Line();
-            head.MinHeight = 33;
-            SetCell(head, AccountText("Modelo", muted: true), 0);
-            if (layout != 0)
-            {
-                SetCell(head, layout == 2 ? AccountCaption("Esfuerzo", "IconEffortGeo") : AccountText("Esfuerzo", muted: true), 1);
-                SetCell(head, AccountCaption(layout == 2 ? "Duración media" : "Duración", "IconClockGeo"), 2, true);
-            }
-            if (hasQuota)
-            {
-                SetCell(head, layout == 2 ? AccountCaption("Medidos", "IconCheckGeo") : AccountText("Medidos", muted: true), 3, true);
-                var help = AccountLink(WithInfo(AccountText("Por prompt", muted: true)), "Cómo se calcula la cuota por prompt", () =>
-                    ModelDetail(table, models, null, true, weekly, null));
-                help.ToolTip = "Mediana de cuota por prompt con medición completa";
-                SetCell(head, help, 4, true);
-            }
-            else SetCell(head, AccountText("Prompts", muted: true), 3, true);
-            table.Children.Add(head);
             foreach (var model in page)
             {
-                var line = Line();
-                var label = AccountModelName(model.Model);
-                var effort = EffortLabel(model.Effort);
-                var duration = PromptDuration(model.MeanDurationMs);
-                if (layout == 0)
+                var line = new Grid { MinHeight = 42, Margin = new Thickness(6, 3, 6, 3) };
+                line.ColumnDefinitions.Add(new ColumnDefinition());
+                if (layout > 0) line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(96) });
+                if (layout == 2 && hasQuota)
                 {
-                    var compact = new StackPanel();
-                    compact.Children.Add(label);
-                    var detail = new StackPanel { Orientation = Orientation.Horizontal };
-                    detail.Children.Add(AccountText(effort, muted: true));
-                    detail.Children.Add(Ui.Icon("IconClockGeo", Ui.Theme("TextMuted"), 12, new Thickness(9, 0, 4, 0)));
-                    detail.Children.Add(AccountText(duration, muted: true));
-                    compact.Children.Add(detail);
-                    SetCell(line, compact, 0);
+                    line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1.25, GridUnitType.Star) });
+                    var bar = QuotaMeter(model.MeasuredPp ?? 0, model.Estimated, maximum);
+                    bar.Margin = new Thickness(6, 0, 12, 0);
+                    SetCell(line, bar, 2);
                 }
-                else
+                if (hasQuota) line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(layout == 0 ? 93 : 139) });
+                line.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(layout == 0 ? 79 : 105) });
+                var name = model.Effort is null ? model.Model : $"{model.Model} · {EffortLabel(model.Effort)}";
+                var count = CountLabel(model.Prompts, "prompt");
+                var identity = new StackPanel();
+                identity.Children.Add(AccountModelName(model.Model, name));
+                SetCell(line, identity, 0);
+                if (layout == 0) identity.Children.Add(AccountText(count, muted: true));
+                else SetCell(line, AccountText(count, muted: true), 1);
+                var result = new List<string> { name, count };
+                if (hasQuota)
                 {
-                    SetCell(line, label, 0);
-                    SetCell(line, AccountText(effort), 1);
-                    SetCell(line, AccountText(duration), 2, true);
+                    var amount = QuotaLabel(model.MeasuredPp, model.Estimated);
+                    SetCell(line, amount, line.ColumnDefinitions.Count - 2, true);
+                    if (model.MeasuredPp.HasValue)
+                        result.Add($"Cuota medida · {Percent(model.MeasuredPp)}" + (model.Quota.Partial > 0 ? " · parcial" : ""));
+                    if (model.Estimated > 0) result.Add($"Estimada · {QuotaEstimate.Format(model.Estimated)}");
+                    result.Add($"{Number(model.Quota.Measured)} de {Number(model.Prompts)} con medición completa");
+                    result.Add($"Mediana por prompt · {Percent(model.Quota.Median)}");
                 }
-                var measured = $"{Number(model.Quota.Measured)} de {Number(model.Prompts)}";
-                SetCell(line, AccountText(hasQuota ? measured : Number(model.Prompts)), 3, true);
-                if (hasQuota) SetCell(line, AccountText(Percent(model.Quota.Median), bold: true), 4, true);
-                var description = $"{model.Model} · {effort}";
-                var result = hasQuota ? $"{measured} con medición completa · {Percent(model.Quota.Median)} por prompt"
-                    : CountLabel(model.Prompts, "prompt");
-                var button = AccountLink(line, $"{description} · {result}",
-                    () => ModelDetail(table, models, model, hasQuota, weekly, history?.Invoke(model)));
-                button.ToolTip = $"{description}\n{result}\nVer detalle";
+                var price = Money(model.CostUsd) + (model.PartialCost ? "*" : "");
+                SetCell(line, AccountText(price), line.ColumnDefinitions.Count - 1, true);
+                result.Add($"Equivalente API · {price}");
+                result.Add($"Duración media · {PromptDuration(model.MeanDurationMs)}");
+                var button = AccountLink(line, string.Join(" · ", result),
+                    () => ModelDetail(table, model, hasQuota, weekly, history?.Invoke(model)));
+                button.ToolTip = string.Join(Environment.NewLine, result) + "\nVer detalle e historial de 30 días";
                 table.Children.Add(WindowLine(button));
             }
         }
@@ -113,9 +86,9 @@ internal static partial class HierarchyRenderer
         table.SizeChanged += (_, e) => { if (e.WidthChanged) Draw(e.NewSize.Width); };
     }
 
-    private static FrameworkElement AccountModelName(string model)
+    private static FrameworkElement AccountModelName(string model, string nameText)
     {
-        var text = AccountText(model, bold: true);
+        var text = AccountText(nameText, bold: true);
         text.Margin = new Thickness(0, 0, 8, 0);
         var markKey = ResolveModelFamily(model) switch
         {
@@ -139,11 +112,11 @@ internal static partial class HierarchyRenderer
         return name;
     }
 
-    private static void ModelDetail(FrameworkElement source, AccountModelUsage[] models, AccountModelUsage? selected, bool hasQuota,
+    private static void ModelDetail(FrameworkElement source, AccountModelUsage selected, bool hasQuota,
         bool weekly, ModelQuotaHistory? history)
     {
-        var title = selected is null ? "Cuota por prompt" : $"{selected.Model} · {EffortLabel(selected.Effort)}";
-        ActivityAllocation.ShowPopup(source, title, _ =>
+        var title = selected.Effort is null ? selected.Model : $"{selected.Model} · {EffortLabel(selected.Effort)}";
+        ActivityAllocation.ShowPopup(source, title, () =>
         {
             var details = new StackPanel();
             void Metric(string name, string value)
@@ -155,22 +128,27 @@ internal static partial class HierarchyRenderer
                 row.Children.Add(AccountText(name, muted: true));
                 details.Children.Add(WindowLine(row));
             }
-            if (selected is not null)
-            {
-                if (hasQuota) Metric("Mediana por prompt", Percent(selected.Quota.Median));
-                Metric("Prompts registrados", Number(selected.Prompts));
-                if (hasQuota) Metric("Con medición completa", Number(selected.Quota.Measured));
-                if (hasQuota && selected.Quota.Partial > 0) Metric("Con medición parcial", Number(selected.Quota.Partial));
-                Metric($"Duración media · {CountLabel(selected.Timed, "prompt")}", PromptDuration(selected.MeanDurationMs));
-                var heading = AccountText(weekly ? "Últimos 30 días · Semanal" : "Últimos 30 días · 5 h", bold: true);
-                heading.Margin = new Thickness(0, 14, 0, 3);
-                details.Children.Add(heading);
-                Metric("Mediana por prompt", history?.Median is { } median ? Percent(median) : "No disponible");
-                if (history is not null)
-                    Metric("Con medición completa", $"{Number(history.Measured)} de {Number(history.Prompts)}");
-            }
-            else Metric("Con medición completa", $"{Number(models.Sum(m => m.Quota.Measured))} de {Number(models.Sum(m => m.Prompts))}");
+            if (hasQuota)
+                Metric(selected.Quota.Partial > 0 ? "Cuota medida · incluye parciales" : "Cuota medida",
+                    Percent(selected.MeasuredPp));
+            Metric(selected.PartialCost ? "Equivalente API parcial" : "Equivalente API",
+                Money(selected.CostUsd));
+            if (hasQuota) Metric("Mediana por prompt", Percent(selected.Quota.Median));
+            Metric("Prompts registrados", Number(selected.Prompts));
+            if (hasQuota) Metric("Con medición completa", Number(selected.Quota.Measured));
+            if (hasQuota && selected.Quota.Partial > 0) Metric("Con medición parcial", Number(selected.Quota.Partial));
+            if (hasQuota && selected.Estimated > 0)
+                Metric($"Estimada · {CountLabel(selected.EstimatedCount, "prompt")}", QuotaEstimate.Format(selected.Estimated));
+            Metric($"Duración media · {CountLabel(selected.Timed, "prompt")}", PromptDuration(selected.MeanDurationMs));
             if (!hasQuota) return details;
+            var heading = AccountText(weekly ? "Últimos 30 días · Semanal" : "Últimos 30 días · 5 h", bold: true);
+            heading.Margin = new Thickness(0, 14, 0, 3);
+            details.Children.Add(heading);
+            Metric("Mediana por prompt", history?.Median is { } median ? Percent(median) : "No disponible");
+            if (history is not null)
+                Metric("Con medición completa", $"{Number(history.Measured)} de {Number(history.Prompts)}");
+            if (history?.Estimated is > 0 and var estimate)
+                Metric("Cuota compartida estimada", QuotaEstimate.Format(estimate));
             var explanation = AccountText("La mediana es el valor central del consumo por prompt para ese modelo y esfuerzo. Solo cuenta las lecturas completas. Quedan fuera las parciales, los reinicios de cuota y la actividad simultánea.", muted: true);
             explanation.TextWrapping = TextWrapping.Wrap;
             explanation.Margin = new Thickness(0, 12, 0, 4);

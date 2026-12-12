@@ -19,6 +19,7 @@ class NativeTask:
     hidden_files: dict[str, str]
     test_command: tuple[str, ...]
     required_unittests: tuple[str, ...] = ()
+    optimization_cases: int = 0
 
     def protocol_digest(self, eval_timeout: int) -> str:
         # Bump this policy when changing grading, isolation or tool restrictions.
@@ -28,6 +29,7 @@ class NativeTask:
             "runtime": self.runtime,
             "command": self.test_command,
             "required": self.required_unittests,
+            **({"quality_mean_v1": self.optimization_cases} if self.optimization_cases else {}),
             "hidden": sorted(self.hidden_files.items()),
             "eval_timeout": eval_timeout,
         }, sort_keys=True, separators=(",", ":")).encode("utf-8")

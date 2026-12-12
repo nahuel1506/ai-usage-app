@@ -33,6 +33,12 @@ internal static class BenchmarkChecksTests
 
     private static void CheckRunnerManifest(string python)
     {
+        Require(BenchmarkExecutionService.ShouldRetryQuota(null, null, 53, 53)
+            && BenchmarkExecutionService.ShouldRetryQuota(23, 23, null, null)
+            && !BenchmarkExecutionService.ShouldRetryQuota(null, null, 53, 54)
+            && !BenchmarkExecutionService.ShouldRetryQuota(23, 24, 53, 53)
+            && !BenchmarkExecutionService.ShouldRetryQuota(null, null, null, null),
+            "El reintento de cuota debe funcionar con una sola ventana disponible.");
         var actual = BenchmarkExecutionService.ReadTaskDigestsAsync(python, CancellationToken.None).GetAwaiter().GetResult();
         var runnable = BenchmarkCatalog.Tasks.Where(t => t.DigestKey is not null && t.CanRunIsolated).ToArray();
         Require(runnable.Length > 0 && runnable.All(t => actual.TryGetValue(t.DigestKey!, out var digest) && BenchmarkRun.IsTaskDigest(digest)),
@@ -323,13 +329,6 @@ internal static class BenchmarkChecksTests
             throw new InvalidOperationException("La cola asignó un proveedor desconocido a un agente real.");
         }
         catch (System.IO.InvalidDataException) { }
-        var withSkill = rows[1] with { Attempt = rows[1].Attempt with { SkillsLabel = "Pack", SkillsHash = "abc" } };
-        Require(BenchmarkLeaderboardEngine.ComputeSkillDeltas([rows[0], withSkill]).Length == 1
-            && BenchmarkLeaderboardEngine.ComputeSkillDeltas([Measured(5, Old), withSkill]).Length == 0,
-            "El análisis A/B mezcló versiones de la tarea.");
-        Require(BenchmarkLeaderboardEngine.ComputeVersionDrift([rows[0], Measured(5, Old)]).Length == 0
-            && BenchmarkLeaderboardEngine.ComputeVersionDrift([rows[0], rows[1] with { Attempt = rows[1].Attempt with { Pool = "other" } }]).Length == 0,
-            "La evolución comparó tareas o grupos de cuota distintos.");
         var invalid = Measured(300, Current);
         var result = BenchmarkLeaderboardEngine.ComputeLeaderboard([rows[0], invalid], "5h", 1).Single();
         Require(result is { Obs5hCount: 1, Median5h: 2, ObsWeekCount: 1, MedianWeek: 1 },

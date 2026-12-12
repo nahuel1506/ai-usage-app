@@ -74,6 +74,14 @@ internal static class OverviewChecks
                     throw new Exception("Solo semanal debe usar todo el ancho sin un panel, un separador ni una fila vacíos.");
             }
             Sample(false);
+            Click(view.OpenPlanValue);
+            Layout(1100);
+            if (window.PlanPanel.Visibility != Visibility.Visible || window.PlanContent.Content == null ||
+                window.OverviewPanel.Visibility != Visibility.Collapsed || window.BenchmarksPanel.Mounted != null)
+                throw new Exception("Mi plan debe abrir dentro de Resumen sin montar Benchmarks.");
+            Click(window.BackToOverview);
+            if (window.OverviewPanel.Visibility != Visibility.Visible || window.PlanPanel.Visibility != Visibility.Collapsed)
+                throw new Exception("No se recuperó el resumen después de consultar el plan.");
             BalanceRow Selected() => (BalanceRow)((ListBoxItem)view.AccountRows.SelectedItem).Content;
             Layout(1100);
             if ((((ListBoxItem)view.AccountRows.SelectedItem).Foreground as SolidColorBrush)?.Color !=
