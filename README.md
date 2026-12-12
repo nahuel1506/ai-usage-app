@@ -1,5 +1,7 @@
 # QuotaLab
 
+[Por hacer · Auditoría y mejoras pendientes de cuota y precios de API](README-POR-HACER.md)
+
 Aplicación de escritorio **local-first** para Windows que monitorea en vivo el consumo real de cuota, tokens y costo equivalente de API para **OpenAI Codex**, **Google Antigravity** y **Claude Code**.
 
 > **Privacidad por diseño:** todo corre localmente en tu equipo. Las vistas previas de tus preguntas solo viven en memoria y **nunca se escriben en disco**; no se leen ni exportan credenciales, cookies ni texto de conversaciones.
