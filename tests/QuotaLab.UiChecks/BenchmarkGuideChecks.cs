@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Media;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
+using QuotaLab.Modules.Collection;
 using QuotaLab.Presentation.Views.Benchmarks;
 
 internal static class BenchmarkGuideChecks
@@ -133,7 +134,21 @@ internal static class BenchmarkGuideChecks
         var effortB = Field<ListBox>("Esfuerzo de B");
         if (effortB.SelectedItem is not VersusOption { VariantId: "high-id" } ||
             !editor.BenchmarkRunButton.IsEnabled || editor.GuideTotal.Text != "8")
-            throw new InvalidOperationException("La variante debe usar un esfuerzo libre y conservar la comparación de skills.");
+            throw new InvalidOperationException($"La variante debe usar un esfuerzo libre y conservar la comparación de skills. " +
+                $"Variante={(effortB.SelectedItem as VersusOption)?.VariantId}, total={editor.GuideTotal.Text}, " +
+                $"plan={editor.BenchmarkPlanText.Text}, dependencia={editor.BenchmarkDepsTitle.Text}");
+        var diagnostics = (RuntimeDiagnostic[])owner.GetType().GetField("cachedRuntimeDiagnostics", flags)!.GetValue(owner)!;
+        var python = Array.FindIndex(diagnostics, d => d.Id == "python");
+        var ready = diagnostics[python];
+        var refresh = owner.GetType().GetMethod("UpdateBenchmarkControls", flags)!;
+        diagnostics[python] = ready with { Detected = false, ExecutablePath = null, SandboxReadyPath = null };
+        refresh.Invoke(owner, null);
+        if (editor.BenchmarkRunButton.IsEnabled || editor.BenchmarkDepsBanner.Visibility != Visibility.Visible)
+            throw new InvalidOperationException("Sin Python debe bloquearse la ejecución nativa.");
+        diagnostics[python] = ready;
+        refresh.Invoke(owner, null);
+        if (!editor.BenchmarkRunButton.IsEnabled)
+            throw new InvalidOperationException("Al recuperar Python debe habilitarse la ejecución.");
         effortB.SelectedItem = effortB.Items.OfType<VersusOption>().Single(option => option.VariantId == "low-id");
         if (editor.BenchmarkRunButton.IsEnabled)
             throw new InvalidOperationException("Dos configuraciones idénticas no deben habilitar el inicio.");

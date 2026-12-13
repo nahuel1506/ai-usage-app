@@ -7,6 +7,7 @@ import { resolveCodexHome } from './shared/config.mjs';
 import { monthlyRecordingPath, quotaReadingFrame, recordedQuotaPoints, readQuotaRecordings, recordingScope } from './shared/quota-recordings.mjs';
 import { prepareProjectIndex, readProjectFolders } from './shared/projects.mjs';
 import { openCodex } from './providers/codex/app-server.mjs';
+import { withDesktopMembership } from './providers/codex/project-membership.mjs';
 import {
   buildCachedSessionDetails,
   createMonitorLifecycle,
@@ -219,7 +220,7 @@ async function main() {
                 readProjectFolders(join(dataFolder, 'project-folders.json')),
               ]);
               if (!catalog.partial || !workspace.projectCatalogAt)
-                workspace.projectIndex = prepareProjectIndex(catalog, salt, folders);
+                workspace.projectIndex = prepareProjectIndex(await withDesktopMembership(home, catalog), salt, folders);
               if (!catalog.partial) workspace.projectCatalogAt = new Date().toISOString();
               workspace.projectCatalogStale = catalog.partial;
               workspace.projectRefreshAt = Date.now() + interval * 1000;

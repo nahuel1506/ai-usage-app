@@ -39,8 +39,13 @@ function Invoke-Tests {
     if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas unitarias de Node.js.' }
 
     Write-Host '2/5 Ejecutando pruebas unitarias de benchmarks (Python)...' -ForegroundColor Cyan
-    if (Get-Command python -ErrorAction SilentlyContinue) {
-        python -B -m unittest poc/test_benchmarks.py poc/test_optimization.py poc/test_hard51.py poc/test_lab_snapshot.py poc/test_laboratory.py poc/test_lab_preview.py `
+    $python = Get-Command python -ErrorAction SilentlyContinue
+    if (-not $python -or $python.Source -like '*\Microsoft\WindowsApps\python.exe') {
+        $launcher = Get-Command py -ErrorAction SilentlyContinue
+        if ($launcher) { $python = $launcher }
+    }
+    if ($python) {
+        & $python -B -m unittest poc/test_benchmarks.py poc/test_optimization.py poc/test_hard51.py poc/test_lab_snapshot.py poc/test_laboratory.py poc/test_lab_preview.py `
             poc/test_lab_evidence.py poc/test_lab_protocol.py poc/test_lab_method.py poc/test_lab_session.py
         if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas unitarias de Python.' }
     } else {
@@ -115,7 +120,19 @@ function Build-Dev {
         Write-Host "4/5 Actualizando $exeLabel..." -ForegroundColor Cyan
         $published = Join-Path $root "desktop\bin\Release\net10.0-windows\$rid\publish\QuotaLab.exe"
         $target = Join-Path $root $exeLabel
-        Copy-Item -LiteralPath $published -Destination $target -Force
+        # Windows can keep the previous executable mapped while QuotaLab is in the tray.
+        $staged = Join-Path $root ("QuotaLab-{0}.exe" -f [guid]::NewGuid())
+        try {
+            Copy-Item -LiteralPath $published -Destination $staged
+            if (Test-Path -LiteralPath $target) {
+                [IO.File]::Replace($staged, $target, "$staged.bak")
+                Remove-Item -LiteralPath "$staged.bak" -ErrorAction SilentlyContinue
+            } else {
+                Move-Item -LiteralPath $staged -Destination $target
+            }
+        } finally {
+            if (Test-Path -LiteralPath $staged) { Remove-Item -LiteralPath $staged }
+        }
         if ($rid -eq 'win-x64') {
             $legacyDevExe = Join-Path $root 'Abrir AI Usage Intelligence.exe'
             if (Test-Path -LiteralPath $legacyDevExe) {
@@ -304,12 +321,18 @@ function Build-Release {
 }
 
 Push-Location $root
+$originalPath = $env:PATH
 try {
+    $nodeDir = Join-Path $env:LOCALAPPDATA 'QuotaLab-Runtimes\node'
+    if (Test-Path (Join-Path $nodeDir 'node.exe')) {
+        $env:PATH = "$nodeDir;$originalPath"
+    }
     if ($Mode -eq 'release') {
         Build-Release
     } else {
         Build-Dev
     }
 } finally {
+    $env:PATH = $originalPath
     Pop-Location
 }

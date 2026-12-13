@@ -46,6 +46,10 @@ internal static class MeasurementsChecks
             throw new Exception("El árbol debe ordenar por actividad, conservar los fijados y mostrar solo antigüedad.");
         Render("casas");
         if (rows.Count(r => r.IsChat) != 3) throw new Exception("Buscar un proyecto debe revelar sus chats.");
+        ActivityScopeTreeRenderer.Render(rows, [new("*", "Todos"), new("p3", "Nuevo")], [],
+            "*", "*", [], "", [], "s/");
+        if (!rows.Select(r => r.Reference).SequenceEqual(["*", "p3"]))
+            throw new Exception("El catálogo debe mostrar también los proyectos sin chats.");
     }
 
     private static void CheckPools()

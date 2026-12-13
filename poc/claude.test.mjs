@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -74,6 +74,34 @@ test('parseClaudeRateLimits y readClaudeStatusLineQuota leen ventanas 5 h y sema
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('Claude actualiza la carpeta al reanudar y elimina proyectos fantasma de copias antiguas', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'claude-move-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const salt = randomBytes(32);
+  const workspace = { fileCache: new Map() };
+  const read = () => recentClaudeHistory(root, salt, true, workspace);
+  const record = (cwd, n) => JSON.stringify({
+    type: 'user', sessionId: 'resumed', uuid: 'turn-' + n, cwd,
+    timestamp: new Date(1730000000000 + n * 1000).toISOString(),
+    message: { role: 'user', content: 'consulta' },
+  }) + '\n';
+  const dir = join(root, 'projects', 'C--old');
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, 'resumed.jsonl');
+  await writeFile(file, record('C:/old', 1));
+  const before = await read();
+  await appendFile(file, record('D:/new', 3) + record('C:/old', 2));
+  const moved = await read();
+  assert.equal(moved.sessionCatalog[0].reference, before.sessionCatalog[0].reference);
+  assert.deepEqual(moved.projects.map(p => p.name), ['new']);
+  const dest = join(root, 'projects', 'E--final');
+  await mkdir(dest);
+  await writeFile(join(dest, 'resumed.jsonl'), record('E:/final/src', 4));
+  const copied = await read();
+  assert.equal(copied.sessionCatalog.length, 1);
+  assert.deepEqual(copied.projects.map(p => p.name), ['final']);
 });
 
 test('recentClaudeHistory lee proyectos JSONL de Claude Code, deduplica chunks de streaming y calcula costos exclusivos de caché', async () => {

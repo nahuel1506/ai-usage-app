@@ -232,10 +232,26 @@ test('lee SQLite de Antigravity, agrupa turnos por turn_id, deduplica llamadas y
       assert.equal(hist3.sessionCatalog[0].partial, true);
       assert.equal(hist3.sessionCatalog[0].projectReference, hist3.sessionCatalog[1].projectReference);
 
+      summaries.exec(`UPDATE conversation_summaries SET workspace_uris =
+        '["file:///c:/dev/z-new","file:///c:/dev/extra"]' WHERE conversation_id = 'cascade-2'`);
+      insert.run('cascade-3', null, '["file:///c:/dev/extra"]', '2026-11-23 11:00:00+00:00', 'Anterior');
+      const moved = await recentAntigravityHistory(root, salt, true, workspace);
+      assert.equal(moved.sessionCatalog.length, 3);
+      assert.deepEqual(moved.projects.map(p => p.name), ['z-new']);
+      assert.ok(moved.sessionCatalog.every(s => s.projectReference === hist3.projects[0].reference));
+      summaries.exec("UPDATE conversation_summaries SET last_modified_time = '2026-11-25 11:00:00+00:00' WHERE conversation_id = 'cascade-3'");
+      const refreshed = await recentAntigravityHistory(root, salt, true, workspace);
+      assert.equal(refreshed.projects[0].name, 'z-new');
+      const rotated = await recentAntigravityHistory(root, Buffer.alloc(32, 7), true, workspace);
+      assert.equal(rotated.sessionCatalog.length, 3);
+      assert.notEqual(rotated.projects[0].reference, refreshed.projects[0].reference);
+
       summaries.exec("UPDATE conversation_summaries SET project_id = 'moved-project' WHERE conversation_id = 'cascade-1'");
       const hist4 = await recentAntigravityHistory(root, salt, true, workspace);
       assert.equal(hist4.projects.length, 2);
-      assert.notEqual(hist4.sessionCatalog[0].projectReference, hist4.sessionCatalog[1].projectReference);
+      const byTitle = title => hist4.sessionCatalog.find(s => s.nativeTitle === title).projectReference;
+      assert.notEqual(byTitle('Primer chat'), byTitle('Chat reciente'));
+      assert.equal(byTitle('Anterior'), byTitle('Chat reciente'));
     } finally {
       summaries.close();
     }

@@ -45,7 +45,7 @@ export function prepareProjectIndex(raw, salt, folders = {}) {
     if (typeof item.id !== 'string') continue;
     const updatedAt = Number.isFinite(item.updatedAt) && item.updatedAt > 0 && item.updatedAt < 253402300800
       ? new Date(item.updatedAt * 1000).toISOString() : undefined;
-    threads.set(item.id, { cwd: item.cwd, projectId: item.projectId, name: item.name, updatedAt });
+    threads.set(item.id, { cwd: item.cwd, projectId: item.projectId, projectless: item.projectless, name: item.name, updatedAt });
     const path = projectPath(item.path);
     if (path) files.add(path.replace(/\.zst$/, ''));
   }
@@ -79,7 +79,7 @@ export function sessionProject(index, thread, recordedCwd) {
 
   const path = projectPath(meta?.cwd) ?? projectPath(recordedCwd);
   const candidates = [
-    [index.roots, 'folder'],
+    [meta?.projectless ? [] : index.roots, 'folder'],
     [index.aliases, 'folder-alias'],
     [index.groups, 'local-folder'],
   ];

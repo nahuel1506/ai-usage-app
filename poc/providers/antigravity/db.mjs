@@ -91,10 +91,10 @@ function readConversationCatalog(home, salt, includePreviews) {
     for (const row of db.prepare(`SELECT conversation_id, project_id, workspace_uris,
       last_modified_time, last_user_input_time, ${title}, ${parentCol}, ${depthCol} FROM conversation_summaries`).iterate()) {
       if (!row.conversation_id) continue;
-      let workspaceUri;
+      let workspaceUris = [];
       try {
         const uris = JSON.parse(row.workspace_uris);
-        if (Array.isArray(uris)) workspaceUri = uris.find(uri => typeof uri === 'string' && uri.trim());
+        if (Array.isArray(uris)) workspaceUris = uris.filter(uri => typeof uri === 'string' && uri.trim());
       } catch { /* Use the conversation's workspace when available. */ }
       const parentRawId = typeof row.parent_conversation_id === 'string' && row.parent_conversation_id.trim()
         ? row.parent_conversation_id.trim() : null;
@@ -104,7 +104,8 @@ function readConversationCatalog(home, salt, includePreviews) {
         parentRawId,
         isSubagent: Boolean(parentRawId) || nestingDepth > 0,
         projectReference: row.project_id ? reference(salt, 'ag-native-project/' + row.project_id) : null,
-        workspaceUri,
+        workspaceUri: workspaceUris[0],
+        workspaceUris,
         updatedAt: catalogTime(row.last_modified_time) ?? catalogTime(row.last_user_input_time),
         title: typeof row.title === 'string' ? row.title.trim().slice(0, 120) || undefined : undefined,
       });
@@ -494,13 +495,13 @@ export async function recentAntigravityHistory(home = defaultAntigravityHome(), 
     const cached = cache?.get(file.path);
     if (cached && cached.mainMtime === file.mainMtime && cached.size === file.size
         && cached.ino === file.ino && cached.walMtime === file.walMtime && cached.walSize === file.walSize
-        && cached.includePreviews === includePreviews) {
+        && cached.includePreviews === includePreviews && cached.salt === salt) {
       parsed = cached.parsed;
     } else {
       try {
         parsed = readConversationDb(file.path, salt, includePreviews, home);
         if (parsed) {
-          cache?.set(file.path, { ...file, includePreviews, parsed });
+          cache?.set(file.path, { ...file, includePreviews, salt, parsed });
         }
       } catch {
         coverage.skippedFiles++;
@@ -664,12 +665,21 @@ export async function recentAntigravityHistory(home = defaultAntigravityHome(), 
   }
   const projectsMap = new Map();
   const nativeByFolder = new Map();
+  const latestNames = new Map();
   for (const session of sessions.values()) {
     const summary = catalog.get(session.reference);
-    const folder = workspaceKey(summary?.workspaceUri ?? session.workspaceUri);
-    if (!folder || !summary?.projectReference) continue;
-    if (!nativeByFolder.has(folder)) nativeByFolder.set(folder, new Set());
-    nativeByFolder.get(folder).add(summary.projectReference);
+    if (!summary?.projectReference) continue;
+    const name = workspaceDisplayName(summary.workspaceUri);
+    const previous = latestNames.get(summary.projectReference);
+    if (name && (!previous || (summary.updatedAt ?? '') > previous.at)) {
+      latestNames.set(summary.projectReference, { name, at: summary.updatedAt ?? '' });
+    }
+    for (const uri of [...summary.workspaceUris, session.workspaceUri]) {
+      const folder = workspaceKey(uri);
+      if (!folder) continue;
+      if (!nativeByFolder.has(folder)) nativeByFolder.set(folder, new Set());
+      nativeByFolder.get(folder).add(summary.projectReference);
+    }
   }
   const sessionCatalog = [...sessions.values()].map(({ workspaceUri, projectName, ...session }) => {
     const summary = catalog.get(session.reference);
@@ -684,12 +694,12 @@ export async function recentAntigravityHistory(home = defaultAntigravityHome(), 
       updatedAt: [summary?.updatedAt, session.updatedAt].filter(Boolean).sort().at(-1),
       projectReference,
       projectSource: projectReference ? 'antigravity' : undefined,
-      projectName: workspaceDisplayName(summary?.workspaceUri) ?? projectName ?? workspaceDisplayName(folder),
+      projectName: latestNames.get(projectReference)?.name ?? projectName ?? workspaceDisplayName(folder),
     };
   }).sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
     .map(({ projectName, ...session }) => {
       const previous = projectsMap.get(session.projectReference)?.name;
-      if (session.projectReference && (!previous || (projectName && projectName.localeCompare(previous, 'es') < 0)))
+      if (session.projectReference && !previous)
         projectsMap.set(session.projectReference, { reference: session.projectReference, name: projectName });
       return session;
     });

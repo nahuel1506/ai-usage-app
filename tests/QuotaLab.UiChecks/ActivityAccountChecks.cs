@@ -57,7 +57,9 @@ internal static class ActivityAccountChecks
         {
             Draw(week, true, width);
             var budget = Row("Ver mediciones de la cuenta");
-            if (!Cell(budget, "6 %") || !Cell(budget, "Disponible") || !Cell(budget, "48 %") ||
+            if (!Cell(budget, "Cuota usada") || !Cell(budget, "52 %") ||
+                Descendants<System.Windows.Shapes.Path>(budget).Count(p => p.Data is StreamGeometry) != 4 ||
+                !Cell(budget, "6 %") || !Cell(budget, "Disponible") || !Cell(budget, "48 %") ||
                 !Cell(budget, "44,75 %") || !Cell(budget, "1,25 %") || !Cell(budget, "Sin atribuir") ||
                 !Has("1 proyecto") || !Has("US$1,50 · parcial") || !Has("Modelos y esfuerzo") ||
                 !AutomationProperties.GetHelpText(Row("Abrir proyecto Rentora")).Contains("2 chats"))
@@ -103,12 +105,19 @@ internal static class ActivityAccountChecks
         Draw(many, true);
         if (!Has("7 proyectos") || !Has("Carpeta 7") || Has("Carpeta 1") ||
             !Row("Ver mediciones de la cuenta").Focusable || !Cell(Row("Ver mediciones de la cuenta"), "28 %"))
-            throw new Exception("La barra debe incluir todas las páginas y poder abrirse con teclado.");
+            throw new Exception("El anillo debe incluir todas las páginas y poder abrirse con teclado.");
         Row("Siguiente página de proyectos").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (Has("Carpeta 7") || !Has("Carpeta 1") || !Cell(Row("Ver mediciones de la cuenta"), "28 %") ||
             !Cell(Row("Ver mediciones de la cuenta"), "2 %") || !Cell(Row("Ver mediciones de la cuenta"), "70 %"))
             throw new Exception("Al paginar cambió el total de la cuenta.");
 
+        foreach (var used in new[] { 0, 100 })
+        {
+            Draw(JsonSerializer.SerializeToElement(new { hasOfficialWeek = true, usedPct = used }), true);
+            var ring = Row("Ver mediciones de la cuenta");
+            if (!Cell(ring, $"{used} %") || !Descendants<System.Windows.Shapes.Path>(ring).Any(p => p.Data is EllipseGeometry))
+                throw new Exception("El anillo debe cerrar el círculo en ambos extremos de la cuota.");
+        }
         CheckModelHistory();
         Console.WriteLine("OK · Bitácora de la cuenta, mediciones aisladas, duraciones y cambios de escala");
     }

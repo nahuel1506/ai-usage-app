@@ -23,21 +23,23 @@ internal static class ActivityScopeTreeRenderer
             new("all", "*", "Todos los proyectos", "", $"Ver todos los proyectos · {Number(sessions.Length)} chats", projectRef == "*" && chatRef == "*")
         };
         var names = projects.DistinctBy(p => p.Reference).ToDictionary(p => p.Reference, p => p.RawName ?? p.Label, StringComparer.Ordinal);
-        var groups = sessions.GroupBy(s => s.ProjectReference, StringComparer.Ordinal)
-            .OrderBy(g => g.Key == "")
-            .ThenByDescending(g => g.Max(c => c.UpdatedAt));
-        foreach (var group in groups)
+        var grouped = sessions.ToLookup(s => s.ProjectReference, StringComparer.Ordinal);
+        var keys = names.Keys.Where(key => key != "*" && key != "")
+            .Union(grouped.Select(g => g.Key), StringComparer.Ordinal)
+            .OrderBy(key => key == "")
+            .ThenByDescending(key => grouped[key].Max(c => c.UpdatedAt));
+        foreach (var key in keys)
         {
-            var name = names.GetValueOrDefault(group.Key, "Sin proyecto");
+            var name = names.GetValueOrDefault(key, "Sin proyecto");
             var match = name.Contains(query, StringComparison.OrdinalIgnoreCase);
-            var chats = group.Where(c => match || c.Label.Contains(query, StringComparison.OrdinalIgnoreCase))
+            var chats = grouped[key].Where(c => match || c.Label.Contains(query, StringComparison.OrdinalIgnoreCase))
                 .OrderByDescending(c => pins.Contains(prefix + c.Reference))
                 .ThenByDescending(c => c.UpdatedAt)
                 .ToArray();
-            if (chats.Length == 0) continue;
-            var open = query.Length > 0 || expanded.Contains(group.Key);
-            next.Add(new("project", group.Key, name, "", $"{name} · {Number(chats.Length)} {(chats.Length == 1 ? "chat" : "chats")}",
-                projectRef == group.Key && (chatRef == "*" || !open), Angle: open ? 90 : 0, Searching: query.Length > 0));
+            if (!match && chats.Length == 0) continue;
+            var open = chats.Length > 0 && (query.Length > 0 || expanded.Contains(key));
+            next.Add(new("project", key, name, "", $"{name} · {Number(chats.Length)} {(chats.Length == 1 ? "chat" : "chats")}",
+                projectRef == key && (chatRef == "*" || !open), Angle: open ? 90 : 0, Searching: query.Length > 0));
             if (!open) continue;
             foreach (var chat in chats)
             {

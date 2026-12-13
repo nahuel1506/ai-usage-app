@@ -119,14 +119,23 @@ internal static class ActivityNavigationChecks
                 throw new Exception("Al entrar a Chats, el directorio debe mostrar la raíz seleccionada.");
             if (aggregate.AccountPeriods.VisiblePeriods.First().Key != "w3" || view.NavBack.IsEnabled || view.NavUp.IsEnabled)
                 throw new Exception("Actividad debe comenzar en la ventana más reciente.");
+            var ribbon = aggregate.AccountPeriods;
+            bool ShowsTotal(string total) => Program.Descendants<TextBlock>(ribbon.Budget).Any(t => t.Text == total);
+            if (!ShowsTotal("44 %") || !Program.Descendants<TextBlock>(ribbon.Totals).Any(t => t.Text == "Tokens"))
+                throw new Exception("Falta el consumo de la cuenta o el resumen de la ventana.");
             Click(aggregate.AccountPeriods.PeriodButtons.Single(b => Equals(b.Tag, "w0")));
+            if (!ShowsTotal("20 %")) throw new Exception("El anillo no siguió la selección histórica.");
             Click(Find("Abrir proyecto Demo"));
+            if (!ShowsTotal("Del proyecto") || !ShowsTotal("15 %") || !ShowsTotal("5 %") ||
+                !Program.Descendants<TextBlock>(ribbon.Totals).Any(t => t.Text == "3"))
+                throw new Exception("El anillo debe separar los 15 puntos del proyecto de los otros 5 de la cuenta.");
             if (state.SelectedProject != "p" || !view.NavUp.IsEnabled || !view.NavBack.IsEnabled ||
                 view.PathProject.Text != "Demo" || !Active("p") ||
                 !ProjectPeriodSelected("w0"))
                 throw new Exception("El directorio no conservó el período al entrar al proyecto.");
             Click(aggregate.AccountPeriods.Weeks);
-            if (aggregate.AccountPeriods.VisiblePeriods.Single().Value != 3 || !Active("p"))
+            if (aggregate.AccountPeriods.VisiblePeriods.Single().Value != 3 || !Active("p") ||
+                !ShowsTotal("3 %") || !ShowsTotal("35 %") || !ShowsTotal("62 %"))
                 throw new Exception("La semana del proyecto usó la cuota de la cuenta o perdió el proyecto.");
             Click(aggregate.AccountPeriods.Hours);
             Click(aggregate.AccountPeriods.PeriodButtons.Single(b => Equals(b.Tag, "w0")));

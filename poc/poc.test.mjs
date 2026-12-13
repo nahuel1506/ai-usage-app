@@ -7,6 +7,8 @@ import { PassThrough } from 'node:stream';
 import { join } from 'node:path';
 import { zstdCompressSync } from 'node:zlib';
 import { prepareProjectIndex, projectPath, sessionProject } from './shared/projects.mjs';
+import { withDesktopMembership } from './providers/codex/project-membership.mjs';
+import { DatabaseSync } from 'node:sqlite';
 import { recordedQuotaPoints, readQuotaRecordings, recordingScope } from './shared/quota-recordings.mjs';
 import { parseAccountUsage, parseRateLimitMeta, windowsFrom } from './providers/codex/app-server.mjs';
 import { analyticsSummary, changesBetween, interactionSummary, prepareQuotaReport, reconcile, requestSummary, summarizeAccountUsage } from './analytics/report.mjs';
@@ -1137,6 +1139,43 @@ test('la sesión elegida recupera mensajes fuera de la cola, procesa anexos y se
     for (const folder of [join(home, 'sessions'), join(home, 'archived_sessions'), home])
       await rmdir(folder).catch(error => { if (error.code !== 'ENOENT') throw error; });
   }
+});
+
+test('Codex Desktop sigue el proyecto al moverlo y respeta cuenta, host y chats desvinculados', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'codex-projects-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const catalog = {
+    projects: ['a', 'b'].map(id => ({ id, name: 'App', roots: [{ path: 'C:/' + id }] })),
+    threads: ['moved', 'native', 'loose', 'remote', 'legacy', 'ambiguous'].map(id => ({
+      id, cwd: ['legacy', 'ambiguous'].includes(id) ? 'C:/old' : 'C:/a',
+      projectId: id === 'native' ? 'a' : undefined,
+    })),
+  };
+  assert.equal(await withDesktopMembership(home, catalog), catalog);
+  const db = new DatabaseSync(join(home, '.codex-global-state.sqlite'));
+  try {
+    db.exec('CREATE TABLE settings(scope TEXT, key TEXT, value TEXT)');
+    const put = (key, value) => db.prepare("INSERT INTO settings VALUES ('global', ?, ?)").run(key, JSON.stringify(value));
+    put('thread-project-assignments', Object.fromEntries(
+      ['moved', 'native', 'remote', 'legacy', 'ambiguous', 'foreign'].map(id =>
+        [id, { projectKind: 'local', projectId: ['legacy', 'ambiguous'].includes(id) ? id : 'desktop' }])));
+    put('thread-project-membership-host-ids', { moved: 'local', remote: 'ssh' });
+    put('projectless-thread-ids', ['loose']);
+    put('local-projects', { legacy: { rootPaths: ['C:/b'] }, ambiguous: { rootPaths: ['C:/a', 'C:/b'] } });
+    put('app-server-project-id-by-legacy-project-id-by-host', { ['local:' + home]: { desktop: 'b' } });
+  } finally { db.close(); }
+  const read = async () => prepareProjectIndex(await withDesktopMembership(home, catalog), Buffer.alloc(32));
+  const index = await read();
+  const ref = id => sessionProject(index, id).projectReference;
+  assert.equal(ref('moved'), index.projects.get('b').reference);
+  assert.equal(ref('native'), index.projects.get('a').reference);
+  assert.equal(ref('remote'), index.projects.get('a').reference);
+  assert.equal(ref('loose'), undefined);
+  assert.equal(ref('legacy'), ref('moved'));
+  assert.equal(ref('ambiguous'), undefined);
+  assert.ok(!index.threads.has('foreign'));
+  catalog.projects[1].roots = [{ path: 'D:/renamed' }];
+  assert.equal(sessionProject(await read(), 'moved').projectReference, ref('moved'));
 });
 
 test('agrupa por el proyecto de Codex y solo usa una carpeta raíz inequívoca como respaldo', () => {

@@ -42,7 +42,10 @@ internal sealed class Collector
 
     internal async Task<Process> StartAsync(bool watch, bool quotaOnly = false, bool benchmarkModels = false)
     {
-        var nodeBin = RuntimeManager.InspectById("node").ExecutablePath ?? AppConfig.Current.ResolveNode();
+        // Collectors run locally. The benchmark sandbox may prefer an older system Node.
+        var nodeBin = AppConfig.Current.ResolveNode();
+        if (!File.Exists(nodeBin))
+            nodeBin = RuntimeManager.InspectById("node").ExecutablePath ?? nodeBin;
         var start = new ProcessStartInfo(nodeBin)
         {
             UseShellExecute = false,

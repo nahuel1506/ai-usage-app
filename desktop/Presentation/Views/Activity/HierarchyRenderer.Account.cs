@@ -15,13 +15,17 @@ internal static partial class HierarchyRenderer
     private static void RenderDistribution(StackPanel body, JsonElement window, bool weekly, bool showPool,
         bool hasWeekly, string? project, ActivityDirectoryEntry[] entries, WindowBenchmarkSummary benchmarks,
         ActivityDirectoryState state, Action redraw, Action<string> open, Action? openBenchmarks,
-        JsonElement modelHistory, JsonElement accountUsage, Action? returnToCurrent)
+        JsonElement modelHistory, JsonElement accountUsage, Action? returnToCurrent, ActivityPeriodRibbon? ribbon)
     {
         var period = WindowSelection(window, weekly ? 10080 : 300);
         var allocation = ActivityAllocationData.From(window, weekly, project, null, benchmarkPp: benchmarks.AttributedDropPp);
-        if (project is null)
-            RenderAccountBudget(body, allocation, window, benchmarks, period, accountUsage);
-        else if (allocation.Usage > allocation.Account)
+        var budget = project is null
+            ? CreateAccountBudget(allocation, window, benchmarks, period, accountUsage)
+            : ProjectBudget(allocation, period.IsCurrent);
+        var summary = ribbon is not null && budget is not null && (project is not null || allocation.Account.HasValue);
+        ribbon?.SetSummary(summary ? budget : null, summary ? AccountTotals(entries) : null);
+        if (!summary && budget is not null) body.Children.Add(budget);
+        if (project is not null && allocation.Usage > allocation.Account)
             body.Children.Add(AccountText("La medición del proyecto supera la de la cuenta.", muted: true));
 
         if (entries.Length == 0)
@@ -40,7 +44,7 @@ internal static partial class HierarchyRenderer
         {
             var scope = showPool && period.Pool is { } pool ? Ui.PoolLabel(pool) : null;
             if (period.CalendarWeek) scope = "Semana sin lectura oficial";
-            RenderDirectory(body, entries, project is not null, weekly, hasWeekly, state, redraw, open, scope);
+            RenderDirectory(body, entries, project is not null, weekly, hasWeekly, state, redraw, open, scope, summary);
             var models = AccountModelUsage.Group(entries.SelectMany(e => e.Items), weekly);
             if (models.Length > 1)
                 AccountModels(body, models, state.Models, redraw, weekly: weekly,

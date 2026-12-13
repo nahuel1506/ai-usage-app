@@ -11,8 +11,39 @@ namespace QuotaLab.Presentation.Views.Activity;
 
 internal static partial class HierarchyRenderer
 {
+    private static string TotalPrice(ActivityDirectoryEntry[] entries)
+    {
+        if (!entries.Any(e => e.Cost.HasValue)) return "—";
+        return "US" + Money(entries.Sum(e => e.Cost)) +
+            (entries.Any(e => e.Cost is null || e.PartialCost) ? " · parcial" : "");
+    }
+
+    private static FrameworkElement AccountTotals(ActivityDirectoryEntry[] entries)
+    {
+        var grid = new Grid { Margin = new Thickness(9, 0, 9, 0) };
+        void Metric(string label, string value, HorizontalAlignment align)
+        {
+            var column = grid.ColumnDefinitions.Count;
+            grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(column == 2 ? 1.5 : 1, GridUnitType.Star) });
+            var panel = new StackPanel { HorizontalAlignment = align, ToolTip = $"{label} · {value}" };
+            panel.Children.Add(AccountText(label, muted: true));
+            var number = AccountText(value, bold: true);
+            number.FontSize = 19;
+            panel.Children.Add(new Viewbox { StretchDirection = StretchDirection.DownOnly,
+                HorizontalAlignment = HorizontalAlignment.Left, Child = number, Margin = new Thickness(0, 3, 0, 0) });
+            Grid.SetColumn(panel, column);
+            grid.Children.Add(panel);
+        }
+        var tokens = entries.Any(e => e.Tokens.HasValue) ? ShortNumber(entries.Sum(e => e.Tokens)) : "—";
+        if (tokens != "—" && entries.Any(e => e.PartialTokens || e.Tokens is null)) tokens += "*";
+        Metric("Prompts", Number(entries.Sum(e => e.Prompts)), HorizontalAlignment.Left);
+        Metric("Tokens", tokens, HorizontalAlignment.Center);
+        Metric("Equivalente API", TotalPrice(entries), HorizontalAlignment.Right);
+        return grid;
+    }
+
     private static void RenderDirectory(StackPanel body, ActivityDirectoryEntry[] entries, bool chats,
-        bool weekly, bool hasWeekly, ActivityDirectoryState state, Action redraw, Action<string> open, string? scope)
+        bool weekly, bool hasWeekly, ActivityDirectoryState state, Action redraw, Action<string> open, string? scope, bool summary)
     {
         var entity = chats ? "chat" : "proyecto";
         var ordered = state.Order switch
@@ -23,8 +54,6 @@ internal static partial class HierarchyRenderer
         };
         var (page, _) = state.Entries.Slice(ordered.ThenBy(e => e.Title, TextOrder).ToArray());
         var maximum = entries.Max(e => e.Total) ?? 0;
-        var total = entries.Any(e => e.Cost.HasValue) ? "US" + Money(entries.Sum(e => e.Cost)) : "—";
-        if (total != "—" && entries.Any(e => e.Cost is null || e.PartialCost)) total += " · parcial";
 
         var head = new DockPanel { Margin = new Thickness(6, 8, 6, 12) };
         var price = new StackPanel { Orientation = Orientation.Horizontal, ToolTip = "Costo estimado de todos los prompts de la ventana a precios de API." };
@@ -32,9 +61,9 @@ internal static partial class HierarchyRenderer
         var api = AccountText("Equivalente API", muted: true);
         api.Margin = new Thickness(0, 0, 7, 0);
         price.Children.Add(api);
-        price.Children.Add(AccountText(total, bold: true));
+        price.Children.Add(AccountText(TotalPrice(entries), bold: true));
         DockPanel.SetDock(price, Dock.Right);
-        head.Children.Add(price);
+        if (!summary) head.Children.Add(price);
         head.Children.Add(Ui.Icon(chats ? "IconChatGeo" : "IconFolderGeo", Ui.Theme("TextMuted"), 16, new Thickness(0, 0, 7, 0)));
         var heading = AccountText(CountLabel(entries.Length, entity) + (scope is null ? "" : " · " + scope), bold: true);
         heading.FontSize = 15;

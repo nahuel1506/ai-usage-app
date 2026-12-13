@@ -51,7 +51,10 @@ internal static class ActivityProjectChecks
             var first = Rows("Abrir chat ").First();
             var contract = Rows("Abrir chat Contratos").Single();
             var hint = AutomationProperties.GetHelpText(contract);
-            if (!Has("Pagos", first) || Has("Resto de la cuenta") || Rows("Ver mediciones").Length != 0 ||
+            var ring = Rows("Ver mediciones del proyecto").Single();
+            if (!Has("Pagos", first) || Rows("Ver mediciones de la cuenta").Length != 0 ||
+                !Has("≈ 10,5 %", ring) || !Has("9 %", ring) || !Has("1,5 %", ring) ||
+                !Has("31,5 %", ring) || !Has("58 %", ring) ||
                 !Has("4 chats") || !Has("US$3,60 · parcial") || !Has("Modelos y esfuerzo") || Has("Ajeno") ||
                 !hint.Contains("Último cambio") || !hint.Contains("1 de 3") || !hint.Contains("2,50*") ||
                 !Has("7 %", contract) || !Has("≈ 1,5 %", contract) || Has("Antes", first) ||
@@ -67,7 +70,9 @@ internal static class ActivityProjectChecks
         Click("Abrir chat Contratos");
         if (opened != "one") throw new Exception("La fila no abrió el chat correspondiente.");
         Draw(week, false);
-        if (!Has("5 %") || Has("12 %") || !Has("Modelo corto") || Has("Modelos y esfuerzo") || Has("Modelo uno") || Has("Último cambio"))
+        var shortRing = Rows("Ver mediciones del proyecto").Single();
+        if (!Has("5 %", shortRing) || !Has("12 %", shortRing) || Has("12 %", Rows("Abrir chat Pagos").Single()) ||
+            !Has("Modelo corto") || Has("Modelos y esfuerzo") || Has("Modelo uno") || Has("Último cambio"))
             throw new Exception("El reparto de 5 h contiene datos de la semana o de otro proyecto.");
 
         Draw(JsonSerializer.Deserialize<JsonElement>("""{"windowId":"empty","hasOfficialWeek":true,"usedPct":25,"weeklyProjects":[]}"""));
@@ -77,7 +82,7 @@ internal static class ActivityProjectChecks
             {"windowId":"unmeasured","hasOfficialWeek":true,"usedPct":25,"weeklyProjects":[
             {"projectReference":"p","chats":[{"session":"f","title":"Sin medición","items":[{"statusWeek":"shared"}]}]}]}
             """));
-        if (Has("0 %") || Has("Resto de la cuenta") || !Has("Compartida") || Has("US$0,00"))
+        if (Has("0 %") || Rows("Ver mediciones del proyecto").Length != 0 || !Has("Compartida") || Has("US$0,00"))
             throw new Exception("Se presentó como cero un chat sin medición o se inventó el resto de la cuenta.");
         var many = JsonSerializer.SerializeToElement(new
         {

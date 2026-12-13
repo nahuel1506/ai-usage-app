@@ -130,6 +130,19 @@
                 </Border>
             </StackPanel>
         </Grid>
+        <Border x:Name="SummaryFrame" BorderBrush="{DynamicResource BorderSubtle}">
+          <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="BudgetColumn" Width="0"/>
+                <ColumnDefinition/>
+            </Grid.ColumnDefinitions>
+            <ContentPresenter x:Name="Budget" VerticalAlignment="Center"/>
+            <Border x:Name="Comparison" Grid.Column="1" BorderBrush="{DynamicResource BorderSubtle}" VerticalAlignment="Center">
+              <StackPanel>
         <Grid x:Name="Rail" Margin="0,0,0,21">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition/>
@@ -148,5 +161,10 @@
                 </Button>
             </StackPanel>
         </Grid>
+                <ContentPresenter x:Name="Totals"/>
+              </StackPanel>
+            </Border>
+          </Grid>
+        </Border>
     </StackPanel>
 </UserControl>

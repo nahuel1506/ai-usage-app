@@ -21,6 +21,11 @@ internal static class ExperimentChecks
             throw new InvalidOperationException("Bitácora requiere un historial temporal.");
         var original = File.Exists(file) ? File.ReadAllBytes(file) : null;
         var window = new MainWindow();
+        // Supply dependencies before navigation can start a real asynchronous scan.
+        static RuntimeDiagnostic Ready(string id) =>
+            new(id, id, true, "offline", null, "test", true, "offline", false, false, false, "OK");
+        typeof(MainWindow).GetField("cachedRuntimeDiagnostics", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .SetValue(window, new RuntimeDiagnostic[] { Ready("python"), Ready("node") });
         try
         {
             var end = DateTimeOffset.UtcNow.AddDays(-1);

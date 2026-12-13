@@ -135,7 +135,8 @@ public partial class MainWindow
             onOpenBenchmarks: () => SelectPage("benchmarks"),
             onOpenProject: SelectProjectFromExplorer,
             modelHistory: Current.CurrentAnalytics.Get("modelHistory30d"),
-            accountUsage: activeProvider == ProviderKind.Codex ? Current.CurrentAnalytics.Get("accountUsage") : default);
+            accountUsage: activeProvider == ProviderKind.Codex ? Current.CurrentAnalytics.Get("accountUsage") : default,
+            ribbon: AggregateUi.AccountPeriods);
         RenderActivityWindows(windows, minutes, projectFilter);
         RenderAccountQuotaKpi(minutes);
     }

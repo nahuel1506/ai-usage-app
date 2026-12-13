@@ -11,7 +11,7 @@ namespace QuotaLab.Presentation.Views.Activity;
 
 internal static partial class HierarchyRenderer
 {
-    private static void RenderAccountBudget(StackPanel body, ActivityAllocationData allocation, JsonElement window,
+    private static FrameworkElement CreateAccountBudget(ActivityAllocationData allocation, JsonElement window,
         WindowBenchmarkSummary benchmarks, ChatBlockSelection period, JsonElement accountUsage)
     {
         FrameworkElement? budget = null;
@@ -38,7 +38,7 @@ internal static partial class HierarchyRenderer
             return content;
         });
         budget = AccountBudget(allocation, period.IsCurrent, Breakdown);
-        body.Children.Add(budget);
+        return budget;
     }
 
     private static string? RemoteUsageNoteForPeriod(JsonElement accountUsage, DateTimeOffset? start, DateTimeOffset? end)

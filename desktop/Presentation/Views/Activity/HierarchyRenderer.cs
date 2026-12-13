@@ -109,10 +109,11 @@ internal static partial class HierarchyRenderer
         HierarchySelectionState selection, ProviderKind provider, bool showPool, bool hasWeekly, Action onSelectionChanged,
         bool weekly, string? projectFilter, Action<string> onOpenChat,
         WindowBenchmarkLookup benchmarkRuns, Action<string> onOpenProject, Action? onOpenBenchmarks = null,
-        JsonElement modelHistory = default, JsonElement accountUsage = default)
+        JsonElement modelHistory = default, JsonElement accountUsage = default, ActivityPeriodRibbon? ribbon = null)
     {
         container.Children.Clear();
         var windows = OrderedWindows(weeks, weekly);
+        if (windows.Length == 0) ribbon?.SetSummary(null, null);
         emptyLabel.Visibility = windows.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         if (windows.Length == 0)
         {
@@ -146,7 +147,7 @@ internal static partial class HierarchyRenderer
         }
         RenderDistribution(body, window, weekly, showPool, hasWeekly, projectFilter, entries, benchSummary,
             selection.Directory, onSelectionChanged, projectFilter is null ? onOpenProject : onOpenChat,
-            onOpenBenchmarks, modelHistory, accountUsage, windows.Any(IsCurrent) && !IsCurrent(window) ? ReturnToCurrent : null);
+            onOpenBenchmarks, modelHistory, accountUsage, windows.Any(IsCurrent) && !IsCurrent(window) ? ReturnToCurrent : null, ribbon);
         return windows;
     }
 

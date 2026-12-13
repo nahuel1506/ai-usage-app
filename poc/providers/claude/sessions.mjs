@@ -40,6 +40,18 @@ function projectNameFromCwd(cwd, fallbackDirName) {
   return decodeProjectDirName(fallbackDirName);
 }
 
+// A resumed session can start inside a subdirectory of its Claude project.
+// Match complete path components, never just the last folder's name.
+function claudeRoot(cwd, dirName) {
+  const path = projectPath(cwd);
+  if (!path) return null;
+  const directory = dirName.toLowerCase();
+  for (let root = path; root.includes('\\'); root = root.slice(0, root.lastIndexOf('\\'))) {
+    if (root.replace(/[^a-z0-9]/g, '-') === directory) return root;
+  }
+  return path;
+}
+
 function extractTextFromContent(content) {
   if (typeof content === 'string') return content.trim();
   if (!Array.isArray(content)) return '';
@@ -90,9 +102,10 @@ function finalizeFileState(state, salt) {
     state.sessionRefId = state.sessionId;
     state.sessionRef = reference(salt, 'claude-session/' + state.sessionId);
   }
-  const projKey = projectPath(state.cwd) ?? `claude-dir/${state.dirName}`;
+  const root = claudeRoot(state.cwd, state.dirName);
+  const projKey = root ?? `claude-dir/${state.dirName}`;
   const projectReference = reference(salt, 'claude-project/' + projKey);
-  const projectName = projectNameFromCwd(state.cwd, state.dirName);
+  const projectName = projectNameFromCwd(root, state.dirName);
   const updatedAt = Number.isFinite(state.lastTs) ? new Date(state.lastTs).toISOString() : undefined;
 
   return {
@@ -163,6 +176,12 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
     if (isUser && !rec.isMeta && !isToolResultOnlyUserMessage(rec.message)) {
       const text = extractTextFromContent(rec.message?.content ?? rec.content ?? '');
       if (!text || /^<local-command-|^<command-name>\/clear</i.test(text)) return;
+      // A resumed chat can retain its original cwd in the first records.
+      // Ignore tool working directories and older turns replayed during a resume.
+      if (projectPath(rec.cwd) && Number.isFinite(ts) && ts >= (state.cwdAt ?? -Infinity)) {
+        state.cwd = rec.cwd;
+        state.cwdAt = ts;
+      }
 
       const turnId = rec.uuid || `u-${++state.turnSeq}`;
       const turnKey = reference(salt, `${state.sessionId}/${turnId}`);
@@ -401,7 +420,7 @@ export async function recentClaudeHistory(claudeHome, salt, includePreviews = fa
       // Incremental append fast path: reuse state & only read bytes appended after previous cursor
       const canAppend = cached && cached.state && cached.ino === file.ino &&
         cached.includePreviews === includePreviews && cached.salt === salt &&
-        file.size >= cached.state.cursor;
+        file.size > cached.size && file.size >= cached.state.cursor;
       const state = canAppend ? cached.state : createInitialFileState(file.path, file.dirName);
       const startByte = canAppend ? state.cursor : 0;
       await ingestClaudeSessionBytes(file.path, state, salt, includePreviews, startByte, file.size);
@@ -437,18 +456,21 @@ export async function recentClaudeHistory(claudeHome, salt, includePreviews = fa
     for (const [k, r] of parsed.requests) requests.set(k, r);
     for (const s of parsed.snapshots) snapshots.push(s);
 
-    const { projectName, ...session } = parsed.session;
+    const session = parsed.session;
     const prev = sessionsMap.get(session.reference);
     if (!prev || (session.updatedAt ?? '') > (prev.updatedAt ?? '')) {
       sessionsMap.set(session.reference, session);
     }
-    if (session.projectReference && !projectsMap.has(session.projectReference)) {
-      projectsMap.set(session.projectReference, { reference: session.projectReference, name: projectName });
-    }
   }
 
   const sessionCatalog = [...sessionsMap.values()]
-    .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''));
+    .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
+    .map(({ projectName, ...session }) => {
+      if (!projectsMap.has(session.projectReference)) {
+        projectsMap.set(session.projectReference, { reference: session.projectReference, name: projectName });
+      }
+      return session;
+    });
   const selected = workspace?.selected;
   const selectedSession = workspace && sessionCatalog.some(s => s.reference === selected)
     ? selected

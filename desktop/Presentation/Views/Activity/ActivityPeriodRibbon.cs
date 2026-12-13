@@ -35,8 +35,31 @@ internal sealed partial class ActivityPeriodRibbon : UserControl
             Tools.HorizontalAlignment = wrap ? HorizontalAlignment.Left : HorizontalAlignment.Right;
             Tools.Margin = wrap ? new Thickness(0, 6, 0, 4) : default;
             Title.FontSize = width < 600 ? 19 : 21;
+            LayoutBudget(width);
             Refresh(true);
         };
+    }
+
+    internal void SetSummary(FrameworkElement? budget, FrameworkElement? totals)
+    {
+        Budget.Content = budget;
+        Totals.Content = totals;
+        LayoutBudget(ActualWidth);
+    }
+
+    private void LayoutBudget(double width)
+    {
+        var visible = Budget.Content is not null;
+        var wide = visible && width >= 790;
+        BudgetColumn.Width = wide ? new GridLength(1.08, GridUnitType.Star) : new GridLength(0);
+        Grid.SetColumn(Budget, wide ? 0 : 1);
+        Grid.SetRow(Comparison, visible && !wide ? 1 : 0);
+        Comparison.BorderThickness = wide ? new Thickness(1, 0, 0, 0) : default;
+        Comparison.Padding = wide ? new Thickness(20, 0, 0, 0) : default;
+        Comparison.Margin = visible && !wide ? new Thickness(0, 14, 0, 0) : default;
+        SummaryFrame.BorderThickness = visible ? new Thickness(0, 0, 0, 1) : default;
+        SummaryFrame.Padding = visible ? new Thickness(0, 4, 0, 17) : default;
+        Rail.Margin = new Thickness(0, 0, 0, visible ? 10 : 21);
     }
 
     internal void Show(IReadOnlyList<ActivityPeriod> periods, string? selectedKey, bool weekly, bool both,
@@ -112,7 +135,11 @@ internal sealed partial class ActivityPeriodRibbon : UserControl
     private void Refresh(bool followSelection)
     {
         var width = ActualWidth > 0 ? ActualWidth : 764;
-        var capacity = Math.Max(2, (int)((width - 72) / 144));
+        var summary = Budget.Content is not null;
+        if (summary && width >= 790) width = width / 2.08 - 21;
+        var slotWidth = summary ? 102 : 144;
+        var capacity = summary && periods.Count * slotWidth <= width
+            ? Math.Max(2, periods.Count) : Math.Max(2, (int)((width - 72) / slotWidth));
         var size = Math.Min(HistoryCount, capacity - (Pinned ? 1 : 0));
         var last = HistoryCount - size;
         var previous = start;
