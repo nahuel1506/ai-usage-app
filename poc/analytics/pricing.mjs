@@ -65,7 +65,9 @@ export function normalizeTokens(usage, provider) {
   const computed = input !== null && output !== null ? context + output : null;
   const total = count(usage.total_tokens) ?? computed;
   // An explicit total is evidence even if its parts are missing or contradictory.
-  const billable = computed !== null && total === computed && freshInput >= 0;
+  const billable = !usage.incomplete_usage && computed !== null && total === computed && freshInput >= 0 &&
+    (usage.cached_input_tokens == null || count(usage.cached_input_tokens) !== null) &&
+    (usage.cache_write_input_tokens == null || count(usage.cache_write_input_tokens) !== null);
   const composition = billable && reasoning <= output
     ? { freshInput, cacheRead, cacheWrite, output: output - reasoning, reasoning, samples: 1 }
     : null;
@@ -116,20 +118,24 @@ export function resolveTariff(modelName, timestampMs = Date.now()) {
   const cacheKey = `${normalized}\0${tariffEpoch(time)}`;
   if (tariffCache.has(cacheKey)) return tariffCache.get(cacheKey);
 
-  // Prefer built-in dated official tariffs first (exact context thresholds & effective dates)
+  // Remove only display qualifiers and dated snapshots, never a model version.
+  const base = normalized.replace(/(?:[\s_-]+|\s*\()(?:minimal|low|medium|high|xhigh|max|ultra)\)?$/i, '')
+    .replace(/(?:-20\d\d-?\d\d-?\d\d|\[1m\])$/i, '');
   let resolved = null;
+  let known = false;
   for (const entry of TARIFFS) {
-    if (!entry.match.test(normalized)) continue;
-    if (entry.effectiveFrom && time < entry.effectiveFrom) continue;
-    if (entry.effectiveUntil && time >= entry.effectiveUntil) continue;
+    if (!entry.match.test(normalized) && (base === normalized || !entry.match.test(base))) continue;
+    known = true;
+    if (entry.effectiveFrom !== null && time < entry.effectiveFrom) continue;
+    if (entry.effectiveUntil !== null && time >= entry.effectiveUntil) continue;
     resolved = entry;
     break;
   }
-  if (!resolved) {
+  if (!resolved && !known) {
     // Fallback to auto-synced public catalog for newly released models
     const lower = normalized.toLowerCase();
     const slug = lower.replace(/[\s_]+/g, '-');
-    const stripped = slug.replace(/-(?:minimal|low|medium|high|xhigh|max)$/, '');
+    const stripped = base.toLowerCase().replace(/[\s_]+/g, '-');
     resolved = externalCatalog.get(slug) ?? externalCatalog.get(stripped) ?? externalCatalog.get(lower) ?? null;
   }
   if (tariffCache.size >= MAX_TARIFF_CACHE) tariffCache.clear();
@@ -141,7 +147,7 @@ export function resolveTariff(modelName, timestampMs = Date.now()) {
  * Price a single LLM request.
  * @param {object} usage - { input_tokens, cached_input_tokens, cache_write_input_tokens, output_tokens, reasoning_output_tokens }
  * @param {string} modelName
- * @param {{ provider?: 'codex' | 'antigravity', at?: number, forceStandardRates?: boolean }} options
+ * @param {{ provider?: 'codex' | 'antigravity' | 'claude', at?: number, forceStandardRates?: boolean }} options
  */
 export function priceRequest(usage, modelName, options = {}) {
   const tariff = resolveTariff(modelName, options.at);
@@ -159,13 +165,20 @@ export function priceRequest(usage, modelName, options = {}) {
 
   const isLongContext = Boolean(!options.forceStandardRates && tariff.longContext && contextTokens > tariff.longContext.threshold);
   const rates = isLongContext ? tariff.longContext : tariff.standard;
+  const hour = usage.cache_write_1h_input_tokens ?? 0;
+  const valid = n => Number.isFinite(n) && n >= 0;
+  if (!valid(rates.input) || !valid(rates.output) || (cacheRead && !valid(rates.cacheRead)) ||
+      (cacheWrite && !valid(rates.cacheWrite)) || !Number.isSafeInteger(hour) || hour < 0 || hour > cacheWrite ||
+      (hour && !valid(rates.cacheWrite1h))) {
+    return { available: false, sku: tariff.sku, reason: 'incomplete-pricing' };
+  }
 
   const inputUsd = (freshInput * rates.input) / 1_000_000;
-  const cacheReadUsd = (cacheRead * rates.cacheRead) / 1_000_000;
-  const cacheWriteUsd = (cacheWrite * (rates.cacheWrite ?? rates.input)) / 1_000_000;
+  const cacheReadUsd = (cacheRead * (rates.cacheRead ?? 0)) / 1_000_000;
+  const cacheWriteUsd = ((cacheWrite - hour) * (rates.cacheWrite ?? 0) + hour * (rates.cacheWrite1h ?? 0)) / 1_000_000;
   const outputUsd = (output * rates.output) / 1_000_000;
   const usd = inputUsd + cacheReadUsd + cacheWriteUsd + outputUsd;
-  const cacheSavingsUsd = Math.max(0, (cacheRead * (rates.input - rates.cacheRead)) / 1_000_000);
+  const cacheSavingsUsd = Math.max(0, (cacheRead * rates.input) / 1_000_000 - cacheReadUsd);
 
   return {
     available: true,
@@ -189,7 +202,8 @@ export function priceRequest(usage, modelName, options = {}) {
     ratesPerMillion: {
       input: rates.input,
       cacheRead: rates.cacheRead,
-      cacheWrite: rates.cacheWrite ?? rates.input,
+      cacheWrite: rates.cacheWrite,
+      ...(hour ? { cacheWrite1h: rates.cacheWrite1h } : {}),
       output: rates.output,
     },
     catalogVersion: CATALOG_VERSION,

@@ -8,6 +8,7 @@ import {
 import { aggregateCosts, normalizeTokens, pricingCatalogStatus } from './pricing.mjs';
 import { estimateSharedQuota } from './quota-estimates.mjs';
 import { promptQuotaProfile } from './quota-explorer.mjs';
+import { mergeSkills } from '../shared/skill-usage.mjs';
 import {
   buildModelEffortComparison, buildPeriodRollups, getPricedRequest, isQuestion,
   modelEffortLabels, requestTokens, resolveReqEffort, resolveReqModel, summarizeRequests,
@@ -158,7 +159,19 @@ function quotaGroup({ reference, members, requests }, history, provider, until) 
     endedAt: knownEnd === null ? null : new Date(knownEnd).toISOString(),
     firstRequest: firstActivity, lastRequest: lastActivity, until,
   };
-  return { turn, messages, started, sent, knownEnd, requests, quotaTurn, requestsByPool };
+  // For mixed prompts, infer a missing skill pool only if that member's
+  // own calls all belong to the same pool.
+  let skillOwners;
+  if (requestsByPool?.size > 1) {
+    skillOwners = new Map();
+    for (const [pool, calls] of requestsByPool) {
+      for (const { turn } of calls) {
+        if (!skillOwners.has(turn)) skillOwners.set(turn, pool);
+        else if (skillOwners.get(turn) !== pool) skillOwners.set(turn, null);
+      }
+    }
+  }
+  return { turn, messages, started, sent, knownEnd, requests, quotaTurn, requestsByPool, skillOwners };
 }
 
 // Use the same pricing rule as the selected chat, including subagents that
@@ -326,11 +339,12 @@ export function analyticsSummary(history, until, provider = 'codex', live = [], 
   const turnQuotaMap = new Map();
   const windowPrompts = new Map();
   const pricedCache = new WeakMap();
-  for (const { turn, requests, sent, messages, quotaTurn, requestsByPool, started, knownEnd } of groups) {
+  for (const group of groups) {
+    const { turn, requests, sent, messages, quotaTurn, requestsByPool, started, knownEnd } = group;
     const { reference, session, question, firstRequest } = quotaTurn;
     if (quotaTurn.pool) turnQuotaMap.set(reference, impacts.get(reference));
     if (!question) continue;
-    function describeCalls(calls) {
+    function describeCalls(calls, pool) {
       const main = calls.find(req => req.turn === reference) ?? calls[0];
       const source = history.turns.get(main?.turn) ?? turn;
       // A prompt can appear in several rollups. Price only visible history once.
@@ -338,6 +352,7 @@ export function analyticsSummary(history, until, provider = 'codex', live = [], 
       return {
         model: resolveReqModel(main ?? {}, source),
         effort: resolveReqEffort(main ?? {}, source),
+        skills: interactionSkills(group, history, until, pool),
         usage: () => usage ??= promptUsage(calls, turn, history, provider, pricedCache),
       };
     }
@@ -349,7 +364,7 @@ export function analyticsSummary(history, until, provider = 'codex', live = [], 
       project: projectNames.get(sessionProjects.get(session)) ?? 'Sin proyecto',
       ...describeCalls(requests),
       byPool: requestsByPool?.size > 1
-        ? Object.fromEntries(quotaTurn.knownPools.map(pool => [pool, describeCalls(requestsByPool.get(pool))]))
+        ? Object.fromEntries(quotaTurn.knownPools.map(pool => [pool, describeCalls(requestsByPool.get(pool), pool)]))
         : undefined,
       pool: quotaTurn.pool,
     });
@@ -426,6 +441,25 @@ function interactionCalls(reference, requests, history, provider, quotaTurn, quo
   };
 }
 
+// Deduplicate within a prompt after selecting the relevant pool. The chat
+// and project hierarchy expose only these four fields.
+function interactionSkills(group, history, until, skillPool = group.quotaTurn.pool) {
+  const { quotaTurn, skillOwners } = group;
+  const events = [];
+  for (const key of quotaTurn.members) {
+    const member = history.turns.get(key);
+    if (member?.scope !== 'same' || !member.skills?.length) continue;
+    const owner = skillOwners ? skillOwners.get(key) : skillPool;
+    for (const { pool, ...skill } of member.skills) {
+      if (skillPool && (pool ?? owner) !== skillPool) continue;
+      if (skill.time <= until) events.push(skill);
+    }
+  }
+  if (!events.length) return undefined;
+  return mergeSkills(events).map(({ name, time, origin, evidence }) =>
+    ({ name, at: new Date(time).toISOString(), origin, evidence }));
+}
+
 function interactionRow(group, history, provider, until, bySession, quota, summariesOnly) {
   const { turn, messages, started, sent, knownEnd, requests, quotaTurn } = group;
   const { reference, members, question, firstRequest: firstActivity, lastRequest: lastActivity } = quotaTurn;
@@ -439,6 +473,7 @@ function interactionRow(group, history, provider, until, bySession, quota, summa
   const detail = {
     reference,
     kind: question ? 'question' : 'other',
+    skills: bySession && question ? interactionSkills(group, history, until) : undefined,
     sentAt: sent === null ? null : new Date(sent).toISOString(),
     messageCount: confirmedMessages,
     messages: bySession && question ? messages.map(message => ({

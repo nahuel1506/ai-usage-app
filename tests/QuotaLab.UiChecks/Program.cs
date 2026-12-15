@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using QuotaLab.Core.Models;
+using QuotaLab.Modules.Pricing;
 using QuotaLab.Presentation.Shared;
 using QuotaLab.Presentation.Views.Activity;
 using QuotaLab.Presentation.Views.Benchmarks;
@@ -56,6 +57,7 @@ internal static class Program
         ChatOptionsChecks.Run();
         MeasurementsChecks.Run();
         BenchmarkChecksTests.Run(dataDir);
+        CheckPricingCache();
         LegacyScopeChecks.Run();
         CommunityRankingChecks.Run();
         CommunityStoreChecks.Run(dataDir);
@@ -76,6 +78,14 @@ internal static class Program
         ShellChecks.Run();
         CollectorRefreshChecks.Run();
         Console.WriteLine("OK · Cuotas, cambio de tema y navegación de benchmarks");
+    }
+
+    private static void CheckPricingCache()
+    {
+        BenchmarkApiCostCache.WriteBatch("old", [("test", "input", new(0.24, 0.24))]);
+        if (BenchmarkApiCostCache.ReadBatch("old", [("test", "input")]).Results[0]?.Low != 0.24 ||
+            BenchmarkApiCostCache.ReadBatch("updated", [("test", "input")]).MissingIndices is not [0])
+            throw new Exception("Una actualización de precios debe invalidar el equivalente API de los benchmarks.");
     }
 
     private static ResourceDictionary Theme(string name) => new()

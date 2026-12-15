@@ -69,6 +69,7 @@ public partial class MainWindow
         {
             WeekKey = list.WeekKey, BlockKey = list.BlockKey, FollowCurrent = list.FollowCurrent,
         };
+        next.Directory.SetSkill(list.Directory.SelectedSkill);
         hierarchySelections[activeProvider] = next;
     }
 
@@ -189,6 +190,7 @@ public partial class MainWindow
         pickedActivityWindow = true;
         var selection = hierarchySelections[activeProvider];
         SetWindowKey(selection, source);
+        var skill = selection.Directory.SelectedSkill;
         selection.ChangeWindow(source.IsCurrent);
         if (IsSingleChatSelected())
         {
@@ -197,7 +199,11 @@ public partial class MainWindow
             Current.PromptsPager.Reset();
         }
         if (IsSingleChatSelected()) RenderInteractions();
-        else RenderActivityDirectory();
+        else
+        {
+            selection.Directory.SetSkill(skill);
+            RenderActivityDirectory();
+        }
         ActivityUi.ActivityScroll.ScrollToTop();
     }
 

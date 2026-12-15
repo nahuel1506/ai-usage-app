@@ -229,6 +229,67 @@ test('la equivalencia por cuota requiere tres pares aislados de la misma ventana
   assert.equal(estimateBenchmarkValue([sample(1, 5, 'observed', 5 * 3600000 + 1)]).block.samples, 0);
 });
 
+test('Astra 6.3 y 6.2 usan el precio de cada solicitud y el mismo umbral en Chats y Benchmarks', async () => {
+  const { priceBenchmarkTokens } = await import('./analytics/benchmark-value.mjs');
+  const at = Date.UTC(2026, 11, 15);
+  const usage = { input_tokens: 100_000, cached_input_tokens: 90_000, output_tokens: 1_000 };
+  assert.equal(priceRequest(usage, 'gpt-6-astra').usd, 0.24);
+  for (const model of ['gpt-6.3-astra', 'GPT-6.3 Astra', 'gpt-6.2-astra']) {
+    assert.equal(priceRequest(usage, model).usd, 0.156);
+    assert.deepEqual(priceBenchmarkTokens({ Input: 100000, CacheRead: 90000, Output: 1000 }, model, 'Codex', 1, at),
+      { low: 0.156, high: 0.156 });
+    assert.equal(priceRequest({ ...usage, input_tokens: 272000 }, model).tier, 'standard');
+    const long = priceRequest({ ...usage, input_tokens: 272001 }, model);
+    assert.equal(long.tier, 'long-context');
+    assert.equal(long.usd, 3.044016);
+    assert.equal(aggregateCosts(Array(4).fill(priceRequest(usage, model))).usd, 0.624);
+  }
+  assert.equal(resolveTariff('gpt-6.3-astra').sku, 'gpt-6.3-astra');
+  assert.equal(resolveTariff('gpt-6-sol').standard.cacheRead, 0.2);
+  assert.equal(resolveTariff('gpt-6.1-sol').standard.cacheRead, 0.1);
+  assert.equal(resolveTariff('gpt-5.6-sol').standard.output, 30);
+  const history = {
+    selectedSession: 'c', sessionCatalog: [{ reference: 'c' }],
+    turns: new Map([['p', { key: 'p', session: 'c', scope: 'same', composer: true, started: at, first: at, last: at }]]),
+    requests: new Map([['r', { model: 'gpt-6.3-astra', turn: 'p', scope: 'same', time: at, usage }]]),
+  };
+  const chat = interactionSummary(history, at - 1, at + 1, [], true);
+  const month = analyticsSummary(history, at + 1, 'codex', [], undefined, undefined, { desktopLean: true }).periods['30d'];
+  assert.equal(chat.turns[0].apiCost.usd, 0.156);
+  assert.equal(month.apiCost.usd, 0.156);
+  assert.equal(month.quotaHierarchy[0].directProjects[0].chats[0].items[0].apiCost.usd, 0.156);
+});
+
+test('variantes sin precio no heredan el precio base y el catálogo externo no inventa descuentos', t => {
+  for (const name of ['gpt-6.99-astra', 'gpt-6.7-sol', 'gpt-5.4-unknown', 'gpt-5.9', 'Claude Opus 4.9', 'Gemini 4 NeonPlus'])
+    assert.equal(resolveTariff(name), null, name);
+  const models = parseExternalPricingJson(Object.fromEntries(['gpt-6.99-astra','gpt-6.3-astra'].map(key =>
+    [key, { input_cost_per_token: 0.000003, output_cost_per_token: 0.000015 }])));
+  t.after(() => applyExternalPricing({ models: {} }));
+  applyExternalPricing({ models });
+  assert.equal(resolveTariff('gpt-6.3-astra').longContext.threshold, 272000);
+  assert.equal(resolveTariff('gpt-6.99-astra').standard.input, 3);
+  const usage = { input_tokens: 1000, output_tokens: 0 };
+  assert.equal(priceRequest(usage, 'gpt-6.99-astra').usd, 0.003);
+  assert.equal(priceRequest({ ...usage, cached_input_tokens: 500 }, 'gpt-6.99-astra').available, false);
+});
+
+test('Claude y Antigravity respetan el precio de cada versión y los umbrales incluyen la caché', () => {
+  for (const provider of ['claude', 'antigravity']) {
+    const call = (name, fresh) => priceRequest({ input_tokens: fresh, cached_input_tokens: 100000, output_tokens: 0 }, name, { provider });
+    assert.equal(call('Claude Haiku 5.5', 0).usd, 0.001);
+    assert.equal(call('Claude Haiku 5.5', 2).usd, 0.005001);
+    assert.equal(call('Claude Fable 5.2', 0).usd, 0.02);
+    assert.equal(call('Claude Mythos 5.1', 0).usd, 0.025);
+    assert.equal(call('claude-opus-4-6', 200000).usd, 1.05);
+    assert.equal(call('claude-sonnet-4-6', 200000).usd, 0.63);
+  }
+  assert.equal(resolveTariff('Gemini 4 Neon (High)').standard.cacheRead, 0.15);
+  assert.equal(resolveTariff('Gemini 4 Hydrogen').standard.input, 1.5);
+  assert.equal(resolveTariff('gemini-3.1-pro-preview').longContext.output, 18);
+  assert.equal(resolveTariff('gemini-2.5-pro').standard.input, 1.25);
+});
+
 test('aplica la tarifa oficial de GPT-6.2 Astra con su propio tramo de contexto', () => {
   const tariff = resolveTariff('GPT-6.2-Astra', Date.UTC(2026, 11, 5));
   assert.equal(tariff.sku, 'gpt-6.2-astra');
@@ -238,10 +299,10 @@ test('aplica la tarifa oficial de GPT-6.2 Astra con su propio tramo de contexto'
 
 test('resuelve tarifas para nombres visibles con espacios, guiones y variantes orchestrator de todos los modelos', () => {
   const cases = [
-    ['GPT-6.1 Terra', 'gpt-6-terra'],
-    ['gpt-6.1-terra', 'gpt-6-terra'],
-    ['GPT-6.2 Sol', 'gpt-6-sol'],
-    ['GPT-6.2-Sol', 'gpt-6-sol'],
+    ['GPT-6.1 Terra', 'gpt-6.1-terra'],
+    ['gpt-6.1-terra', 'gpt-6.1-terra'],
+    ['GPT-6.2 Sol', 'gpt-6.2-sol'],
+    ['GPT-6.2-Sol', 'gpt-6.2-sol'],
     ['GPT-6.2 Astra', 'gpt-6.2-astra'],
     ['GPT-6-Astra', 'gpt-6-astra'],
     ['GPT-6 Luna', 'gpt-6-luna'],
@@ -410,6 +471,8 @@ test('la sincronización cancela descargas excesivas y conserva la caché', asyn
 
 test('la sincronización guarda un catálogo válido recibido en varios fragmentos', async t => {
   const path = join(await pricingTempDir(t), 'pricing-cache.json');
+  // Entries saved before schema 2 contained guessed cache rates, even when still fresh.
+  await writeFile(path, JSON.stringify({ updatedAt: new Date().toISOString(), source: 'https://example.invalid/', models: {} }));
   const json = JSON.stringify(Object.fromEntries(Array.from({ length: 10 }, (_, i) => [
     'gpt-test-' + i, { input_cost_per_token: 0.000001, output_cost_per_token: 0.000002 },
   ])));

@@ -35,7 +35,7 @@ function Invoke-Tests {
     dotnet run --project tests\QuotaLab.UiChecks\QuotaLab.UiChecks.csproj -c Release
     if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas de integración de escritorio.' }
     Write-Host '1/5 Ejecutando pruebas unitarias (Node.js)...' -ForegroundColor Cyan
-    node --test poc/activity-windows.test.mjs poc/analysis-scopes.test.mjs poc/model-history.test.mjs poc/measurements.test.mjs poc/poc.test.mjs poc/antigravity.test.mjs poc/claude.test.mjs poc/pricing.test.mjs poc/architecture.test.mjs
+    node --test poc/activity-windows.test.mjs poc/analysis-scopes.test.mjs poc/model-history.test.mjs poc/measurements.test.mjs poc/poc.test.mjs poc/antigravity.test.mjs poc/claude.test.mjs poc/pricing.test.mjs poc/architecture.test.mjs poc/skill-usage.test.mjs
     if ($LASTEXITCODE -ne 0) { throw 'Fallaron las pruebas unitarias de Node.js.' }
 
     Write-Host '2/5 Ejecutando pruebas unitarias de benchmarks (Python)...' -ForegroundColor Cyan

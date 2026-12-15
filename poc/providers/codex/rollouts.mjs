@@ -6,6 +6,7 @@ import { createZstdDecompress } from 'node:zlib';
 import { windowsFromLog } from './app-server.mjs';
 import { mapConcurrent } from '../../shared/async.mjs';
 import { projectPath, sessionProject } from '../../shared/projects.mjs';
+import { addSkill, mergeSkills, requestedSkills, skillFromPath } from '../../shared/skill-usage.mjs';
 
 const MAX_FILES = 128;
 const STAT_CONCURRENCY = 16;
@@ -34,6 +35,7 @@ const HEAD_MARKERS = [
 const MARKER_MESSAGE = Buffer.from('"message"', 'utf8');
 const MARKER_ROLE_USER = Buffer.from('"user"', 'utf8');
 const MARKER_USER_KIND = Buffer.from('"user.', 'utf8');
+const MARKER_TOOL_OUTPUT = Buffer.from('_call_output"', 'utf8');
 
 const usageKeys = [
   'input_tokens', 'cached_input_tokens', 'cache_write_input_tokens',
@@ -43,9 +45,14 @@ const TOOL_CALL_TYPES = new Set(['function_call', 'custom_tool_call', 'web_searc
 const END_EVENT_TYPES = new Set(['task_complete', 'turn_aborted']);
 const VALID_EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'none']);
 
-function bufferMightBeRelevant(buf) {
+function modelIdentifier(value) {
+  return typeof value === 'string' && /^[a-z0-9][a-z0-9._:-]{0,79}$/i.test(value) ? value : null;
+}
+
+function bufferMightBeRelevant(buf, waitingForSkills) {
   if (buf.length <= FAST_SKIP_THRESHOLD || buf[0] !== 123) return true;
   const head = buf.subarray(0, HEAD_SCAN_BYTES);
+  if (waitingForSkills && head.includes(MARKER_TOOL_OUTPUT)) return true;
   for (let i = 0; i < HEAD_MARKERS.length; i++) {
     if (head.includes(HEAD_MARKERS[i])) return true;
   }
@@ -109,6 +116,60 @@ function addLabels(previous, next) {
   return [...new Set([...(previous ?? []), ...(next ?? [])].filter(Boolean))];
 }
 
+// Codex may wrap several shell reads in a single exec tool call. Paths are
+// candidates only. Require the matching skill's front matter in the result.
+function skillReads(payload) {
+  const raw = payload.arguments ?? payload.input;
+  if (typeof raw !== 'string' || !/SKILL\.md/i.test(raw)) return [];
+  const command = raw.replace(/[\\/]+/g, '/');
+  if (!/\b(?:get-content|cat|readFile(?:Sync)?|read_file|head|sed|gc|type)\b/i.test(command)
+      && payload.name !== 'read_file') return [];
+  const candidates = new Set();
+  for (const [path] of command.matchAll(/(?<![\w.-])\.(?:agents?|codex|claude|gemini)\/[^'"<>\r\n;|]{0,512}?skills\/(?:\.system\/)?[\p{L}\p{N}_.:-]+(?=\/SKILL\.md\b|["'])/giu)) {
+    const name = skillFromPath(path + '/SKILL.md');
+    if (name) candidates.add(name);
+  }
+  // Also handle "$skills/name/SKILL.md" when $skills is set to the
+  // installed directory in this very call, without evaluating the command.
+  if (/(?<![\w.-])\.(?:agents?|codex|claude|gemini)\/skills\/?["']/i.test(command)) {
+    for (const [, name] of command.matchAll(/\$[\w]+\/([\p{L}\p{N}_.:-]+)\/SKILL\.md\b/giu)) {
+      candidates.add(name.toLowerCase());
+    }
+  }
+  return [...candidates];
+}
+
+function confirmedSkillReads(payload, names) {
+  let output = Array.isArray(payload.output)
+    ? payload.output.map(item => item?.text).join('\n') : payload.output;
+  if (typeof output === 'string' && output.startsWith('{')) {
+    const legacy = parseLine(output);
+    if (typeof legacy?.output === 'string') {
+      if (legacy.metadata?.exit_code !== 0) return [];
+      output = legacy.output;
+    }
+  }
+  if (typeof output !== 'string' || /^(?:script (?:failed|error)|process exited with code (?!0\b)|exit code:\s*(?!0\b)\d)/im.test(output)) return [];
+  const text = output.replace(/(?:\\r)?\\n/g, '\n');
+  const loaded = new Set();
+  for (const [, name] of text.matchAll(/^[\uFEFF \t]*---[ \t]*\r?\nname:[ \t]*["']?([\p{L}\p{N}_.:-]+)["']?[ \t]*\r?$/gimu)) {
+    loaded.add(name.toLowerCase());
+  }
+  return names.filter(name => loaded.has(name));
+}
+
+function injectedSkills(payload, kinds) {
+  const names = [];
+  for (const [i, kind] of kinds.entries()) {
+    if (kind !== 'skills.selected_skill_instructions') continue;
+    const text = payload.content?.[i]?.text;
+    const path = typeof text === 'string' && text.match(/<path>([^<]+)<\/path>/i)?.[1];
+    const name = skillFromPath(path);
+    if (name) names.push(name);
+  }
+  return names;
+}
+
 function createRolloutReader(head, accountId, salt, includePreviews, verifiedThreads = null, preParsedMeta = undefined) {
   const meta = preParsedMeta !== undefined ? preParsedMeta : sessionMetadata(head);
   const owner = meta?.creator_account_id;
@@ -141,6 +202,8 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
   let malformed = 0;
   let omittedRequests = 0;
   let activeTurnId = null;
+  const skillContext = new WeakMap();
+  const pendingSkills = new Map();
 
   // A fork replays its parent's history at spawn time. The ordinal counts all
   // JSONL records, including metadata and large items skipped by the fast path.
@@ -148,7 +211,7 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
     ? meta.subagent_history_start_ordinal : 0;
   function add(input) {
     if (inherited > 0) { inherited--; return; }
-    if (!input || (Buffer.isBuffer(input) && !bufferMightBeRelevant(input))) return;
+    if (!input || (Buffer.isBuffer(input) && !bufferMightBeRelevant(input, pendingSkills.size > 0))) return;
     const line = typeof input === 'string' ? input : input.toString('utf8');
     if (!line.trim()) return;
     const event = parseLine(line);
@@ -159,6 +222,16 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
     const payload = event.payload;
     const time = Date.parse(event.timestamp);
     if (!payload || !Number.isFinite(time)) return;
+    if (event.type === 'response_item' && (payload.type === 'function_call_output' || payload.type === 'custom_tool_call_output')) {
+      const candidate = pendingSkills.get(payload.call_id);
+      if (!candidate) return;
+      pendingSkills.delete(payload.call_id);
+      for (const name of confirmedSkillReads(payload, candidate.names)) {
+        const origin = candidate.requested?.has(name) ? 'manual' : candidate.requested ? 'agent' : 'unknown';
+        addSkill(candidate.turn, { name, time: candidate.time, origin, evidence: 'read' });
+      }
+      return;
+    }
 
     if (event.type === 'event_msg' && payload.type === 'token_count' && payload.rate_limits) {
       for (const quota of windowsFromLog(payload.rate_limits)) {
@@ -183,14 +256,16 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
       })
       : [];
     const isUser = userItems.length > 0 || isEventUser;
-    if (!isToolCall && !isRequest && !isStart && !isEnd && !isContext && !isUser) return;
+    const injected = scope === 'same' && event.type === 'response_item' && payload.role === 'user'
+      && Array.isArray(chat?.content_item_kinds) ? injectedSkills(payload, chat.content_item_kinds) : [];
+    if (!isToolCall && !isRequest && !isStart && !isEnd && !isContext && !isUser && !injected.length) return;
 
     if (isStart && typeof payload.turn_id === 'string') activeTurnId = payload.turn_id;
     else if (isContext && typeof payload.turn_id === 'string' && !activeTurnId) activeTurnId = payload.turn_id;
 
     const turnId = isToolCall ? payload.turn_id ?? activeTurnId : isEventUser
       ? (typeof payload.turn_id === 'string' ? payload.turn_id : activeTurnId)
-      : isUser
+      : isUser || injected.length
         ? (typeof chat?.turn_id === 'string' ? chat.turn_id : activeTurnId)
         : payload.turn_id;
     const threadId = payload.thread_id ?? thread;
@@ -206,7 +281,8 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
       key, session: effectiveSession, scope, started: null, ended: null, first: Infinity, last: -Infinity,
       ...(isSubagent ? { child: true, agentReference: reference("agent/" + threadId), agentName } : {}),
     };
-    if (!isContext && !isUser) {
+    for (const name of injected) addSkill(turn, { name, time, origin: 'manual', evidence: 'injected' });
+    if (!isContext && !isUser && !injected.length) {
       turn.first = Math.min(turn.first, time);
       turn.last = Math.max(turn.last, time);
     }
@@ -231,6 +307,11 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
           return item?.type === 'input_text' && typeof item.text === 'string' ? [item.text] : [];
         });
       const nonAmbient = userTexts.filter(t => t && !isAmbientUserText(t));
+      if (scope === 'same' && !turn.child && nonAmbient.length) {
+        const requested = new Set(skillContext.get(turn));
+        for (const text of nonAmbient) for (const name of requestedSkills(text)) requested.add(name);
+        skillContext.set(turn, requested);
+      }
       const allAmbient = userTexts.length > 0 && nonAmbient.length === 0;
       if (!allAmbient) {
         const msgKey = reference('message/' + (payload.id ?? turnId + '/' + time));
@@ -258,11 +339,17 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
       const callRef = reference('tool/' + threadId + '/' + (id ?? time + '/' + name));
       turn.tools ??= new Map();
       if (!turn.tools.has(callRef)) turn.tools.set(callRef, { time, name });
+      if (typeof id === 'string' && id) {
+        const names = skillReads(payload);
+        if (names.length) {
+          if (pendingSkills.size >= 64) pendingSkills.delete(pendingSkills.keys().next().value);
+          pendingSkills.set(id, { turn, time, names, requested: skillContext.get(turn) });
+        }
+      }
     }
     if (isContext) {
       // Only retain machine identifiers, not free-text settings from the context record.
-      const model = typeof payload.model === 'string' && /^[a-z0-9][a-z0-9._:-]{0,79}$/i.test(payload.model)
-        ? payload.model : null;
+      const model = modelIdentifier(payload.model);
       const effort = VALID_EFFORTS.has(payload.effort) ? payload.effort : null;
       turn.models = addLabels(turn.models, [model]);
       turn.efforts = addLabels(turn.efforts, [effort]);
@@ -279,12 +366,13 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
       return Number.isSafeInteger(value) && value >= 0 ? [[field, value]] : [];
     }));
     const requestId = reference(threadId + '/' + payload.response_id);
+    const model = modelIdentifier(payload.model) ?? turn.models?.at(-1);
     const record = {
       turn: key,
       time,
       usage,
       scope,
-      ...(turn.models?.length ? { model: turn.models.at(-1) } : {}),
+      ...(model ? { model } : {}),
       ...(turn.efforts?.length ? { effort: turn.efforts.at(-1) } : {}),
     };
     if (!requests.has(requestId) || time < requests.get(requestId).time) requests.set(requestId, record);
@@ -655,6 +743,7 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
       prior.agentReference ??= turn.agentReference;
       prior.agentName ??= turn.agentName;
       prior.composer ||= turn.composer;
+      if (turn.skills) prior.skills = mergeSkills(prior.skills, turn.skills);
       if (turn.tools) {
         prior.tools ??= new Map();
         for (const [key, tool] of turn.tools) if (!prior.tools.has(key)) prior.tools.set(key, tool);

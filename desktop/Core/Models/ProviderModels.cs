@@ -160,6 +160,8 @@ internal sealed record SessionOption(
     string ProjectReference,
     bool RecentlyActive);
 
+internal sealed record PromptSkill(string Name, DateTimeOffset At, string Origin, string Evidence);
+
 internal sealed record InteractionRow(
     string Key,
     DateTimeOffset? At,
@@ -179,6 +181,9 @@ internal sealed record InteractionRow(
     JsonElement Raw)
 {
     public PromptQuotaCell Quota => Weekly ? WeeklyQuota : ShortQuota;
+    internal PromptSkill[] Skills { get; init; } = [];
+    public int SkillCount => Skills.Length;
+    public string? SkillHint => Skills.Length == 0 ? null : string.Join(" · ", Skills.Select(skill => skill.Name));
     public string Clock => At?.ToLocalTime().ToString("HH:mm", Formatters.Locale) ?? Time;
     public string? Day => At?.ToLocalTime().ToString("d MMM", Formatters.Locale);
     public bool PartialCost { get; init; }

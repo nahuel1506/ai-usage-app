@@ -181,19 +181,33 @@ public partial class ActivitySingleChatView : UserControl
     {
         if (!e.WidthChanged) return;
         var width = e.NewSize.Width;
-        var narrow = width < 690;
         var wrap = width < 610;
         Grid.SetRow(ApiSummary, wrap ? 1 : 0);
         Grid.SetColumn(ApiSummary, wrap ? 0 : 1);
         Grid.SetColumnSpan(ApiSummary, wrap ? 3 : 1);
+        FitColumns(width);
+    }
+
+    internal void SetSkillVisibility(bool available)
+    {
+        var visibility = available ? Visibility.Visible : Visibility.Collapsed;
+        if (PromptSkillsColumn.Visibility == visibility) return;
+        PromptSkillsColumn.Visibility = visibility;
+        FitColumns(Journal.ActualWidth);
+    }
+
+    private void FitColumns(double width)
+    {
+        var room = width - (PromptSkillsColumn.Visibility == Visibility.Visible ? PromptSkillsColumn.Width.Value : 0);
+        var narrow = room < 690;
         SetHeading(PromptTextColumn, narrow ? "Prompt" : "Prompt y modelo");
         PromptQuotaColumn.Width = new DataGridLength(narrow ? 96 : 116);
         PromptCostColumn.Width = new DataGridLength(narrow ? 85 : 100);
         PromptDateColumn.Width = new DataGridLength(narrow ? 72 : 84);
         InlineDuration = narrow ? Visibility.Visible : Visibility.Collapsed;
         PromptDurationColumn.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
-        PromptTokensColumn.Visibility = width < 840 ? Visibility.Collapsed : Visibility.Visible;
-        PromptCostColumn.Visibility = width < 390 ? Visibility.Collapsed : Visibility.Visible;
+        PromptTokensColumn.Visibility = room < 840 ? Visibility.Collapsed : Visibility.Visible;
+        PromptCostColumn.Visibility = room < 390 ? Visibility.Collapsed : Visibility.Visible;
     }
 
     internal void SetQuotaVisibility(bool available)

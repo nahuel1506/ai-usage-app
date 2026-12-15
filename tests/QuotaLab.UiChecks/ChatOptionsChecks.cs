@@ -47,6 +47,29 @@ internal static class ChatOptionsChecks
         CheckRowActivation(chat);
         CheckPageScroll(chat);
         CheckPromptRows();
+        CheckSkills();
+    }
+
+    private static void CheckSkills()
+    {
+        var from = DateTimeOffset.Parse("2026-12-15T10:00:00Z");
+        var turns = JsonSerializer.SerializeToElement(new[] {
+            new { reference = "a", kind = "question", skills = new[] {
+                new { name = "pruebas-primero", at = from, origin = "manual", evidence = "injected" },
+                new { name = "revisar-codigo", at = from.AddHours(5), origin = "unknown", evidence = "read" } } },
+            new { reference = "b", kind = "question", skills = new[] {
+                new { name = "pruebas-primero", at = from.AddHours(1), origin = "agent", evidence = "read" } } },
+        });
+        var window = JsonSerializer.SerializeToElement(new { @short = new { turns } });
+        var rows = ChatPromptRows.Build(turns.EnumerateArray(), null, false, window,
+            new("w", "5 h", 300, from, from.AddHours(5)), null);
+        if (!ChatPromptRows.Matches(rows[0], "PRUEBAS-PRIMERO") || ChatPromptRows.Matches(rows[0], "revisar-codigo"))
+            throw new Exception("La búsqueda debe limitar las skills a la ventana elegida.");
+        if (SkillUsage.Rank(rows) is not [{ Name: "pruebas-primero", Total: 2, Manual: 1, Agent: 1, Unknown: 0 }])
+            throw new Exception("El recuento de skills mezcla orígenes o períodos.");
+        var all = ChatPromptRows.Build(turns.EnumerateArray(), null, true, default, null, null);
+        if (SkillUsage.Rank(all) is not [{ Total: 2 }, { Name: "revisar-codigo", Unknown: 1 }])
+            throw new Exception("El historial perdió una skill sin origen.");
     }
 
     private static void CheckPromptRows()

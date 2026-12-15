@@ -175,6 +175,9 @@ test('un mismo prompt con llamadas de dos grupos conserva solo los pasos y token
     { turn: 'mixed', model: 'Gemini 4 Neon', at: 5 },
     { turn: 'mixed', model: 'gpt-6.2-sol', at: 5, counts: { input_tokens: 400, output_tokens: 10 } },
   ]);
+  history.turns.get('mixed').skills = [
+    { name: 'implementar', pool: 'gemini', time: time(5), origin: 'manual', evidence: 'read' },
+  ];
   const readings = agReadings();
   const prepared = prepareQuotaReport(history, until, 'antigravity', readings, agOptions);
   const detail = interactionDetail(history, prepared, 'antigravity', 'mixed');
@@ -206,6 +209,7 @@ test('un mismo prompt con llamadas de dos grupos conserva solo los pasos y token
     const week = period.quotaHierarchy.find(w => w.pool === pool);
     const item = week.blocks5h[0].projects[0].chats[0].items[0];
     assert.deepEqual([item.steps, item.tokens, item.model], [1, tokens, model]);
+    assert.deepEqual(item.skills?.map(s => s.name), pool === 'gemini' ? ['implementar'] : undefined);
     assert.deepEqual(item.apiCost, { usd: detail.byPool[pool].apiCost.usd, pricedRequests: 1, totalRequests: 1 });
     assert.equal(item.tokenSamples, 1);
     const row = period.byPool[pool].byModelEffort[0];

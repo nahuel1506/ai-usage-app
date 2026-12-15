@@ -40,6 +40,14 @@
             </DockPanel>
             <TextBlock Text="{Binding Label}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" FontSize="14" FontWeight="SemiBold"
                        MaxHeight="100" Margin="0,6,0,0" ToolTip="{Binding Label}"/>
+            <StackPanel x:Name="SkillSection" Visibility="Collapsed">
+                <Border Style="{StaticResource Divider}"/>
+                <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource Glyph}" Data="{StaticResource IconBoltGeo}"/>
+                    <TextBlock Text="Skills usadas" FontWeight="SemiBold"/>
+                </StackPanel>
+                <StackPanel x:Name="SkillEvents"/>
+            </StackPanel>
             <StackPanel x:Name="Limits">
                 <Border Style="{StaticResource Divider}"/>
                 <UniformGrid Rows="1">

@@ -4,6 +4,7 @@ desktop/obj/
 bin/
 obj/
 *.exe
+QuotaLab-*.exe.bak
 *.dll
 *.pdb
 *.nupkg

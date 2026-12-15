@@ -18,11 +18,12 @@ export function priceBenchmarkTokens(tokens, model, provider, calls, at) {
   };
   const options = { provider: provider.toLowerCase(), at };
   const priced = priceRequest(usage, model, options);
+  if (!priced.available) return null;
   const aggregated = calls > 1 || provider === 'Antigravity' || provider === 'ClaudeCode' || provider === 'Claude';
   const low = aggregated && priced.tier === 'long-context'
     ? priceRequest(usage, model, { ...options, forceStandardRates: true }).usd
     : priced.usd;
-  return { low: Math.min(low, priced.usd), high: Math.max(low, priced.usd) };
+  return Number.isFinite(low) ? { low: Math.min(low, priced.usd), high: Math.max(low, priced.usd) } : null;
 }
 
 function median(values) {

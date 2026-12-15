@@ -33,6 +33,7 @@ internal static class ActivityNavigationChecks
                 ("b", "Reintentos de pago", "Revisá el manejo de errores en los reintentos", 5, 1),
                 ("c", "Exportar reportes", "Separá los resultados por fecha", 2, 0)
             };
+            var skills = new[] { new { name = "pruebas-primero", at = time.AddMinutes(53), origin = "manual", evidence = "injected" } };
             var projects = new[] { new
             {
                 project = "Demo", projectReference = "p", drop5h = 15, dropWeek = 3,
@@ -40,7 +41,8 @@ internal static class ActivityNavigationChecks
                 {
                     session = a.Item1, title = a.Item2, drop5h = a.Item4, dropWeek = a.Item5,
                     items = new[] { new { reference = "t1", preview = a.Item3, at = time.AddMinutes(60 - a.Item4),
-                        model = "Modelo de prueba", effort = "high", drop5h = a.Item4, dropWeek = a.Item5 } }
+                        model = "Modelo de prueba", effort = "high", drop5h = a.Item4, dropWeek = a.Item5,
+                        status5h = "observed", statusWeek = "observed", skills = a.Item1 == "a" ? skills : [] } }
                 })
             }};
             var blocks = Enumerable.Range(0, 4).Select(i => new
@@ -71,7 +73,8 @@ internal static class ActivityNavigationChecks
             {
                 selectedSession = "a",
                 projects = new[] { new { reference = "p", name = "Demo" } },
-                turns = new[] { new { reference = "t1", kind = "question", configuredModels = new[] { "Modelo de prueba" }, reasoningEfforts = new[] { "high" }, observedRequests = 8, durationMs = 225000, sentAt = time.AddMinutes(52), promptPreview = activity[0].Item3 },
+                turns = new object[] { new { reference = "t1", kind = "question", configuredModels = new[] { "Modelo de prueba" }, reasoningEfforts = new[] { "high" }, observedRequests = 8, durationMs = 225000, sentAt = time.AddMinutes(52), promptPreview = activity[0].Item3,
+                    skills },
                                 new { reference = "t2", kind = "question", configuredModels = new[] { "Modelo de prueba" }, reasoningEfforts = new[] { "low" }, observedRequests = 1, durationMs = 15000, sentAt = time.AddHours(16), promptPreview = "Otro turno" },
                                 new { reference = "auto", kind = "automatic", configuredModels = new[] { "Modelo de prueba" }, reasoningEfforts = new[] { "high" }, observedRequests = 1, durationMs = 5000, sentAt = time.AddMinutes(51), promptPreview = "Fondo" } },
                 sessionPeriods = new Dictionary<string, object> { ["30d"] = new { } },
@@ -125,7 +128,13 @@ internal static class ActivityNavigationChecks
                 throw new Exception("Falta el consumo de la cuenta o el resumen de la ventana.");
             Click(aggregate.AccountPeriods.PeriodButtons.Single(b => Equals(b.Tag, "w0")));
             if (!ShowsTotal("20 %")) throw new Exception("El anillo no siguió la selección histórica.");
+            Click(Find("Filtrar por pruebas-primero"));
+            if (!ShowsTotal("20 %") || !Descendants<TextBlock>(Find("Abrir proyecto Demo")).Any(t => t.Text == "8 %"))
+                throw new Exception("El filtro debe restringir la cuota de la fila sin cambiar el anillo de la cuenta.");
             Click(Find("Abrir proyecto Demo"));
+            if (Find("Abrir chat ") != Find("Abrir chat Optimizar"))
+                throw new Exception("La skill no llegó al proyecto.");
+            Click(Find("Quitar filtro de skill"));
             if (!ShowsTotal("Del proyecto") || !ShowsTotal("15 %") || !ShowsTotal("5 %") ||
                 !Program.Descendants<TextBlock>(ribbon.Totals).Any(t => t.Text == "3"))
                 throw new Exception("El anillo debe separar los 15 puntos del proyecto de los otros 5 de la cuenta.");
@@ -133,7 +142,11 @@ internal static class ActivityNavigationChecks
                 view.PathProject.Text != "Demo" || !Active("p") ||
                 !ProjectPeriodSelected("w0"))
                 throw new Exception("El directorio no conservó el período al entrar al proyecto.");
+            Click(Find("Filtrar por pruebas-primero"));
             Click(aggregate.AccountPeriods.Weeks);
+            if (!Descendants<TextBlock>(Find("Abrir chat ")).Any(t => t.Text == "2 %"))
+                throw new Exception("El filtro del proyecto debe seguir la skill si también se usó en la semana.");
+            Click(Find("Quitar filtro de skill"));
             if (aggregate.AccountPeriods.VisiblePeriods.Single().Value != 3 || !Active("p") ||
                 !ShowsTotal("3 %") || !ShowsTotal("35 %") || !ShowsTotal("62 %"))
                 throw new Exception("La semana del proyecto usó la cuota de la cuenta o perdió el proyecto.");
@@ -148,8 +161,18 @@ internal static class ActivityNavigationChecks
                 throw new Exception("Adelante no volvió a todos los proyectos.");
             if (!Active("*")) throw new Exception("Falta señalar la raíz actual.");
             Click(Find("Abrir proyecto Demo"));
+            Click(Find("Filtrar por pruebas-primero"));
             Click(Find("Ordenar por mayor uso"));
             Click(Find("Abrir chat Optimizar"));
+            if (chat.ClearSkill.Visibility != Visibility.Visible || chat.SkillFilterName.Text != "pruebas-primero")
+                throw new Exception("La skill del proyecto no llegó al chat.");
+            Click(chat.ClearSkill);
+            Click(view.NavBack);
+            if (Find("Abrir chat ") != Find("Abrir chat Optimizar"))
+                throw new Exception("Atrás perdió el filtro propio del proyecto.");
+            Click(view.NavForward);
+            if (chat.ClearSkill.Visibility != Visibility.Collapsed)
+                throw new Exception("Adelante restauró un filtro que ya se había quitado del chat.");
             void CheckChat()
             {
                 if (state.SelectedChatBlock?.Key != "w0" || chat.InteractionsGrid.Items.Count != 1 ||
@@ -191,6 +214,9 @@ internal static class ActivityNavigationChecks
             Layout();
             if (state.PromptDetailOpen || chat.InspectedKey != "t1" || chat.Inspector.Visibility != Visibility.Visible)
                 throw new Exception("Un clic debe abrir el inspector en la lista.");
+            if (!Descendants<TextBlock>(chat.Inspector).Any(t => t.Text == "pruebas-primero") ||
+                !Descendants<TextBlock>(chat.Inspector).Any(t => t.Text == "Por vos"))
+                throw new Exception("El inspector debe mostrar la skill y el origen.");
             if (chat.Inspector.FiveAmount.Text != "8 %" || chat.Inspector.WeekAmount.Text != "2 %" ||
                 chat.ApiTotal.Text != "—" || chat.Inspector.Cost.Text != "—")
                 throw new Exception("El inspector mezcló ventanas o inventó un importe sin tarifa.");
@@ -219,9 +245,17 @@ internal static class ActivityNavigationChecks
                 throw new Exception("Todo el historial debe mostrar los turnos de todas las ventanas.");
             if (ChatPeriods().Rail.Visibility != Visibility.Collapsed || !ChatText("Modelo de prueba · Bajo") || !ChatText("Modelo de prueba · Alto"))
                 throw new Exception("El historial del chat debe incluir los modelos de todos sus prompts.");
+            Click(Buttons(chat).Single(b => AutomationProperties.GetName(b).StartsWith("Filtrar por pruebas-primero")));
+            if (chat.InteractionsGrid.Items.Count != 1 || !ChatText("Modelo de prueba · Bajo") ||
+                !ChatText("Modelo de prueba · Alto"))
+                throw new Exception("Elegir una skill solo debe filtrar los prompts.");
+            Click(Buttons(chat).Single(b => AutomationProperties.GetName(b) == "Quitar filtro de skill"));
+            if (chat.InteractionsGrid.Items.Count != 2)
+                throw new Exception("Quitar el filtro de skill no restauró el historial.");
+            Click(Buttons(chat).Single(b => AutomationProperties.GetName(b).StartsWith("Filtrar por pruebas-primero")));
             Click(ChatPeriods().Hours);
-            if (state.SelectedChatBlock is not null || chat.InteractionsGrid.Items.Count != 2)
-                throw new Exception("Cambiar la escala cerró el historial del chat.");
+            if (state.SelectedChatBlock is not null || chat.InteractionsGrid.Items.Count != 2 || chat.ClearSkill.Visibility != Visibility.Collapsed)
+                throw new Exception("Cambiar de escala debe conservar el historial y quitar la selección de skill.");
             Click(chat.HistoryButton);
             CheckChat();
             chat.SearchBox.Text = "ningún resultado";
@@ -400,6 +434,15 @@ internal static class ActivityNavigationChecks
             state.Detected = true;
             state.AvailableProjects = [new("*", "Todos"), new("p", kind.DisplayName(), kind.DisplayName())];
             state.AvailableSessions = [new SessionOption("a", $"Chat de {kind.DisplayName()}", null, false, "p", false)];
+            if (kind == ProviderKind.ClaudeCode)
+            {
+                var item = new { reference = "a1", skills = new[] { new { name = "revisar-codigo", origin = "agent", at = DateTimeOffset.UtcNow } } };
+                var project = new { projectReference = "p", chats = new[] { new { session = "a", items = new[] { item } } } };
+                var calendar = new { hasOfficialWeek = false, directProjects = new[] { project } };
+                state.CurrentAnalytics = JsonSerializer.SerializeToElement(new {
+                    periods = new Dictionary<string, object> { ["30d"] = new { quotaHierarchy = new[] { calendar } } }
+                });
+            }
         }
         apply.Invoke(window, null);
         foreach (var destination in new[] { window.OverviewNav, window.BenchmarksNav })
@@ -422,7 +465,12 @@ internal static class ActivityNavigationChecks
                 !tree.Items.OfType<ExplorerRow>().Any(r => r.Kind == "project" && r.Label == kind.DisplayName()) ||
                 tree.Items.OfType<ExplorerRow>().Any(r => r.Label == "Demo"))
                 throw new Exception($"Cambiar a {kind.DisplayName()} debe mostrar su propio directorio.");
+            var body = window.ActivityPanel.AggregateView.UsageHierarchyPanel;
+            if (kind == ProviderKind.ClaudeCode)
+                click(Buttons(body).Single(b => AutomationProperties.GetName(b).StartsWith("Filtrar por revisar-codigo")));
             click(Buttons(tree).Single(b => b.Name == "Open" && b.DataContext is ExplorerRow { Kind: "project", Reference: "p" }));
+            if (kind == ProviderKind.ClaudeCode)
+                click(Buttons(body).Single(b => AutomationProperties.GetName(b) == "Quitar filtro de skill"));
         }
         click(nav.Antigravity);
         if (window.Current.SelectedProject != "p" || !window.TitleBar.LocationScope.Text.Contains("Antigravity"))

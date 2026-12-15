@@ -65,6 +65,7 @@ public partial class MainWindow
         CloseInteractionDetail(this, new RoutedEventArgs());
         ChatUi.ChatContent.Visibility = Visibility.Collapsed;
         ChatUi.ChatModels.Children.Clear();
+        ClearChatSkills();
         RenderActivityScopeTree(Current);
         SetChatStatus("Buscando chats…");
     }
@@ -84,8 +85,11 @@ public partial class MainWindow
         if (normalized != "*")
             state.ExpandedProjects.Add(normalized);
         var sel = hierarchySelections[activeProvider];
-        if (source is not null) SetWindowKey(sel, source);
-        sel.ChangeWindow(source?.IsCurrent ?? sel.FollowCurrent);
+        if (source is not null)
+        {
+            SetWindowKey(sel, source);
+            sel.FollowCurrent = source.IsCurrent;
+        }
         SetChatStatus(null);
         RenderActivityScopeTree(state);
         RenderActivityContent();
@@ -182,7 +186,7 @@ public partial class MainWindow
             selection.FollowSelection = true;
         }
         Current.PromptsPager.Reset();
-        selection.Directory.Models.Reset();
+        selection.Directory.Reset();
         RenderInteractions();
         ActivityUi.ActivityScroll.ScrollToTop();
     }

@@ -26,7 +26,7 @@ internal static class ChatPromptRows
         return filteredTurns.Select(turn =>
         {
             var id = turn.Text("reference") ?? "";
-            return SessionRow(turn, pool, weekly, activeBlock is { CalendarWeek: false },
+            return SessionRow(turn, pool, weekly, activeBlock,
                 shortTurns.GetValueOrDefault(id), weeklyTurns[id].ToArray());
         }).ToArray();
     }
@@ -35,14 +35,16 @@ internal static class ChatPromptRows
         row.Label.Contains(query, StringComparison.OrdinalIgnoreCase) ||
         row.Model.Contains(query, StringComparison.OrdinalIgnoreCase) ||
         row.Effort.Contains(query, StringComparison.OrdinalIgnoreCase) ||
+        row.Skills.Any(skill => skill.Name.Contains(query, StringComparison.OrdinalIgnoreCase)) ||
         row.Raw.Rows("messages").Any(m => m.Text("preview")?.Contains(query, StringComparison.OrdinalIgnoreCase) == true);
 
     internal static string? AvailableReading(JsonElement point) =>
         point.Number("usedPercent") is { } used ? Percent(100 - used) : null;
 
-    private static InteractionRow SessionRow(JsonElement turn, string? pool, bool weekly, bool filtered,
+    private static InteractionRow SessionRow(JsonElement turn, string? pool, bool weekly, ChatBlockSelection? activeBlock,
         JsonElement shortSlice, (JsonElement Turn, DateTimeOffset? Reset)[] weekSlices)
     {
+        var filtered = activeBlock is { CalendarWeek: false };
         var time = turn.Date("sentAt") ?? turn.Date("startedAt") ?? turn.Date("lastRequestAt");
         var label = CleanPromptPreview(turn.Text("promptPreview"));
         var extra = Math.Max(0, (turn.Count("messageCount") ?? turn.Rows("messages").Count()) - 1);
@@ -84,7 +86,8 @@ internal static class ChatPromptRows
             turn.Text("reference") ?? "", time, time is { } stamp ? LocalTime(stamp) : "—",
             label, suffix, InteractionAnalyticsService.JoinLabels(turn, "configuredModels"), effort.Length == 0 ? "—" : string.Join(", ", effort),
             calls, tokens, totalTokens, price.Usd, shortQuota, weeklyQuota,
-            weekly, duration, turn) { PartialCost = price.IsPartial, ApiCost = usage.Get("apiCost") };
+            weekly, duration, turn) { PartialCost = price.IsPartial, ApiCost = usage.Get("apiCost"),
+                Skills = SkillUsage.Read(turn, activeBlock) };
     }
 
     private static PromptQuotaCell QuotaCell(JsonElement impact, bool running, string window)

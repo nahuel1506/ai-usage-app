@@ -9,6 +9,7 @@ import { readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { mapConcurrent } from '../../shared/async.mjs';
 import { projectPath } from '../../shared/projects.mjs';
+import { addSkill, requestedSkills, skillFromPath } from '../../shared/skill-usage.mjs';
 import { parseClaudeRateLimits } from './cli.mjs';
 
 const MAX_FILES = 256;
@@ -68,6 +69,30 @@ function isToolResultOnlyUserMessage(message) {
   return message.content.every(item => item && typeof item === 'object' && item.type === 'tool_result');
 }
 
+// Claude's JSONL may split tool_use and tool_result across append cycles.
+// Keep only the pseudonymous key and the candidate skill, never the arguments.
+function trackSkillTool(state, block, toolKey, turnKey, time) {
+  if (!block.id || !Number.isFinite(time)) return;
+  const native = block.name === 'Skill';
+  const name = native ? block.input?.skill : block.name === 'Read' ? skillFromPath(block.input?.file_path) : null;
+  if (typeof name !== 'string' || !/^[\p{L}\p{N}][\p{L}\p{N}._:-]{0,79}$/u.test(name)) return;
+  const requested = state.requested;
+  const origin = !requested ? 'unknown' : requested.has(name.toLowerCase()) ? 'manual' : 'agent';
+  state.pendingSkills.set(toolKey, { turnKey, item: { name, time, origin, evidence: native ? 'invoked' : 'read' } });
+}
+
+function confirmSkillTools(state, content, salt) {
+  if (!state.pendingSkills.size || !Array.isArray(content)) return;
+  for (const result of content) {
+    if (result?.type !== 'tool_result' || !result.tool_use_id) continue;
+    const key = reference(salt, 'tool/' + state.sessionId + '/' + result.tool_use_id);
+    const pending = state.pendingSkills.get(key);
+    if (!pending) continue;
+    state.pendingSkills.delete(key);
+    if (!result.is_error && result.content?.length) addSkill(state.turns.get(pending.turnKey), pending.item);
+  }
+}
+
 function detectEffort(record, message) {
   const explicit = (record.effort ?? record.effortLevel ?? message?.effort ?? '').toString().trim().toLowerCase();
   if (VALID_EFFORTS.has(explicit)) return explicit;
@@ -89,6 +114,9 @@ function createInitialFileState(filePath, dirName) {
     latestTitle: null,
     malformed: 0,
     activeTurnKey: null,
+    requested: null,
+    pendingSkills: new Map(),
+    slashSkill: null,
     turnSeq: 0,
     cursor: 0,
     turns: new Map(),
@@ -173,6 +201,20 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
     const isUser = rec.type === 'user' || rec.message?.role === 'user';
     const isAssistant = rec.type === 'assistant' || rec.message?.role === 'assistant';
 
+    if (isUser) {
+      const content = rec.message?.content ?? rec.content;
+      confirmSkillTools(state, content, salt);
+      // A slash command can be a built-in. Require the matching provider-injected skill body.
+      if (rec.isMeta && state.slashSkill && Number.isFinite(ts)) {
+        const body = Array.isArray(content) ? content.find(item => item?.type === 'text')?.text : content;
+        const directory = typeof body === 'string' && /^Base directory for this skill:[ \t]*([^\r\n]+)/i.exec(body)?.[1];
+        if (directory && skillFromPath(directory.trim() + '/SKILL.md') === state.slashSkill.split(':').at(-1)) {
+          addSkill(state.turns.get(state.activeTurnKey), { name: state.slashSkill, time: ts, origin: 'manual', evidence: 'injected' });
+          state.slashSkill = null;
+        }
+      }
+    }
+
     if (isUser && !rec.isMeta && !isToolResultOnlyUserMessage(rec.message)) {
       const text = extractTextFromContent(rec.message?.content ?? rec.content ?? '');
       if (!text || /^<local-command-|^<command-name>\/clear</i.test(text)) return;
@@ -186,6 +228,9 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
       const turnId = rec.uuid || `u-${++state.turnSeq}`;
       const turnKey = reference(salt, `${state.sessionId}/${turnId}`);
       state.activeTurnKey = turnKey;
+      state.slashSkill = /^(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>\/([^<\s]{1,80})<\/command-name>/i.exec(text)?.[1]?.toLowerCase();
+      state.requested = requestedSkills(text);
+      if (state.slashSkill) state.requested.add(state.slashSkill);
 
       let preview;
       let fullText;
@@ -256,6 +301,7 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
             const toolKey = reference(salt, `tool/${state.sessionId}/${block.id ?? `${time}/${block.name}`}`);
             if (!turn.tools.has(toolKey)) {
               turn.tools.set(toolKey, { time, name: block.name.slice(0, 80) });
+              trackSkillTool(state, block, toolKey, turnKey, ts);
             }
           }
         }
@@ -266,9 +312,12 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
       if (usage && typeof usage === 'object') {
         const inputTokens = Number.isFinite(usage.input_tokens) ? Math.max(0, usage.input_tokens) : 0;
         const cacheRead = Number.isFinite(usage.cache_read_input_tokens) ? Math.max(0, usage.cache_read_input_tokens) : 0;
-        const cacheWrite = Number.isFinite(usage.cache_creation_input_tokens) ? Math.max(0, usage.cache_creation_input_tokens) : 0;
+        const hour = usage.cache_creation?.ephemeral_1h_input_tokens ?? 0;
+        const short = usage.cache_creation?.ephemeral_5m_input_tokens ?? 0;
+        const cacheWrite = usage.cache_creation_input_tokens ?? (hour + short);
+        const validWrites = [hour, short, cacheWrite].every(n => Number.isSafeInteger(n) && n >= 0) && hour + short <= cacheWrite;
         const outputTokens = Number.isFinite(usage.output_tokens) ? Math.max(0, usage.output_tokens) : 0;
-        const totalTokens = inputTokens + cacheRead + cacheWrite + outputTokens;
+        const totalTokens = inputTokens + cacheRead + (validWrites ? cacheWrite : 0) + outputTokens;
 
         if (totalTokens > 0) {
           const dedupId = msg.id || rec.requestId || rec.uuid || `${turnKey}/${time}`;
@@ -284,7 +333,9 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
               usage: {
                 input_tokens: inputTokens,
                 cached_input_tokens: cacheRead,
-                cache_write_input_tokens: cacheWrite,
+                cache_write_input_tokens: validWrites ? cacheWrite : undefined,
+                ...(validWrites && hour ? { cache_write_1h_input_tokens: hour } : {}),
+                ...(!validWrites ? { incomplete_usage: true } : {}),
                 output_tokens: outputTokens,
                 reasoning_output_tokens: 0,
                 total_tokens: totalTokens,

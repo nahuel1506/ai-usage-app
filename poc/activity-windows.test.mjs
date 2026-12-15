@@ -108,6 +108,8 @@ test('un prompt que cruza un reinicio solo cuenta las llamadas de cada tramo y c
     snapshots: [reading(20, 100), reading(90, 100), reading(110, 18100), reading(190, 18100),
       reading(20, 50000, 10080), reading(190, 50000, 10080)],
     turns: new Map([['q', { key: 'q', session: 'chat', scope: 'same', composer: true,
+      skills: [{ name: 'implementar', time: at(60), origin: 'manual', evidence: 'injected' },
+        { name: 'revisar-codigo', time: at(100), origin: 'agent', evidence: 'read' }],
       models: [model], efforts: ['high'], started: at(40), first: at(50), last: at(140), ended: at(160) }]]),
     requests: new Map([['a', call(50, 1000)], ['b', call(100, 2500)], ['c', call(140, null, 'unknown')]]),
   };
@@ -117,10 +119,12 @@ test('un prompt que cruza un reinicio solo cuenta las llamadas de cada tramo y c
   const period = analyticsSummary(history, until, 'codex', [], undefined, prepared, { desktopLean: true }).periods['30d'];
   const week = period.quotaHierarchy.find(w => w.hasOfficialWeek);
   const weekly = week.weeklyProjects[0].chats[0].items[0];
+  assert.deepEqual(weekly.skills, chat.turns[0].skills);
   assert.equal(weekly.apiCost.usd, chat.turns[0].apiCost.usd);
   assert.deepEqual([weekly.steps, weekly.tokenSamples, weekly.tokens], [3, 2, 3700]);
   assert.equal(chat.sessionQuotaHistory.weeks[0].turns[0].usage, undefined);
   const items = week.blocks5h.map(b => b.projects[0].chats[0].items[0]);
+  assert.deepEqual(items.map(item => item.skills), [[weekly.skills[1]], [weekly.skills[0]]]);
   assert.deepEqual(items.map(i => [i.steps, i.tokenSamples, i.tokens]), [[2, 1, 2600], [1, 1, 1100]]);
   assert.equal(Number(items.reduce((n, i) => n + i.apiCost.usd, 0).toFixed(6)), weekly.apiCost.usd);
   for (const [index, item] of items.entries()) {

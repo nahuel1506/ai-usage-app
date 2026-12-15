@@ -30,6 +30,7 @@ internal static partial class HierarchyRenderer
 
         if (entries.Length == 0)
         {
+            state.Reset();
             var empty = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, Margin = new Thickness(0, 36, 0, 24) };
             empty.Children.Add(AccountText("Sin actividad en esta ventana", muted: true));
             if (returnToCurrent is not null)
@@ -44,11 +45,29 @@ internal static partial class HierarchyRenderer
         {
             var scope = showPool && period.Pool is { } pool ? Ui.PoolLabel(pool) : null;
             if (period.CalendarWeek) scope = "Semana sin lectura oficial";
-            RenderDirectory(body, entries, project is not null, weekly, hasWeekly, state, redraw, open, scope, summary);
+            var skills = SkillUsage.RankDirectory(entries);
+            var used = entries.Sum(e => e.WithSkills);
+            var total = entries.Sum(e => e.Prompts);
+            var selected = state.ResolveSkill(skills);
+            if (selected is not null)
+                entries = entries.Where(e => e.Skills.Any(s => s.Name.Equals(selected, StringComparison.OrdinalIgnoreCase)))
+                    .Select(e => ActivityDirectoryEntry.From(e.Source, project is not null, weekly, selected)).ToArray();
+            void SelectSkill(string? name)
+            {
+                var parent = body.Parent as StackPanel;
+                state.SetSkill(name == selected ? null : name);
+                redraw();
+                parent?.BringIntoView(new Rect(0, 0, 1, 1));
+            }
+            RenderDirectory(body, entries, project is not null, weekly, hasWeekly, state, redraw, open, scope, summary,
+                selected, () => SelectSkill(null));
             var models = AccountModelUsage.Group(entries.SelectMany(e => e.Items), weekly);
-            if (models.Length > 1)
+            if (models.Length > 1 || models.Length == 1 && skills.Length > 0)
                 AccountModels(body, models, state.Models, redraw, weekly: weekly,
                     history: model => ModelQuotaHistory.ForScope(modelHistory, period.Pool, project, weekly, model));
+            var skillTable = new StackPanel();
+            body.Children.Add(skillTable);
+            ChatSkills(skillTable, skills, used, total, state.Skills, selected, SelectSkill, project is not null);
             var legend = QuotaLegend(entries.Any(e => e.Estimated > 0), entries.Any(e => e.PartialCost),
                 entries.Any(e => e.Cost.HasValue), entries.Any(e => e.PartialTokens));
             if (legend.Length > 0)

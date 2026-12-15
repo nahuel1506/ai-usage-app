@@ -42,10 +42,44 @@ internal static partial class HierarchyRenderer
         return grid;
     }
 
+    internal static Button ClearDirectorySkill(string skill, Action clear)
+    {
+        var content = new DockPanel();
+        var close = Ui.Icon("IconWinCloseGeo", Ui.Theme("AccentPrimary"), 10, new Thickness(6, 0, 0, 0));
+        DockPanel.SetDock(close, Dock.Right);
+        content.Children.Add(close);
+        content.Children.Add(Ui.Icon("IconBoltGeo", Ui.Theme("AccentPrimary"), 13, new Thickness(0, 0, 6, 0)));
+        content.Children.Add(new TextBlock { Text = skill, MaxWidth = 220, TextTrimming = TextTrimming.CharacterEllipsis });
+        var button = AccountLink(content, "Quitar filtro de skill", clear);
+        button.Style = Ui.FindStyle("SubtleAccentButton");
+        button.ToolTip = $"Quitar filtro de skill · {skill}";
+        button.Margin = new Thickness(9, 0, 0, 0);
+        button.Padding = new Thickness(7, 3, 7, 3);
+        return button;
+    }
+
+    private static FrameworkElement DirectorySkillCell(ActivityDirectoryEntry entry, bool filtered)
+    {
+        if (filtered)
+        {
+            var origin = AccountText(entry.SkillOrigin, muted: true);
+            origin.TextWrapping = TextWrapping.Wrap;
+            origin.TextAlignment = TextAlignment.Right;
+            return origin;
+        }
+        if (entry.SkillCount == 0) return AccountText("—", muted: true);
+        var count = new StackPanel { Orientation = Orientation.Horizontal };
+        count.Children.Add(Ui.Icon("IconBoltGeo", Ui.Theme("TextMuted"), 13, new Thickness(0, 0, 4, 0)));
+        count.Children.Add(AccountText(Number(entry.SkillCount), muted: true));
+        return count;
+    }
+
     private static void RenderDirectory(StackPanel body, ActivityDirectoryEntry[] entries, bool chats,
-        bool weekly, bool hasWeekly, ActivityDirectoryState state, Action redraw, Action<string> open, string? scope, bool summary)
+        bool weekly, bool hasWeekly, ActivityDirectoryState state, Action redraw, Action<string> open, string? scope, bool summary,
+        string? selectedSkill = null, Action? clearSkill = null)
     {
         var entity = chats ? "chat" : "proyecto";
+        var filtered = selectedSkill is not null;
         var ordered = state.Order switch
         {
             DirectoryOrder.Quota => entries.OrderByDescending(e => e.Total).ThenByDescending(e => e.Last),
@@ -56,27 +90,41 @@ internal static partial class HierarchyRenderer
         var maximum = entries.Max(e => e.Total) ?? 0;
 
         var head = new DockPanel { Margin = new Thickness(6, 8, 6, 12) };
-        var price = new StackPanel { Orientation = Orientation.Horizontal, ToolTip = "Costo estimado de todos los prompts de la ventana a precios de API." };
+        var price = new StackPanel { Orientation = Orientation.Horizontal, ToolTip = filtered
+            ? "Costo estimado de los prompts coincidentes a precios de API. Incluye todo el prompt."
+            : "Costo estimado de todos los prompts de la ventana a precios de API." };
         price.Children.Add(Ui.Icon("IconDollarGeo", Ui.Theme("TextMuted"), 16, new Thickness(0, 0, 5, 0)));
         var api = AccountText("Equivalente API", muted: true);
         api.Margin = new Thickness(0, 0, 7, 0);
         price.Children.Add(api);
         price.Children.Add(AccountText(TotalPrice(entries), bold: true));
         DockPanel.SetDock(price, Dock.Right);
-        if (!summary) head.Children.Add(price);
-        head.Children.Add(Ui.Icon(chats ? "IconChatGeo" : "IconFolderGeo", Ui.Theme("TextMuted"), 16, new Thickness(0, 0, 7, 0)));
+        if (!summary || filtered) head.Children.Add(price);
+        var titles = new WrapPanel();
+        var title = new DockPanel { VerticalAlignment = VerticalAlignment.Center };
+        title.Children.Add(Ui.Icon(chats ? "IconChatGeo" : "IconFolderGeo", Ui.Theme("TextMuted"), 16, new Thickness(0, 0, 7, 0)));
         var heading = AccountText(CountLabel(entries.Length, entity) + (scope is null ? "" : " · " + scope), bold: true);
         heading.FontSize = 15;
         heading.ToolTip = heading.Text;
-        head.Children.Add(heading);
+        title.Children.Add(heading);
+        titles.Children.Add(title);
+        if (selectedSkill is not null && clearSkill is not null)
+            titles.Children.Add(ClearDirectorySkill(selectedSkill, clearSkill));
+        head.Children.Add(titles);
         body.Children.Add(head);
+        if (filtered)
+        {
+            var explanation = Meta("Cuota y API de los prompts coincidentes");
+            explanation.Margin = new Thickness(6, 0, 6, 4);
+            body.Children.Add(explanation);
+        }
 
         var table = new StackPanel();
         body.Children.Add(table);
         var layout = -1;
         void Draw(double width)
         {
-            var next = width < 510 ? 0 : width < 735 ? 1 : 2;
+            var next = width < 510 ? 0 : width < 720 ? 1 : width < 845 ? 2 : 3;
             if (layout == next) return;
             layout = next;
             table.Children.Clear();
@@ -84,8 +132,9 @@ internal static partial class HierarchyRenderer
             Grid Line(int height)
             {
                 var line = new Grid { MinHeight = height, Margin = new Thickness(6, 0, 6, 0) };
-                foreach (var pixels in new[] { layout == 2 ? 128 : 104, -1, layout < 2 ? 0 : 82, layout < 2 ? 0 : 94,
-                            layout < 1 ? 0 : 94, layout == 2 ? 88 : 72, 22 })
+                foreach (var pixels in new[] { layout >= 2 ? 128 : 104, -1, layout < 2 ? 0 : 82,
+                            layout < 2 ? 0 : filtered ? 115 : 74, layout < 3 ? 0 : 94,
+                            layout < 1 ? 0 : 94, layout >= 2 ? 88 : 72, 22 })
                     line.ColumnDefinitions.Add(new ColumnDefinition { Width = pixels < 0 ? new GridLength(1, GridUnitType.Star) : new GridLength(pixels) });
                 return line;
             }
@@ -107,13 +156,16 @@ internal static partial class HierarchyRenderer
             }
             Sort(0, DirectoryOrder.Quota, weekly ? "Semanal" : "Cuota 5 h", "Ordenar por mayor uso");
             SetCell(header, AccountText(chats ? "Chat" : "Proyecto", muted: true), 1);
-            if (layout == 2)
+            if (layout >= 2)
             {
                 SetCell(header, AccountText("Prompts", muted: true), 2, true);
-                SetCell(header, AccountText("Tokens", muted: true), 3, true);
+                var skillColumn = AccountText(filtered ? "Origen" : "Skills", muted: true);
+                skillColumn.ToolTip = filtered ? "Origen de la skill en los prompts coincidentes." : "Cantidad de skills distintas con carga registrada.";
+                SetCell(header, skillColumn, 3, true);
             }
-            if (layout > 0) Sort(4, DirectoryOrder.Api, "API · USD", "Ordenar por costo API");
-            Sort(5, DirectoryOrder.Recent, "Último", "Ordenar por actividad más reciente");
+            if (layout >= 3) SetCell(header, AccountText("Tokens", muted: true), 4, true);
+            if (layout > 0) Sort(5, DirectoryOrder.Api, "API · USD", "Ordenar por costo API");
+            Sort(6, DirectoryOrder.Recent, "Último", "Ordenar por actividad más reciente");
             table.Children.Add(WindowLine(header));
             foreach (var entry in page)
             {
@@ -134,22 +186,27 @@ internal static partial class HierarchyRenderer
                 name.Children.Add(AccountText(entry.Title, bold: true));
                 var description = chats ? string.Join(" / ", entry.Models)
                     : CountLabel(entry.Chats, "chat") + (entry.LatestChat is null ? "" : " · " + entry.LatestChat.ReplaceLineEndings(" "));
-                var sub = new List<string>();
-                if (description.Length > 0) sub.Add(description);
-                if (layout < 2 || sub.Count == 0) sub.Add(CountLabel(entry.Prompts, "prompt"));
+                var skillText = filtered ? entry.SkillOrigin : CountLabel(entry.SkillCount, "skill");
                 var priceText = Money(entry.Cost) + (entry.PartialCost ? "*" : "");
-                if (layout == 0) sub.Add(priceText);
-                var detail = AccountText(string.Join(" · ", sub), muted: true);
-                detail.Margin = new Thickness(0, 2, 0, 0);
-                name.Children.Add(detail);
+                if (layout < 2)
+                {
+                    var sub = CountLabel(entry.Prompts, "prompt") + " · " + skillText + (layout == 0 ? " · " + priceText : "");
+                    var details = AccountText(sub, muted: true);
+                    details.TextWrapping = TextWrapping.Wrap;
+                    details.Margin = new Thickness(0, 2, 0, 0);
+                    name.Children.Add(details);
+                }
+                if (layout > 0 && description.Length > 0)
+                    name.Children.Add(AccountText(description, muted: true));
                 SetCell(line, name, 1);
                 var tokens = entry.Tokens is { } n ? ShortNumber(n) + (entry.PartialTokens ? "*" : "") : "—";
-                if (layout == 2)
+                if (layout >= 2)
                 {
                     SetCell(line, AccountText(Number(entry.Prompts)), 2, true);
-                    SetCell(line, AccountText(tokens), 3, true);
+                    SetCell(line, DirectorySkillCell(entry, filtered), 3, true);
                 }
-                if (layout > 0) SetCell(line, AccountText(priceText.TrimStart('$')), 4, true);
+                if (layout >= 3) SetCell(line, AccountText(tokens), 4, true);
+                if (layout > 0) SetCell(line, AccountText(priceText.TrimStart('$')), 5, true);
                 var date = new StackPanel { HorizontalAlignment = HorizontalAlignment.Right };
                 var last = entry.Last?.ToLocalTime();
                 date.Children.Add(AccountText(last?.ToString("HH:mm", Locale) ?? "—"));
@@ -159,11 +216,12 @@ internal static partial class HierarchyRenderer
                     day.TextAlignment = TextAlignment.Right;
                     date.Children.Add(day);
                 }
-                SetCell(line, date, 5);
-                SetCell(line, Ui.Icon("IconChevronRightGeo", Ui.Theme("TextMuted"), 14), 6, true);
+                SetCell(line, date, 6);
+                SetCell(line, Ui.Icon("IconChevronRightGeo", Ui.Theme("TextMuted"), 14), 7, true);
                 var link = AccountLink(line, $"Abrir {entity} {entry.Title}", () => { if (entry.Id is { } id) open(id); });
-                link.IsEnabled = !string.IsNullOrEmpty(entry.Id);
-                var hint = DirectoryHint(entry, chats, !weekly && hasWeekly, priceText, tokens);
+                link.IsEnabled = entry.Id is not null && (!chats || entry.Id.Length > 0);
+                var hint = DirectoryHint(entry, chats, !filtered && !weekly && hasWeekly, priceText, tokens)
+                    + Environment.NewLine + (filtered ? $"{selectedSkill} · {skillText}" : skillText);
                 link.ToolTip = hint;
                 AutomationProperties.SetHelpText(link, hint);
                 table.Children.Add(WindowLine(link));

@@ -2,6 +2,7 @@
 // Pure, read-only parser independent of UI and attribution rules.
 
 import { loadAppConfig } from '../../shared/config.mjs';
+import { skillFromPath } from '../../shared/skill-usage.mjs';
 
 function readVarint(buf, pos) {
   let value = 0n;
@@ -211,7 +212,20 @@ export function parseTrajectoryMeta(blob) {
   };
 }
 
-export function parseStepMetadata(blob) {
+// Field 4 holds the tool invocation. Never search the response payload for
+// skill names: file lists, code samples and edits also contain those paths.
+function readFileSkill(fields) {
+  const raw = fields.find(item => item.field === 4 && item.wire === 2)?.buf;
+  if (!raw || raw.length > 16384 || !raw.includes('read_file')) return null;
+  const tool = decodeFields(raw);
+  if (tool?.find(item => item.field === 2 && item.wire === 2)?.buf.toString('utf8') !== 'read_file') return null;
+  const args = tool.find(item => item.field === 3 && item.wire === 2)?.buf;
+  if (!args) return null;
+  try { return skillFromPath(JSON.parse(args.toString('utf8'))?.Path); }
+  catch { return null; }
+}
+
+export function parseStepMetadata(blob, checkSkill = false) {
   const fields = decodeFields(blob);
   if (!fields) return null;
 
@@ -255,7 +269,9 @@ export function parseStepMetadata(blob) {
     }
   }
 
+  const skill = checkSkill ? readFileSkill(fields) : null;
   return {
+    ...(skill ? { skill } : {}),
     createdAtMs,
     completedAtMs,
     modelEnum,

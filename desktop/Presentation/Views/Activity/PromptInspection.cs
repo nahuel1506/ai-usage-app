@@ -22,6 +22,7 @@ internal sealed class PromptInspection(InteractionRow row, QuotaAvailability quo
     internal bool HasNext => index + 1 < count;
     internal string Duration => row.Duration;
     internal string Tokens => row.TokensShort;
+    internal PromptSkill[] Skills => row.Skills;
     internal string? CostShare => periodCost is > 0 && row.CostUsd is { } cost ? Percent(100 * cost / periodCost.Value) : null;
     internal string Cost => row.CostUsd is null ? "—" : $"US{Money(row.CostUsd)}" + (row.PartialCost ? " · parcial" : "");
     internal IEnumerable<PromptCostPart> Parts => row.CostUsd.HasValue ? CostParts(row.ApiCost) : [];

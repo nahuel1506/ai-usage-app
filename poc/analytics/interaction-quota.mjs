@@ -1,3 +1,5 @@
+import { antigravityRequestPool } from '../shared/quota-pool.mjs';
+export { antigravityRequestPool };
 
 const WINDOWS = [300, 10080];
 const BEFORE_MS = 180_000;
@@ -63,11 +65,6 @@ export function quotaObservations(history, live, until, options = {}) {
   for (const sample of live) pushWindow(sample);
   for (const [minutes, samples] of series) series.set(minutes, dedupeSortedSamples(samples, false));
   return series;
-}
-
-export function antigravityRequestPool(req, turn) {
-  const model = req.model ?? (turn?.models?.length === 1 ? turn.models[0] : '');
-  return /gemini/i.test(model) ? 'gemini' : /claude|gpt/i.test(model) ? 'claude_gpt' : null;
 }
 
 function buildTurnIndex(history) {

@@ -14,6 +14,7 @@ public partial class PromptInspectorView : UserControl
         Next.IsEnabled = prompt.HasNext;
         Stamp.Text = prompt.Stamp;
         Stamp.ToolTip = prompt.TimeHint;
+        RenderSkills(prompt);
         SetLimit(Five, FiveAmount, prompt.Five);
         SetLimit(Week, WeekAmount, prompt.Week);
         Limits.Visibility = Five.Visibility == Visibility.Visible || Week.Visibility == Visibility.Visible
@@ -25,6 +26,40 @@ public partial class PromptInspectorView : UserControl
         AddMetric(Metrics, "Duración", prompt.Duration);
         AddMetric(Metrics, "Tokens", prompt.Tokens);
         if (prompt.CostShare is { } share) AddMetric(Metrics, "Del costo API del período", share);
+    }
+
+    private void RenderSkills(PromptInspection prompt)
+    {
+        SkillEvents.Children.Clear();
+        SkillSection.Visibility = prompt.Skills.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        foreach (var skill in prompt.Skills)
+        {
+            var (origin, color) = skill.Origin switch
+            {
+                "manual" => ("Por vos", "AccentPrimary"),
+                "agent" => ("Agente", "AccentSecondary"),
+                _ => ("Sin definir", "TextMuted")
+            };
+            var evidence = skill.Evidence switch
+            {
+                "read" => "Lectura de SKILL.md",
+                "injected" => "Instrucciones cargadas por el proveedor",
+                "invoked" => "Invocación confirmada",
+                _ => "Carga registrada"
+            };
+            var at = skill.At.ToLocalTime();
+            var line = new DockPanel { Margin = new Thickness(0, 7, 0, 0),
+                ToolTip = $"{at:dd/MM HH:mm:ss} · {evidence}" + (skill.Origin == "agent" ? " · Origen inferido" : "") };
+            var clock = new TextBlock { Text = at.ToString("HH:mm:ss"), FontSize = 11, Margin = new Thickness(0, 2, 8, 0) };
+            clock.SetResourceReference(ForegroundProperty, "TextMuted");
+            line.Children.Add(clock);
+            var source = new TextBlock { Text = origin, FontSize = 12, Margin = new Thickness(6, 0, 0, 0) };
+            source.SetResourceReference(ForegroundProperty, color);
+            DockPanel.SetDock(source, Dock.Right);
+            line.Children.Add(source);
+            line.Children.Add(new TextBlock { Text = skill.Name, FontSize = 12, TextWrapping = TextWrapping.Wrap });
+            SkillEvents.Children.Add(line);
+        }
     }
 
     private static void SetLimit(StackPanel panel, TextBlock value, PromptLimit? limit)

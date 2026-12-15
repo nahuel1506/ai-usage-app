@@ -88,14 +88,23 @@
                         <TextBlock x:Name="ChatPromptsHeading" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
                     </StackPanel>
                 </Grid>
+                <Button x:Name="ClearSkill" Style="{StaticResource SubtleAccentButton}" Visibility="Collapsed"
+                        HorizontalAlignment="Left" Margin="0,0,0,6" Padding="7,3" ToolTip="Quitar filtro de skill"
+                        AutomationProperties.Name="Quitar filtro de skill">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Style="{StaticResource ChatActionIcon}" Data="{StaticResource IconBoltGeo}"/>
+                        <TextBlock x:Name="SkillFilterName" Margin="6,0" MaxWidth="220" TextTrimming="CharacterEllipsis"/>
+                        <Path Style="{StaticResource ChatActionIcon}" Data="{StaticResource IconWinCloseGeo}" Width="10" Height="10"/>
+                    </StackPanel>
+                </Button>
                 <Grid x:Name="PromptSearch" Margin="0,0,0,8" Visibility="Collapsed">
                     <TextBox x:Name="SearchBox" TextChanged="SearchInteractions" PreviewKeyDown="SearchKey" Padding="28,6,26,6" FontSize="12"
-                             ToolTip="Buscar en mensajes, modelos y niveles de esfuerzo" AutomationProperties.Name="Buscar por mensaje, modelo o esfuerzo"/>
+                             ToolTip="Buscar en mensajes, modelos, esfuerzo y skills" AutomationProperties.Name="Buscar por mensaje, modelo, esfuerzo o skill"/>
                     <Viewbox Width="12" Height="12" HorizontalAlignment="Left" VerticalAlignment="Center" Margin="10,0,0,0" IsHitTestVisible="False">
                         <Path Width="16" Height="16" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.6" StrokeStartLineCap="Round"
                               Data="{StaticResource IconSearchGeo}"/>
                     </Viewbox>
-                    <TextBlock Text="Buscar por mensaje, modelo o esfuerzo…" FontSize="12" Foreground="{DynamicResource TextMuted}"
+                    <TextBlock Text="Buscar mensaje, modelo, esfuerzo o skill…" FontSize="12" Foreground="{DynamicResource TextMuted}"
                                HorizontalAlignment="Left" VerticalAlignment="Center" Margin="28,0,0,0" IsHitTestVisible="False">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock">
@@ -180,6 +189,25 @@
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
+                        <DataGridTemplateColumn x:Name="PromptSkillsColumn" Header="Skills" SortMemberPath="SkillCount"
+                                                Width="68" HeaderStyle="{StaticResource PromptQuotaHeader}" Visibility="Collapsed">
+                            <DataGridTemplateColumn.CellTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" ToolTip="{Binding SkillHint}">
+                                        <Path x:Name="Bolt" Data="{StaticResource IconBoltGeo}" Width="14" Height="14"
+                                              Stroke="{DynamicResource TextMuted}" StrokeThickness="1.4" Margin="0,0,4,0"/>
+                                        <TextBlock x:Name="Hits" Style="{StaticResource PromptNumber}" Text="{Binding SkillCount}"/>
+                                    </StackPanel>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding SkillCount}" Value="0">
+                                            <Setter TargetName="Bolt" Property="Visibility" Value="Collapsed"/>
+                                            <Setter TargetName="Hits" Property="Text" Value="—"/>
+                                            <Setter TargetName="Hits" Property="Foreground" Value="{DynamicResource TextMuted}"/>
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
+                                </DataTemplate>
+                            </DataGridTemplateColumn.CellTemplate>
+                        </DataGridTemplateColumn>
                         <DataGridTextColumn x:Name="PromptTokensColumn" Header="Tokens" Binding="{Binding TokensShort}" SortMemberPath="TotalTokens"
                                             Width="98" ElementStyle="{StaticResource PromptNumber}" HeaderStyle="{StaticResource PromptQuotaHeader}"/>
                         <DataGridTextColumn x:Name="PromptDurationColumn" Header="Duración" local:Ui.HeaderIcon="{StaticResource IconClockGeo}"
@@ -211,6 +239,7 @@
             <act:PromptInspectorView x:Name="Inspector" Grid.Column="1" Visibility="Collapsed"/>
         </Grid>
         <StackPanel x:Name="ChatModels"/>
+        <StackPanel x:Name="ChatSkills"/>
         <TextBlock x:Name="Legend" Style="{StaticResource Meta}" Margin="6,10,0,0" TextWrapping="Wrap"/>
     </StackPanel>
 </UserControl>

@@ -12,10 +12,11 @@ Aplicación de escritorio **local-first** para Windows que monitorea en vivo el 
   - **Codex:** consulta cuota oficial en vivo (`5 horas` y `Semanal`) vía `codex app-server` (`account/rateLimits/read`) y analiza rollouts locales (`.jsonl` / `.jsonl.zst`) con caché incremental.
   - **Antigravity:** consulta la cuota con `agy usage --json` agrupando por pool (`Gemini` y `Claude/GPT`, ventanas de `5 horas` y `Semanal`) y lee las bases locales de `~/.gemini/antigravity/conversations/*.db` en modo solo lectura.
   - **Claude Code:** consulta cuota oficial (`5 horas` y `Semanal`) mediante el bridge de `statusLine` y lee los historiales JSONL locales sin tocar credenciales ni tokens de sesión.
-- **Equivalente teórico de API con tarifas oficiales:**
+- **Equivalente API en USD**
   - Calcula el costo equivalente por **llamada**, por **pregunta**, por **sesión** y en ventanas de **24 h · 7 días · 30 días**.
-  - Respeta la semántica exacta de tokens por proveedor (entrada inclusiva vs. exclusiva de caché, razonamiento incluido en salida) y aplica **tramos de contexto largo** (`> 272k` en OpenAI y `> 200k` en Gemini / Claude) llamada por llamada.
-  - Calcula **ahorro real por prompt caching**, **cache hit rate (%)** y **alertas de desperdicio** (rotura de caché `< 50 %`, contexto largo y bucles de herramientas `> 15` pasos).
+  - Aplica la tarifa estándar por modelo y por solicitud. Separa entrada nueva, lectura y escritura de caché, y salida con razonamiento. El equivalente es una referencia para comparar actividad. El porcentaje de suscripción y la factura real pueden seguir reglas diferentes.
+  - El contexto largo se evalúa en cada llamada. Por ejemplo, el umbral es de 272.000 tokens de entrada en Astra 6.2 y 6.3, 200.000 en Gemini 3.1 Pro y 100.000 en Claude Haiku 5.5. El catálogo registra las excepciones por modelo.
+  - Calcula el ahorro teórico por lectura de caché, la proporción de entrada reutilizada y las alertas de desperdicio.
   - **Sincronización automática cada 24 h** del catálogo público de precios en segundo plano, con tarifas oficiales fechadas como base prioritaria.
 ## Vistas de la aplicación
 
@@ -38,6 +39,14 @@ Podés plegar la barra principal para ganar espacio. El directorio permanece abi
 Dentro de un **chat**, elegí un período en la franja superior o usá **Todo el historial** para consultar todas las fechas. La lista muestra seis prompts por página, con el modelo, el esfuerzo, la duración y, cuando hay lecturas, el estado de medición y la cuota del período elegido. Usá la lupa para buscar por mensaje, modelo o esfuerzo. Hacé clic en una fila o presioná Enter para consultar las cuotas disponibles, la duración, las llamadas, el contexto máximo, la caché y el equivalente API del prompt. Podés recorrer los demás prompts sin cerrar el detalle.
 
 **Modelos y esfuerzo** agrupa todos los prompts del período o del historial que elegiste, aunque busques un mensaje o cambies de página. La duración media usa los tiempos registrados. La mediana de cuota por prompt solo incluye mediciones completas.
+
+Debajo de **Modelos y esfuerzo**, **Skills usadas** cuenta una vez cada skill por prompt, incluidas las de agentes vinculados. En **Todos los proyectos** muestra en cuántos proyectos se usó cada una. Dentro de un proyecto muestra en cuántos chats. Si el agente carece de lecturas de cuota se usa la actividad de calendario disponible de los últimos 30 días.
+
+Elegí una skill para seguirla desde un proyecto hasta los prompts donde se cargó. El listado y los modelos del directorio se recalculan con esos prompts. La cuota y el equivalente API corresponden a los prompts completos y pueden aparecer en varias skills. La cabecera y la tabla de skills conservan los totales del período. Al cambiar de ventana en el directorio, el filtro se conserva si hay coincidencias.
+
+Dentro del chat, el filtro afecta solo a la lista de prompts. También podés buscar por nombre de skill con la lupa. El inspector muestra hora, nombre y origen. Usá la × para quitar el filtro o cambiá de período.
+
+**Por vos** indica un pedido explícito asociado a una carga. **Agente** es una inferencia cuando el historial permite detectar la carga sin un pedido explícito. **Sin definir** indica que falta contexto. El lector busca invocaciones, instrucciones cargadas o lecturas de archivos de skills instaladas. Las menciones por sí solas quedan fuera. Puede faltar una skill reutilizada de un turno anterior o una carga sin evidencia en el registro. La detección tampoco demuestra que se haya seguido cada instrucción de la skill.
 
 ### Cómo interpretar el consumo
 
@@ -146,7 +155,7 @@ Compila el portable de Windows x64 en una carpeta temporal, valida su tamaño (l
 Las pruebas de interfaz requieren Windows y el SDK de .NET 10. Usan datos ficticios y no inician los agentes.
 
 ```powershell
-node --test poc/activity-windows.test.mjs poc/analysis-scopes.test.mjs poc/model-history.test.mjs poc/measurements.test.mjs poc/poc.test.mjs poc/antigravity.test.mjs poc/claude.test.mjs poc/pricing.test.mjs poc/architecture.test.mjs
+node --test poc/activity-windows.test.mjs poc/analysis-scopes.test.mjs poc/model-history.test.mjs poc/measurements.test.mjs poc/poc.test.mjs poc/antigravity.test.mjs poc/claude.test.mjs poc/pricing.test.mjs poc/architecture.test.mjs poc/skill-usage.test.mjs
 python -B -m unittest -v poc/test_benchmarks.py poc/test_optimization.py poc/test_lab_snapshot.py poc/test_laboratory.py poc/test_lab_preview.py
 dotnet run --project tests/QuotaLab.UiChecks -c Release
 ```

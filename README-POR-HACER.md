@@ -1,6 +1,6 @@
 # Por hacer · Cuota y equivalente de API
 
-**Estado al 12 de diciembre de 2026** · Auditoría terminada sobre [7348d54](https://github.com/nahuel1506/ai-usage-app/commit/7348d540a55c5cb0b2e1f89fd0c92f4a0e05c9a3). Las correcciones de abajo quedan pendientes. Primero conviene resolver los puntos 1 a 3 y repetir las mediciones antes de cambiar la calibración.
+**Estado al 15 de diciembre de 2026** · Se corrigió la selección de tarifas del punto 1. La auditoría original sobre [7348d54](https://github.com/nahuel1506/ai-usage-app/commit/7348d540a55c5cb0b2e1f89fd0c92f4a0e05c9a3) queda al final como referencia histórica. Los puntos 2 a 6 siguen pendientes.
 
 ## Retomar desde otra computadora
 
@@ -16,16 +16,16 @@ git switch main
 git pull --ff-only origin main
 ```
 
-Podés reproducir el error de tarifa sin conectar una cuenta. Los resultados agregados de la auditoría se incluyen al final. Git no transporta historiales locales, sesiones, claves ni conversaciones. Para comparar la cobertura en otro equipo, usá el mismo conjunto de lecturas antes y después de cada cambio en ese equipo.
+Podés verificar la corrección sin conectar una cuenta. Los resultados agregados de la auditoría se incluyen al final. Git no transporta historiales locales, sesiones, claves ni conversaciones. Para comparar la cobertura en otro equipo, usá el mismo conjunto de lecturas antes y después de cada cambio en ese equipo.
 
 ## Pendientes en orden de prioridad
 
 ### 1. Corregir el precio de GPT-6.3 Astra y la selección de tarifas
 
-- [ ] Agregar la entrada exacta y sus tarifas de contexto largo a [pricing.json](config/pricing.json). Revisar las expresiones de las otras familias para que una versión nueva no herede silenciosamente un precio antiguo.
-- [ ] En [pricing.mjs](poc/analytics/pricing.mjs), respetar la vigencia por fecha y priorizar la coincidencia exacta verificada. Conservar los umbrales de contexto al consultar el catálogo externo. Identificar las tarifas aproximadas o ausentes.
-- [ ] Agregar pruebas en [pricing.test.mjs](poc/pricing.test.mjs) para 6.3, 6.2, la versión base, un modelo desconocido y solicitudes de 272.000 y 272.001 tokens de entrada.
-- [ ] Recalcular el histórico al refrescar y comprobar la invalidación de [la caché de Benchmarks](desktop/Modules/Pricing/BenchmarkApiCostCache.cs). Verificar que Chats, Mi plan y Benchmarks coincidan para las mismas llamadas.
+- [x] Registrar la versión exacta y sus tarifas de contexto largo en [pricing.json](config/pricing.json). Evitar que las versiones futuras hereden el precio base.
+- [x] Respetar la vigencia y los umbrales del catálogo incluido en [pricing.mjs](poc/analytics/pricing.mjs). Dejar sin precio las llamadas con datos de tarifa insuficientes.
+- [x] Agregar pruebas en [pricing.test.mjs](poc/pricing.test.mjs) para 6.3, 6.2, la versión base, un modelo desconocido y solicitudes de 272.000 y 272.001 tokens de entrada.
+- [x] Recalcular el histórico, verificar la invalidación de [la caché de Benchmarks](desktop/Modules/Pricing/BenchmarkApiCostCache.cs) y contrastar el mismo caso en Chats, Mi plan y Benchmarks.
 
 **Caso de control sin datos privados**
 
@@ -33,7 +33,7 @@ Podés reproducir el error de tarifa sin conectar una cuenta. Los resultados agr
 node --input-type=module -e "import {priceRequest} from './poc/analytics/pricing.mjs';console.log(priceRequest({input_tokens:100000,cached_input_tokens:90000,output_tokens:1000},'gpt-6.3-astra',{provider:'codex',at:Date.parse('2026-12-12T14:00:00Z')}).usd)"
 ```
 
-Con el catálogo incluido en la versión auditada da **USD 0,24**. Con la tarifa Standard corregida debería dar **USD 0,156** por 10.000 tokens nuevos, 90.000 de caché y 1.000 de salida.
+La versión auditada daba **USD 0,24**. Con la tarifa Standard corregida da **USD 0,156** por 10.000 tokens nuevos, 90.000 de caché y 1.000 de salida.
 
 ### 2. Recuperar el historial sin releerlo entero en cada consulta
 

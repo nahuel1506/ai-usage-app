@@ -120,6 +120,10 @@ function quotaProjects(window, records, prompts, shortByTurn) {
       session, title, ...totals(rows),
       items: rows.map(row => {
         const prompt = promptForWindow(prompts.get(row.reference), window.pool);
+        const skills = prompt.skills?.filter(skill => {
+          const time = Date.parse(skill.at);
+          return time >= window.start && time < window.end;
+        });
         const usage = row.usage ?? prompt.usage?.();
         const price = usage?.apiCost;
         const weeks = weekRecords.map((m, i) => ({ impact: m.get(row.reference), period: weekly[i] }))
@@ -131,6 +135,7 @@ function quotaProjects(window, records, prompts, shortByTurn) {
           reference: row.reference,
           at: new Date(prompt.time).toISOString(),
           preview: prompt.preview || 'Prompt sin vista previa',
+          skills: skills?.length ? skills : undefined,
           model: prompt.model, effort: prompt.effort, steps: usage?.observedRequests ?? prompt.steps,
           tokens: usage ? usage.tokenSamples ? usage.tokensObserved : null : prompt.tokens,
           tokenSamples: usage?.tokenSamples,

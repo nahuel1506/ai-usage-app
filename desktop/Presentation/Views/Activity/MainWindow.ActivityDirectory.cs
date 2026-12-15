@@ -23,6 +23,7 @@ public partial class MainWindow
         activityWindowScale = window;
         var selection = hierarchySelections[activeProvider];
         var origin = selection.HistoryOrigin;
+        var skill = selection.Directory.SelectedSkill;
         selection.ResetAll();
         if (IsSingleChatSelected())
         {
@@ -43,6 +44,7 @@ public partial class MainWindow
                 selection.ChangeWindow(HierarchyRenderer.IsCurrent(match));
             }
         }
+        if (!IsSingleChatSelected()) selection.Directory.SetSkill(skill);
         RenderActivityScopeTree(Current);
         RenderActivityContent();
     }
@@ -116,7 +118,7 @@ public partial class MainWindow
         var projectFilter = SelectedProjectFilter();
         if (!Current.QuotaFor(AggregatePool).Any)
         {
-            RenderChatsWithoutQuota(projectFilter);
+            RenderChatsWithoutQuota(projectFilter, ScopedWeeks(period));
             return;
         }
         AggregateUi.UsageHierarchyEmpty.Text = "Todavía no hay ventanas registradas en este período.";
@@ -141,15 +143,36 @@ public partial class MainWindow
         RenderAccountQuotaKpi(minutes);
     }
 
-    private void RenderChatsWithoutQuota(string? project)
+    private void RenderChatsWithoutQuota(string? project, IEnumerable<JsonElement> weeks)
     {
         activityWindows.Remove(activeProvider);
         AggregateUi.LatestReadingNote.Text = "Sin lecturas de cuota. Podés consultar el historial de cada chat.";
         AggregateUi.LatestReadingNote.Visibility = VisibleWhen(Current.AvailableSessions.Length > 0);
         var panel = AggregateUi.UsageHierarchyPanel;
         panel.Children.Clear();
-        foreach (var session in Current.AvailableSessions.Where(s => project is null || s.ProjectReference == project)
-                     .OrderByDescending(s => s.UpdatedAt))
+        var directory = hierarchySelections[activeProvider].Directory;
+        var sessions = Current.AvailableSessions.Where(s => project is null || s.ProjectReference == project).ToArray();
+        var prompts = CalendarSkillPrompt.Collect(weeks, sessions);
+        var skills = SkillUsage.Combine(prompts.GroupBy(p => project is null ? p.Project : p.Session)
+            .SelectMany(g => SkillUsage.Rank(g.SelectMany(p => p.Skills))));
+        var selected = directory.ResolveSkill(skills);
+        void SelectSkill(string? name)
+        {
+            directory.SetSkill(name == selected ? null : name);
+            RenderActivityDirectory();
+            ActivityUi.ActivityScroll.ScrollToTop();
+        }
+        var matches = prompts;
+        if (selected is not null)
+        {
+            matches = prompts.Where(p => p.Skills.Any(s => s.Name.Equals(selected, StringComparison.OrdinalIgnoreCase))).ToArray();
+            var ids = matches.Select(p => p.Session).ToHashSet();
+            sessions = sessions.Where(s => ids.Contains(s.Reference)).ToArray();
+            var clear = HierarchyRenderer.ClearDirectorySkill(selected, () => SelectSkill(null));
+            clear.HorizontalAlignment = HorizontalAlignment.Left;
+            panel.Children.Add(clear);
+        }
+        foreach (var session in sessions.OrderByDescending(s => s.UpdatedAt))
         {
             var row = new DockPanel();
             var date = new TextBlock { Text = session.UpdatedAt?.ToLocalTime().ToString("dd/MM HH:mm", Locale),
@@ -163,6 +186,16 @@ public partial class MainWindow
             System.Windows.Automation.AutomationProperties.SetName(open, session.Label);
             open.Click += (_, _) => OpenChatFromExplorer(session.Reference, AggregatePool);
             panel.Children.Add(open);
+        }
+        if (skills.Length > 0)
+        {
+            var models = AccountModelUsage.Group(matches.SelectMany(p => p.Items), weekly: true);
+            HierarchyRenderer.AccountModels(panel, models, directory.Models, RenderActivityDirectory, hasQuota: false,
+                scope: "Últimos 30 días");
+            var table = new StackPanel();
+            panel.Children.Add(table);
+            HierarchyRenderer.ChatSkills(table, skills, prompts.Count(p => p.Skills.Length > 0), prompts.Length,
+                directory.Skills, selected, SelectSkill, project is not null);
         }
         AggregateUi.UsageHierarchyEmpty.Text = Current.Detected ? "Todavía no hay chats registrados para esta selección."
             : providersChecked ? "Para ver tus chats, configurá un agente en Configuración → Agentes." : "Buscando agentes…";

@@ -15,7 +15,7 @@ namespace QuotaLab.Modules.Pricing;
 /// </summary>
 internal static class BenchmarkApiCostCache
 {
-    private const int SchemaVersion = 1;
+    private const int SchemaVersion = 2;
     private const int MaxCachedEntries = 2500;
 
     private sealed record CachedEntry(

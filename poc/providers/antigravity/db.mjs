@@ -19,13 +19,15 @@ import {
 import { mapConcurrent } from '../../shared/async.mjs';
 import { resolveAntigravityHome } from '../../shared/config.mjs';
 import { projectPath } from '../../shared/projects.mjs';
+import { addSkill, requestedSkills } from '../../shared/skill-usage.mjs';
+import { antigravityRequestPool } from '../../shared/quota-pool.mjs';
 
 const MAX_DBS = 256;
 const STAT_CONCURRENCY = 16;
 const STEP_USER_INPUT = 14;
 const STEP_PLANNER_RESPONSE = 15;
 const STEP_SUMMARY_CALL = 23;
-const STEP_INVOKE_SUBAGENT = 132;
+const STEP_TOOL = 132;
 const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
 function reference(salt, value) {
@@ -205,26 +207,22 @@ export function readConversationDb(dbPath, salt, includePreviews = false, home =
     const requests = new Map();
     const unknownStepModels = new Map();
     const subagentLinks = new Map();
+    const requestedByTurn = new Map();
     let malformed = 0;
     let firstTs = meta.startedAtMs ?? Infinity;
     let lastTs = meta.startedAtMs ?? -Infinity;
     let lastUserTurnKey = null;
     let latestTitle = null;
 
-    // Single-pass query for USER_INPUT (14), LLM-bearing steps (15, 23), and INVOKE_SUBAGENT (132 for parents).
-    // Avoids reading huge gen_metadata blobs and eliminates a second full table scan for subagent links.
-    const stepTypes = isSubagent
-      ? `${STEP_USER_INPUT}, ${STEP_PLANNER_RESPONSE}, ${STEP_SUMMARY_CALL}`
-      : `${STEP_USER_INPUT}, ${STEP_PLANNER_RESPONSE}, ${STEP_SUMMARY_CALL}, ${STEP_INVOKE_SUBAGENT}`;
-    const payloadExpr = !isSubagent && includePreviews
-      ? `CASE WHEN step_type IN (${STEP_USER_INPUT}, ${STEP_INVOKE_SUBAGENT}) THEN step_payload ELSE NULL END`
-      : !isSubagent
-        ? `CASE WHEN step_type = ${STEP_INVOKE_SUBAGENT} THEN step_payload ELSE NULL END`
-        : includePreviews
-          ? `CASE WHEN step_type = ${STEP_USER_INPUT} THEN step_payload ELSE NULL END`
-          : 'NULL';
-    const sql = `SELECT idx, step_type, status, metadata, ${payloadExpr} AS payload
-      FROM steps WHERE step_type IN (${stepTypes}) ORDER BY idx ASC`;
+    // User input is inspected transiently for explicit invocations even when
+    // previews are off. Field 4 already identifies file reads. Avoid loading
+    // their potentially large file contents or treating embedded UUIDs as links.
+    const fileRead = "instr(metadata, 'read_file') > 0";
+    const linkPayload = isSubagent ? '' : `OR (step_type = ${STEP_TOOL} AND NOT (${fileRead}))`;
+    const sql = `SELECT idx, step_type, status, metadata,
+      CASE WHEN step_type = ${STEP_USER_INPUT} ${linkPayload} THEN step_payload END AS payload
+      FROM steps WHERE step_type IN (${STEP_USER_INPUT}, ${STEP_PLANNER_RESPONSE}, ${STEP_SUMMARY_CALL})
+      OR (step_type = ${STEP_TOOL} ${isSubagent ? 'AND ' + fileRead : ''}) ORDER BY idx ASC`;
 
     let rows = [];
     try {
@@ -235,15 +233,24 @@ export function readConversationDb(dbPath, salt, includePreviews = false, home =
 
     for (const row of rows) {
       if (!row.metadata) continue;
-      if (row.step_type === STEP_INVOKE_SUBAGENT) {
-        if (!row.payload) continue;
-        const payloadBuf = Buffer.isBuffer(row.payload) ? row.payload : Buffer.from(row.payload);
-        if (payloadBuf.length < 36) continue;
-        const matches = payloadBuf.toString('latin1').match(UUID_RE);
-        if (!matches) continue;
-        const metaParsed = parseStepMetadata(row.metadata);
+      if (row.step_type === STEP_TOOL) {
+        const matches = row.payload?.length >= 36 ? Buffer.from(row.payload).toString('latin1').match(UUID_RE) : null;
+        if (row.payload && !matches) continue;
+        const metaParsed = parseStepMetadata(row.metadata, row.status === 3);
         const parentTurnId = metaParsed?.turnId;
         if (!parentTurnId) continue;
+        if (metaParsed.skill) {
+          const key = reference(salt, `${cascadeId}/${parentTurnId}`);
+          const turn = turns.get(key);
+          const requested = requestedByTurn.get(key);
+          const time = metaParsed.createdAtMs ?? metaParsed.completedAtMs;
+          if (turn && Number.isFinite(time)) {
+            const origin = isSubagent ? 'agent' : !requested ? 'unknown' : requested.has(metaParsed.skill) ? 'manual' : 'agent';
+            addSkill(turn, { name: metaParsed.skill, time, origin, evidence: 'read', pool: antigravityRequestPool(metaParsed) });
+          }
+          continue;
+        }
+        if (!matches) continue;
         for (const uuid of matches) {
           const lower = uuid.toLowerCase();
           if (lower !== cascadeId.toLowerCase() && !subagentLinks.has(lower)) {
@@ -271,7 +278,13 @@ export function readConversationDb(dbPath, salt, includePreviews = false, home =
         const rawTurnId = parsed.turnId || `user-${row.idx}`;
         const turnKey = reference(salt, `${cascadeId}/${rawTurnId}`);
         const sentAt = stepTime ?? meta.startedAtMs ?? (Number.isFinite(lastTs) ? lastTs : 0);
-        const fullText = includePreviews && row.payload ? parseUserText(row.payload) : undefined;
+        const input = row.payload ? parseUserText(row.payload) : undefined;
+        if (input && !isSubagent) {
+          const requested = requestedByTurn.get(turnKey) ?? new Set();
+          for (const name of requestedSkills(input)) requested.add(name);
+          requestedByTurn.set(turnKey, requested);
+        }
+        const fullText = includePreviews ? input : undefined;
         const preview = fullText
           ? (() => {
             const norm = fullText.slice(0, 240).replace(/\s+/g, ' ').trim();

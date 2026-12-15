@@ -3,6 +3,7 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Media;
 using QuotaLab.Core.Models;
+using QuotaLab.Modules.Analytics;
 using QuotaLab.Presentation.Shared;
 using static QuotaLab.Core.Formatting.Formatters;
 
@@ -14,12 +15,32 @@ internal sealed class ActivityDirectoryState
 {
     internal PaginatorState Entries { get; } = new(5);
     internal PaginatorState Models { get; } = new(8);
+    internal PaginatorState Skills { get; } = new(8);
+    internal string? SelectedSkill { get; private set; }
     internal DirectoryOrder Order { get; set; }
+
+    internal void SetSkill(string? name)
+    {
+        SelectedSkill = name;
+        Entries.Reset();
+        Models.Reset();
+    }
+
+    internal string? ResolveSkill(SkillUsage[] skills)
+    {
+        if (SelectedSkill is not null)
+        {
+            var match = skills.FirstOrDefault(s => s.Name.Equals(SelectedSkill, StringComparison.OrdinalIgnoreCase));
+            if (match is null) SetSkill(null);
+            else SelectedSkill = match.Name;
+        }
+        return SelectedSkill;
+    }
 
     internal void Reset()
     {
-        Entries.Reset();
-        Models.Reset();
+        SetSkill(null);
+        Skills.Reset();
     }
 }
 

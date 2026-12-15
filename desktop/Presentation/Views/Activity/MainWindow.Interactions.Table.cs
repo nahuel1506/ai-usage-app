@@ -16,6 +16,22 @@ public partial class MainWindow
     private List<InteractionRow> promptRows = [];
     private double? completePeriodCost;
 
+    private void ClearChatSkills()
+    {
+        ChatUi.ClearSkill.Visibility = Visibility.Collapsed;
+        ChatUi.ChatSkills.Children.Clear();
+    }
+
+    private void FilterBySkill(string? skill)
+    {
+        var directory = hierarchySelections[activeProvider].Directory;
+        directory.SetSkill(directory.SelectedSkill == skill ? null : skill);
+        Current.PromptsPager.Reset();
+        ChatUi.CloseInspector();
+        RenderInteractions();
+        ChatUi.ChatPromptsHeading.BringIntoView();
+    }
+
     private void SearchInteractions(object sender, TextChangedEventArgs e)
     {
         if (updatingSessionPicker || ChatUi.InteractionsGrid is null || Current.PendingSession is not null) return;
@@ -35,6 +51,7 @@ public partial class MainWindow
             if (ChatUi.ChatContent is null || ActivityUi.ChatState is null) return;
             ChatUi.ChatContent.Visibility = Visibility.Collapsed;
             ChatUi.ChatModels.Children.Clear();
+            ClearChatSkills();
             SyncAggregatePool();
             if (activeModalPrompt?.ChatRow is not null)
                 CloseInteractionDetail(this, new RoutedEventArgs());
@@ -73,23 +90,33 @@ public partial class MainWindow
         var useWeekly = !quota.HasFiveHours || (quota.HasWeekly && ActivityWindowMinutes == 10080);
         ChatUi.SetQuotaVisibility(quota.Any);
         ActivitySingleChatView.SetHeading(ChatUi.PromptQuotaColumn, useWeekly ? "Semanal" : "Cuota 5 h");
-        if (!quota.Any && interactionSortColumn == nameof(InteractionRow.Quota))
-        {
-            interactionSortColumn = nameof(InteractionRow.At);
-            interactionSortDirection = ListSortDirection.Descending;
-        }
         var block = RenderSessionQuota(state, quota, useWeekly, session);
 
         var activeBlock = state.SelectedChatBlock;
         var calendar = activeBlock is { CalendarWeek: true } ? CalendarTurnIds(activeBlock, session.Reference) : null;
         var rows = ChatPromptRows.Build(allTurns, pool, useWeekly, block, activeBlock, calendar);
+        var directory = hierarchySelections[activeProvider].Directory;
+        var skills = SkillUsage.Rank(rows);
+        var selectedSkill = directory.ResolveSkill(skills);
+        ChatUi.SetSkillVisibility(skills.Length > 0);
+        if ((!quota.Any && interactionSortColumn == nameof(InteractionRow.Quota)) ||
+            (skills.Length == 0 && interactionSortColumn == nameof(InteractionRow.SkillCount)))
+        {
+            interactionSortColumn = nameof(InteractionRow.At);
+            interactionSortDirection = ListSortDirection.Descending;
+        }
+        ChatUi.ClearSkill.Visibility = VisibleWhen(selectedSkill is not null);
+        ChatUi.SkillFilterName.Text = selectedSkill ?? "";
         if (Journey.RestorePrompts is { } restore && restore.Session == session.Reference)
         {
             state.PromptsPager.Page = restore.Page;
             Journey.RestorePrompts = null;
         }
         var query = ChatUi.SearchBox.Text.Trim();
-        var allRows = promptRows = OrderInteractions(query.Length == 0 ? rows : rows.Where(row => ChatPromptRows.Matches(row, query)));
+        var filtering = selectedSkill is not null || query.Length != 0;
+        var allRows = promptRows = OrderInteractions(!filtering ? rows : rows.Where(row =>
+            (selectedSkill is null || row.Skills.Any(skill => skill.Name.Equals(selectedSkill, StringComparison.OrdinalIgnoreCase))) &&
+            (query.Length == 0 || ChatPromptRows.Matches(row, query))));
         ChatUi.MaximumQuota = rows.Max(r => r.Quota.Attributed) ?? 1;
         RenderChatSummary(allRows, rows, session.Partial, quota.Any);
         RenderPromptPage();
@@ -100,8 +127,8 @@ public partial class MainWindow
         var through = state.CurrentInteractions.Date("through");
         var history = new Lazy<Dictionary<(string, string?), ModelQuotaHistory>>(
             () => ModelQuotaHistory.ForChat(allTurns, exactPool, useWeekly, through));
-        var pager = hierarchySelections[activeProvider].Directory.Models;
-        var scope = query.Length == 0 ? null : activeBlock is null ? "Todo el historial" : "Período completo";
+        var pager = directory.Models;
+        var scope = !filtering ? null : activeBlock is null ? "Todo el historial" : "Período completo";
         void RenderModels()
         {
             ChatUi.ChatModels.Children.Clear();
@@ -110,6 +137,8 @@ public partial class MainWindow
                     weekly: useWeekly, history: model => history.Value.GetValueOrDefault((model.Model, model.Effort)));
         }
         RenderModels();
+        HierarchyRenderer.ChatSkills(ChatUi.ChatSkills, skills, rows.Count(r => r.Skills.Length > 0),
+            rows.Length, directory.Skills, selectedSkill, FilterBySkill);
     }
 
     private void InspectPrompt(InteractionRow row)
@@ -208,7 +237,7 @@ public partial class MainWindow
         interactionSortDirection = interactionSortColumn == column
             ? interactionSortDirection == ListSortDirection.Descending ? ListSortDirection.Ascending : ListSortDirection.Descending
             : column is nameof(InteractionRow.At) or nameof(InteractionRow.Quota) or nameof(InteractionRow.DurationMs)
-                or nameof(InteractionRow.CostUsd) or nameof(InteractionRow.TotalTokens)
+                or nameof(InteractionRow.CostUsd) or nameof(InteractionRow.TotalTokens) or nameof(InteractionRow.SkillCount)
                 ? ListSortDirection.Descending : ListSortDirection.Ascending;
         interactionSortColumn = column;
         ReorderPrompts();
@@ -247,6 +276,7 @@ public partial class MainWindow
         nameof(InteractionRow.Quota) => SortRows(rows, row => row.Quota.Attributed),
         nameof(InteractionRow.DurationMs) => SortRows(rows, row => row.DurationMs),
         nameof(InteractionRow.CostUsd) => SortRows(rows, row => row.CostUsd),
+        nameof(InteractionRow.SkillCount) => SortRows(rows, row => row.SkillCount),
         nameof(InteractionRow.TotalTokens) => SortRows(rows, row => row.TokensShort == "—" ? (long?)null : row.TotalTokens),
         _ => SortRows(rows, row => row.At),
     };

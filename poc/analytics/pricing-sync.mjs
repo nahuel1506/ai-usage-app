@@ -13,6 +13,7 @@ const DEFAULT_URL = PRICING_CFG.catalogUrl;
 const MAX_AGE_MS = PRICING_CFG.syncIntervalHours * 60 * 60 * 1000;
 const FETCH_TIMEOUT_MS = PRICING_CFG.fetchTimeoutMs;
 const MAX_RESPONSE_BYTES = PRICING_CFG.maxResponseBytes;
+const CACHE_SCHEMA = 2;
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 function validRate(value) {
@@ -43,8 +44,8 @@ export function parseExternalPricingJson(raw) {
     const output = toPerMillion(entry.output_cost_per_token);
     if (input === null || output === null) continue;
 
-    const cacheRead = toPerMillion(entry.cache_read_input_token_cost) ?? Number((input * 0.1).toFixed(6));
-    const cacheWrite = toPerMillion(entry.cache_creation_input_token_cost) ?? 0;
+    const cacheRead = toPerMillion(entry.cache_read_input_token_cost);
+    const cacheWrite = toPerMillion(entry.cache_creation_input_token_cost);
 
     let longContext = null;
     const longIn = toPerMillion(entry.input_cost_per_token_above_200k_tokens);
@@ -53,8 +54,8 @@ export function parseExternalPricingJson(raw) {
       longContext = {
         threshold: 200_000,
         input: longIn,
-        cacheRead: toPerMillion(entry.cache_read_input_token_cost_above_200k_tokens) ?? Number((longIn * 0.1).toFixed(6)),
-        cacheWrite: toPerMillion(entry.cache_creation_input_token_cost_above_200k_tokens) ?? 0,
+        cacheRead: toPerMillion(entry.cache_read_input_token_cost_above_200k_tokens),
+        cacheWrite: toPerMillion(entry.cache_creation_input_token_cost_above_200k_tokens),
         output: longOut,
       };
     }
@@ -75,6 +76,8 @@ export async function readPricingCache(cachePath) {
   try {
     const raw = JSON.parse(await readFile(cachePath, 'utf8'));
     if (!raw || typeof raw !== 'object' || typeof raw.updatedAt !== 'string' || !raw.models) return null;
+    // The old synchronizer filled missing cache prices with guesses. Do not reuse them.
+    if (raw.source && raw.schemaVersion !== CACHE_SCHEMA) return null;
     return raw;
   } catch {
     return null;
@@ -121,6 +124,7 @@ export async function syncPricingCache(cachePath, options = {}) {
     if (Object.keys(models).length < 10) return existing;
 
     const payload = {
+      schemaVersion: CACHE_SCHEMA,
       updatedAt: new Date().toISOString(),
       source: url,
       modelCount: Object.keys(models).length,

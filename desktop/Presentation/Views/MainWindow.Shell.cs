@@ -295,6 +295,7 @@ public partial class MainWindow : Window
         };
         ChatUi.SortInteractionsRequested += SortInteractions;
         ChatUi.SearchInteractionsRequested += SearchInteractions;
+        ChatUi.ClearSkill.Click += (_, _) => FilterBySkill(null);
 
         PromptDetailModal.CloseInteractionDetailRequested += CloseInteractionDetail;
         PromptDetailModal.UseBenchmarkPromptRequested += UseBenchmarkPrompt;

@@ -24,6 +24,68 @@ import { claudeQuotaPoints } from './shared/quota-recordings.mjs';
 
 const execFileAsync = promisify(execFile);
 
+test('Claude reconoce Skill y Read confirmados aunque llegue la respuesta más tarde, sin guardar argumentos', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'claude-skill-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const dir = join(home, 'projects', 'demo');
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, 'a.jsonl');
+  const workspace = { fileCache: new Map() };
+  const salt = randomBytes(32);
+  let seq = 0;
+  const row = (type, content, extra = {}) => JSON.stringify({
+    type, sessionId: 'a', uuid: 'row-' + ++seq, cwd: '/demo',
+    timestamp: new Date(1795000000000 + seq * 1000).toISOString(),
+    message: { role: type, content }, ...extra,
+  }) + '\n';
+  const use = (id, skill) => ({ type: 'tool_use', name: 'Skill', id, input: { skill, args: 'private' } });
+  const result = (id, is_error = false) => ({ type: 'tool_result', tool_use_id: id, is_error, content: 'private' });
+  const call = use('s1', 'pruebas-primero');
+  await writeFile(file, row('user', '/pruebas-primero') +
+    row('assistant', [call, use('s2', 'fallida'), use('s3', '../inválida'), use('s4', 'sin-respuesta'),
+      { type: 'tool_use', name: 'Read', id: 'r1', input: { file_path: '/home/me/.claude/skills/revisar-codigo/SKILL.md' } },
+      { type: 'tool_use', name: 'Read', id: 'r2', input: { file_path: '/home/me/.claude/skills/ausente/SKILL.md' } },
+    ]) + row('assistant', [call]));
+  const before = await recentClaudeHistory(home, salt, false, workspace);
+  assert.equal([...before.turns.values()][0].skills, undefined);
+  await appendFile(file, row('user', '¿Qué hace revisar-codigo?') +
+    row('user', [result('s1'), result('s2', true), result('s3'), result('r1'), result('r2', true)]) +
+    row('user', [result('s1')]));
+  for (const previews of [false, true]) {
+    const history = await recentClaudeHistory(home, salt, previews, workspace);
+    const [a, b] = history.turns.values();
+    assert.equal(history.turns.size, 2);
+    assert.deepEqual(a.skills?.map(s => [s.name, s.origin, s.evidence]), [
+      ['pruebas-primero', 'manual', 'invoked'], ['revisar-codigo', 'agent', 'read'],
+    ]);
+    assert.equal(b.skills, undefined);
+    assert.doesNotMatch(JSON.stringify(a.skills), /private|home|SKILL\.md/);
+  }
+});
+
+test('un comando de Claude solo cuenta si hay una carga de la misma skill', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'claude-slash-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const dir = join(home, 'projects', 'demo');
+  await mkdir(dir, { recursive: true });
+  const lines = [
+    ['<command-message>implementar</command-message>\n<command-name>/implementar</command-name>', false],
+    [[{type: 'text', text: 'Base directory for this skill: /home/me/.claude/skills/implementar\n\ncontenido privado'}], true],
+    ['<command-name>/deploy</command-name>', false],
+    ['Base directory for this skill: /home/me/.claude/skills/otra', true],
+    ['¿Cómo uso /implementar?', false],
+  ];
+  await writeFile(join(dir, 'b.jsonl'), lines.map(([content, isMeta], i) => JSON.stringify({
+    type: 'user', isMeta, message: { content }, timestamp: new Date(1795000000000 + i * 1000).toISOString(),
+  })).join('\n'));
+  const history = await recentClaudeHistory(home, randomBytes(32), true);
+  const [a, b, c] = history.turns.values();
+  assert.equal(history.turns.size, 3);
+  assert.deepEqual(a.skills, [{ name: 'implementar', time: 1795000001000, origin: 'manual', evidence: 'injected' }]);
+  assert.equal(b.skills, undefined);
+  assert.equal(c.skills, undefined);
+});
+
 test('parseClaudeAuthStatus extrae estado de sesión, plan y configDirectory sin leer credenciales', () => {
   const parsed = parseClaudeAuthStatus(JSON.stringify({
     loggedIn: true,
@@ -151,7 +213,8 @@ test('recentClaudeHistory lee proyectos JSONL de Claude Code, deduplica chunks d
             { type: 'thinking', thinking: 'Checking complexity...' },
             { type: 'text', text: 'Listo.' },
           ],
-          usage: { input_tokens: 1000, cache_read_input_tokens: 50000, cache_creation_input_tokens: 2000, output_tokens: 400 },
+          usage: { input_tokens: 1000, cache_read_input_tokens: 50000, cache_creation_input_tokens: 2000,
+            cache_creation: { ephemeral_1h_input_tokens: 500, ephemeral_5m_input_tokens: 1500 }, output_tokens: 400 },
         },
       }),
     ].join('\n');
@@ -178,8 +241,8 @@ test('recentClaudeHistory lee proyectos JSONL de Claude Code, deduplica chunks d
     assert.equal(priced.available, true);
     assert.equal(priced.freshInputTokens, 1000);
     assert.equal(priced.contextTokens, 53000);
-    // Expected: (1000*3 + 50000*0.3 + 2000*3.75 + 400*15) / 1e6 = (3000 + 15000 + 7500 + 6000) / 1e6 = 0.0315
-    assert.ok(Math.abs(priced.usd - 0.0315) < 1e-6, `Expected 0.0315 got ${priced.usd}`);
+    assert.equal(priced.breakdown.cacheWriteUsd, (1500 * 3.75 + 500 * 6) / 1e6);
+    assert.equal(priced.usd, 0.032625);
 
     // Verify benchmark-value pricing supports ClaudeCode
     const bmPrice = priceBenchmarkTokens(

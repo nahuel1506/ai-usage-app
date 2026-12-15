@@ -33,10 +33,11 @@ Opciones: `--interval <5..3600>`, `--samples <n>`, `--hours <1..168>`, `--home <
 ## Pruebas unitarias
 
 ```powershell
-node --test poc/poc.test.mjs poc/antigravity.test.mjs poc/pricing.test.mjs
+node --test poc/poc.test.mjs poc/antigravity.test.mjs poc/claude.test.mjs poc/pricing.test.mjs poc/skill-usage.test.mjs
 ```
 
 Cubre:
 - Deduplicación de cuotas, reconciliación, discontinuidades y atribución de intervalos (`poc.test.mjs`).
+- Las filas del chat, su detalle y los prompts de `quotaHierarchy` en `chats[].items[]` pueden incluir `skills` con nombre, hora ISO (`at`), origen (`manual`, `agent` o `unknown`) y evidencia (`injected`, `read` o `invoked`). La lista se deduplica por nombre para cada prompt y grupo de cuota. En la jerarquía solo se incluyen cargas dentro de la ventana de 5 h, semanal o de calendario, con el inicio incluido y el fin excluido. Las rutas y los argumentos de herramientas quedan fuera del informe. Hay casos de detección y privacidad en `skill-usage.test.mjs`, `activity-windows.test.mjs`, `antigravity.test.mjs` y `claude.test.mjs`.
 - Decodificador Protobuf, lector SQLite con caché incremental y parser de `agy /usage` (`antigravity.test.mjs`).
 - Tarifario oficial, semántica inclusiva/exclusiva de caché, tramos de contexto largo (`>272k` / `>200k`), sincronización externa, desglose `Modelo × Esfuerzo`, promedios de cuota por sesión/turno y comparativa intrasesión (`pricing.test.mjs`).

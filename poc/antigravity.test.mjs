@@ -160,6 +160,52 @@ test('decodifica campos Protobuf de Antigravity (metadatos, uso de tokens y prev
   assert.ok(decodeFields(trajBlob).length >= 3);
 });
 
+test('Antigravity identifica lecturas de skills por turno y metadatos, sin confundir resultados ni archivos editados', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'ag-skills-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = join(root, 'skills.db');
+  const db = new DatabaseSync(file);
+  try {
+    db.exec('CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB, step_payload BLOB)');
+    const insert = db.prepare('INSERT INTO steps VALUES (?, ?, ?, ?, ?)');
+    const meta = (id, index, tool) => Buffer.concat([
+      fTimestamp(1, 1795000000 + index), fTimestamp(8, 1795000001 + index), fBytes(12, id),
+      fVarint(11, index === 12 ? 1401 : 1532),
+      ...(tool ? [fBytes(4, tool)] : []),
+    ]);
+    const path = name => 'C:/Users/example/.gemini/antigravity/global_skills/skills/' + name + '/SKILL.md';
+    const read = (i, id, filePath, status = 3, kind = 'read_file') => {
+      const tool = Buffer.concat([fBytes(2, kind), fBytes(3, JSON.stringify({ Path: filePath, Secret: 'not retained' }))]);
+      insert.run(i, 132, status, meta(id, i, tool), fBytes(140, path('output-only')));
+    };
+    insert.run(1, 14, 3, meta('a', 1), fBytes(19, fBytes(2, 'Usá $pruebas-primero')));
+    read(2, 'a', path('pruebas-primero'));
+    read(3, 'a', path('pruebas-primero'));
+    read(4, 'a', path('ignorada'), 7);
+    read(5, 'a', path('editar'), 3, 'edit_file');
+    read(6, 'a', 'C:/repo/skills/copia/SKILL.md');
+    insert.run(7, 14, 3, meta('b', 7), fBytes(19, fBytes(2, '¿Qué significa pruebas-primero?')));
+    read(8, 'a', path('revisar-codigo'));
+    read(9, 'b', 'C:/repo/src/archivo.ts');
+    read(10, 'inexistente', path('sin-turno'));
+    insert.run(11, 132, 3, meta('b', 11, Buffer.concat([fBytes(2, 'read_file'), fBytes(3, '{')])), null);
+    read(12, 'a', path('pruebas-primero'));
+  } finally { db.close(); }
+  const salt = randomBytes(32);
+  for (const previews of [false, true]) {
+    const { turns } = readConversationDb(file, salt, previews);
+    const [a, b] = turns.values();
+    assert.equal(turns.size, 2);
+    assert.deepEqual(a.skills?.map(s => [s.name, s.origin, s.evidence, s.pool]), [
+      ['pruebas-primero', 'manual', 'read', 'gemini'], ['revisar-codigo', 'agent', 'read', 'gemini'],
+      ['pruebas-primero', 'manual', 'read', 'claude_gpt'],
+    ]);
+    assert.equal(b.skills, undefined);
+    assert.doesNotMatch(JSON.stringify(a.skills), /not retained|example/);
+    if (!previews) assert.equal([...a.messages.values()][0].fullText, undefined);
+  }
+});
+
 test('lee SQLite de Antigravity, agrupa turnos por turn_id, deduplica llamadas y usa caché', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ag-test-'));
   const convDir = join(root, 'conversations');
@@ -408,6 +454,12 @@ test('integra subagentes de Antigravity en el chat y turno padre sin duplicar ch
     Buffer.concat([fTimestamp(1, 1795000015), fTimestamp(8, 1795000020), fBytes(9, cUsage), fVarint(11, 1533), fBytes(12, childTurnId)]),
     null,
   );
+  const childRead = Buffer.concat([fBytes(2, 'read_file'), fBytes(3, '{"Path":"/home/dev/.agents/skills/revisar-codigo/SKILL.md"}')]);
+  cdb.prepare('INSERT INTO steps VALUES (?, ?, ?, ?, ?)').run(
+    2, 132, 3,
+    Buffer.concat([fTimestamp(1, 1795000020), fBytes(4, childRead), fVarint(11, 1533), fBytes(12, childTurnId)]),
+    null,
+  );
   cdb.close();
 
   // Catalog DB with parent_conversation_id & nesting_depth
@@ -444,6 +496,9 @@ test('integra subagentes de Antigravity en el chat y turno padre sin duplicar ch
     const [prompt] = details.turns;
     assert.equal(prompt.observedRequests, 3);
     assert.equal(prompt.childRequests, 1);
+    assert.equal(prompt.skills.length, 1);
+    assert.equal(prompt.skills[0].name, 'revisar-codigo');
+    assert.equal(prompt.skills[0].origin, 'agent');
     assert.deepEqual(prompt.requests.map(r => r.kind), ['first', 'related', 'followup']);
     const q5 = prompt.quota.find(q => q.pool === 'gemini' && q.minutes === 300);
     assert.equal(q5.status, 'observed');

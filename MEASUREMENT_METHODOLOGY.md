@@ -47,6 +47,10 @@ Cada hora o día agrupa las bajas medibles de los prompts por su hora de inicio.
 
 **Composición de tokens.** Se normaliza cada llamada antes de agregar. En Codex la entrada ya incluye el uso de caché. En los registros de Antigravity y Claude Code con entrada independiente, la lectura y escritura de caché se suman una sola vez al contexto de entrada. El razonamiento se separa de la salida cuando viene incluido. Un total informado sin desglose suficiente no sirve para calcular la composición.
 
+**Equivalente API · revisión del 15 de diciembre de 2026.** El cálculo usa las tarifas estándar por millón de tokens de la versión identificada. En [Astra 6.3](https://developers.openai.com/api/docs/models/gpt-6.3-astra) y [Astra 6.2](https://developers.openai.com/api/docs/models/gpt-6.2-astra) se usan USD 8 por entrada nueva, 0,40 por lectura de caché, 10 por escritura y 40 por salida. Con más de 272.000 tokens de entrada en una solicitud, se aplican USD 16, 0,80, 20 y 60 respectivamente a toda esa solicitud. El porcentaje semanal sigue las lecturas independientes de la cuenta.
+
+Para [Gemini](https://ai.google.dev/gemini-api/docs/pricing) se distingue la versión y el tramo de contexto de cada modelo. En [Claude](https://platform.claude.com/docs/en/about-claude/pricing) se distinguen las escrituras de una hora cuando el registro las identifica. Si solo hay un total de escrituras se usa la duración corta de referencia. No se incluyen descuentos comerciales, recargos por velocidad o región, almacenamiento ni servicios externos. Cuando el catálogo de respaldo carece de un precio necesario, la llamada queda fuera de los USD y reduce la cobertura.
+
 ### Reparto estimado de cuota compartida
 
 El historial se recalcula en memoria con los registros disponibles. La baja de la cuenta se mide entre lecturas. La parte que corresponde a cada prompt simultáneo es una estimación (≈) y sigue incluida en **Sin aislar**. Sumarla otra vez al uso de la cuenta duplicaría ese consumo. Una baja conjunta de cero no demuestra que cada prompt haya consumido cero.

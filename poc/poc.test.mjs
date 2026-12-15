@@ -11,7 +11,7 @@ import { withDesktopMembership } from './providers/codex/project-membership.mjs'
 import { DatabaseSync } from 'node:sqlite';
 import { recordedQuotaPoints, readQuotaRecordings, recordingScope } from './shared/quota-recordings.mjs';
 import { parseAccountUsage, parseRateLimitMeta, windowsFrom } from './providers/codex/app-server.mjs';
-import { analyticsSummary, changesBetween, interactionSummary, prepareQuotaReport, reconcile, requestSummary, summarizeAccountUsage } from './analytics/report.mjs';
+import { analyticsSummary, changesBetween, interactionDetail, interactionSummary, prepareQuotaReport, reconcile, requestSummary, summarizeAccountUsage } from './analytics/report.mjs';
 import { createMonitorLifecycle } from './shared/collector-runtime.mjs';
 import { MonitorCadence, MonitorStream } from './shared/monitor-stream.mjs';
 import { recentHistory, summarizeRollout } from './providers/codex/rollouts.mjs';
@@ -719,6 +719,16 @@ test('reinicio, retroceso y cambios de cuenta no generan consumo', () => {
   assert.deepEqual(changesBetween(previous, sample(20, row(8), 'another-account'), emptyHistory), []);
 });
 
+test('Codex usa el modelo de la respuesta aunque cambie respecto al contexto configurado', () => {
+  const meta = JSON.stringify({ type: 'session_meta', payload: { id: 'tid', creator_account_id: 'account-a' } });
+  const history = summarizeRollout([meta], [
+    JSON.stringify({ type: 'turn_context', timestamp: at(1), payload: { turn_id: 'a', model: 'gpt-6-sol' } }),
+    JSON.stringify({ type: 'token_usage_record', timestamp: at(2), payload: { turn_id: 'a', response_id: '1',
+      model: 'gpt-6.3-astra', usage: { input_tokens: 100, output_tokens: 20 } } }),
+  ], 'account-a', Buffer.alloc(32));
+  assert.equal([...history.requests.values()][0].model, 'gpt-6.3-astra');
+});
+
 test('solicitudes deduplicadas; ausencias quedan fuera de la suma y de la cobertura', () => {
   const meta = JSON.stringify({type: 'session_meta', payload: {id:'thread-a', creator_account_id: 'account-a'}});
   const record = (seconds, id, usage) => JSON.stringify({type:'token_usage_record', timestamp:at(seconds),
@@ -997,6 +1007,51 @@ test('un subagente de Codex no vuelve a ejecutar el historial heredado al crears
     assert.equal(history.requests.size, 1);
     assert.ok(history.turns.get([...history.requests.values()][0].turn)?.ended);
   } finally { await rm(home, { recursive: true, force: true }); }
+});
+
+test('el chat y el detalle reúnen las skills de la familia una vez, sin exponer comandos ni otras cuentas', () => {
+  const base = { scope: 'same', family: 'job', first: 1000, last: 7000, started: 1000, ended: 7000 };
+  const skill = { name: 'implementar', time: 2200, origin: 'manual', evidence: 'injected', raw: 'private' };
+  const review = { name: 'revisar-codigo', time: 3000, origin: 'agent', evidence: 'read' };
+  const history = { turns: new Map([
+    ['t', { ...base, key: 't', session: 'chat', composer: true, skills: [skill, { ...skill, name: 'future', time: 9000 }] }],
+    ['c', { ...base, key: 'c', session: 'child', child: true, skills: [review, { ...review, time: 4000 }] }],
+    ['u', { ...base, key: 'u', scope: 'unverified', skills: [{ ...review, name: 'unverified' }] }],
+  ]), requests: new Map(), snapshots: [], selectedSession: 'chat', sessionCatalog: [] };
+  const prepared = prepareQuotaReport(history, 8000, 'codex', []);
+  const summary = interactionSummary(history, 0, 8000, [], true, undefined, prepared, { summariesOnly: true });
+  const expected = [
+    { name: 'implementar', at: new Date(2200).toISOString(), origin: 'manual', evidence: 'injected' },
+    { name: 'revisar-codigo', at: new Date(3000).toISOString(), origin: 'agent', evidence: 'read' },
+  ];
+  assert.deepEqual(summary.turns[0].skills, expected);
+  assert.deepEqual(interactionDetail(history, prepared, 'codex', 't').skills, expected);
+  assert.equal(interactionSummary(history, 0, 8000).turns[0].skills, undefined);
+  for (const provider of ['codex', 'claude']) {
+    const { quotaHierarchy: [week] } = analyticsSummary(history, 8000, provider, [], undefined, undefined,
+      { desktopLean: true }).periods['30d'];
+    assert.equal(week.hasOfficialWeek, false);
+    assert.deepEqual(week.directProjects[0].chats[0].items[0].skills, expected);
+  }
+});
+
+test('las skills de Antigravity respetan el grupo de cada llamada en un prompt mixto', () => {
+  const read = { name: 'implementar', time: 2100, evidence: 'read', origin: 'agent' };
+  const turn = { key: 'a', session: 'c', scope: 'same', first: 1000, last: 5000, started: 1000, ended: 5000, composer: true,
+    skills: [{ ...read, pool: 'gemini' }, { ...read, pool: 'claude_gpt', time: 3400 },
+      { ...read, name: 'revisar-codigo', pool: 'gemini' }, { ...read, name: 'ambiguo' }] };
+  const requests = new Map(['Gemini 4 Neon', 'Claude Opus 5.5'].map((model, i) =>
+    [model, { turn: 'a', model, scope: 'same', time: 2000 + i * 1000, usage: {} }]));
+  const history = { turns: new Map([['a', turn]]), requests, snapshots: [], selectedSession: 'c', sessionCatalog: [] };
+  const { turns: [result] } = interactionSummary(history, 0, 6000, [], true, { buckets: [] }, undefined, { summariesOnly: true });
+  assert.equal(result.skills.length, 3);
+  assert.deepEqual(result.byPool.gemini.skills.map(s => s.name), ['implementar', 'revisar-codigo']);
+  assert.deepEqual(result.byPool.claude_gpt.skills.map(s => s.name), ['implementar']);
+  const { quotaHierarchy } = analyticsSummary(history, 6000, 'antigravity', [], { buckets: [] }, undefined,
+    { desktopLean: true }).periods['30d'];
+  assert.equal(quotaHierarchy.length, 2);
+  for (const week of quotaHierarchy)
+    assert.deepEqual(week.directProjects[0].chats[0].items[0].skills, result.byPool[week.pool].skills);
 });
 
 test('una pregunta agrupa llamadas propias y delegadas sin convertirlas en otros envíos', () => {
