@@ -129,8 +129,7 @@ internal sealed partial class LabEditorController
         try { return spec with { Criteria = ReadCriteria() }; }
         catch (InvalidOperationException)
         {
-            view.Advanced.IsExpanded = true;
-            view.CriteriaEditor.BringIntoView();
+            Reveal(view.CriteriaEditor);
             throw;
         }
     }
@@ -154,6 +153,12 @@ internal sealed partial class LabEditorController
             : count == 1 ? "1 copia" : $"{count} copias";
         view.SummaryCount.Text = count == 0 ? "" : $"{delivery} · Original intacto" + (UseDockerMode ? " · Docker" : "");
         view.EvaluationMode.Visibility = ReviewOnly ? Visibility.Collapsed : Visibility.Visible;
+        view.ResetCopiesDir.Visibility = UsesDefaultCopiesDir ? Visibility.Collapsed : Visibility.Visible;
+        view.DeliveryHint.Text = ReviewOnly ? "Cada modelo entrega su análisis sin editar archivos."
+            : "Cada modelo trabaja en su propia copia. El proyecto original queda intacto.";
+        view.DockerState.Text = UseDockerMode ? Session ? "Sesión de Codex" : "Controlado" : "Desactivado";
+        view.DockerState.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty,
+            UseDockerMode ? "AccentSecondary" : "TextMuted");
         view.ReportHint.Visibility = ReviewOnly ? Visibility.Visible : Visibility.Collapsed;
         var issue = CandidateError;
         if (view.CandidateWarning.Text.Length > 0 && view.Message.Text == view.CandidateWarning.Text && view.Message.Text != issue)

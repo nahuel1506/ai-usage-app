@@ -211,7 +211,8 @@ export function prepareQuotaReport(history, until, provider, live, quotaOptions,
   }
   const windows = quotaWindowHistory(series, turns, history, until);
   const impacts = turnQuotaLedger(series, turns, history, windows);
-  estimateSharedQuota(windows, { groups: byReference, history, provider, impacts, pricedCache });
+  estimateSharedQuota(windows, { groups: byReference, history, provider, impacts, pricedCache,
+    desktopIntervals: quotaOptions?.desktopIntervals });
   splitWindowUsage(windows, byReference, history, provider, pricedCache);
   return { series, groups, byReference, windows, rootByMember, impacts };
 }
@@ -409,6 +410,7 @@ export function analyticsSummary(history, until, provider = 'codex', live = [], 
         ? Object.fromEntries(quotaTurn.knownPools.map(pool => [pool, describeCalls(requestsByPool.get(pool), pool)]))
         : undefined,
       pool: quotaTurn.pool,
+      desktopEstimate: provider === 'claude' ? impacts.get(reference)?.find(i => i.estimate?.method === 'desktop-api')?.estimate : undefined,
     });
   }
 

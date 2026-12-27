@@ -418,8 +418,8 @@ public partial class MainWindow
             AddDiagnosticDetail(details, $"Datos · {diag.HomePath}");
         if (kind == ProviderKind.ClaudeCode && diag.Detected)
             AddDiagnosticDetail(details, claudeStatusLineBridgeInstalled
-                ? "Puente statusLine · Activo (la cuota se actualiza con cada turno de Claude Code)"
-                : "Puente statusLine · Inactivo (activalo para leer cuota 5 h y semanal)");
+                ? "statusLine · Configurado para la terminal"
+                : "statusLine · Sin configurar para la terminal");
 
         host.Diagnostics.Child = content;
     }

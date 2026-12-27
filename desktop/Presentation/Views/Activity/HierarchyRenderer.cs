@@ -67,12 +67,14 @@ internal static partial class HierarchyRenderer
         var minutes = weekly ? 10080 : 300;
         var key = weekly ? selection.WeekKey : selection.BlockKey;
         var selected = Array.FindIndex(windows, w => WindowKey(w, minutes) == key);
-        var latest = weekly ? Array.FindLastIndex(windows, w => w.Get("hasOfficialWeek").ValueKind == JsonValueKind.True) : windows.Length - 1;
-        if (latest < 0) latest = windows.Length - 1;
-        if (selected < 0 || (selection.FollowCurrent && selected != latest && IsCurrent(windows[latest])))
+        // ChronoOrder puts the active window last. If none is active, prefer
+        // recent activity over an expired reading from an older session.
+        var latest = windows.Length - 1;
+        if (selected < 0 || (selection.FollowCurrent && selected != latest))
         {
             selected = latest;
-            selection.ChangeWindow(IsCurrent(windows[selected]));
+            // Keep following while the first account reading is still pending.
+            selection.ChangeWindow(true);
         }
         var window = windows[selected];
         if (weekly)

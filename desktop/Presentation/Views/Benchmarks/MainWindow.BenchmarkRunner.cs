@@ -388,7 +388,10 @@ public partial class MainWindow
         var canParallel = CanParallelizeBenchmark(tasks, options);
         var parallel = canParallel && RunUi.VersusParallelCheck.IsChecked == true;
         var timeoutSeconds = SelectedNativeTimeoutSeconds();
-        if (primaryTask?.IsHard51 == true && timeoutSeconds is <= 0 or > 3000) timeoutSeconds = 3000;
+        var capped = primaryTask?.IsHard51 == true && timeoutSeconds is <= 0 or > 3000;
+        if (capped) timeoutSeconds = 3000;
+        RunUi.TimeoutNotice.Text = capped ? "HARD-51 admite hasta 50 min por corrida." : "";
+        RunUi.TimeoutNotice.Visibility = VisibleWhen(capped && !allDocker);
         var guide = BenchmarkGuideSummary.Create(tasks, slots, rounds, parallel,
             timeoutSeconds, AppConfig.Current.Benchmarks.HarborAttemptTimeout.TotalHours);
         var totalCount = guide.Total;
@@ -407,9 +410,9 @@ public partial class MainWindow
             : "Cada corrida usa un entorno aislado. En serie es más fácil medir la cuota de cada intento.";
         RunUi.VersusParallelCheck.Visibility = canParallel ? Visibility.Visible : Visibility.Collapsed;
         RunUi.VersusParallelCheck.IsEnabled = !benchmarkSuiteRunning;
-        var limit = windows.Both ? "cualquier cuota" : windows.WeeklyOnly ? "cuota semanal" : "cuota de 5 h";
+        var limit = windows.Both ? "5 h o semanal" : windows.WeeklyOnly ? "semanal" : "5 h";
         RunUi.QuotaPausePanel.Visibility = VisibleWhen(windows.Any);
-        RunUi.BenchmarkQuotaPauseCheck.Content = $"Pausar si {limit} <";
+        RunUi.BenchmarkQuotaPauseCheck.Content = $"Pausar si queda menos del umbral ({limit})";
         RunUi.BenchmarkQuotaPauseCheck.IsEnabled = !benchmarkSuiteRunning && windows.Any;
         if (RunUi.BenchmarkQuotaPausePct is not null)
             RunUi.BenchmarkQuotaPausePct.IsEnabled = !benchmarkSuiteRunning && windows.Any && RunUi.BenchmarkQuotaPauseCheck?.IsChecked == true;

@@ -13,7 +13,7 @@ public partial class BenchmarkRunTabView
     {
         TrackingPanel.Visibility = Visible(tracking);
         BenchmarkSetup.Visibility = BenchmarkLaunchFooter.Visibility = Visible(!tracking);
-        if (tracking) SettingsPopup.IsOpen = false;
+        if (tracking) SettingsDialog.Close();
         BenchmarkRunScroll.ScrollToTop();
     }
 
@@ -33,6 +33,8 @@ public partial class BenchmarkRunTabView
     {
         GuideTotal.Text = summary.Total.ToString();
         GuideTotalLabel.Text = summary.Total == 1 ? "corrida" : "corridas";
+        RoundSummary.Text = summary.Total > 0 ? $"{summary.Total} {GuideTotalLabel.Text} en total · {summary.Formula}"
+            : "Cada ronda repite las configuraciones y pruebas elegidas.";
         BenchmarkSelectionSummary.Text = summary.Formula;
         SettingsToggle.Content = hasCustomSettings ? settingsSummary : summary.Settings;
         SettingsToggle.ToolTip = hasCustomSettings ? null : settingsSummary;

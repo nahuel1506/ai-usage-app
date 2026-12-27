@@ -180,9 +180,14 @@ public partial class MainWindow
                 ProviderKind.Antigravity when sample.Quota.Text("source") == "agy-cli" =>
                     "Cuota vía agy /usage" + latency + (sample.AccountScope is null ? " · Cuenta sin verificar" : ""),
                 ProviderKind.Antigravity => "Esperando la lectura de cuota de Antigravity.",
-                ProviderKind.ClaudeCode when sample.Quota.Text("source") is "claude-statusline" or "claude-jsonl" =>
-                    $"{plan} · Cuota vía {sample.Quota.Text("source")}",
-                ProviderKind.ClaudeCode => "Chats y costos locales activos. Activá statusLine para ver la cuota.",
+                ProviderKind.ClaudeCode => plan + " · " + (sample.Quota.Text("source") switch
+                {
+                    "claude-desktop" => "Informe local de Claude Desktop · Sin horario de reinicio",
+                    "claude-cache" => "Cuota guardada por Claude Code",
+                    "claude-jsonl" => "Cuota informada en el chat",
+                    "claude-statusline" => "Cuota vía statusLine",
+                    _ => "Cuota local",
+                }),
                 _ => plan + latency,
             });
         }

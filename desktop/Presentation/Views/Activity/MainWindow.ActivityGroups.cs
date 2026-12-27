@@ -14,7 +14,16 @@ public partial class MainWindow
     internal static string? ActiveAggregatePool(ProviderState state, string? preferred) =>
         state.Kind == ProviderKind.Antigravity && preferred is not null && state.QuotaFor(preferred).Any
             ? preferred : state.PrimaryQuotaPool;
-    private bool AggregateWeeklyOnly => Current.QuotaFor(AggregatePool) is { HasFiveHours: false, HasWeekly: true };
+    // A balance without a reset can't define a 5 h interval. Keep the calendar
+    // directory available, plus any dated blocks the terminal already reported.
+    private QuotaAvailability ActivityWindowsFor(string? pool)
+    {
+        var available = Current.QuotaFor(pool);
+        if (Current.AccountBalance?.FromClaudeDesktop != true) return available;
+        var weeks = ScopedWeeks(Current.CurrentAnalytics.Get("periods").Get("30d"));
+        return new(weeks.Any(w => w.Rows("blocks5h").Any()), true);
+    }
+    private bool AggregateWeeklyOnly => ActivityWindowsFor(AggregatePool).WeeklyOnly;
 
     private IEnumerable<JsonElement> ScopedWeeks(JsonElement period)
     {

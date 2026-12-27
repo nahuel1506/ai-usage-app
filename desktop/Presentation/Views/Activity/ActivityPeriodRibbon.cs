@@ -77,7 +77,8 @@ internal sealed partial class ActivityPeriodRibbon : UserControl
         Rail.Visibility = SelectedPeriod is null ? Visibility.Collapsed : Visibility.Visible;
         Tools.Visibility = both || SelectedPeriod is not null ? Visibility.Visible : Visibility.Collapsed;
         var active = SelectedPeriod?.Current == true;
-        PeriodStatus.Text = active ? weekly ? "Esta semana" : "En curso" : "Histórico";
+        PeriodStatus.Text = SelectedPeriod?.CalendarWeek == true ? "Calendario"
+            : active ? weekly ? "Esta semana" : "En curso" : "Histórico";
         PeriodDate.Text = SelectedPeriod?.DateLabel ?? "";
         LiveDot.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
         HistoryIcon.Visibility = active ? Visibility.Collapsed : Visibility.Visible;

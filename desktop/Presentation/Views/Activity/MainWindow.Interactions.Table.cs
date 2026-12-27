@@ -69,10 +69,10 @@ public partial class MainWindow
         var request = Journey.OpenPrompt;
         Journey.OpenPrompt = null;
         ChatUi.ChatContent.Visibility = Visibility.Visible;
-        SetChatStatus(state.Kind == ProviderKind.Antigravity && state.LatestSample?.AccountScope is null
+        SetChatStatus(ClaudeDesktopBalanceNote(state) ?? (state.Kind == ProviderKind.Antigravity && state.LatestSample?.AccountScope is null
             ? "Cuenta sin verificar. La cuota disponible se muestra en Resumen."
             : state.CurrentInteractions.Get("projectCatalogStale").ValueKind == JsonValueKind.True
-                ? "Catálogo de proyectos pendiente de actualizar." : null);
+                ? "Catálogo de proyectos pendiente de actualizar." : null));
         var allTurns = state.CurrentInteractions.Rows("turns").ToArray();
         chatPools = state.Kind == ProviderKind.Antigravity ? ChatPoolOptions.FromTurns(allTurns) : default;
         var chatChanged = state.SelectedChatBlockSession != session.Reference;
@@ -97,10 +97,9 @@ public partial class MainWindow
         var useWeekly = !quota.HasFiveHours || (quota.HasWeekly && ActivityWindowMinutes == 10080);
         ChatUi.SetQuotaVisibility(quota.Any);
         ActivitySingleChatView.SetHeading(ChatUi.PromptQuotaColumn, useWeekly ? "Semanal" : "Cuota 5 h");
-        var block = RenderSessionQuota(state, quota, useWeekly, session);
+        var block = RenderSessionQuota(state, quota, useWeekly, session, out var calendar);
 
         var activeBlock = state.SelectedChatBlock;
-        var calendar = activeBlock is { CalendarWeek: true } ? CalendarTurnIds(activeBlock, session.Reference) : null;
         var rows = ChatPromptRows.Build(allTurns, pool, useWeekly, block, activeBlock, calendar);
         var directory = hierarchySelections[activeProvider].Directory;
         var withSkills = rows.Count(r => r.Skills.Length != 0);

@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
 using QuotaLab.Core.Config;
+using QuotaLab.Core.Formatting;
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Modules.Benchmarks.Execution;
 
@@ -43,6 +44,7 @@ internal sealed partial class LabEditorController
         view.LoadButton.Click += LoadTemplate;
         view.ProjectButton.Click += ChooseProject;
         view.CopiesDirButton.Click += ChooseCopiesDirectory;
+        view.ResetCopiesDir.Click += (_, _) => SetCopiesDirectory(service.DefaultCopiesBaseDir);
         view.AddButton.Click += AddCandidate;
         view.Configurations.PickSkills = PickComparisonSkills;
         view.Configurations.Changed += ApplyConfigurations;
@@ -58,7 +60,11 @@ internal sealed partial class LabEditorController
         view.SaveRubric.Click += SaveRubric;
         view.RubricName.TextChanged += (_, _) => RefreshRubricButton();
         view.Recipe.SelectionChanged += RecipeChanged;
-        view.CheckDocker.Click += (_, _) => { InspectSource(); CheckEnvironment(force: true); };
+        view.TimeoutBox.TextChanged += (_, _) => ShowTimeLimit();
+        ShowTimeLimit();
+        void CheckDocker(object sender, RoutedEventArgs args) { InspectSource(); CheckEnvironment(force: true); }
+        view.CheckDocker.Click += CheckDocker;
+        view.CheckImage.Click += CheckDocker;
         view.DockerImage.TextChanged += (_, _) => CheckEnvironment();
         view.DockerImage.LostKeyboardFocus += (_, _) => CheckEnvironment();
         view.UseDocker.Checked += (_, _) => { UpdateSummary(); CheckEnvironment(); };
@@ -107,6 +113,7 @@ internal sealed partial class LabEditorController
 
     private void ShowMessage(string message = "", bool error = false)
     {
+        view.SettingsDialog.ShowMessage(message, error);
         view.Message.Text = message;
         view.Message.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         view.Message.SetResourceReference(TextBlock.ForegroundProperty, error ? "AccentDanger" : "TextMuted");
@@ -136,31 +143,40 @@ internal sealed partial class LabEditorController
         }
         ShowMessage();
         SetSource(source, "", "");
-        var git = Path.Combine(source, ".git");
-        var index = Directory.Exists(git) || File.Exists(git) ? 0 : 1;
-        if (view.BasePicker.SelectedIndex == index) InspectSource();
-        else view.BasePicker.SelectedIndex = index;
     }
 
     private void ChooseCopiesDirectory(object sender, RoutedEventArgs e)
     {
         if (SelectFolder("Elegí la carpeta donde guardar las copias de cada modelo") is not { } folder) return;
+        SetCopiesDirectory(folder);
+    }
+
+    private void SetCopiesDirectory(string folder)
+    {
         view.CopiesDirBox.Text = folder;
-        AppSettings.Update(s => s.Benchmarks.LastLabCopiesDir = folder);
+        AppSettings.Update(s => s.Benchmarks.LastLabCopiesDir = UsesDefaultCopiesDir ? null : folder);
         ShowMessage();
         UpdateSummary();
     }
 
-    private void SetSource(string source, string id, string slot)
+    private void SetSource(string source, string id, string slot, bool? working = null)
     {
         parentId = id;
         parentSlot = slot;
         view.SourceBox.Text = source;
         UpdateSummary();
-        view.BasePicker.Visibility = id.Length == 0 && source.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var git = Path.Combine(source, ".git");
+        var hasGit = source.Length > 0 && (Directory.Exists(git) || File.Exists(git));
+        var useWorking = working ?? !hasGit;
+        // Keep the picker available to correct a saved commit choice if Git is gone.
+        view.BasePicker.Visibility = id.Length == 0 && source.Length > 0 && (hasGit || !useWorking)
+            ? Visibility.Visible : Visibility.Collapsed;
         view.BaseHint.Visibility = id.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         view.BaseHint.Text = id.Length > 0 ? $"Continuás desde la propuesta {slot}." : "";
         _ = RefreshProjectSkillsAsync(source);
+        var index = useWorking ? 1 : 0;
+        if (view.BasePicker.SelectedIndex == index) InspectSource();
+        else view.BasePicker.SelectedIndex = index;
     }
 
     private void ChooseHidden(object sender, RoutedEventArgs e)
@@ -182,18 +198,21 @@ internal sealed partial class LabEditorController
         var profile = view.Recipe.SelectedIndex;
         view.Npm.Visibility = profile is 1 or 3 ? Visibility.Collapsed : Visibility.Visible;
         if (view.Npm.Visibility != Visibility.Visible) view.Npm.IsChecked = false;
-        if (profile > 0) view.DockerImage.Text = profile == 3 ? "python:3.12" : "node:22-bookworm";
+        var previous = e.RemovedItems.Count > 0 ? view.Recipe.Items.IndexOf(e.RemovedItems[0]) : 0;
+        static string ImageFor(int index) => index is 1 or 3 ? "python:3.12" : "node:22-bookworm";
+        if (profile > 0 && (string.IsNullOrWhiteSpace(view.DockerImage.Text) || view.DockerImage.Text == ImageFor(previous)))
+            view.DockerImage.Text = ImageFor(profile);
 
-        // Profiles suggest defaults only for an untouched, disabled command.
-        var before = CommandsFor(e.RemovedItems.Count > 0 ? view.Recipe.Items.IndexOf(e.RemovedItems[0]) : 0);
+        // Only replace an empty command or the previous profile's default.
+        var before = CommandsFor(previous);
         var after = CommandsFor(profile);
-        static void Update(System.Windows.Controls.Primitives.ToggleButton option, TextBox field, string previous, string next)
+        static void Update(TextBox field, string previous, string next)
         {
-            if (option.IsChecked != true && (field.Text.Length == 0 || field.Text == previous)) field.Text = next;
+            if (string.IsNullOrWhiteSpace(field.Text) || field.Text == previous) field.Text = next;
         }
-        Update(view.ProjectTests, view.Tests, before.Tests, after.Tests);
-        Update(view.Hidden, view.HiddenCommand, before.Hidden, after.Hidden);
-        Update(view.Interactive, view.Preview, before.Preview, after.Preview);
+        Update(view.Tests, before.Tests, after.Tests);
+        Update(view.HiddenCommand, before.Hidden, after.Hidden);
+        Update(view.Preview, before.Preview, after.Preview);
     }
 
     private void SetCriteria(LabCriterion[] values)
@@ -274,7 +293,11 @@ internal sealed partial class LabEditorController
         for (DependencyObject? parent = field; parent != null; parent = LogicalTreeHelper.GetParent(parent))
         {
             if (parent is Expander expander) expander.IsExpanded = true;
-            if (parent == view.SettingsPopup) view.SettingsPopup.IsOpen = true;
+            if (parent == view.SettingsDialog && view.IsVisible)
+            {
+                view.SettingsDialog.Open(view.SettingsToggle, field);
+                return;
+            }
         }
         field.BringIntoView();
         field.Focus();
@@ -287,6 +310,15 @@ internal sealed partial class LabEditorController
         throw new InvalidOperationException(reason);
     }
 
+    private bool UsesDefaultCopiesDir => string.Equals(view.CopiesDirBox.Text.Trim(), service.DefaultCopiesBaseDir,
+        StringComparison.OrdinalIgnoreCase);
+
+    private bool TryTimeLimit(out int seconds) =>
+        int.TryParse(view.TimeoutBox.Text, out seconds) && seconds is >= 30 and <= 7200;
+
+    private void ShowTimeLimit() => view.SettingsToggle.Content = TryTimeLimit(out var seconds)
+        ? $"Ajustes · {Formatters.PromptDuration(seconds * 1000L)}" : "Ajustes · Revisá el tiempo";
+
     private LabSpec ReadSpec()
     {
         var useDocker = UseDockerMode;
@@ -296,14 +328,12 @@ internal sealed partial class LabEditorController
             Reveal(view.MaxStepsBox);
             throw new InvalidOperationException("Elegí entre 1 y 240 pasos por propuesta.");
         }
-        if (!int.TryParse(view.TimeoutBox.Text, out var timeout) || timeout is < 30 or > 7200)
+        if (!TryTimeLimit(out var timeout))
         {
             Reveal(view.TimeoutBox);
             throw new InvalidOperationException("Usá un tiempo límite entre 30 y 7200 segundos por modelo.");
         }
-        var copiesDir = view.CopiesDirBox.Text.Trim();
-        var defaultCopies = service.DefaultCopiesBaseDir;
-        var effectiveCopiesDir = string.Equals(copiesDir, defaultCopies, StringComparison.OrdinalIgnoreCase) ? "" : copiesDir;
+        var effectiveCopiesDir = UsesDefaultCopiesDir ? "" : view.CopiesDirBox.Text.Trim();
         return ReadProject() with
         {
             CopiesDir = effectiveCopiesDir,
@@ -328,9 +358,7 @@ internal sealed partial class LabEditorController
         view.CopiesDirBox.Text = !string.IsNullOrWhiteSpace(spec.CopiesDir)
             ? spec.CopiesDir
             : AppSettings.Load().Benchmarks.LastLabCopiesDir ?? service.DefaultCopiesBaseDir;
-        SetSource(spec.Source, spec.ParentId, spec.ParentSlot);
-        if (view.BasePicker.SelectedIndex == (spec.Working ? 1 : 0)) InspectSource();
-        else view.BasePicker.SelectedIndex = spec.Working ? 1 : 0;
+        SetSource(spec.Source, spec.ParentId, spec.ParentSlot, spec.Working);
         view.Delivery.SelectedIndex = spec.ReviewOnly ? 1 : 0;
         view.Protocol.SelectedIndex = spec.Mode == "session" ? 1 : 0;
         view.MaxStepsBox.Text = spec.MaxSteps.ToString();
@@ -426,7 +454,7 @@ internal sealed partial class LabEditorController
             InvalidateJournal();
             view.RunningName.Text = spec.Name;
             view.RunLog.Clear();
-            view.SettingsPopup.IsOpen = false;
+            view.SettingsDialog.Close();
             view.Phase.Text = string.Equals(spec.Mode, "native", StringComparison.OrdinalIgnoreCase)
                 ? "Preparando las copias aisladas del proyecto…"
                 : "Verificando el aislamiento y preparando la copia…";

@@ -294,7 +294,8 @@ def snapshot(source: Path, dest: Path, working: bool = False) -> dict:
             for name in executables:
                 (dest/name).chmod(0o755)
         manifest = _manifest(dest)
-        if not manifest:
+        # An empty project is valid. Git may omit ignored files even from the candidate list.
+        if not manifest and (excluded or (working and has_git and any(name != ".git" for name in _walk(source)))):
             raise ValueError("No se encontraron archivos aptos para el experimento.")
         return {"hash": _hash_manifest(manifest, executables), "files": len(manifest),
                 "excluded": excluded, "revision": revision, "executables": sorted(executables)}

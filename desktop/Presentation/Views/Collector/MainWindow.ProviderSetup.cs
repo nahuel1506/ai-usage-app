@@ -273,28 +273,37 @@ public partial class MainWindow
 
     private bool claudeStatusLineBridgeInstalled;
 
+    internal static string? ClaudeDesktopHelp(string? reason) => reason switch
+    {
+        "claude-desktop-waiting" => "Claude Desktop todavía no guardó un informe de cuota. Revisá Uso en la app y volvé a consultar.",
+        "claude-desktop-stale" => "Claude Desktop no guardó un informe reciente. Abrí la app, revisá Uso y volvé a consultar.",
+        "claude-account-mismatch" => "La cuota local corresponde a otra cuenta. Verificá que Claude Desktop y la terminal usen la misma cuenta y organización.",
+        _ => null,
+    };
+
     private void UpdateClaudeSetup()
     {
         var state = providers[ProviderKind.ClaudeCode];
         if (OverviewUi.ClaudeSetupRow is null) return;
         var detected = state.Detected;
-        var missing = state.NeedsReader;
+        var desktopHelp = ClaudeDesktopHelp(state.QuotaFailure);
+        var missing = state.NeedsReader && desktopHelp is null && !state.LatestSucceeded;
         var signIn = state.QuotaFailure == "claude-sign-in-required";
         var statusLinePending = state.QuotaFailure == "claude-statusline-required";
         var needsBridge = statusLinePending && !claudeStatusLineBridgeInstalled;
         var waitingFirstTurn = statusLinePending && claudeStatusLineBridgeInstalled;
-        var offer = detected && (missing || signIn || needsBridge || waitingFirstTurn || state.SetupError is not null);
+        var offer = detected && (missing || signIn || statusLinePending || desktopHelp is not null || state.SetupError is not null);
         OverviewUi.ClaudeSetupRow.Visibility = VisibleWhen(offer);
         OverviewUi.ClaudeLocateButton.Visibility = VisibleWhen(missing || signIn);
-        OverviewUi.ClaudeSetupButton.Visibility = VisibleWhen(!missing && !waitingFirstTurn);
+        OverviewUi.ClaudeSetupButton.Visibility = VisibleWhen(!missing && (signIn || needsBridge));
         OverviewUi.ClaudeSetupButton.Content = signIn ? "Abrir Claude Code" : "Activar lector oficial (statusLine)";
-        OverviewUi.ClaudeSetupHint.Text = state.SetupError ?? (missing
+        OverviewUi.ClaudeSetupHint.Text = state.SetupError ?? desktopHelp ?? (missing
             ? "No se encontró claude.exe automáticamente. Ubicalo manualmente."
             : signIn
                 ? "Claude Code informó sesión cerrada. Iniciá sesión en `claude` (o ubicá el ejecutable correcto) y volvé a consultar."
                 : waitingFirstTurn
-                    ? "Puente statusLine activo · la cuota aparecerá tras tu próxima respuesta en Claude Code."
-                    : "Chats y costos locales activos. Activá el puente oficial statusLine para leer la cuota 5 h y semanal.");
+                    ? "statusLine está configurado para la terminal. Si usás Claude Desktop, revisá Uso y volvé a consultar."
+                    : "En la terminal, activá statusLine para leer la cuota. En Claude Desktop se usa el informe local.");
     }
 
     private async void SetupClaude(object sender, RoutedEventArgs e)

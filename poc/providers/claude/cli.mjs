@@ -3,7 +3,8 @@
 
 import { execFile } from 'node:child_process';
 import { access, open, readdir, readFile, stat } from 'node:fs/promises';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { join, relative } from 'node:path';
 import { promisify } from 'node:util';
 import { mapConcurrent } from '../../shared/async.mjs';
 import { expandEnvPath, loadAppConfig } from '../../shared/config.mjs';
@@ -146,7 +147,7 @@ function parseClaudeAuthText(text) {
     plan: normalizeClaudePlan(rawPlan),
     authMethod,
     configDirectory: configDirMatch ? configDirMatch[1].trim() : null,
-    accountId: accountHint ? `claude:${accountHint.toLowerCase()}` : null,
+    ...claudeIdentity({ email: accountHint }),
   };
 }
 
@@ -162,6 +163,16 @@ function normalizeClaudePlan(raw) {
   if (norm.includes('api')) return 'api';
   if (norm.includes('free')) return 'free';
   return raw.trim();
+}
+
+function claudeIdentity(auth) {
+  const id = raw => typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+  const accountUuid = id(auth.accountId ?? auth.account_id ?? auth.userId ?? auth.user_id);
+  const organizationId = id(auth.orgId ?? auth.org_id ?? auth.organizationId ?? auth.organization_id);
+  const email = id(auth.email);
+  const principal = accountUuid || email;
+  const scope = principal && organizationId ? `${principal}:org:${organizationId}` : principal || organizationId;
+  return { accountId: scope ? `claude:${scope}` : null, accountUuid, organizationId, email };
 }
 
 export function parseClaudeAuthStatus(stdout) {
@@ -182,13 +193,12 @@ export function parseClaudeAuthStatus(stdout) {
   const configDirectory = typeof (parsed.configDirectory ?? parsed.config_directory) === 'string'
     ? (parsed.configDirectory ?? parsed.config_directory).trim()
     : null;
-  const accountHint = parsed.accountId ?? parsed.account_id ?? parsed.userId ?? parsed.user_id ?? parsed.orgId ?? parsed.org_id ?? parsed.email ?? null;
   return {
     loggedIn,
     plan: normalizeClaudePlan(rawPlan),
     authMethod,
     configDirectory,
-    accountId: typeof accountHint === 'string' && accountHint.trim() ? `claude:${accountHint.trim().toLowerCase()}` : null,
+    ...claudeIdentity(parsed),
   };
 }
 
@@ -235,9 +245,16 @@ async function probeClaudeAuthOnce(executable, args, timeoutMs, envOverrides = n
   }
 }
 
+export function isDefaultClaudeHome(home) {
+  return relative(join(process.env.USERPROFILE || homedir(), '.claude'), home) === '';
+}
+
 export async function readClaudeAuthStatus(executable, timeoutMs = loadAppConfig().tools.claudeTimeoutMs || 15000, options = {}) {
   const claudeHome = typeof options?.claudeHome === 'string' && options.claudeHome.trim() ? options.claudeHome.trim() : null;
-  const baseEnv = options?.explicitHome && claudeHome ? { CLAUDE_CONFIG_DIR: claudeHome } : null;
+  // The desktop monitor supplies --home even for ~/.claude. Setting the
+  // override unnecessarily can move the CLI's lookup of ~/.claude.json.
+  const override = options?.explicitHome && claudeHome && (process.env.CLAUDE_CONFIG_DIR || !isDefaultClaudeHome(claudeHome));
+  const baseEnv = override ? { CLAUDE_CONFIG_DIR: claudeHome } : null;
 
   let result = await probeClaudeAuthOnce(executable, ['auth', 'status'], timeoutMs, baseEnv);
   if (result.reason === 'claude-missing' || result.reason === 'claude-timeout') return result;
@@ -288,11 +305,23 @@ const CLAUDE_WINDOWS = [
   { key: 'seven_day', alt: 'sevenDay', minutes: 10080, slot: 'secondary' },
 ];
 
+function limitWindows(payload) {
+  const limits = payload?.rate_limits ?? payload?.rateLimits;
+  if (limits || payload?.type !== 'rate_limit_event') return limits ?? payload;
+  // The SDK emits one fraction for one named window. The cache and
+  // statusLine instead store percentages. Scoped model limits are separate.
+  const info = payload.rate_limit_info ?? payload.rateLimitInfo;
+  const type = info?.rateLimitType ?? info?.rate_limit_type;
+  const fraction = info?.utilization;
+  if (!CLAUDE_WINDOWS.some(w => w.key === type) || !Number.isFinite(fraction) || fraction < 0 || fraction > 1) return null;
+  return { [type]: { used_percentage: fraction * 100, resets_at: info.resetsAt ?? info.resets_at } };
+}
+
 // A captured payload is historical evidence even after its window has reset.
 // Only a caller processing a live payload may omit the capture time.
 export function parseClaudeRateLimits(payload, fallbackPlan = 'Claude',
     capturedAt = payload?.observedAt ?? payload?.timestamp ?? Date.now()) {
-  const limits = payload?.rate_limits ?? payload?.rateLimits ?? payload;
+  const limits = limitWindows(payload);
   const time = claudeTimestamp(capturedAt);
   if (!limits || !Number.isFinite(time) || time > Date.now()) return null;
 
@@ -326,7 +355,7 @@ function activeWindow(window, time, now) {
 
 export async function readClaudeStatusLineQuota(dataFolder, fallbackPlan = 'Claude') {
   try {
-    const raw = JSON.parse(await readFile(join(dataFolder, STATUSLINE_QUOTA_FILENAME), 'utf8'));
+    const raw = JSON.parse((await readFile(join(dataFolder, STATUSLINE_QUOTA_FILENAME), 'utf8')).replace(/^\uFEFF/, ''));
     const sample = parseClaudeRateLimits(raw, fallbackPlan, raw?.observedAt ?? raw?.timestamp ?? null);
     if (!sample) return null;
     const time = Date.parse(sample.observedAt);
@@ -338,15 +367,13 @@ export async function readClaudeStatusLineQuota(dataFolder, fallbackPlan = 'Clau
   }
 }
 
-export async function readLatestClaudeQuota(dataFolder, plan, snapshots = []) {
-  const bridge = await readClaudeStatusLineQuota(dataFolder, plan);
-  const bridgeTime = bridge ? Date.parse(bridge.observedAt) : -Infinity;
+export function latestClaudeSnapshot(plan, snapshots = []) {
   const now = Date.now();
-  let latest = bridgeTime;
+  let latest = -Infinity;
   const windows = new Map();
   // One frame has one timestamp. Never give an older window the time of a newer event.
   for (const snap of snapshots) {
-    if (snap.time <= bridgeTime || snap.time < latest || !activeWindow(snap, snap.time, now)) continue;
+    if (snap.time < latest || !activeWindow(snap, snap.time, now)) continue;
     if (snap.time > latest) {
       latest = snap.time;
       windows.clear();
@@ -354,7 +381,7 @@ export async function readLatestClaudeQuota(dataFolder, plan, snapshots = []) {
     const { pool, slot, minutes, usedPercent, resetsAt } = snap;
     windows.set(minutes, { pool, slot, minutes, usedPercent, resetsAt });
   }
-  if (!windows.size) return bridge;
+  if (!windows.size) return null;
   return {
     source: 'claude-jsonl', observedAt: new Date(latest).toISOString(), readMs: 0, plan,
     windows: [...windows.values()],

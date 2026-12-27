@@ -135,6 +135,28 @@ class LaboratoryFilesTests(unittest.TestCase):
         (self.base / "file").write_bytes(b"mutated")
         self.assertEqual((self.src / "file").read_bytes(), b"ok")
 
+    def test_empty_repository_requires_working_mode_until_a_commit_exists(self):
+        git(self.src, "init", "-q")
+        with self.assertRaises(ValueError):
+            snapshot(self.src, self.base)
+        info = snapshot(self.src, self.base, working=True)
+        self.assertEqual(info["files"], 0)
+        self.assertEqual(info["hash"], tree_hash(self.base))
+        git(self.src, "commit", "--allow-empty", "-qm", "empty")
+        committed = snapshot(self.src, self.result)
+        self.assertEqual(committed["revision"], git(self.src, "rev-parse", "HEAD").decode())
+        self.assertEqual(committed["hash"], info["hash"])
+
+    def test_excluded_or_ignored_files_do_not_make_an_empty_project(self):
+        (self.src / ".env").write_bytes(b"private")
+        with self.assertRaisesRegex(ValueError, "archivos aptos"):
+            snapshot(self.src, self.base, working=True)
+        git(self.src, "init", "-q")
+        (self.src / ".git/info/exclude").write_bytes(b".env\n")
+        with self.assertRaisesRegex(ValueError, "archivos aptos"):
+            snapshot(self.src, self.base, working=True)
+        self.assertFalse(self.base.exists())
+
     def test_sensitive_files_and_control_directories_are_never_intake_roots(self):
         (self.src / "file").write_bytes(b"ok")
         for name in [".git-credentials", ".npmrc.local", "credentials-dev.json", "dev.env.local",
@@ -192,13 +214,15 @@ class LaboratoryFilesTests(unittest.TestCase):
         secret = self.root / "private"
         secret.mkdir()
         (secret / "outside").write_bytes(b"secret")
-        (self.src / "keep").write_bytes(b"ok")
         (self.src / "alias").hardlink_to(secret / "outside")
         link = self.src / "nested"
         if os.name == "nt":
             subprocess.run(["cmd", "/c", "mklink", "/J", str(link), str(secret)], check=True, capture_output=True)
         else:
             link.symlink_to(secret, target_is_directory=True)
+        with self.assertRaisesRegex(ValueError, "archivos aptos"):
+            snapshot(self.src, self.base, True)
+        (self.src / "keep").write_bytes(b"ok")
         snapshot(self.src, self.base, True)
         self.assertEqual(set(files(self.base)), {Path("keep")})
 

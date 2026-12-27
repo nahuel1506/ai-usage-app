@@ -1,0 +1,123 @@
+import { lstat, readFile } from 'node:fs/promises';
+import { homedir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
+import { isDefaultClaudeHome, parseClaudeRateLimits } from './cli.mjs';
+
+// Desktop records utilization but not reset times. This is a freshness limit
+// for a passive report, never the boundary of a billing window.
+const DESKTOP_LIFETIME = 2 * 3600_000;
+const HISTORY_FILE = 'plan-usage-history.json';
+
+async function readLocalJson(path) {
+  try {
+    const info = await lstat(path);
+    if (!info.isFile() || info.size > 8 * 1024 * 1024) return null;
+    return JSON.parse((await readFile(path, 'utf8')).replace(/^\uFEFF/, ''));
+  } catch (error) {
+    return error.code === 'ENOENT' ? undefined : null;
+  }
+}
+
+function desktopFiles() {
+  const { APPDATA, LOCALAPPDATA } = process.env;
+  const paths = [];
+  if (LOCALAPPDATA && isAbsolute(LOCALAPPDATA)) {
+    // The Store migration can leave the old LocalCache in place.
+    paths.push(join(LOCALAPPDATA, 'Claude-Data', 'claude_pzs8sxrjxfjjc', HISTORY_FILE),
+      join(LOCALAPPDATA, 'Packages', 'Claude_pzs8sxrjxfjjc', 'LocalCache', 'Roaming', 'Claude', HISTORY_FILE));
+  }
+  if (APPDATA && isAbsolute(APPDATA)) paths.push(join(APPDATA, 'Claude', HISTORY_FILE));
+  return paths;
+}
+
+function conflicts(expected, reported) {
+  return expected && typeof reported === 'string' && reported.trim() && reported.trim().toLowerCase() !== expected;
+}
+
+function cacheReading(config, auth, now) {
+  const cache = config?.cachedUsageUtilization;
+  if (!Number.isFinite(cache?.fetchedAtMs) || cache.fetchedAtMs > now || now - cache.fetchedAtMs > 14 * 86400_000) return null;
+  const owner = config.oauthAccount;
+  if (conflicts(auth.accountUuid, owner?.accountUuid) || conflicts(auth.email, owner?.emailAddress)
+      || conflicts(auth.organizationId, owner?.organizationUuid))
+    return { reason: 'claude-account-mismatch' };
+  const quota = parseClaudeRateLimits(cache.utilization, auth.plan, cache.fetchedAtMs);
+  if (!quota) return null;
+  quota.windows = quota.windows.filter(w => Date.parse(w.resetsAt) > now);
+  if (!quota.windows.length) return null;
+  quota.source = 'claude-cache';
+  return { quota };
+}
+
+function validPercent(value) {
+  return Number.isFinite(value) && value >= 0 && value <= 100;
+}
+
+// Only consecutive observations of the same weekly counter provide a budget.
+// Keep both sides of a reset. Never bridge it or cross an account switch.
+function desktopIntervals(latest, auth, after) {
+  if (!auth.ok || !auth.organizationId || !(auth.accountUuid || auth.email) || latest.t <= after) return [];
+  const rows = latest.samples.filter(s => Number.isSafeInteger(s?.t) && s.t > after &&
+    s.t <= latest.t).sort((a, b) => a.t - b.t);
+  const matches = row => typeof row.org === 'string' && row.org.trim().toLowerCase() === auth.organizationId;
+  const intervals = [];
+  for (let i = rows.length - 1; i > 0; i--) {
+    const left = rows[i - 1], right = rows[i];
+    if (!matches(left) || !matches(right)) break;
+    if (!validPercent(left.u?.sd) || !validPercent(right.u?.sd) || right.u.sd <= left.u.sd
+        || left.t === right.t || rows[i - 2]?.t === left.t || rows[i + 1]?.t === right.t
+        || right.t - left.t > 16 * 60_000) continue;
+    intervals.push({ start: left.t, time: right.t, pp: right.u.sd - left.u.sd });
+  }
+  return intervals.reverse();
+}
+
+function desktopReading(files, auth, now, after) {
+  let latest;
+  let mismatch = false;
+  for (const file of files) {
+    if (!Array.isArray(file?.samples)) continue;
+    for (const sample of file.samples) {
+      const { t, u, org } = sample ?? {};
+      if (!Number.isSafeInteger(t) || t <= 0 || t > now || (latest && t <= latest.t)) continue;
+      if (conflicts(auth.organizationId, org)) {
+        mismatch = true;
+        continue;
+      }
+      const windows = [];
+      for (const [key, minutes, slot] of [['fh', 300, 'primary'], ['sd', 10080, 'secondary']]) {
+        const usedPercent = u?.[key];
+        if (validPercent(usedPercent))
+          windows.push({ pool: 'claude', slot, minutes, usedPercent });
+      }
+      if (windows.length) latest = { t, windows, samples: file.samples };
+    }
+  }
+  if (!latest && mismatch) return { reason: 'claude-account-mismatch' };
+  if (!latest) return files.some(f => f !== undefined) ? { reason: 'claude-desktop-waiting' } : null;
+  const intervals = desktopIntervals(latest, auth, Math.max(after, now - 30 * 86400_000));
+  if (latest.t + DESKTOP_LIFETIME <= now) return { reason: 'claude-desktop-stale', intervals };
+  return { intervals, quota: {
+    source: 'claude-desktop', observedAt: new Date(latest.t).toISOString(), readMs: 0,
+    validUntil: new Date(latest.t + DESKTOP_LIFETIME).toISOString(),
+    plan: auth.plan || 'Claude', windows: latest.windows,
+  } };
+}
+
+export async function readClaudeLocalUsage(home, auth, after) {
+  const profile = process.env.USERPROFILE || homedir();
+  const standard = isDefaultClaudeHome(home);
+  // A custom CLAUDE_CONFIG_DIR can be a completely different login.
+  const configs = [join(home, '.claude.json')];
+  if (standard) configs.push(join(profile, '.claude.json'));
+  const [settings, histories] = await Promise.all([
+    Promise.all(configs.map(readLocalJson)),
+    standard ? Promise.all(desktopFiles().map(readLocalJson)) : [],
+  ]);
+  const now = Date.now();
+  const cache = settings.map(config => cacheReading(config, auth, now));
+  const desktop = desktopReading(histories, auth, now, after);
+  const sources = [...cache, desktop].filter(Boolean);
+  return { readings: sources.map(s => s.quota).filter(Boolean), reason: sources.find(s => s.reason)?.reason,
+    intervals: desktop?.intervals ?? [] };
+}

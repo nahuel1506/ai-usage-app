@@ -850,10 +850,10 @@ internal static class ActivityNavigationChecks
             periods = new Dictionary<string, object> { ["30d"] = new { quotaHierarchy } }
         });
         void Refresh(string session, params int[] activity) => Load(session, activity, activity);
-        void Load(string session, int[] prompts, int[] activity)
+        void Load(string session, int[] prompts, int[] activity, object[]? quota = null)
         {
             var turns = prompts.Select(i => new { reference = session + i, sentAt = Start(i).AddMinutes(15),
-                kind = "question", promptPreview = $"Pregunta {i}" }).ToArray();
+                kind = "question", promptPreview = $"Pregunta {i}", quota }).ToArray();
             var slices = blocks.Select((_, i) => new { questions = new { activities = activity.Contains(i) ? 1 : 0 },
                 turns = turns.Where(t => activity.Contains(i) && t.reference == session + i) }).ToArray();
             object Block(int i) => new { blocks[i].pool, blocks[i].windowId, blocks[i].startsAt, blocks[i].endsAt,
@@ -947,6 +947,49 @@ internal static class ActivityNavigationChecks
             throw new Exception("La primera lectura pendiente de 5 h debe conservar los prompts locales del chat.");
         Refresh("a", 2);
         Expect("h2", "a2");
+
+        // Desktop may have two balances and no reset timestamp. The activity belongs to
+        // calendar weeks, even if an older terminal session had real five-hour windows.
+        state.LatestSample = new(now, JsonSerializer.SerializeToElement(new
+        {
+            accountScope = state.AccountScope, accountComparable = false,
+            quota = new { source = "claude-desktop", validUntil = now.AddHours(2),
+                windows = new[] { new { pool = "claude", minutes = 300, usedPercent = 24 },
+                    new { pool = "claude", minutes = 10080, usedPercent = 36 } } }
+        }), false, state.Kind);
+        state.LatestSucceeded = true;
+        var item = new { reference = "a2", sentAt = Start(2).AddMinutes(15), promptPreview = "Pregunta 2" };
+        var project = new { projectReference = "p", project = "Claude Code",
+            chats = new[] { new { session = "a", title = "Chat a", items = new[] { item } } } };
+        Report(new { windowId = "calendar", pool = "claude", startsAt = Start(2), endsAt = Start(2).AddDays(7),
+            hasOfficialWeek = false, active = false, directProjects = new[] { project } });
+        click(Open("*"));
+        var aggregate = view.AggregateView;
+        if (aggregate.AccountPeriods.SelectedPeriod?.Key != "calendar" ||
+            aggregate.AccountPeriods.PeriodStatus.Text != "Calendario" ||
+            !aggregate.LatestReadingNote.Text.Contains("24 %") || !aggregate.LatestReadingNote.Text.Contains("36 %") ||
+            aggregate.UsageHierarchyPanel.Children.Count == 0)
+            throw new Exception("Claude Desktop abrió un bloque vacío o perdió los saldos de la cuenta.");
+        click(Open("a"));
+        Load("a", [2], []);
+        Expect("calendar", "a2");
+        if (periods.SelectedPeriod?.DisplayValue is not null)
+            throw new Exception("El chat heredó el consumo de toda la cuenta de Claude Desktop.");
+        var estimate = new { pp = 1.25, method = "desktop-api" };
+        var estimated = new { item.reference, item.sentAt, item.promptPreview, estimatedWeekPp = estimate.pp,
+            estimateWeek = estimate, statusWeek = "shared" };
+        var other = new { reference = "b2", item.sentAt, item.promptPreview, estimatedWeekPp = 2.75,
+            estimateWeek = new { pp = 2.75, method = "desktop-api" }, statusWeek = "shared" };
+        var split = new { project.projectReference, project.project, estimatedWeekPp = 4,
+            chats = new[] { new { session = "a", title = "Chat a", estimatedWeekPp = 1.25, items = new[] { estimated } },
+                new { session = "b", title = "Chat b", estimatedWeekPp = 2.75, items = new[] { other } } } };
+        Report(new { windowId = "calendar", pool = "claude", startsAt = Start(2), endsAt = Start(2).AddDays(7),
+            hasOfficialWeek = false, active = false, directProjects = new[] { split } });
+        Load("a", [2], [], [new { pool = "claude", minutes = 10080, status = "shared", estimate }]);
+        Expect("calendar", "a2");
+        if (periods.SelectedPeriod is not { Value: null, Estimated: 1.25, Account: null } ||
+            chat.Latest?.Row.WeeklyQuota.Estimate is not { Pp: 1.25 } share || !share.Method.Contains("Desktop"))
+            throw new Exception("El chat no conservó su parte estimada entre informes de Desktop.");
     }
 
     private static IEnumerable<T> Descendants<T>(DependencyObject node) where T : DependencyObject

@@ -35,6 +35,22 @@ internal static class LabGuideChecks
                     throw new Exception($"El formulario de proyecto oculta {element.Name} en otro paso.");
         if (lab.UseDocker.IsChecked == true || lab.DockerPanel.Visibility == Visibility.Visible)
             throw new Exception("El modo predeterminado debe trabajar con copias locales aisladas sin exigir Docker.");
+        var time = Find<ComboBox>("TimePreset");
+        var budget = Find<ComboBox>("StepPreset");
+        if (time.SelectedValue as string != "900" || budget.SelectedValue as string != "60" ||
+            lab.SettingsToggle.Content as string != "Ajustes · 15 min")
+            throw new Exception("Los ajustes del proyecto deben indicar el límite real de la propuesta.");
+        time.SelectedValue = "300";
+        budget.SelectedValue = "120";
+        if (lab.TimeoutBox.Text != "300" || lab.MaxStepsBox.Text != "120" || lab.SettingsToggle.Content as string != "Ajustes · 5 min")
+            throw new Exception("El selector de límites no actualizó la configuración efectiva.");
+        lab.TimeoutBox.Text = "95";
+        lab.MaxStepsBox.Text = "29";
+        if (time.SelectedValue as string != "custom" || budget.SelectedValue as string != "custom" ||
+            lab.SettingsToggle.Content as string != "Ajustes · 1 min 35 s")
+            throw new Exception("Los valores personalizados perdieron precisión al abrir los ajustes.");
+        time.SelectedValue = "900";
+        budget.SelectedValue = "60";
         if (Find<Expander>("AutomatedChecks").IsExpanded || !lab.EvaluationHint.Text.Contains("tu entorno"))
             throw new Exception("La guía debe priorizar que el usuario pruebe las copias en su entorno.");
         if (lab.Blind.IsChecked == true || lab.UseCriteria.IsChecked == true || lab.ProjectTests.IsChecked == true ||
@@ -67,7 +83,7 @@ internal static class LabGuideChecks
         Click("SaveButton");
         if (lab.Message.Visibility != Visibility.Visible || !lab.Message.Text.Contains("carpeta"))
             throw new Exception("El formulario omitió la carpeta requerida.");
-        lab.SourceBox.Text = "proyecto";
+        lab.SourceBox.Text = Directory.CreateDirectory(Path.Combine(AppConfig.Current.DataDir, "proyecto")).FullName;
         Click("SaveButton");
         if (!lab.Message.Text.Contains("modelos")) throw new Exception("El formulario omitió la consigna requerida.");
         lab.Prompt.Text = new string('a', 50) + " " + new string('z', 40);
@@ -97,6 +113,12 @@ internal static class LabGuideChecks
                 && g.Any(c => c.Skills?.SequenceEqual([skillA.FilePath, skillB.FilePath]) == true)) != 2)
             throw new Exception("El proyecto debe guardar una copia sin skills y una con las dos skills por esfuerzo.");
         Click("LoadButton");
+        if (lab.BasePicker.SelectedIndex != 1 || lab.BasePicker.Visibility != Visibility.Collapsed)
+            throw new Exception("Una carpeta sin Git debe usar sus archivos actuales sin ofrecer un commit.");
+        Directory.CreateDirectory(Path.Combine(lab.SourceBox.Text, ".git"));
+        Click("LoadButton");
+        if (lab.BasePicker.SelectedIndex != 1 || lab.BasePicker.Visibility != Visibility.Visible)
+            throw new Exception("Al recuperar un borrador con Git debe conservarse la opción de cambiar de base.");
         if (!selector.Comparing || lab.AdvancedConfigurations.IsExpanded)
             throw new Exception("Restaurar el proyecto perdió la comparación común.");
         Program.Layout(lab, 760, 670);
@@ -171,9 +193,15 @@ internal static class LabGuideChecks
             throw new Exception("Volver a la biblioteca perdió los datos del proyecto.");
         lab.Tests.Text = "npm run smoke";
         lab.Preview.Text = "npm run preview";
+        lab.DockerImage.Text = "mi-imagen:local";
         lab.Recipe.SelectedIndex = 3;
-        if (lab.Tests.Text != "npm run smoke" || lab.Preview.Text != "npm run preview")
-            throw new Exception("El perfil reemplazó comandos ingresados por el usuario.");
+        if (lab.Tests.Text != "npm run smoke" || lab.Preview.Text != "npm run preview" || lab.DockerImage.Text != "mi-imagen:local")
+            throw new Exception("El perfil reemplazó valores ingresados por el usuario.");
+        lab.ProjectTests.IsChecked = true;
+        lab.Tests.Clear();
+        lab.Recipe.SelectedIndex = 2;
+        if (lab.Tests.Text != "node --test" || lab.Npm.IsChecked == true)
+            throw new Exception("Falta sugerir el comando de un perfil sin activar instalaciones.");
         var example = new LabExperiment
         {
             Id = Guid.NewGuid().ToString("N"),

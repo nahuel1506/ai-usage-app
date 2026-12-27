@@ -124,7 +124,7 @@ def inspect_tree(root: Path, meta: dict, review=False):
         warnings.append("Los servicios de Compose no se inician automáticamente. Usá servicios de prueba o simulaciones locales.")
     if len(manifests) > 60:
         warnings.append("Inspección limitada a los primeros 60 manifiestos.")
-    if not tech:
+    if names and not tech:
         warnings.append("No se pudo identificar el entorno por sus archivos. La revisión manual sigue disponible.")
     if tests:
         checks.append("Posibles pruebas del proyecto")

@@ -6,6 +6,7 @@ using QuotaLab.Core.Models;
 using QuotaLab.Modules.Analytics;
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Modules.Benchmarks.Storage;
+using QuotaLab.Modules.Collection;
 using QuotaLab.Presentation.Shared;
 using QuotaLab.Presentation.Views.Activity;
 using static QuotaLab.Core.Formatting.Formatters;
@@ -204,13 +205,32 @@ public partial class MainWindow
         AggregateUi.UsageHierarchyEmpty.Visibility = VisibleWhen(panel.Children.Count == 0);
     }
 
+    private static string? ClaudeDesktopBalanceNote(ProviderState state)
+    {
+        if (state.AccountBalance is not { FromClaudeDesktop: true } sample) return null;
+        var now = DateTimeOffset.UtcNow;
+        if (!sample.HasActiveWindow(now)) return "Claude Desktop · Esperando un informe de cuota reciente.";
+        var parts = new List<string> { "Uso de la cuenta" };
+        if (sample.Window(300).Number("usedPercent") is { } shortUse) parts.Add($"5 h {Percent(shortUse)}");
+        if (sample.Window(10080).Number("usedPercent") is { } weeklyUse) parts.Add($"Semanal {Percent(weeklyUse)}");
+        parts.Add($"Claude Desktop, {LocalTime(sample.At)}");
+        parts.Add("Sin hora de reinicio · ≈ indica una estimación");
+        return string.Join(" · ", parts);
+    }
+
     private void RenderAccountQuotaKpi(int minutes)
     {
         if (!Current.QuotaFor(AggregatePool).Any) return;
         var note = AggregateUi.LatestReadingNote;
         note.Visibility = Visibility.Collapsed;
-        if (SelectedProjectFilter() is not null || activityWindowScale == "api" ||
-            hierarchySelections[activeProvider].Timeline) return;
+        if (activityWindowScale == "api" || hierarchySelections[activeProvider].Timeline) return;
+        if (ClaudeDesktopBalanceNote(Current) is { } desktopNote)
+        {
+            note.Text = desktopNote;
+            note.Visibility = Visibility.Visible;
+            return;
+        }
+        if (SelectedProjectFilter() is not null) return;
         var now = DateTimeOffset.UtcNow;
         var sample = Current.AccountBalance;
         if (sample?.Left(minutes, AggregatePool, now) is not { } left) return;

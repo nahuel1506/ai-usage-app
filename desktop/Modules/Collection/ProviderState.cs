@@ -52,19 +52,20 @@ internal sealed class ProviderState(ProviderKind kind)
 
     internal bool HasFreshReading(DateTimeOffset now) =>
         AccountBalance is { Saved: false, AccountComparable: true } sample && ReaderActive &&
-        (now - sample.At).Duration() <= ReadingLifetime;
+        !sample.FromClaudeDesktop && (now - sample.At).Duration() <= ReadingLifetime;
 
     // Claude reports changes on events. Polling the same file is not a new balance for forecasts.
     internal bool HasPassiveReading(DateTimeOffset now) =>
         Kind == ProviderKind.ClaudeCode && ReaderActive && AccountBalance is { Saved: false } sample &&
-        sample.Quota.Text("source") is "claude-statusline" or "claude-jsonl" &&
-        (!sample.AccountComparable || now - sample.At > ReadingLifetime) && sample.At <= now && sample.HasActiveWindow(now);
+        sample.Quota.Text("source") is "claude-statusline" or "claude-jsonl" or "claude-cache" or "claude-desktop" &&
+        !HasFreshReading(now) && sample.At <= now && sample.HasActiveWindow(now);
 
     internal DateTimeOffset? NextBalanceExpiry(string? pool, DateTimeOffset now)
     {
         if (AccountBalance is not { } sample) return null;
         DateTimeOffset? expiry = HasFreshReading(now) ? sample.At + ReadingLifetime : null;
         if (expiry is null && Kind != ProviderKind.ClaudeCode) return null;
+        if (sample.ValidUntil is { } until && until > now && (expiry is null || until < expiry)) expiry = until;
         foreach (var minutes in new[] { 300, 10080 })
             if (sample.Window(minutes, pool).Date("resetsAt") is { } reset && reset > now && (expiry is null || reset < expiry))
                 expiry = reset;

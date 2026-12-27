@@ -283,101 +283,104 @@
                 <Button x:Name="BenchmarkRunButton" DockPanel.Dock="Right" Content="Iniciar prueba" Click="RunBenchmarkSuite"
                         Style="{StaticResource PrimaryButton}" Padding="14,7" Margin="8,0,0,0" VerticalAlignment="Center" IsEnabled="False"
                         local:Ui.HeaderIcon="{StaticResource IconPlayGeo}" ContentTemplate="{StaticResource ActionCaption}"/>
-                <Button x:Name="SettingsToggle" DockPanel.Dock="Right" Content="1 ronda · En serie" Click="ToggleSettings"
+                <Button x:Name="SettingsToggle" DockPanel.Dock="Right" Content="1 ronda · En serie" Click="OpenSettings"
                         Style="{StaticResource MutedReadingLink}" Padding="6,7" Margin="8,0,0,0" FontSize="12" VerticalAlignment="Center"
                         local:Ui.HeaderIcon="{StaticResource IconEffortGeo}" ContentTemplate="{StaticResource ActionCaption}"
                         AutomationProperties.Name="Ajustes de ejecución"/>
-                <Popup x:Name="SettingsPopup" PlacementTarget="{Binding ElementName=SettingsToggle}"
-                       Placement="Top" VerticalOffset="-8" StaysOpen="False" AllowsTransparency="True"
-                       Closed="SettingsPopupClosed">
-                    <Border Width="384" MaxHeight="480" CornerRadius="12" Padding="16,14"
-                            Background="{DynamicResource BgSurface}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
-                            Effect="{DynamicResource PopupElevationShadow}"
-                            TextElement.Foreground="{DynamicResource TextPrimary}" TextElement.FontWeight="Normal">
-                        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                            <StackPanel>
-                                <TextBlock Text="Ajustes de ejecución" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,10"/>
-                                <DockPanel Margin="0,4,0,0">
-                                    <Grid Width="106" DockPanel.Dock="Right">
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="26"/>
-                                            <ColumnDefinition Width="*"/>
-                                            <ColumnDefinition Width="26"/>
-                                        </Grid.ColumnDefinitions>
-                                        <Button x:Name="BenchmarkRoundsDecBtn" Content="−" Tag="-1" Click="StepBenchmarkRounds"
-                                                Padding="0" MinHeight="30" FontSize="13" FontWeight="SemiBold" ToolTip="Restar 1 ronda"/>
-                                        <TextBox x:Name="BenchmarkRoundsInput" Grid.Column="1" Text="1" MaxLength="2"
-                                                 HorizontalContentAlignment="Center" Margin="3,0"
-                                                 TextChanged="EditBenchmarkRounds" LostFocus="CommitBenchmarkRounds"
-                                                 AutomationProperties.Name="Rondas por configuración"
-                                                 ToolTip="Cantidad de rondas (1 a 20). Cada ronda ejecuta una vez cada condición."/>
-                                        <Button x:Name="BenchmarkRoundsIncBtn" Grid.Column="2" Content="+" Tag="1" Click="StepBenchmarkRounds"
-                                                Padding="0" MinHeight="30" FontSize="13" FontWeight="SemiBold" ToolTip="Sumar 1 ronda"/>
-                                    </Grid>
-                                    <TextBlock Text="Rondas" Margin="0,0,12,0" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                                </DockPanel>
-                                <DockPanel x:Name="NativeTimeLimit" Margin="0,11,0,0">
-                                    <StackPanel x:Name="BenchmarkTimeoutCustomBox" DockPanel.Dock="Right" Orientation="Horizontal" Margin="6,0,0,0" Visibility="Collapsed">
-                                        <TextBox x:Name="BenchmarkTimeoutInput" Width="50" Text="60" MaxLength="3"
-                                                 HorizontalContentAlignment="Center"
-                                                 TextChanged="EditBenchmarkTimeout" LostFocus="CommitBenchmarkTimeout"
-                                                 AutomationProperties.Name="Minutos personalizados"
-                                                 ToolTip="Minutos máximos por corrida nativa (5 a 360)."/>
-                                        <TextBlock Text="min" Style="{StaticResource Meta}" VerticalAlignment="Center" Margin="4,0,0,0"/>
-                                    </StackPanel>
-                                    <ComboBox x:Name="BenchmarkTimeoutPreset" DockPanel.Dock="Right" Width="138" SelectedValuePath="Tag"
-                                              SelectedIndex="2" SelectionChanged="SelectBenchmarkTimeoutPreset"
-                                              AutomationProperties.Name="Límite de tiempo por corrida">
-                                        <ComboBoxItem Content="25 min" Tag="1500"/>
-                                        <ComboBoxItem Content="45 min" Tag="2700"/>
-                                        <ComboBoxItem Content="60 min" Tag="3600"/>
-                                        <ComboBoxItem Content="90 min" Tag="5400"/>
-                                        <ComboBoxItem Content="120 min" Tag="7200"/>
-                                        <ComboBoxItem Content="Sin límite" Tag="0"/>
-                                        <ComboBoxItem Content="Personalizado" Tag="custom"/>
-                                    </ComboBox>
-                                    <TextBlock Text="Tiempo por corrida" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap"/>
-                                </DockPanel>
-
-                                <DockPanel x:Name="QuotaPausePanel" Margin="0,11,0,0">
-                                    <ComboBox x:Name="BenchmarkQuotaPausePct" DockPanel.Dock="Right" Width="82" SelectedValuePath="Tag" Margin="8,0,0,0"
-                                              AutomationProperties.Name="Umbral de cuota para pausar"
-                                              SelectedIndex="1" SelectionChanged="SelectBenchmarkQuotaPausePct">
-                                        <ComboBoxItem Content="10 %" Tag="10"/>
-                                        <ComboBoxItem Content="15 %" Tag="15"/>
-                                        <ComboBoxItem Content="20 %" Tag="20"/>
-                                        <ComboBoxItem Content="25 %" Tag="25"/>
-                                    </ComboBox>
-                                    <CheckBox x:Name="BenchmarkQuotaPauseCheck" Content="Pausar si la cuota &lt;"
-                                              Checked="ToggleBenchmarkQuotaPause" Unchecked="ToggleBenchmarkQuotaPause"
-                                              VerticalAlignment="Center" FontSize="12"
-                                              ToolTip="Antes de cada corrida se revisan las cuotas disponibles. Si alguna está por debajo del umbral, se espera su próximo reinicio confirmado."/>
-                                </DockPanel>
-
-                                <Border Style="{StaticResource OptionLine}" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,11,0,0">
-                                    <StackPanel>
-                                        <DockPanel>
-                                            <CheckBox x:Name="VersusParallelCheck" DockPanel.Dock="Right" Content="Grupos en paralelo"
-                                                      IsChecked="True" Visibility="Collapsed" VerticalAlignment="Center" Margin="10,0,0,0"
-                                                      Checked="ToggleBenchmarkParallel" Unchecked="ToggleBenchmarkParallel"/>
-                                            <ContentControl x:Name="ExecutionMode" Style="{StaticResource SectionHeading}" Content="Ejecución"
-                                                            local:Ui.HeaderIcon="{StaticResource IconTimerGeo}" VerticalAlignment="Center"/>
-                                        </DockPanel>
-                                        <Border Background="{DynamicResource BgSurfaceMint}" CornerRadius="6" Padding="10,7" Margin="0,8,0,0">
-                                            <TextBlock x:Name="GuideIsolation" FontSize="11.5" Foreground="{DynamicResource AccentSecondary}" TextWrapping="Wrap"/>
-                                        </Border>
-                                    </StackPanel>
-                                </Border>
-
-                                <DockPanel Margin="0,10,0,0" Visibility="{Binding Visibility, ElementName=ResetVersusSlotsBtn}">
-                                    <Button x:Name="ResetVersusSlotsBtn" HorizontalAlignment="Left" Content="Conservar solo la primera configuración" Click="ResetVersusSlots"
-                                            Style="{StaticResource SegmentButton}" Padding="10,5" FontSize="12" Visibility="Collapsed"
-                                            ToolTip="Quitar las otras configuraciones. El historial se conserva."/>
-                                </DockPanel>
+                <bm:BenchmarkSettingsDialog x:Name="SettingsDialog" Title="Ajustes de ejecución" MaxWidth="580">
+                    <StackPanel TextElement.Foreground="{DynamicResource TextPrimary}" TextElement.FontWeight="Normal">
+                        <DockPanel Margin="0,4,0,0">
+                            <Grid Width="106" DockPanel.Dock="Right">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="26"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="26"/>
+                                </Grid.ColumnDefinitions>
+                                <Button x:Name="BenchmarkRoundsDecBtn" Content="−" Tag="-1" Click="StepBenchmarkRounds"
+                                        Padding="0" MinHeight="30" FontSize="13" FontWeight="SemiBold" ToolTip="Restar 1 ronda"/>
+                                <TextBox x:Name="BenchmarkRoundsInput" Grid.Column="1" Text="1" MaxLength="2"
+                                         HorizontalContentAlignment="Center" Margin="3,0"
+                                         TextChanged="EditBenchmarkRounds" LostFocus="CommitBenchmarkRounds"
+                                         AutomationProperties.Name="Rondas por configuración"
+                                         ToolTip="Cantidad de rondas (1 a 20). Cada ronda ejecuta una vez cada condición."/>
+                                <Button x:Name="BenchmarkRoundsIncBtn" Grid.Column="2" Content="+" Tag="1" Click="StepBenchmarkRounds"
+                                        Padding="0" MinHeight="30" FontSize="13" FontWeight="SemiBold" ToolTip="Sumar 1 ronda"/>
+                            </Grid>
+                            <ContentControl Style="{StaticResource SettingCaption}" Content="Rondas por configuración"
+                                            local:Ui.HeaderIcon="{StaticResource IconRefreshGeo}" Margin="0,0,10,0"/>
+                        </DockPanel>
+                        <TextBlock x:Name="RoundSummary" Style="{StaticResource Meta}" Margin="24,3,0,4" TextWrapping="Wrap"/>
+                        <DockPanel x:Name="NativeTimeLimit" Margin="0,11,0,0">
+                            <StackPanel x:Name="BenchmarkTimeoutCustomBox" DockPanel.Dock="Right" Orientation="Horizontal" Margin="6,0,0,0" Visibility="Collapsed">
+                                <TextBox x:Name="BenchmarkTimeoutInput" Width="50" Text="60" MaxLength="3"
+                                         HorizontalContentAlignment="Center"
+                                         TextChanged="EditBenchmarkTimeout" LostFocus="CommitBenchmarkTimeout"
+                                         AutomationProperties.Name="Minutos personalizados"
+                                         ToolTip="Minutos máximos por corrida nativa (5 a 360)."/>
+                                <TextBlock Text="min" Style="{StaticResource Meta}" VerticalAlignment="Center" Margin="4,0,0,0"/>
                             </StackPanel>
-                        </ScrollViewer>
-                    </Border>
-                </Popup>
+                            <ComboBox x:Name="BenchmarkTimeoutPreset" DockPanel.Dock="Right" Width="138" SelectedValuePath="Tag"
+                                      SelectedIndex="4" SelectionChanged="SelectBenchmarkTimeoutPreset"
+                                      AutomationProperties.Name="Límite de tiempo por corrida">
+                                <ComboBoxItem Content="5 min" Tag="300"/>
+                                <ComboBoxItem Content="15 min" Tag="900"/>
+                                <ComboBoxItem Content="25 min" Tag="1500"/>
+                                <ComboBoxItem Content="45 min" Tag="2700"/>
+                                <ComboBoxItem Content="60 min" Tag="3600"/>
+                                <ComboBoxItem Content="90 min" Tag="5400"/>
+                                <ComboBoxItem Content="120 min" Tag="7200"/>
+                                <ComboBoxItem Content="Sin límite" Tag="0"/>
+                                <ComboBoxItem Content="Personalizado" Tag="custom"/>
+                            </ComboBox>
+                            <ContentControl Style="{StaticResource SettingCaption}" Content="Tiempo por corrida"
+                                            local:Ui.HeaderIcon="{StaticResource IconTimerGeo}"/>
+                        </DockPanel>
+                        <TextBlock x:Name="TimeoutNotice" Style="{StaticResource Meta}" Margin="24,4,0,0" Visibility="Collapsed"
+                                   TextWrapping="Wrap" Foreground="{DynamicResource AccentAmber}"/>
+
+                        <DockPanel x:Name="QuotaPausePanel" Margin="0,11,0,0">
+                            <ComboBox x:Name="BenchmarkQuotaPausePct" DockPanel.Dock="Right" Width="82" SelectedValuePath="Tag" Margin="8,0,0,0"
+                                      AutomationProperties.Name="Umbral de cuota para pausar"
+                                      SelectedIndex="2" SelectionChanged="SelectBenchmarkQuotaPausePct">
+                                <ComboBoxItem Content="5 %" Tag="5"/>
+                                <ComboBoxItem Content="10 %" Tag="10"/>
+                                <ComboBoxItem Content="15 %" Tag="15"/>
+                                <ComboBoxItem Content="20 %" Tag="20"/>
+                                <ComboBoxItem Content="25 %" Tag="25"/>
+                                <ComboBoxItem Content="30 %" Tag="30"/>
+                                <ComboBoxItem Content="40 %" Tag="40"/>
+                                <ComboBoxItem Content="50 %" Tag="50"/>
+                            </ComboBox>
+                            <StackPanel>
+                                <ContentControl Style="{StaticResource SettingCaption}" Content="Reserva de cuota"
+                                                Foreground="{DynamicResource AccentAmber}" local:Ui.HeaderIcon="{StaticResource IconPieGeo}"/>
+                                <CheckBox x:Name="BenchmarkQuotaPauseCheck" Content="Pausar si queda menos de"
+                                          Checked="ToggleBenchmarkQuotaPause" Unchecked="ToggleBenchmarkQuotaPause"
+                                          Margin="24,6,0,0" FontSize="12"
+                                          ToolTip="Se comprueba el saldo antes de cada corrida. Con poco saldo se espera al próximo reinicio confirmado."/>
+                            </StackPanel>
+                        </DockPanel>
+
+                        <Border Style="{StaticResource OptionLine}" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,11,0,0">
+                            <StackPanel>
+                                <DockPanel>
+                                    <CheckBox x:Name="VersusParallelCheck" DockPanel.Dock="Right" Content="Grupos en paralelo"
+                                              IsChecked="True" Visibility="Collapsed" VerticalAlignment="Center" Margin="10,0,0,0"
+                                              Checked="ToggleBenchmarkParallel" Unchecked="ToggleBenchmarkParallel"/>
+                                    <ContentControl x:Name="ExecutionMode" Style="{StaticResource SettingCaption}" Content="Ejecución"
+                                                    local:Ui.HeaderIcon="{StaticResource IconLayersGeo}" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <TextBlock x:Name="GuideIsolation" Style="{StaticResource Meta}" Margin="24,5,0,0" TextWrapping="Wrap"/>
+                            </StackPanel>
+                        </Border>
+
+                        <DockPanel Margin="0,10,0,0" Visibility="{Binding Visibility, ElementName=ResetVersusSlotsBtn}">
+                            <Button x:Name="ResetVersusSlotsBtn" HorizontalAlignment="Left" Content="Conservar solo la primera configuración" Click="ResetVersusSlots"
+                                    Style="{StaticResource SegmentButton}" Padding="10,5" FontSize="12" Visibility="Collapsed"
+                                    ToolTip="Quitar las otras configuraciones. El historial se conserva."/>
+                        </DockPanel>
+                    </StackPanel>
+                </bm:BenchmarkSettingsDialog>
                 <StackPanel VerticalAlignment="Center">
                     <WrapPanel Orientation="Horizontal">
                         <TextBlock x:Name="GuideTotal" Text="0" FontWeight="SemiBold"/>

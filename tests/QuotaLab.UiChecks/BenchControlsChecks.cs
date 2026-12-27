@@ -14,8 +14,8 @@ internal static class BenchControlsChecks
             run.FindName("TaskMode") != null || run.BenchmarkQueuePanel.Visibility != Visibility.Visible ||
             run.FindName("SourceSwitch") == null || run.FindName("Configurations") == null)
             throw new InvalidOperationException("Benchmarks debe abrir directamente el selector de modelos y la biblioteca en la misma pantalla.");
-        CheckOptions(run, "BenchmarkTimeoutPreset", "3600", ["1500", "2700", "3600", "5400", "7200", "0", "custom"]);
-        CheckOptions(run, "BenchmarkQuotaPausePct", "15", ["10", "15", "20", "25"]);
+        CheckOptions(run, "BenchmarkTimeoutPreset", "3600", ["300", "900", "1500", "2700", "3600", "5400", "7200", "0", "custom"]);
+        CheckOptions(run, "BenchmarkQuotaPausePct", "15", ["5", "10", "15", "20", "25", "30", "40", "50"]);
 
         CheckLibraryAndCustomTask();
         var view = new BenchmarkResultsTabView();

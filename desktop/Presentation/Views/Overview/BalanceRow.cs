@@ -23,6 +23,10 @@ internal sealed record BalanceCell(string Text, double? Available, string Reset,
                 : new("Sin lectura", null, "", "El agente todavía no informó el saldo de esta ventana.");
         }
         var reset = sample.Window(minutes, pool).Date("resetsAt");
+        if (sample.ValidUntil <= now)
+            return new("—", null, "Esperando informe", "El último informe de Claude Desktop ya no está vigente.");
+        if (sample.FromClaudeDesktop)
+            return new(Percent(left), left, "", "Claude Desktop informó el saldo sin indicar el próximo reinicio.");
         if (state.Kind == ProviderKind.ClaudeCode && reset <= now)
             return new("—", null, "Esperando lectura", "La cuota se reinició. Esperando el próximo informe de Claude Code.");
         var notes = new List<string>();

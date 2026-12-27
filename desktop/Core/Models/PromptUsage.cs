@@ -54,7 +54,8 @@ internal sealed record InteractionRow(
     public string? TimeHint => At?.ToLocalTime().ToString("dd/MM HH:mm:ss", Formatters.Locale);
 }
 
-internal sealed record QuotaEstimate(double Pp, bool Calibrated, long Training, long Validation, double? Error)
+internal sealed record QuotaEstimate(double Pp, bool Calibrated, long Training, long Validation, double? Error,
+    bool FromDesktop = false)
 {
     internal static QuotaEstimate? Read(JsonElement impact)
     {
@@ -67,15 +68,18 @@ internal sealed record QuotaEstimate(double Pp, bool Calibrated, long Training, 
 
     internal static QuotaEstimate FromEvidence(double pp, JsonElement item) =>
         new(pp, item.Text("method") == "calibrated", item.Count("training") ?? 0,
-            item.Count("validation") ?? 0, item.Number("maePp"));
+            item.Count("validation") ?? 0, item.Number("maePp"), item.Text("method") == "desktop-api");
 
     internal static string Format(double pp) => pp < 0.005 ? "< 0,01 %" : $"≈ {Formatters.Percent(pp)}";
     internal string Amount => Format(Pp);
-    internal string Method => Calibrated ? "Calibrada con tu historial" : "Proporcional al costo API";
-    internal string Reliability => Validation > 0 && Error.HasValue
+    internal string Method => FromDesktop ? "Claude Desktop · Proporcional al costo API"
+        : Calibrated ? "Calibrada con tu historial" : "Proporcional al costo API";
+    internal string Reliability => FromDesktop ? "El saldo puede incluir otras actividades de la cuenta."
+        : Validation > 0 && Error.HasValue
         ? $"Error medio de calibración · {Error.Value.ToString("0.###", Formatters.Locale)} pp en {Validation} pruebas"
         : "Sin validación suficiente";
-    internal string Hint => $"{Method} · {Training} muestras previas\n{Reliability}\n" +
+    internal string Hint => FromDesktop ? $"{Method}\nSe reparte el consumo entre informes cercanos. {Reliability}"
+        : $"{Method} · {Training} muestras previas\n{Reliability}\n" +
         "La validación usa prompts aislados. No mide el error del reparto entre chats simultáneos.";
 }
 

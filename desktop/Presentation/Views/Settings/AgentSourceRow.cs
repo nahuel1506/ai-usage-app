@@ -52,7 +52,7 @@ internal sealed record AgentSourceRow(ProviderKind Provider, AgentReading Quota,
         var hasQuota = sample?.AvailableWindows().Any == true;
         var current = hasQuota && state.HasFreshReading(now) && sample!.HasActiveWindow(now);
         var passive = hasQuota && state.HasPassiveReading(now);
-        var quota = passive ? new AgentReading("Último informe", true, "La cuota se actualiza cuando Claude Code vuelve a informarla.")
+        var quota = passive ? new AgentReading("Último informe", true, "Se muestra el saldo de la última captura local de Claude.")
             : new AgentReading(current ? "Disponible" : hasQuota ? "Anterior" : "Sin lectura", current, state.StatusMessage);
         var stamp = sample == null || !hasQuota ? "—" : sample.At.ToLocalTime().ToString(
             sample.At.LocalDateTime.Date == now.LocalDateTime.Date ? "HH:mm" : "dd/MM", Locale);
@@ -83,7 +83,9 @@ internal sealed record AgentSourceRow(ProviderKind Provider, AgentReading Quota,
         if (passive)
         {
             title = $"Último informe de {name}";
-            message = sample!.AccountComparable
+            message = sample!.FromClaudeDesktop
+                ? $"Claude Desktop informó el saldo el {LocalTime(sample.At)}. El reparto por chat se estima entre informes cercanos. Para consultar los reinicios, abrí /usage en la terminal de Claude Code."
+                : sample.AccountComparable
                 ? $"Claude Code informó la cuota el {LocalTime(sample.At)}. Se actualizará cuando vuelva a responder."
                 : "Claude Code informó la cuota local. No se pudo confirmar la cuenta para estimar el saldo.";
             if (gap > 0) message += $" También hay {CountLabel(gap, "llamada")} sin equivalente API.";
@@ -91,9 +93,11 @@ internal sealed record AgentSourceRow(ProviderKind Provider, AgentReading Quota,
         else if (!hasQuota || !current)
         {
             title = hasQuota ? $"Última lectura de {name}" : $"Sin lectura de cuota en {name}";
-            message = hasQuota ? $"La lectura del {LocalTime(sample!.At)} ya no está vigente."
-                : state.Kind == ProviderKind.ClaudeCode ? "Para leer la cuota, activá statusLine y enviá un prompt en Claude Code."
-                : "Revisá la conexión del agente y su sesión iniciada.";
+            message = hasQuota ? $"La lectura del {LocalTime(sample!.At)} ya no está vigente." : "";
+            if (state.Kind == ProviderKind.ClaudeCode)
+                message = (message + " " + (MainWindow.ClaudeDesktopHelp(state.QuotaFailure)
+                    ?? "En Claude Desktop revisá Uso. Si usás la terminal, verificá statusLine.")).Trim();
+            else if (!hasQuota) message = "Revisá la conexión del agente y su sesión iniciada.";
             if (gap > 0) message += $" También hay {CountLabel(gap, "llamada")} sin equivalente API.";
         }
         else if (gap > 0)

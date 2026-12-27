@@ -356,6 +356,8 @@ def prepare(folder, spec, binaries):
         _, context = inspect_tree(folder/"base", meta, spec.get("reviewOnly", False))
         if spec.get("hiddenDir") and spec.get("hiddenTests"):
             hidden = snapshot(Path(spec["hiddenDir"]), folder/"hidden", True)
+            if not hidden["files"]:
+                raise ValueError("La carpeta de pruebas ocultas está vacía.")
             meta["hiddenHash"] = hidden["hash"]
             meta["hiddenExecutables"] = hidden["executables"]
         info = dict(meta, spec=spec, image=image, skills=skills, context=context)

@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from benchmarks.lab_run import attempt, prepare, session_dir, materialize, export
+from benchmarks.lab_run import attempt, prepare, session_dir, materialize, export, export_copies
 
 
 
@@ -50,6 +50,46 @@ class Method(unittest.TestCase):
         self.assertEqual(before, [(p.name,p.read_bytes(),p.stat().st_mtime_ns) for p in sorted(self.src.iterdir())])
         (self.src/"app.py").write_text("new")
         self.assertNotEqual(self.inspect()["hash"], data["hash"])
+
+    def test_empty_project_starts_each_native_proposal_from_scratch(self):
+        source = self.root/"juego"
+        source.mkdir()
+        binary = self.root/"claude.exe"
+        binary.touch()
+        spec = dict(self.spec, source=str(source), mode="native", prompt="Haceme un juego",
+                    candidates=[dict(provider="Claude", model=name) for name in ("demo-a", "demo-b")])
+        profile = self.inspect(**spec)
+        self.assertEqual((profile["level"], profile["files"], profile["warnings"]), ("ready", 0, []))
+        self.assertTrue(profile["hash"])
+        spec["inspectedHash"] = profile["hash"]
+        original = prepare(self.folder, spec, {"Claude": str(binary)})
+        self.assertEqual((original["hash"], original["files"], original["excluded"]), (profile["hash"], 0, 0))
+
+        def create_game(*, work_dir, model, **kwargs):
+            self.assertNotEqual(work_dir.resolve(), source.resolve())
+            self.assertEqual(list(work_dir.iterdir()), [])
+            (work_dir/"index.html").write_text(model)
+            return 0, {"calls": 1}, ""
+
+        with patch("benchmarks.drivers_claude.run_claude_native", side_effect=create_game):
+            for index, slot in enumerate(("A", "B")):
+                result = attempt(self.folder, slot, index, str(binary), lambda _: None)
+                self.assertEqual([(f["path"], f["status"]) for f in result["files"]], [("index.html", "added")])
+        output = self.root/"copias"
+        export_copies(self.folder, ["A", "B"], output)
+        self.assertEqual((output/"A/index.html").read_text(), "demo-a")
+        self.assertEqual((output/"B/index.html").read_text(), "demo-b")
+        self.assertEqual(list(source.iterdir()), [])
+        self.assertEqual(list((self.folder/"base").iterdir()), [])
+
+    def test_empty_hidden_suite_is_rejected_before_evaluation(self):
+        hidden = self.root/"hidden"
+        hidden.mkdir()
+        with patch("benchmarks.lab_run.image_id", return_value="image"), patch("benchmarks.lab_run.Box") as box:
+            with self.assertRaisesRegex(ValueError, "archivos|vacía"):
+                self.start(hiddenDir=str(hidden), hiddenTests="node --test _hidden_eval/*.test.js")
+            box.assert_not_called()
+        self.assertFalse(self.folder.exists())
 
     def test_profile_does_not_execute_or_publish_scripts(self):
         (self.src/"package.json").write_text(json.dumps({"scripts":{"test":"echo never-show-script && exit 1",

@@ -15,9 +15,35 @@ internal static class ClaudeReadingChecks
 {
     internal static void Run(string dataDir)
     {
+        CheckDesktopCli(dataDir);
         CheckMonitor();
         CheckBridge(dataDir);
         Console.WriteLine("OK · Claude Code, lectura pasiva, reinicios y captura de statusLine");
+    }
+
+    private static void CheckDesktopCli(string dataDir)
+    {
+        var local = Path.Combine(dataDir, "Local");
+        var roaming = Path.Combine(dataDir, "Roaming");
+        string Install(string root, string version)
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(root, "claude-code", version));
+            var path = Path.Combine(folder.FullName, "claude.exe");
+            File.WriteAllText(path, "");
+            return path;
+        }
+        var store = Path.Combine(local, "Claude-Data", "claude_pzs8sxrjxfjjc");
+        Install(Path.Combine(local, "Claude-Data", "claude_unknown"), "9.9.9");
+        Install(store, "unrelated");
+        if (ClaudeLocator.FindDesktopCli(local, roaming) is not null)
+            throw new Exception("El descubrimiento de Claude aceptó una ruta ajena al paquete o la versión.");
+        var previous = Install(Path.Combine(roaming, "Claude"), "2.1.90");
+        if (ClaudeLocator.FindDesktopCli(local, roaming) != previous)
+            throw new Exception("Se perdió la compatibilidad con la instalación anterior de Claude.");
+        Install(store, "2.1.99");
+        var current = Install(store, "2.1.310");
+        if (ClaudeLocator.FindDesktopCli(local, roaming) != current)
+            throw new Exception("No se encontró la CLI más reciente de Desktop cuando Claude estaba cerrado.");
     }
 
     private static void CheckMonitor()
@@ -37,8 +63,9 @@ internal static class ClaudeReadingChecks
                 var body = JsonSerializer.SerializeToElement(new
                 {
                     type = "sample", accountScope = "demo", accountComparable,
-                    quota = new { observedAt = at, source, windows = new[] {
-                        new { pool = state.Kind.DefaultPool(), minutes = 300, usedPercent = 27, resetsAt = reset } } }
+                    quota = new { observedAt = at, source, validUntil = source == "claude-desktop" ? reset : (DateTimeOffset?)null,
+                        windows = new[] { new { pool = state.Kind.DefaultPool(), minutes = 300, usedPercent = 27,
+                            resetsAt = source == "claude-desktop" ? (DateTimeOffset?)null : reset } } }
                 });
                 var message = new MonitorEvent("sample", state.QuotaRevision + 1, body);
                 ((Task)receive.Invoke(window, [state, true, message])!).GetAwaiter().GetResult();
@@ -52,16 +79,20 @@ internal static class ClaudeReadingChecks
             if (claude.FreshBalance(300, "claude", now) is not null || MiniViewData.For(claude, "claude", "Claude Code", now).Fresh)
                 throw new Exception("Un informe sin identidad de cuenta habilitó un pronóstico de saldo.");
             var earlier = now.AddMinutes(-10);
-            foreach (var source in new[] { "claude-statusline", "claude-jsonl" })
+            foreach (var source in new[] { "claude-statusline", "claude-jsonl", "claude-cache", "claude-desktop" })
             {
-                Observe(claude, earlier, source);
+                var desktop = source == "claude-desktop";
+                Observe(claude, earlier, source, accountComparable: !desktop);
                 var mini = MiniViewData.For(claude, "claude", "Claude Code", now);
                 var settings = AgentSourceRow.For(claude, now);
                 if (claude.LatestSample?.At != earlier || claude.FreshBalance(300, "claude", now) != null ||
                     mini.Fresh || !mini.Reading.StartsWith("Último informe · ") || mini.Short?.Available != 73 ||
                     window.SelectedOverviewBalance?.ReadingLabel.StartsWith("Último informe · ") != true ||
-                    settings.Quota.Label != "Último informe" || !settings.Message.Contains("Claude Code"))
+                    settings.Quota.Label != "Último informe" || !settings.Message.Contains(desktop ? "Claude Desktop" : "Claude Code"))
                     throw new Exception($"La captura pasiva de {source} se confundió con un error o un saldo en vivo.");
+                if (desktop && (mini.Short.HasReset || !MainWindow.DescribeSource(claude).Contains("Claude Desktop") ||
+                    claude.AccountBalance!.Left(300, "claude", reset) is not null || claude.AccountBalance.HasActiveWindow(reset)))
+                    throw new Exception("Se interpretó el vencimiento del informe de Desktop como un reinicio del plan.");
                 if (claude.NextBalanceExpiry("claude", now) != reset)
                     throw new Exception("El saldo pasivo de Claude no se iba a actualizar al reiniciar.");
                 if (MiniViewData.For(claude, "claude", "Claude Code", reset).Short?.Measured == true ||
@@ -76,6 +107,9 @@ internal static class ClaudeReadingChecks
             claude.LatestSucceeded = false;
             if (AgentSourceRow.For(claude, now).Quota.Label != "Anterior")
                 throw new Exception("Un fallo de lectura pasó inadvertido.");
+            claude.QuotaFailure = "claude-desktop-stale";
+            if (!AgentSourceRow.For(claude, now).Message.Contains("Claude Desktop"))
+                throw new Exception("La lectura vencida de Desktop no identifica la fuente que hay que actualizar.");
             var codex = states[ProviderKind.Codex];
             Observe(codex, earlier, "codex");
             if (!MiniViewData.For(codex, null, "Codex", now).Reading.StartsWith("Lectura anterior"))

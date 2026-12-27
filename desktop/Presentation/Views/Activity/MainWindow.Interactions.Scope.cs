@@ -47,12 +47,13 @@ public partial class MainWindow
     private void SyncWindowMode(ProviderState state)
     {
         if (state.Kind != activeProvider) return;
-        var quota = HasCurrentSession ? ChatQuota() : state.QuotaFor(AggregatePool);
+        var quota = HasCurrentSession ? ChatQuota() : ActivityWindowsFor(AggregatePool);
 
         if (!quota.Any) activityWindowScale = "api";
         else if (activityWindowScale == "5h" && !quota.HasFiveHours) activityWindowScale = "week";
         else if (activityWindowScale == "week" && !quota.HasWeekly) activityWindowScale = "5h";
-        else if (activityWindowScale == "api" || !pickedActivityWindow) activityWindowScale = quota.HasFiveHours ? "5h" : "week";
+        else if (activityWindowScale == "api" || !pickedActivityWindow)
+            activityWindowScale = quota.HasFiveHours && state.AccountBalance?.FromClaudeDesktop != true ? "5h" : "week";
 
         SyncAggregatePool();
         UpdateActivityHeadings();
@@ -349,7 +350,7 @@ public partial class MainWindow
     private QuotaAvailability ChatQuota()
     {
         var pool = SelectedChatQuotaPool();
-        var live = Current.QuotaFor(pool);
+        var live = ActivityWindowsFor(pool);
         return activeProvider == ProviderKind.Antigravity && HasCurrentSession
             ? InteractionAnalyticsService.ChatWindows(Current.CurrentInteractions, pool, live) : live;
     }

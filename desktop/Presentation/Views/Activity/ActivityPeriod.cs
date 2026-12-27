@@ -5,7 +5,7 @@ namespace QuotaLab.Presentation.Views.Activity;
 
 internal sealed record ActivityPeriod(string Key, string Label, DateTimeOffset? Start, DateTimeOffset? End,
     bool Current, bool Weekly, double? Value, string Hint, bool Empty = false, double? Estimated = null, double? Account = null,
-    DateTimeOffset? EarlyResetObservedAt = null)
+    DateTimeOffset? EarlyResetObservedAt = null, bool CalendarWeek = false)
 {
     // Only the visual total combines the two amounts. The measured value stays independent.
     public double? DisplayValue => Empty ? null : Total(Value, Estimated.GetValueOrDefault());

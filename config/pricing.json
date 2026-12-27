@@ -1,5 +1,5 @@
 {
-  "version": "2026-12-15",
+  "version": "2026-12-27",
   "tariffs": [
     {
       "sku": "gpt-6.3-astra",
@@ -180,6 +180,14 @@
       "match": "^claude[\\s_-]*(?:fable|mythos)[\\s_-]*5[._-]2$",
       "source": "platform.claude.com/docs/en/about-claude/pricing",
       "standard": { "input": 8, "cacheRead": 0.2, "cacheWrite": 10, "cacheWrite1h": 16, "output": 40 },
+      "longContext": null
+    },
+    {
+      "sku": "claude-opus-5-6",
+      "match": "^claude[\\s_-]*opus[\\s_-]*5[._-]6$",
+      "source": "platform.claude.com/docs/en/about-claude/pricing",
+      "effectiveFrom": "2026-12-21T00:00:00Z",
+      "standard": { "input": 4, "cacheRead": 0.2, "cacheWrite": 5, "cacheWrite1h": 8, "output": 20 },
       "longContext": null
     },
     {

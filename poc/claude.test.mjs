@@ -19,10 +19,120 @@ import {
 import { recentClaudeHistory } from './providers/claude/sessions.mjs';
 import { priceRequest } from './analytics/pricing.mjs';
 import { priceBenchmarkTokens } from './analytics/benchmark-value.mjs';
-import { analyticsSummary, interactionDetail, prepareQuotaReport } from './analytics/report.mjs';
-import { claudeQuotaPoints } from './shared/quota-recordings.mjs';
+import { analyticsSummary, interactionDetail, interactionSummary, prepareQuotaReport } from './analytics/report.mjs';
+import { claudeQuotaPoints, readClaudeRecordings } from './shared/quota-recordings.mjs';
 
 const execFileAsync = promisify(execFile);
+
+async function claudeTranscript(t) {
+  const home = await mkdtemp(join(tmpdir(), 'claude-chat-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const dir = join(home, 'projects', 'demo');
+  await mkdir(dir, { recursive: true });
+  const file = join(dir, 'chat.jsonl');
+  const salt = randomBytes(32);
+  const workspace = { fileCache: new Map() };
+  const start = 1795000000000;
+  let seq = 0;
+  const row = (type, content, message = {}, extra = {}) => JSON.stringify({
+    type, sessionId: 'chat', uuid: 'row-' + ++seq, cwd: '/demo',
+    timestamp: new Date(start + seq * 1000).toISOString(),
+    message: { role: type, content, ...message }, ...extra,
+  }) + '\n';
+  return {
+    file, until: start + 60000,
+    user: (content, extra) => row('user', content, {}, extra),
+    assistant: (id, input_tokens, { content = [], model = 'claude-sonnet-4-6', output_tokens = 2 } = {}) =>
+      row('assistant', content, { id, model, usage: { input_tokens, output_tokens } }),
+    read: (previews = true, cache = workspace) => recentClaudeHistory(home, salt, previews, cache),
+  };
+}
+
+test('Claude mantiene las llamadas y herramientas en el prompt humano al recibir avisos internos', async t => {
+  const { file, until, user, assistant, read } = await claudeTranscript(t);
+  const task = '<task-notification>\n<task-id>demo</task-id>\n<status>completed</status>\n</task-notification>';
+  const reminder = '<system-reminder>\nThe user started a new task.\n</system-reminder>';
+  const prompt = 'Usá la skill probar';
+  await writeFile(file, user(reminder) + user(prompt) + assistant('m1', 10, { content: [
+    { type: 'tool_use', name: 'Skill', id: 's1', input: { skill: 'probar' } },
+  ] }));
+  const first = await read();
+  const original = first.turns.keys().next().value;
+  await appendFile(file, user('  ' + task, { cwd: 'C:/otra' }) +
+    user([{ type: 'tool_result', tool_use_id: 's1', content: 'privado' }, { type: 'text', text: reminder }]) +
+    assistant('m2', 20) + user(task) + user([{ type: 'text', text: reminder }]));
+  for (const history of [await read(), await read(), await read(true, null), await read(false)]) {
+    const prepared = prepareQuotaReport(history, until, 'claude', []);
+    const chats = interactionSummary(history, 0, until, [], true, { provider: 'claude' }, prepared, { summariesOnly: true });
+    assert.equal(chats.observedQuestions, 1);
+    assert.equal(chats.observedTurns, 1);
+    assert.deepEqual(chats.projects.map(p => p.name), ['demo']);
+    assert.equal(chats.turns[0].reference, original);
+    assert.equal(chats.turns[0].messageCount, 1);
+    assert.deepEqual(chats.turns[0].configuredModels, ['claude-sonnet-4-6']);
+    const detail = interactionDetail(history, prepared, 'claude', original);
+    assert.equal(detail.observedRequests, 2);
+    assert.equal(detail.tokensObserved, 34);
+    assert.equal(detail.apiCost.pricedRequests, 2);
+    assert.equal(detail.observedTools, 1);
+    assert.equal(detail.skills[0].origin, 'manual');
+    const report = analyticsSummary(history, until, 'claude', [], undefined, prepared, { desktopLean: true });
+    assert.deepEqual(report.modelHistory30d.account.map(row => [row.model, row.prompts]), [['claude-sonnet-4-6', 1]]);
+    assert.doesNotMatch(JSON.stringify([chats, detail, report]), /task-notification|system-reminder|privado/);
+  }
+  assert.equal(first.sessionCatalog[0].nativeTitle, prompt);
+});
+
+test('Claude separa recordatorios y texto humano sin eliminar ejemplos ni párrafos del mensaje', async t => {
+  const { file, until, user, read } = await claudeTranscript(t);
+  const reminder = '<system-reminder>The user started a new task.</system-reminder>';
+  const task = '<task-notification><task-id>demo</task-id></task-notification>';
+  const quote = '¿Por qué aparece ' + task + ' en Chats?';
+  const body = 'Primera línea\n\nSegunda línea';
+  await writeFile(file, user([reminder, { type: 'text', text: body }, { type: 'text', text: task }]) +
+    user(reminder + '\n' + task + '\n\nContinuá') + user(quote) +
+    user('Resumen automático', { isCompactSummary: true }) + user('[Request interrupted by user for tool use]'));
+  const history = await read();
+  const chats = interactionSummary(history, 0, until, [], true, { provider: 'claude' });
+  assert.deepEqual(chats.turns.map(turn => turn.promptFullText), [quote, 'Continuá', body]);
+  assert.equal(chats.sessions[0].title, 'Primera línea Segunda línea');
+});
+
+test('Claude conserva el consumo automático sin inventar un prompt si falta la pregunta original', async t => {
+  const { file, until, user, assistant, read } = await claudeTranscript(t);
+  await writeFile(file, user('<task-notification><task-id>demo</task-id></task-notification>') +
+    assistant('m1', 12) + user('Ahora sí') + assistant('m2', 8));
+  const history = await read();
+  const chats = interactionSummary(history, 0, until, [], true, { provider: 'claude' });
+  assert.deepEqual(chats.turns.map(turn => [turn.kind, turn.promptPreview, turn.tokensObserved]), [
+    ['question', 'Ahora sí', 10], ['other', undefined, 14],
+  ]);
+  assert.equal(chats.sessions[0].title, 'Ahora sí');
+});
+
+test('Claude omite la instrucción automática de leer la salida de una tarea y respeta el texto posterior', async t => {
+  const { file, until, user, read } = await claudeTranscript(t);
+  const path = 'C:\\tmp\\tasks\\demo.output';
+  const instruction = 'Read the output file to retrieve the result: ' + path;
+  const notice = '<task-notification>\n<task-id>demo</task-id>\n<output-file>' + path +
+    '</output-file>\n</task-notification>\r\n' + instruction;
+  await writeFile(file, user(notice) + user(notice + '\n\nRevisá el error') + user(instruction));
+  const chats = interactionSummary(await read(), 0, until, [], true, { provider: 'claude' });
+  assert.deepEqual(chats.turns.map(turn => turn.promptFullText), [instruction, 'Revisá el error']);
+  assert.equal(chats.sessions[0].title, 'Revisá el error');
+});
+
+test('Claude ignora el modelo de los avisos sintéticos al identificar las llamadas de un turno', async t => {
+  const { file, until, user, assistant, read } = await claudeTranscript(t);
+  const notice = assistant('status', 0, { model: '<synthetic>', output_tokens: 0 });
+  await writeFile(file, user('Reintentá') + notice + assistant('m1', 12, { model: null }) + assistant('m2', 8));
+  const chats = interactionSummary(await read(), 0, until, [], true, { provider: 'claude' });
+  const [turn] = chats.turns;
+  assert.deepEqual(turn.configuredModels, ['claude-sonnet-4-6']);
+  assert.deepEqual(turn.requests.map(r => r.model), ['claude-sonnet-4-6', 'claude-sonnet-4-6']);
+  assert.equal(turn.tokensObserved, 24);
+  assert.equal(turn.apiCost.pricedRequests, 2);
+});
 
 test('Claude conserva párrafos y bloques largos de usuario en la ficha sin intercalar resultados de herramientas', async t => {
   const home = await mkdtemp(join(tmpdir(), 'claude-skill-turn-'));
@@ -156,14 +266,17 @@ test('parseClaudeRateLimits y readClaudeStatusLineQuota leen ventanas 5 h y sema
 });
 
 async function claudeFixture(t) {
-  const home = await mkdtemp(join(tmpdir(), 'claude-quota-'));
-  t.after(() => rm(home, { recursive: true, force: true }));
+  const profile = await mkdtemp(join(tmpdir(), 'claude-quota-'));
+  t.after(() => rm(profile, { recursive: true, force: true }));
+  const home = join(profile, '.claude');
+  const roaming = join(profile, 'AppData', 'Roaming');
+  const local = join(profile, 'AppData', 'Local');
   const dir = join(home, 'projects', 'demo');
   await mkdir(dir, { recursive: true });
   const win = process.platform === 'win32';
   const cli = join(home, win ? 'claude.cmd' : 'claude');
-  async function login(accountId) {
-    const auth = JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'pro', accountId });
+  async function login(accountId, orgId) {
+    const auth = JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'pro', accountId, orgId });
     await writeFile(cli, win ? '@echo off\r\necho ' + auth + '\r\n' : "#!/bin/sh\necho '" + auth + "'\n", { mode: 0o700 });
   }
   await login('demo');
@@ -171,12 +284,271 @@ async function claudeFixture(t) {
     const { stdout } = await execFileAsync(process.execPath,
       ['poc/claude-poc.mjs', '--json', '--home', home, '--claude', cli, ...args], {
         windowsHide: true, timeout: 15000,
-        env: { ...process.env, QUOTALAB_DATA_DIR: home, QUOTALAB_PRICING_URL: 'disabled:' },
+        env: { ...process.env, CLAUDE_CONFIG_DIR: undefined, APPDATA: roaming, LOCALAPPDATA: local, HOME: profile, USERPROFILE: profile,
+          QUOTALAB_DATA_DIR: home, QUOTALAB_PRICING_URL: 'disabled:' },
       });
     return JSON.parse(stdout.split('\n')[0]);
   }
-  return { home, dir, login, run };
+  async function desktop(samples, packaged = false) {
+    const folder = packaged ? join(local, 'Packages', 'Claude_pzs8sxrjxfjjc', 'LocalCache', 'Roaming', 'Claude')
+      : join(roaming, 'Claude');
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, 'plan-usage-history.json'), JSON.stringify({ version: 2, samples }));
+  }
+  return { home, dir, profile, login, run, desktop, cli };
 }
+
+test('La CLI respeta el perfil predeterminado sin imponer un CLAUDE_CONFIG_DIR distinto', async t => {
+  const { cli, run, home } = await claudeFixture(t);
+  const auth = JSON.stringify({ loggedIn: true, email: 'owner@example.test', orgId: 'demo', subscriptionType: 'pro' });
+  await writeFile(cli, process.platform === 'win32'
+    ? '@echo off\r\nif defined CLAUDE_CONFIG_DIR exit /b 1\r\necho ' + auth + '\r\n'
+    : "#!/bin/sh\n[ -z \"$CLAUDE_CONFIG_DIR\" ] || exit 1\necho '" + auth + "'\n", { mode: 0o700 });
+  const now = Date.now();
+  await writeFile(join(home, STATUSLINE_QUOTA_FILENAME), JSON.stringify({
+    observedAt: now, rate_limits: { seven_day: { used_percentage: 25, resets_at: now + 86400_000 } },
+  }));
+  const result = await run('--quota-only');
+  assert.equal(result.accountComparable, true);
+  assert.doesNotMatch(JSON.stringify(result), /owner@example/);
+});
+
+test('Los eventos de límites de la CLI usan fracciones y excluyen los límites particulares de un modelo', async t => {
+  const { dir, run } = await claudeFixture(t);
+  const now = Math.floor(Date.now() / 1000);
+  const event = (info, time = now - 60) => ({ type: 'rate_limit_event', timestamp: time, rate_limit_info: info });
+  const week = { rateLimitType: 'seven_day', resetsAt: now + 86400, utilization: 0.635 };
+  const events = [
+    event({ rate_limit_type: 'five_hour', resets_at: now + 7200, utilization: 0.008 }),
+    event(week), event({ ...week, rateLimitType: 'seven_day_opus' }, now - 30),
+    event({ ...week, utilization: 63.5 }, now - 20), event({ ...week, rateLimitType: 'overage' }, now - 10),
+    event({ utilization: 0.8, resetsAt: now + 35 }, now - 5), event({ ...week, resetsAt: now - 600 }, now - 1),
+  ];
+  await writeFile(join(dir, 'demo.jsonl'), events.map(e => JSON.stringify(e)).join('\n') + '\n');
+  const report = await run('--details', '--session-view');
+  assert.equal(report.quota?.source, 'claude-jsonl');
+  assert.deepEqual(report.quota.windows.map(w => [w.minutes, w.usedPercent]), [[300, 0.8], [10080, 63.5]]);
+  assert.equal(report.quota.observedAt, new Date((now - 60) * 1000).toISOString());
+  assert.equal(report.quota.windows[1].resetsAt, new Date(week.resetsAt * 1000).toISOString());
+});
+
+test('Claude Desktop lee el saldo más reciente en Windows, también en MSIX, sin inventar reinicios', async t => {
+  const { run, desktop, home } = await claudeFixture(t);
+  const now = Date.now();
+  const t1 = now - 15 * 60_000;
+  const t2 = now - 5 * 60_000;
+  const old = new Date(now - 17 * 86400_000).toISOString();
+  await writeFile(join(home, STATUSLINE_QUOTA_FILENAME), JSON.stringify({
+    observedAt: old, rate_limits: { seven_day: { used_percentage: 72, resets_at: now - 86400_000 } },
+  }));
+  await desktop([{ t: t1, org: 'private-org', u: { fh: 32, sd: 46 } }]);
+  assert.equal((await run('--quota-only')).quota?.observedAt, new Date(t1).toISOString());
+  await desktop([
+    { t: t2, org: 'private-org', u: { fh: 0, sd: 47.5, xu: 81 } },
+    { t: t1, org: 'private-org', u: { fh: 6, sd: 42 } },
+    { t: now + 900_000, u: { fh: 30, sd: 100 } },
+    { t: now, u: { fh: -12, sd: 124 } },
+  ], true);
+  const result = await run('--details', '--session-view');
+  assert.equal(result.quota?.source, 'claude-desktop');
+  assert.equal(result.quota.observedAt, new Date(t2).toISOString());
+  assert.deepEqual(result.quota.windows.map(w => [w.minutes, w.usedPercent]), [[300, 0], [10080, 47.5]]);
+  assert.ok(result.quota.windows.every(w => !w.resetsAt));
+  assert.ok(Date.parse(result.quota.validUntil) > now);
+  assert.equal(result.accountComparable, false);
+  assert.deepEqual(claudeQuotaPoints([result]), []);
+  assert.doesNotMatch(JSON.stringify(result), /private-org/);
+});
+
+test('Claude Desktop prefiere el informe vigente del directorio Claude-Data al de la instalación anterior', async t => {
+  const { run, login, desktop, profile } = await claudeFixture(t);
+  const now = Date.now();
+  await login('user1', 'org1');
+  await desktop([{ t: now - 60000, org: 'org1', u: { fh: 5, sd: 12 } }], true);
+  const folder = join(profile, 'AppData', 'Local', 'Claude-Data', 'claude_pzs8sxrjxfjjc');
+  await mkdir(folder, { recursive: true });
+  const samples = [{ t: now, org: 'org1', u: { fh: 34, sd: 56 } }];
+  await writeFile(join(folder, 'plan-usage-history.json'), JSON.stringify({ version: 2, samples }));
+  const result = await run('--quota-only');
+  assert.deepEqual(result.quota.windows.map(w => w.usedPercent), [34, 56]);
+  assert.equal(result.quota.observedAt, new Date(now).toISOString());
+});
+
+test('Claude Desktop no mezcla organizaciones, perfiles, capturas vencidas ni cuentas recién cambiadas', async t => {
+  const { run, login, desktop, home, profile } = await claudeFixture(t);
+  const now = Date.now();
+  const sample = { t: now - 60000, org: 'primary-org', u: { sd: 27 } };
+  await login('demo', sample.org);
+  await desktop([{ ...sample, t: now - 17 * 86400_000 }]);
+  assert.equal((await run('--quota-only')).reason, 'claude-desktop-stale');
+  await desktop([{ ...sample, org: 'other-org' }]);
+  assert.equal((await run('--quota-only')).reason, 'claude-account-mismatch');
+  await desktop([sample]);
+  const monitor = () => run('--desktop-stream', '--watch', '--samples', '1', '--details', '--session-view');
+  assert.equal((await monitor()).quota?.windows[0].usedPercent, 27);
+  const custom = join(profile, 'other-home');
+  await mkdir(custom);
+  assert.equal((await run('--quota-only', '--home', custom)).type, 'collection-error');
+  await login('second', sample.org);
+  assert.equal((await monitor()).type, 'collection-error');
+  await desktop([{ ...sample, t: Date.now() }]);
+  assert.equal((await monitor()).quota?.source, 'claude-desktop');
+  await writeFile(join(home, STATUSLINE_QUOTA_FILENAME), '{');
+  assert.equal((await run('--quota-only')).quota?.source, 'claude-desktop');
+});
+
+test('Claude usa la hora de cachedUsageUtilization y la captura más nueva sin mezclar ventanas', async t => {
+  const { profile, home, desktop, run } = await claudeFixture(t);
+  const now = Date.now();
+  const fetchedAtMs = now - 60000;
+  const reset = new Date(now + 3600_000).toISOString();
+  const cache = (time, accountUuid) => writeFile(join(profile, '.claude.json'), '\ufeff' + JSON.stringify({
+    oauthAccount: { accountUuid }, other: 'private-data',
+    cachedUsageUtilization: { fetchedAtMs: time, utilization: {
+      five_hour: { utilization: 11, resets_at: reset },
+      seven_day: { utilization: 51, resets_at: new Date(now + 86400_000).toISOString() },
+      seven_day_sonnet: { utilization: 66, resets_at: reset },
+    } },
+  }));
+  await cache(fetchedAtMs, 'demo');
+  await desktop([{ t: now - 9 * 60000, u: { sd: 46 } }]);
+  const result = await run('--quota-only');
+  assert.equal(result.quota?.source, 'claude-cache');
+  assert.equal(result.quota.observedAt, new Date(fetchedAtMs).toISOString());
+  assert.deepEqual(result.quota.windows.map(w => w.usedPercent), [11, 51]);
+  assert.equal(result.quota.windows[0].resetsAt, reset);
+  assert.doesNotMatch(JSON.stringify(result), /private-data/);
+  await writeFile(join(home, STATUSLINE_QUOTA_FILENAME), JSON.stringify({
+    observedAt: now - 5000, rate_limits: { seven_day: { used_percentage: 54, resets_at: reset } },
+  }));
+  assert.equal((await run('--quota-only')).quota.source, 'claude-statusline');
+  await cache(now, 'other');
+  assert.equal((await run('--quota-only')).quota.source, 'claude-statusline');
+  await cache(undefined, 'demo');
+  assert.equal((await run('--quota-only')).quota.source, 'claude-statusline');
+  await cache(now, 'demo');
+  assert.equal((await run('--quota-only')).quota.source, 'claude-cache');
+});
+
+test('La identidad de Claude separa usuarios con una misma organización', () => {
+  const status = email => parseClaudeAuthStatus(JSON.stringify({ loggedIn: true, email, orgId: 'team' }));
+  assert.notEqual(status('owner@example.test').accountId, status('other@example.test').accountId);
+});
+
+test('El lector local de Claude descarta conflictos de organización antes de elegir una captura', async t => {
+  const { login, profile, desktop, run } = await claudeFixture(t);
+  const now = Date.now();
+  await login('demo', 'team');
+  const cache = oauthAccount => writeFile(join(profile, '.claude.json'), JSON.stringify({
+    oauthAccount, cachedUsageUtilization: { fetchedAtMs: now,
+      utilization: { seven_day: { utilization: 77, resets_at: now + 3600_000 } } },
+  }));
+  await cache({ accountUuid: 'demo', organizationUuid: 'other' });
+  assert.equal((await run('--quota-only')).reason, 'claude-account-mismatch');
+  await desktop([{ t: now - 20_000, org: 'team', u: { sd: 18 } }]);
+  await desktop([{ t: now - 10_000, org: 'other', u: { sd: 31 } }], true);
+  assert.equal((await run('--quota-only')).quota?.windows[0].usedPercent, 18);
+  await cache({ organizationUuid: 'team' });
+  assert.equal((await run('--quota-only')).quota?.source, 'claude-cache');
+});
+
+test('Un saldo de Desktop conserva las ventanas fechadas de Claude Code con su medición original', async t => {
+  const { home, profile, desktop, dir, run } = await claudeFixture(t);
+  const now = Date.now();
+  const hour = 3600_000;
+  const week = new Date(now + 3 * 24 * hour).toISOString();
+  await desktop([{ t: now - 1000, u: { fh: 25, sd: 78 } }], true);
+  await writeFile(join(profile, '.claude.json'), JSON.stringify({
+    cachedUsageUtilization: { fetchedAtMs: now - 10_000, utilization: { seven_day: { utilization: 72, resets_at: week } } },
+  }));
+  await writeFile(join(home, STATUSLINE_QUOTA_FILENAME), JSON.stringify({
+    observedAt: now - 60_000, rate_limits: { five_hour: { used_percentage: 5, resets_at: now + hour } },
+  }));
+  await writeFile(join(dir, 'historic.jsonl'), JSON.stringify({
+    timestamp: now - 6 * hour, rate_limits: { five_hour: { used_percentage: 83, resets_at: now - 5 * hour } },
+  }) + '\n');
+  const result = await run('--details', '--session-view');
+  assert.equal(result.quota.source, 'claude-desktop');
+  const weeks = result.analytics.periods['30d'].quotaHierarchy;
+  assert.equal(weeks.find(w => w.hasOfficialWeek)?.usedPct, 72);
+  assert.deepEqual(weeks.flatMap(w => w.blocks5h).map(w => w.usedPct).sort((a, b) => a - b), [5, 83]);
+});
+
+test('Desktop reparte solo cambios observados entre informes de la misma organización y los marca como estimados', async t => {
+  const { login, dir, desktop, run } = await claudeFixture(t);
+  await login('demo', 'org1');
+  const end = Date.now() - 1000;
+  const start = end - 300_000;
+  const row = (t, sd, org = 'org1') => ({ t, org, u: { sd, fh: 35 } });
+  const capture = async samples => {
+    await desktop(samples, true);
+    return run('--details', '--session-view');
+  };
+  const chat = async (sessionId, input_tokens, model = 'claude-sonnet-4-6') => {
+    const message = (type, offset, fields) => JSON.stringify({ type, sessionId, cwd: dir, uuid: sessionId + type,
+      timestamp: new Date(start + offset).toISOString(), message: { role: type, ...fields } }) + '\n';
+    await writeFile(join(dir, sessionId + '.jsonl'), message('user', 5000, { content: 'Hola' })
+      + message('assistant', 30000, { model, id: sessionId + '-call', content: [{ type: 'text', text: 'Listo' }],
+        usage: { input_tokens, output_tokens: 0 } }));
+  };
+  await chat('a', 1000);
+  await chat('b', 3000);
+  const weekly = result => result.analytics.periods['30d'].quotaHierarchy;
+  const turns = result => weekly(result).flatMap(w => w.directProjects.flatMap(p => p.chats.flatMap(chat => chat.items)));
+  const samples = [row(end, 42), row(start, 38)];
+  const result = await capture(samples);
+  assert.equal(result.quota.windows[1].usedPercent, 42);
+  assert.deepEqual(turns(result).map(t => t.estimatedWeekPp).sort(), [1, 3]);
+  assert.ok(turns(result).every(t => t.dropWeek == null && t.estimateWeek.method === 'desktop-api'));
+  assert.ok(weekly(result).every(w => !w.hasOfficialWeek && w.usedPct == null));
+  assert.equal(weekly(result).flatMap(w => w.directProjects).reduce((s, p) => s + p.estimatedWeekPp, 0), 4);
+  assert.ok(result.interactionDetails.turns.length > 0);
+  for (const turn of result.interactionDetails.turns) {
+    const impact = turn.quota.find(s => s.minutes === 10080);
+    assert.equal(impact.estimate.method, 'desktop-api');
+    assert.equal(impact.deltaPp, null);
+    assert.equal(impact.accountDeltaPp, 4);
+  }
+  for (const invalid of [
+    [row(start, 38), row(end, 20)],
+    [row(start, 38, 'other'), row(end, 42)],
+    [row(start, 38), row(start + 100000, 39, 'other'), row(end, 42)],
+    [row(start - 3600_000, 38), row(end, 42)],
+    [row(start, 38), row(start, 39), row(end, 42)],
+    [row(start, 38), row(end, 38)],
+  ]) assert.ok(turns(await capture(invalid)).every(t => !t.estimatedWeekPp));
+  await chat('b', 3000, 'claude-unpriced-model');
+  assert.ok(turns(await capture(samples)).every(t => !t.estimatedWeekPp));
+  await chat('b', 3000);
+  await login('demo');
+  assert.ok(turns(await capture(samples)).every(t => !t.estimatedWeekPp));
+});
+
+test('Desktop conserva el gasto histórico al vencer el saldo o reiniciarse el contador', async t => {
+  const { login, dir, desktop, run } = await claudeFixture(t);
+  await login('demo', 'org1');
+  const start = Date.now() - 3 * 3600_000;
+  const row = (type, offset, fields) => JSON.stringify({ type, sessionId: 'a', cwd: dir, uuid: type,
+    timestamp: new Date(start + offset).toISOString(), message: { role: type, ...fields } }) + '\n';
+  await writeFile(join(dir, 'a.jsonl'), row('user', 5000, { content: 'Hola' })
+    + row('assistant', 30_000, { id: 'a-call', model: 'claude-sonnet-4-6', content: [{ type: 'text', text: 'Listo' }],
+      usage: { input_tokens: 1000, output_tokens: 0 } }));
+  const sample = (t, sd) => ({ t, org: 'org1', u: { sd } });
+  const samples = [sample(start, 89), sample(start + 120_000, 91)];
+  const read = async () => {
+    await desktop(samples);
+    const result = await run('--details', '--session-view');
+    const weeks = result.analytics.periods['30d'].quotaHierarchy;
+    assert.equal(weeks.flatMap(w => w.directProjects).reduce((sum, p) => sum + (p.estimatedWeekPp ?? 0), 0), 2);
+    assert.ok(weeks.every(w => !w.hasOfficialWeek && w.usedPct == null));
+    return result;
+  };
+  const stale = await read();
+  assert.equal(stale.reason, 'claude-desktop-stale');
+  assert.equal(stale.quota, undefined);
+  samples.push(sample(Date.now() - 1000, 1));
+  assert.equal((await read()).quota.windows[0].usedPercent, 1);
+});
 
 test('Claude elige la última captura válida entre statusLine y los chats sin mezclar fechas', async t => {
   const { home, dir, run } = await claudeFixture(t);
@@ -240,6 +612,10 @@ test('Sin identidad de Claude se puede ver la captura local pero no atribuirla a
   const frame = await run();
   assert.equal(frame.quota.windows[0].usedPercent, 12);
   assert.equal(frame.accountComparable, false);
+  await writeFile(join(home, 'claude-aabb.jsonl'), JSON.stringify({ ...frame, type: 'sample' }) + '\n');
+  const saved = await readClaudeRecordings(home);
+  assert.equal(saved.length, 1);
+  assert.deepEqual(claudeQuotaPoints(saved), []);
 });
 
 test('La cuota de Claude conserva el historial y descarta fechas inválidas, futuras o reiniciadas para el saldo', async t => {

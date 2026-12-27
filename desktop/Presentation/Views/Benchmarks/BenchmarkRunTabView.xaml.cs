@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
 
 namespace QuotaLab.Presentation.Views.Benchmarks;
 
@@ -21,14 +20,7 @@ public partial class BenchmarkRunTabView : UserControl
 
     private void ReturnToTasks(object sender, RoutedEventArgs e) => BenchmarkQueuePanel.SetCustom(false);
 
-    private void ToggleSettings(object sender, RoutedEventArgs e)
-    {
-        SettingsPopup.IsOpen = !SettingsPopup.IsOpen;
-        Selector.SetIsSelected(SettingsToggle, SettingsPopup.IsOpen);
-    }
-
-    private void SettingsPopupClosed(object? sender, EventArgs e) =>
-        Selector.SetIsSelected(SettingsToggle, false);
+    private void OpenSettings(object sender, RoutedEventArgs e) => SettingsDialog.Open(SettingsToggle);
 
     internal void AddModelRow(Border badge, LabChoiceList provider, ComboBox model, Control effort,
         Button variant, Button? remove, Button skillsButton, FrameworkElement selectedSkills,
@@ -104,7 +96,7 @@ public partial class BenchmarkRunTabView : UserControl
     }
     private void ResetVersusSlots(object sender, RoutedEventArgs e)
     {
-        SettingsPopup.IsOpen = false;
+        SettingsDialog.Close();
         ResetVersusSlotsRequested?.Invoke(sender, e);
     }
     private void SelectBenchmarkTimeoutPreset(object sender, SelectionChangedEventArgs e) => SelectBenchmarkTimeoutPresetRequested?.Invoke(sender, e);

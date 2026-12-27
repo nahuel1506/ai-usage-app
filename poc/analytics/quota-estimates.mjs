@@ -2,6 +2,7 @@
 // Rebuild from the account-scoped history so old sessions use the same rules.
 import { getPricedRequest, resolveReqEffort, resolveReqModel } from './request-usage.mjs';
 import { coversSharedInterval, isIsolatedObservation } from './interaction-quota.mjs';
+import { lowerBound } from './quota-periods.mjs';
 
 const round = n => Number(n.toFixed(6));
 const MIN_TRAINING = 6;
@@ -170,9 +171,52 @@ function summarize(parts) {
     maePp: validation ? round(Math.max(...parts.map(p => p.mae))) : null };
 }
 
-export function estimateSharedQuota(windows, { groups, history, provider, impacts, pricedCache }) {
-  if (!windows.some(w => w.records.some(r => r.accountDeltaPp > 0))) return;
+// Desktop's weekly counter has no reset time. Use only the increase between
+// adjacent reports, never the starting balance or an assumed calendar reset.
+function estimateDesktopIntervals(intervals, windows, impacts, { groups, callsFor, history }) {
+  const dated = new Set(windows.flatMap(w => w.records.map(row => row.reference)));
+  const slots = new Map();
+  const rows = new Map();
+  for (const [reference, group] of groups) {
+    if (group.quotaTurn.lastRequest <= intervals[0].start || group.quotaTurn.firstRequest > intervals.at(-1).time) continue;
+    const impact = impacts.get(reference)?.find(i => i.minutes === 10080);
+    const eligible = group.quotaTurn.question && !dated.has(reference) && impact?.status === 'unavailable';
+    for (const call of callsFor(group, 'claude')) {
+      const interval = intervals[lowerBound(intervals, call.time)];
+      if (!interval || call.time <= interval.start) continue;
+      if (!slots.has(interval)) slots.set(interval, new Map());
+      const active = slots.get(interval);
+      if (!eligible || !(call.usd > 0)) {
+        slots.set(interval, null);
+        continue;
+      }
+      if (!active) continue;
+      if (!rows.has(reference)) rows.set(reference, { impact, account: 0 });
+      if (!active.has(reference)) active.set(reference, { row: rows.get(reference), list: [], cursor: 0 });
+      active.get(reference).list.push(call);
+    }
+  }
+  const uncalibrated = new Calibration();
+  for (const [{ start, time, pp }, active] of slots) {
+    if (!active) continue;
+    const members = new Set();
+    for (const key of active.keys()) for (const member of groups.get(key).quotaTurn.members) members.add(member);
+    if (!coversSharedInterval(history, members, start, time, null)) continue;
+    if (allocate(active.values(), start, time, pp, () => uncalibrated))
+      for (const { row } of active.values()) row.account += pp;
+  }
+  for (const { impact, account, parts } of rows.values()) {
+    if (!parts?.length) continue;
+    impact.status = 'shared';
+    impact.accountDeltaPp = round(account);
+    impact.estimate = { pp: round(parts.reduce((sum, part) => sum + part.pp, 0)), method: 'desktop-api' };
+  }
+}
+
+export function estimateSharedQuota(windows, { groups, history, provider, impacts, pricedCache, desktopIntervals }) {
   const context = { groups, history, callsFor: createCallLookup(history, provider, pricedCache), profiles: new Map() };
+  if (provider === 'claude' && desktopIntervals?.length) estimateDesktopIntervals(desktopIntervals, windows, impacts, context);
+  if (!windows.some(w => w.records.some(r => r.accountDeltaPp > 0))) return;
   const slices = new Map();
   for (const window of [...windows].sort((a, b) => a.start - b.start)) {
     estimateWindow(window, context);

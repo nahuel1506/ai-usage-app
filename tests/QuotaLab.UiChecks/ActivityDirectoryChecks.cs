@@ -12,8 +12,31 @@ using QuotaLab.Presentation.Views.Activity;
 
 internal static class ActivityDirectoryChecks
 {
+    private static void CheckDelayedQuota()
+    {
+        var calendar = JsonSerializer.SerializeToElement(new { windowId = "calendar", hasOfficialWeek = false, active = false });
+        var first = JsonSerializer.SerializeToElement(new { windowId = "first", hasOfficialWeek = true, active = true });
+        var next = JsonSerializer.SerializeToElement(new { windowId = "next", hasOfficialWeek = true, active = true });
+        var selection = new HierarchySelectionState();
+        var expired = JsonSerializer.SerializeToElement(new { windowId = "expired", hasOfficialWeek = true, active = false });
+        HierarchyRenderer.ResolveSelection([expired], true, selection);
+        HierarchyRenderer.ResolveSelection([expired, calendar], true, selection);
+        if (selection.WeekKey != "calendar")
+            throw new Exception("El primer informe de Desktop dejó visible una semana vencida de la terminal.");
+        HierarchyRenderer.ResolveSelection([calendar], true, selection);
+        HierarchyRenderer.ResolveSelection([calendar, first], true, selection);
+        if (selection.WeekKey != "first")
+            throw new Exception("La vista automática quedó en una semana sin lectura al llegar la cuota de Claude.");
+        selection.WeekKey = "calendar";
+        selection.ChangeWindow(false);
+        HierarchyRenderer.ResolveSelection([calendar, next], true, selection);
+        if (selection.WeekKey != "calendar")
+            throw new Exception("Una cuota nueva cambió la semana elegida explícitamente.");
+    }
+
     internal static void Run()
     {
+        CheckDelayedQuota();
         CheckSkillTotals();
         CheckUsageCoverage();
         CheckCollapsedProjects();

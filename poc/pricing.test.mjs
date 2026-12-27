@@ -312,6 +312,51 @@ test('Claude y Antigravity respetan el precio de cada versión y los umbrales in
   assert.equal(resolveTariff('gemini-2.5-pro').standard.input, 1.25);
 });
 
+test('Opus 5.6 usa su propia tarifa desde el lanzamiento, con ambas duraciones de caché', () => {
+  const at = Date.UTC(2026, 11, 21);
+  const id = 'claude-opus-5-6';
+  assert.equal(resolveTariff(id, at - 1), null);
+  assert.equal(resolveTariff('Claude Opus 5.5', at)?.sku, 'claude-opus-5-5');
+  assert.equal(resolveTariff('Claude Opus 5.7', at), null);
+  for (const name of [id, 'Claude Opus 5.6 (High)', 'claude-opus-5-6[1m]']) {
+    const price = priceRequest({
+      input_tokens: 100_000, cached_input_tokens: 700_000, output_tokens: 10_000,
+      cache_write_input_tokens: 100_000, cache_write_1h_input_tokens: 20_000,
+    }, name, { provider: 'claude', at });
+    assert.equal(price.available, true, name);
+    assert.equal(price.sku, id);
+    assert.equal(price.tier, 'standard');
+    assert.deepEqual(price.ratesPerMillion, { input: 4, cacheRead: 0.2, cacheWrite: 5, cacheWrite1h: 8, output: 20 });
+    assert.deepEqual(price.breakdown, { inputUsd: 0.4, cacheReadUsd: 0.14, cacheWriteUsd: 0.56, outputUsd: 0.2 });
+    assert.equal(price.usd, 1.3);
+  }
+});
+
+test('Configuración y Chats incluyen Opus 5.6 en la cobertura de Claude Code sin lecturas de cuota', () => {
+  const at = Date.UTC(2026, 11, 26);
+  const models = ['claude-opus-5-5', 'claude-fable-5-2', 'claude-opus-5-6'];
+  const usage = { input_tokens: 1_000, output_tokens: 100 };
+  const history = {
+    selectedSession: 's', sessionCatalog: [{ reference: 's' }],
+    turns: new Map([['p', { key: 'p', session: 's', scope: 'same', composer: true, started: at, first: at, last: at + 2 }]]),
+    requests: new Map(models.map((model, i) => [i, { turn: 'p', time: at + i, scope: 'same', model, usage }])),
+  };
+  const options = { provider: 'claude' };
+  const summary = analyticsSummary(history, at + 3, 'claude', [], options, undefined, { desktopLean: true });
+  const month = summary.periods['30d'];
+  const chat = interactionSummary(history, at - 1, at + 3, [], true, options);
+  assert.deepEqual(summary.quotaCalibration, []);
+  for (const cost of [month.apiCost, chat.turns[0].apiCost]) {
+    assert.equal(cost.totalRequests, 3);
+    assert.equal(cost.pricedRequests, 3);
+    assert.equal(cost.usd, 0.024);
+  }
+  const opus = month.byModelEffort.find(row => row.model === 'claude-opus-5-6');
+  assert.equal(opus.tokenSamples, 1);
+  assert.equal(opus.pricedRequests, 1);
+  assert.equal(opus.usd, 0.006);
+});
+
 test('aplica la tarifa oficial de GPT-6.2 Astra con su propio tramo de contexto', () => {
   const tariff = resolveTariff('GPT-6.2-Astra', Date.UTC(2026, 11, 5));
   assert.equal(tariff.sku, 'gpt-6.2-astra');

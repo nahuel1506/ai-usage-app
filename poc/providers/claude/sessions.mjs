@@ -55,20 +55,26 @@ function claudeRoot(cwd, dirName) {
   return cwd;
 }
 
-function extractTextFromContent(content) {
-  if (typeof content === 'string') return content.trim();
-  if (!Array.isArray(content)) return '';
+// Claude also writes notifications with the user role, sometimes in the same
+// block as a real prompt. Only consume leading envelopes, never inline examples.
+const CLAUDE_NOTICE = /^\s*<(task-notification|system-reminder|local-command-[\w-]+)(?:\s[^>]*)?>[\s\S]*?<\/\1>/i;
+
+function promptText(content) {
   const parts = [];
-  for (const item of content) {
-    if (typeof item === 'string') parts.push(item);
-    else if (item?.type === 'text' && typeof item.text === 'string') parts.push(item.text);
+  for (const item of Array.isArray(content) ? content : [content]) {
+    let text = typeof item === 'string' ? item : item?.type === 'text' ? item.text : null;
+    if (typeof text !== 'string') continue;
+    let notice;
+    while ((notice = CLAUDE_NOTICE.exec(text))) {
+      text = text.slice(notice[0].length);
+      if (notice[1].toLowerCase() === 'task-notification') {
+        text = text.replace(/^\s*Read the output file to retrieve the result:[^\r\n]+/i, '');
+      }
+    }
+    if (!text.trim() || /^\s*\[Request interrupted by user(?: for tool use)?\]\s*$/i.test(text)) continue;
+    parts.push(text);
   }
   return parts.join('\n\n').trim();
-}
-
-function isToolResultOnlyUserMessage(message) {
-  if (!message || !Array.isArray(message.content) || message.content.length === 0) return false;
-  return message.content.every(item => item && typeof item === 'object' && item.type === 'tool_result');
 }
 
 // Claude's JSONL may split tool_use and tool_result across append cycles.
@@ -218,10 +224,9 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
           state.slashSkill = null;
         }
       }
-    }
-
-    if (isUser && !rec.isMeta && !isToolResultOnlyUserMessage(rec.message)) {
-      const text = extractTextFromContent(rec.message?.content ?? rec.content ?? '');
+      // Keep the current turn for subsequent assistant calls and tool results.
+      if (rec.isMeta || rec.isCompactSummary) return;
+      const text = promptText(content);
       if (!text || /^<local-command-|^<command-name>\/clear</i.test(text)) return;
       // A resumed chat can retain its original cwd in the first records.
       // Ignore tool working directories and older turns replayed during a resume.
@@ -291,7 +296,9 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
         turn.durationMs = turn.ended - turn.started;
       }
 
-      const model = typeof msg.model === 'string' && msg.model.trim() ? msg.model.trim() : null;
+      // Local status messages must not make a single-model turn ambiguous.
+      const modelId = typeof msg.model === 'string' ? msg.model.trim() : '';
+      const model = modelId && modelId !== '<synthetic>' ? modelId : null;
       const effort = detectEffort(rec, msg);
       turn.models = addLabels(turn.models, [model]);
       turn.efforts = addLabels(turn.efforts, [effort]);

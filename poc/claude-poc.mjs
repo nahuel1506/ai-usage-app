@@ -1,9 +1,11 @@
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import {
-  discoverClaudeModels, findClaudeExecutable, hasLocalClaudeCredentials, readClaudeAuthStatus, readLatestClaudeQuota,
+  discoverClaudeModels, findClaudeExecutable, hasLocalClaudeCredentials, latestClaudeSnapshot,
+  readClaudeAuthStatus, readClaudeStatusLineQuota,
 } from './providers/claude/cli.mjs';
 import { recentClaudeHistory } from './providers/claude/sessions.mjs';
+import { readClaudeLocalUsage } from './providers/claude/local-usage.mjs';
 import { runCollector, reportCollectorError } from './shared/collector.mjs';
 import { collectorOptions } from './shared/collector-options.mjs';
 import { resolveClaudeHome } from './shared/config.mjs';
@@ -53,6 +55,7 @@ async function main() {
 
   const salt = randomBytes(32);
   const workspace = { selected: null, fileCache: new Map() };
+  const quotaOptions = quotaBuckets('claude');
   let accountScope;
   let recorded = [];
   let lastOtherAccount = -Infinity;
@@ -75,11 +78,23 @@ async function main() {
     const { auth, accountScope } = authInfo;
     const plan = auth.plan || 'Claude';
     await useAccount(accountScope);
-    const quota = await readLatestClaudeQuota(dataFolder, plan, history?.snapshots);
-    if (quota && Date.parse(quota.observedAt) > lastOtherAccount) {
+    const [bridge, local] = await Promise.all([
+      readClaudeStatusLineQuota(dataFolder, plan),
+      readClaudeLocalUsage(claudeHome, auth, options.quotaOnly ? Infinity : lastOtherAccount),
+    ]);
+    quotaOptions.desktopIntervals = accountScope ? local.intervals : [];
+    // Choose one report for display. Independent dated readings still belong to
+    // their original intervals even when Desktop has posted a newer balance.
+    const readings = [bridge, latestClaudeSnapshot(plan, history?.snapshots), ...local.readings]
+      .filter(q => q && Date.parse(q.observedAt) > lastOtherAccount)
+      .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt));
+    const quota = readings[0];
+    if (quota) {
       const frame = quotaReadingFrame('claude', quota, accountScope);
-      frame.accountComparable = Boolean(accountScope && auth.ok && auth.accountId);
-      return frame;
+      const identified = Boolean(accountScope && auth.ok && (auth.accountUuid || auth.email));
+      frame.accountComparable = quota.source !== 'claude-desktop' && identified;
+      const points = identified ? claudeQuotaPoints(readings.map(q => ({ quota: q, recorded: options.watch && q === quota }))) : [];
+      return { frame, points };
     }
     let reason = !auth.ok && auth.reason
       ? auth.reason
@@ -89,24 +104,33 @@ async function main() {
     } else if ((reason === 'claude-sign-in-required' || reason === 'claude-unavailable') && await hasLocalActiveSession(history)) {
       reason = 'claude-statusline-required';
     }
-    return { ...quotaReadingFrame('claude', null, accountScope), reason, plan };
+    if (local.reason) reason = local.reason;
+    else if (reason === 'claude-statusline-required' && /[\\/]Claude-Data[\\/]/i.test(executable))
+      reason = 'claude-desktop-waiting';
+    return { frame: { ...quotaReadingFrame('claude', null, accountScope), reason, plan }, points: [] };
   }
 
   if (options.quotaOnly) {
-    console.log(JSON.stringify(await readQuota(null, await resolveAuthAndScope())));
+    const { frame } = await readQuota(null, await resolveAuthAndScope());
+    console.log(JSON.stringify(frame));
     return;
   }
 
   await useAccount((await resolveAuthAndScope()).accountScope);
   await runCollector(options, {
     workspace,
-    quotaOptions: quotaBuckets('claude'),
-    recordedPoints: () => recorded,
+    quotaOptions,
+    recordedPoints(history) {
+      if (!cachedAuth?.ok || !(cachedAuth.accountUuid || cachedAuth.email) || !accountScope) return recorded;
+      const events = history.snapshots.filter(s => s.time > lastOtherAccount)
+        .map(s => ({ ...s, scope: 'same', plan: cachedAuth.plan || s.plan }));
+      return events.length ? recorded.concat(events) : recorded;
+    },
     readHistory: () => recentClaudeHistory(claudeHome, salt, options.previews, workspace),
     async collect({ begin, readHistory }) {
       const [sample, authInfo] = await Promise.all([readHistory(), resolveAuthAndScope()]);
-      const frame = await readQuota(sample.history, authInfo);
-      begin(frame, claudeQuotaPoints([{ quota: frame.quota, recorded: options.watch }]), accountScope);
+      const { frame, points } = await readQuota(sample.history, authInfo);
+      begin(frame, points, accountScope);
       return sample;
     },
     failureFrame: () => quotaReadingFrame('claude', null, accountScope),

@@ -154,22 +154,7 @@ internal static class ClaudeLocator
             }
         }
 
-        // Check Claude Desktop embedded Claude Code binaries only if local Claude Code data already exists
-        var desktopCodeRoot = Path.Combine(roaming, "Claude", "claude-code");
-        if (Directory.Exists(desktopCodeRoot) && FindClaudeHome() is not null)
-        {
-            try
-            {
-                var versionDirs = Directory.EnumerateDirectories(desktopCodeRoot)
-                    .OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase);
-                foreach (var versionDir in versionDirs)
-                {
-                    var probe = Path.Combine(versionDir, "claude.exe");
-                    if (File.Exists(probe)) return probe;
-                }
-            }
-            catch { }
-        }
+        if (FindClaudeHome() is not null && FindDesktopCli(local, roaming) is { } desktop) return desktop;
 
         // Check VS Code / Cursor / Windsurf bundled Claude Code extension binaries
         foreach (var ideFolder in new[] { ".vscode", ".cursor", ".windsurf", ".vscode-insiders" })
@@ -202,6 +187,36 @@ internal static class ClaudeLocator
         }
 
         return null;
+    }
+
+    internal static string? FindDesktopCli(string local, string roaming)
+    {
+        // Desktop can migrate the executable and leave older versions behind.
+        var roots = new[]
+        {
+            Path.Combine(local, "Claude-Data", "claude_pzs8sxrjxfjjc"),
+            Path.Combine(local, "Packages", "Claude_pzs8sxrjxfjjc", "LocalCache", "Roaming", "Claude"),
+            Path.Combine(roaming, "Claude")
+        };
+        Version? newest = null;
+        string? result = null;
+        foreach (var root in roots.Where(Path.IsPathFullyQualified))
+        {
+            var code = Path.Combine(root, "claude-code");
+            if (!Directory.Exists(code)) continue;
+            try
+            {
+                foreach (var folder in Directory.EnumerateDirectories(code))
+                {
+                    if (!Version.TryParse(Path.GetFileName(folder), out var version) || version <= newest) continue;
+                    if (ResolveClaudeCliFromCandidate(Path.Combine(folder, "claude.exe")) is not { } exe) continue;
+                    newest = version;
+                    result = exe;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+        }
+        return result;
     }
 
     internal static string? FindClaudeHome()

@@ -135,6 +135,25 @@
             </Setter.Value>
         </Setter>
     </Style>
+    <Style x:Key="SettingCaption" TargetType="ContentControl">
+        <Setter Property="Focusable" Value="False"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="Foreground" Value="{DynamicResource AccentPrimary}"/>
+        <Setter Property="Template">
+            <Setter.Value>
+                <ControlTemplate TargetType="ContentControl">
+                    <DockPanel>
+                        <Path Style="{StaticResource MetadataGlyph}" Margin="0,0,8,0" VerticalAlignment="Center"
+                              Data="{TemplateBinding local:Ui.HeaderIcon}"/>
+                        <TextBlock Text="{TemplateBinding Content}" Foreground="{DynamicResource TextPrimary}"
+                                   TextWrapping="Wrap" VerticalAlignment="Center"/>
+                    </DockPanel>
+                </ControlTemplate>
+            </Setter.Value>
+        </Setter>
+    </Style>
     <DataTemplate x:Key="ActionCaption">
         <DockPanel VerticalAlignment="Center">
             <Viewbox Width="14" Height="14" Margin="0,0,6,0">

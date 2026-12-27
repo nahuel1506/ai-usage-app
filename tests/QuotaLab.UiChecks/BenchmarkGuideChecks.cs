@@ -23,7 +23,7 @@ internal static class BenchmarkGuideChecks
         if (!Shown(view, view.BenchmarkQueuePanel) || !Shown(view, view.SourceSwitch) ||
             !Shown(view, view.Configurations) || !Shown(view, view.SettingsToggle) ||
             !Shown(view, view.BenchmarkRunButton) || !Equals(view.BenchmarkRunButton.Content, "Iniciar prueba") ||
-            view.SettingsPopup.IsOpen || view.BenchmarkSelectionSummary.Text != "1 modelo × 1 prueba")
+            view.SettingsDialog.IsOpen || view.BenchmarkSelectionSummary.Text != "1 modelo × 1 prueba")
             throw new InvalidOperationException("La preparación debe mostrar juntos modelos, origen, pruebas y resumen del lote.");
         var launches = 0;
         view.RunBenchmarkSuiteRequested += (_, _) => launches++;

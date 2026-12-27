@@ -256,7 +256,8 @@ export function quotaExplorer(windows, prompts, since, until, { includeBlocks = 
     for (const pool of pools) {
       if (usedRefs.has(`${pool}\0${prompt.reference}`)) continue;
       const week = fallbackFor(pool, prompt.time);
-      week.records.push({ reference: prompt.reference, deltaPp: null, status: 'unavailable' });
+      week.records.push({ reference: prompt.reference, deltaPp: null,
+        status: prompt.desktopEstimate ? 'shared' : 'unavailable', estimate: prompt.desktopEstimate });
     }
   }
 

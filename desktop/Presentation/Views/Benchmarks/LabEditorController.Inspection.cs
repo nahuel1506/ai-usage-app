@@ -59,7 +59,12 @@ internal sealed partial class LabEditorController
         var status = current?.Level switch
         {
             null => inspecting is null ? "No se pudo leer la base" : "Analizando archivos…",
-            "ready" or "partial" or "review" => $"{current.Files:N0} archivos listos",
+            "ready" or "partial" or "review" => current.Files switch
+            {
+                0 => "Carpeta vacía · Cada modelo empieza desde cero",
+                1 => "1 archivo listo",
+                _ => $"{current.Files:N0} archivos listos"
+            },
             _ => "Revisá la carpeta"
         };
         var error = inspectionError.Length > 0 || current?.Level == "blocked";

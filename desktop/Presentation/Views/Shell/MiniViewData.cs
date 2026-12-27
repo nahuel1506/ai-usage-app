@@ -24,6 +24,7 @@ internal sealed record MiniViewData(ProviderKind Provider, string? Pool, string?
         BalanceCell? Meter(int minutes)
         {
             if (sample?.Left(minutes, pool) is not { } left) return null;
+            if (sample.ValidUntil <= now) return null;
             var reset = sample.Window(minutes, pool).Date("resetsAt");
             if (reset <= now) return new("—", null, "Esperando lectura", "La cuota se reinició.");
             // Expire saved or paused balances too, even after their freshness timer elapsed.

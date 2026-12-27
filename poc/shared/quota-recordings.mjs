@@ -183,7 +183,8 @@ function readProviderRecordings(folder, pattern, accountScope = null) {
     const recordScope = typeof record.accountScope === 'string' && record.accountScope ? record.accountScope : null;
     if (record.type === 'sample' && Array.isArray(record.quota?.windows) && record.quota.windows.length &&
         Number.isFinite(time) && (!accountScope || recordScope === null || recordScope === accountScope)) {
-      return { time, quota: record.quota, accountScope: recordScope, recorded: true };
+      return { time, quota: record.quota, accountScope: recordScope, recorded: true,
+        accountComparable: record.accountComparable };
     }
     return null;
   });
@@ -233,7 +234,7 @@ export function readClaudeRecordings(folder, accountScope = null) {
 }
 
 export function claudeQuotaPoints(records) {
-  return providerQuotaPoints(records, {
+  return providerQuotaPoints(records?.filter(r => r.accountComparable !== false), {
     defaultPool: 'claude',
     defaultSource: 'claude-statusline',
     defaultPlan: 'Claude',

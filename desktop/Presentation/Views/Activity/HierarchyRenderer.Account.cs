@@ -23,7 +23,7 @@ internal static partial class HierarchyRenderer
         var allocation = ActivityAllocationData.From(window, weekly, project, null, benchmarkPp: benchmarks.AttributedDropPp);
         var chats = project is not null;
         var scope = showPool && period.Pool is { } pool ? Ui.PoolLabel(pool) : null;
-        if (period.CalendarWeek) scope = "Semana sin lectura oficial";
+        if (period.CalendarWeek) scope = "Actividad por fecha";
         if (period.Start is null || period.End is null) timeline = null;
 
         var directory = new StackPanel();
@@ -63,7 +63,7 @@ internal static partial class HierarchyRenderer
                 directory.Children.Add(comparison);
             }
             else directory.Children.Add(table);
-            if (!chats && allocation.Account is null)
+            if (!chats && allocation.Account is null && (!period.CalendarWeek || entries.Length == 0))
                 directory.Children.Add(AccountText("Sin lectura de la cuenta", muted: true));
             if (chats && allocation.Usage > allocation.Account)
                 directory.Children.Add(AccountText("La medición del proyecto supera la de la cuenta.", muted: true));
