@@ -148,7 +148,7 @@ def run_native_attempt(
     provider = candidate["provider"]
     model = candidate["model"]
     effort = candidate.get("effort") or "default"
-    timeout_sec = int(spec.get("timeout", 900))
+    timeout_sec = int(spec.get("timeout", 0))
     review = bool(spec.get("reviewOnly", False))
 
     base_dir = folder / "base"

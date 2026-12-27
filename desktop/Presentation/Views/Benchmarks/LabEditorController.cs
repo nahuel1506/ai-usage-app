@@ -4,7 +4,6 @@ using System.Windows;
 using System.Windows.Controls;
 using Microsoft.Win32;
 using QuotaLab.Core.Config;
-using QuotaLab.Core.Formatting;
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Modules.Benchmarks.Execution;
 
@@ -60,11 +59,7 @@ internal sealed partial class LabEditorController
         view.SaveRubric.Click += SaveRubric;
         view.RubricName.TextChanged += (_, _) => RefreshRubricButton();
         view.Recipe.SelectionChanged += RecipeChanged;
-        view.TimeoutBox.TextChanged += (_, _) => ShowTimeLimit();
-        ShowTimeLimit();
-        void CheckDocker(object sender, RoutedEventArgs args) { InspectSource(); CheckEnvironment(force: true); }
-        view.CheckDocker.Click += CheckDocker;
-        view.CheckImage.Click += CheckDocker;
+        view.CheckDocker.Click += (_, _) => { InspectSource(); CheckEnvironment(force: true); };
         view.DockerImage.TextChanged += (_, _) => CheckEnvironment();
         view.DockerImage.LostKeyboardFocus += (_, _) => CheckEnvironment();
         view.UseDocker.Checked += (_, _) => { UpdateSummary(); CheckEnvironment(); };
@@ -113,7 +108,6 @@ internal sealed partial class LabEditorController
 
     private void ShowMessage(string message = "", bool error = false)
     {
-        view.SettingsDialog.ShowMessage(message, error);
         view.Message.Text = message;
         view.Message.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         view.Message.SetResourceReference(TextBlock.ForegroundProperty, error ? "AccentDanger" : "TextMuted");
@@ -291,14 +285,8 @@ internal sealed partial class LabEditorController
     private void Reveal(FrameworkElement field)
     {
         for (DependencyObject? parent = field; parent != null; parent = LogicalTreeHelper.GetParent(parent))
-        {
             if (parent is Expander expander) expander.IsExpanded = true;
-            if (parent == view.SettingsDialog && view.IsVisible)
-            {
-                view.SettingsDialog.Open(view.SettingsToggle, field);
-                return;
-            }
-        }
+        if (view.IsVisible) view.Editor.UpdateLayout();
         field.BringIntoView();
         field.Focus();
     }
@@ -314,10 +302,7 @@ internal sealed partial class LabEditorController
         StringComparison.OrdinalIgnoreCase);
 
     private bool TryTimeLimit(out int seconds) =>
-        int.TryParse(view.TimeoutBox.Text, out seconds) && seconds is >= 30 and <= 7200;
-
-    private void ShowTimeLimit() => view.SettingsToggle.Content = TryTimeLimit(out var seconds)
-        ? $"Ajustes · {Formatters.PromptDuration(seconds * 1000L)}" : "Ajustes · Revisá el tiempo";
+        int.TryParse(view.TimeoutBox.Text, out seconds) && (seconds is >= 30 and <= 7200 || !UseDockerMode && seconds == 0);
 
     private LabSpec ReadSpec()
     {
@@ -354,7 +339,6 @@ internal sealed partial class LabEditorController
         var isDockerSpec = !string.Equals(spec.Mode, "native", StringComparison.OrdinalIgnoreCase);
         dockerForTests = false;
         view.UseDocker.IsChecked = isDockerSpec;
-        view.DockerSection.IsExpanded = isDockerSpec;
         view.CopiesDirBox.Text = !string.IsNullOrWhiteSpace(spec.CopiesDir)
             ? spec.CopiesDir
             : AppSettings.Load().Benchmarks.LastLabCopiesDir ?? service.DefaultCopiesBaseDir;
@@ -383,7 +367,7 @@ internal sealed partial class LabEditorController
         view.AutomatedChecks.IsExpanded = isDockerSpec && !spec.ReviewOnly && (spec.Npm || spec.Setup.Length > 0 ||
             view.ProjectTests.IsChecked == true || view.Hidden.IsChecked == true ||
             view.Timed.IsChecked == true || view.Interactive.IsChecked == true);
-        view.TimeoutBox.Text = spec.Timeout.ToString();
+        view.RestoreTimeLimit(spec.Timeout);
         SetCriteria(spec.Criteria);
         view.RubricName.Clear();
         view.RubricTools.IsExpanded = false;
@@ -454,7 +438,6 @@ internal sealed partial class LabEditorController
             InvalidateJournal();
             view.RunningName.Text = spec.Name;
             view.RunLog.Clear();
-            view.SettingsDialog.Close();
             view.Phase.Text = string.Equals(spec.Mode, "native", StringComparison.OrdinalIgnoreCase)
                 ? "Preparando las copias aisladas del proyecto…"
                 : "Verificando el aislamiento y preparando la copia…";

@@ -37,9 +37,12 @@ public partial class MainWindow
         SettingsUi.RescanProvidersRequested += OnRescanProvidersClicked;
         SettingsUi.AgentInfo.SelectedAgentChanged += () =>
         {
+            SettingsUi.AgentInfo.CopyDiagnostic.Content = "Copiar diagnóstico";
             ShowSourceDetails();
             RenderProviderDiagnostics();
         };
+        SettingsUi.AgentInfo.RefreshQuota.Click += RefreshSelectedQuota;
+        SettingsUi.AgentInfo.CopyDiagnostic.Click += CopyAgentDiagnostic;
         SettingsUi.AgentInfo.RefreshPricing.Click += RefreshPricingClicked;
         SettingsUi.RuntimeTools.Expanded += (_, _) => _ = RefreshRuntimeDiagnosticsAsync(forceRefresh: false);
         SettingsUi.RescanRuntimesRequested += OnRescanRuntimesClicked;
@@ -55,6 +58,14 @@ public partial class MainWindow
     }
 
     private void OpenSettingsClicked(object sender, RoutedEventArgs e) => OpenSettings();
+
+    private void OpenAgentDiagnostics()
+    {
+        OpenSettings();
+        SettingsUi.AgentsTab.IsSelected = true;
+        if (statusProvider is { } provider)
+            SettingsUi.AgentInfo.Sources.SelectedValue = provider;
+    }
 
     private void OpenSettings()
     {
@@ -92,6 +103,71 @@ public partial class MainWindow
             .OrderByDescending(c => c.Date("syncedAt")).FirstOrDefault();
         view.PricingSourceDetail.Text = DescribePricing(catalog);
         ScheduleBalanceExpiry();
+    }
+
+    private async void RefreshSelectedQuota(object sender, RoutedEventArgs e)
+    {
+        if (SettingsUi.AgentInfo.Selected is not { } selected) return;
+        var state = providers[selected.Provider];
+        if (!state.Detected || !CanRefreshQuota(state)) return;
+        SettingsUi.AgentInfo.CopyDiagnostic.Content = "Copiar diagnóstico";
+        try { await RefreshProviderAsync(state); }
+        catch (Exception error)
+        {
+            App.LogCrash("RefreshSelectedQuota", error);
+            NotifyRecoverableError();
+        }
+    }
+
+    private void CopyAgentDiagnostic(object sender, RoutedEventArgs e)
+    {
+        var view = SettingsUi.AgentInfo;
+        if (view.Selected is not { } selected) return;
+        try
+        {
+            Clipboard.SetText(AgentDiagnostic(providers[selected.Provider]));
+            view.CopyDiagnostic.Content = "Diagnóstico copiado";
+        }
+        catch (System.Runtime.InteropServices.ExternalException) { view.CopyDiagnostic.Content = "Reintentar copia"; }
+    }
+
+    // Build from known labels only. The expanded panel also contains local
+    // paths, model names and provider output which should never be shared.
+    internal string AgentDiagnostic(ProviderState state)
+    {
+        var row = AgentSourceRow.For(state, DateTimeOffset.Now);
+        var lines = new List<string>
+        {
+            $"QuotaLab v{AppUpdates.CurrentVersion} · {row.Name}",
+            $"Cuota · {row.Quota.Label} · Chats · {row.Chats.Label}",
+            $"CLI · {(state.CliPath is null ? "Sin detectar" : "Detectada")}",
+        };
+        if (state.Kind == ProviderKind.ClaudeCode)
+            lines.Add($"statusLine · {(claudeStatusLineBridgeInstalled ? "Configurado" : "Sin configurar")}");
+        if (state.QuotaFailure is { } reason)
+        {
+            var label = reason switch
+            {
+                "claude-desktop-waiting" => "Claude Desktop aún sin informe",
+                "claude-account-changed" => "Cambio de cuenta",
+                "claude-statusline-required" => "Sin informe de la terminal",
+                _ => QuotaNotice(reason).Label,
+            };
+            lines.Add($"Motivo · {label}");
+        }
+        if (state.LastReportAt is { } last)
+        {
+            var source = state.StaleDesktopAt is not null ? "Claude Desktop" : state.AccountBalance?.Quota.Text("source") switch
+            {
+                "claude-desktop" => "Claude Desktop",
+                "claude-cache" => "Caché de la CLI",
+                "claude-jsonl" => "Registro de sesión",
+                "claude-statusline" => "statusLine",
+                _ => row.Name,
+            };
+            lines.Add($"Última lectura · {last.LocalDateTime:dd/MM/yyyy HH:mm} · {source}");
+        }
+        return string.Join(Environment.NewLine, lines);
     }
 
     private async void RefreshPricingClicked(object sender, RoutedEventArgs e)
@@ -147,8 +223,11 @@ public partial class MainWindow
         var view = SettingsUi.AgentInfo;
         if (view.Selected is not { } selected) return;
         var state = providers[selected.Provider];
-        view.SourceStatus.Text = !state.Detected ? "" : state.AccountBalance is { } sample
-            ? $"Última lectura {LocalTime(sample.At)} · {state.StatusMessage}" : state.StatusMessage;
+        view.RefreshQuota.Visibility = VisibleWhen(state.Detected);
+        view.RefreshQuota.IsEnabled = CanRefreshQuota(state);
+        view.RefreshQuota.Content = state.ManualRefreshPending ? "Consultando…" : "Consultar cuota";
+        view.SourceStatus.Text = !state.Detected ? "" : state.LastReportAt is { } last
+            ? $"Última lectura {LocalTime(last)} · {state.StatusMessage}" : state.StatusMessage;
         view.SourceDetail.Text = state.Detected ? DescribeSource(state, selected.Models) : "";
     }
 
@@ -171,7 +250,9 @@ public partial class MainWindow
     internal static string DescribeSource(ProviderState state, AgentModelCoverage? models = null)
     {
         var lines = new List<string>();
-        if (state.AccountBalance is { } sample)
+        if (state.StaleDesktopAt is not null)
+            lines.Add("Informe vencido de Claude Desktop · Excluido del saldo actual");
+        else if (state.AccountBalance is { } sample)
         {
             var plan = FormatPlanLabel(sample.Quota.Text("plan"), sample.IsWeeklyOnly, state.Kind);
             var latency = sample.Quota.Count("readMs") is { } ms ? $" · Consulta en {Number(ms)} ms" : "";

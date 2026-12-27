@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { execFile } from 'node:child_process';
-import { appendFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { execFile, spawn } from 'node:child_process';
+import { createInterface } from 'node:readline';
+import { appendFile, copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -280,13 +281,14 @@ async function claudeFixture(t) {
     await writeFile(cli, win ? '@echo off\r\necho ' + auth + '\r\n' : "#!/bin/sh\necho '" + auth + "'\n", { mode: 0o700 });
   }
   await login('demo');
+  const command = ['poc/claude-poc.mjs', '--json', '--home', home, '--claude', cli];
+  const options = {
+    windowsHide: true, timeout: 15000,
+    env: { ...process.env, CLAUDE_CONFIG_DIR: undefined, APPDATA: roaming, LOCALAPPDATA: local, HOME: profile, USERPROFILE: profile,
+      QUOTALAB_DATA_DIR: home, QUOTALAB_PRICING_URL: 'disabled:' },
+  };
   async function run(...args) {
-    const { stdout } = await execFileAsync(process.execPath,
-      ['poc/claude-poc.mjs', '--json', '--home', home, '--claude', cli, ...args], {
-        windowsHide: true, timeout: 15000,
-        env: { ...process.env, CLAUDE_CONFIG_DIR: undefined, APPDATA: roaming, LOCALAPPDATA: local, HOME: profile, USERPROFILE: profile,
-          QUOTALAB_DATA_DIR: home, QUOTALAB_PRICING_URL: 'disabled:' },
-      });
+    const { stdout } = await execFileAsync(process.execPath, [...command, ...args], options);
     return JSON.parse(stdout.split('\n')[0]);
   }
   async function desktop(samples, packaged = false) {
@@ -295,8 +297,30 @@ async function claudeFixture(t) {
     await mkdir(folder, { recursive: true });
     await writeFile(join(folder, 'plan-usage-history.json'), JSON.stringify({ version: 2, samples }));
   }
-  return { home, dir, profile, login, run, desktop, cli };
+  return { home, dir, profile, login, run, desktop, cli, command, options };
 }
+
+test('Consultar vuelve a verificar la cuenta de Claude sin esperar a que venza la caché de la CLI', async t => {
+  const { command, options, login, desktop } = await claudeFixture(t);
+  const now = Date.now();
+  await login('first', 'org-a');
+  await desktop([{ t: now - 5000, org: 'org-a', u: { sd: 25 } }]);
+  const monitor = spawn(process.execPath,
+    [...command, '--watch', '--stop-on-stdin-close', '--interval', '120', '--samples', '2'], options);
+  t.after(() => { if (monitor.exitCode === null) monitor.kill(); });
+  const frames = [];
+  for await (const line of createInterface({ input: monitor.stdout })) {
+    frames.push(JSON.parse(line));
+    if (frames.length === 1) {
+      await login('second', 'org-b');
+      await desktop([{ t: now, org: 'org-b', u: { sd: 61 } }]);
+      monitor.stdin.write('sample\n');
+    } else monitor.stdin.end();
+  }
+  assert.equal(frames.length, 2);
+  assert.notEqual(frames[0].accountScope, frames[1].accountScope);
+  assert.deepEqual(frames.map(f => f.quota?.windows[0].usedPercent), [25, 61]);
+});
 
 test('La CLI respeta el perfil predeterminado sin imponer un CLAUDE_CONFIG_DIR distinto', async t => {
   const { cli, run, home } = await claudeFixture(t);
@@ -395,6 +419,83 @@ test('Claude Desktop no mezcla organizaciones, perfiles, capturas vencidas ni cu
   assert.equal((await monitor()).quota?.source, 'claude-desktop');
   await writeFile(join(home, STATUSLINE_QUOTA_FILENAME), '{');
   assert.equal((await run('--quota-only')).quota?.source, 'claude-desktop');
+});
+
+test('Claude Desktop lee su propio informe cuando Roaming también contiene los chats', async t => {
+  const { run, desktop, profile } = await claudeFixture(t);
+  const roamingHome = join(profile, 'AppData', 'Roaming', 'Claude');
+  const now = Date.now();
+  await desktop([{ t: now - 5000, u: { sd: 43 } }]);
+  await desktop([{ t: now - 1000, u: { sd: 75 } }], true);
+  const report = await run('--quota-only', '--home', roamingHome);
+  assert.equal(report.quota?.source, 'claude-desktop');
+  assert.equal(report.quota.windows[0].usedPercent, 43);
+  assert.equal((await run('--quota-only')).quota.windows[0].usedPercent, 75);
+  const unrelated = join(profile, 'custom');
+  await mkdir(unrelated);
+  await writeFile(join(unrelated, 'plan-usage-history.json'), JSON.stringify({ samples: [{ t: now, u: { sd: 11 } }] }));
+  assert.equal((await run('--quota-only', '--home', unrelated)).type, 'collection-error');
+});
+
+test('Claude Desktop espera el primer informe en las tres instalaciones de Windows', async t => {
+  const { run, cli, profile } = await claudeFixture(t);
+  const local = join(profile, 'AppData', 'Local');
+  for (const root of [
+    join(profile, 'AppData', 'Roaming', 'Claude'),
+    join(local, 'Packages', 'Claude_pzs8sxrjxfjjc', 'LocalCache', 'Roaming', 'Claude'),
+    join(local, 'Claude-Data', 'claude_pzs8sxrjxfjjc'),
+  ]) {
+    const bin = join(root, 'claude-code', '2.1.310');
+    await mkdir(bin, { recursive: true });
+    const path = join(bin, process.platform === 'win32' ? 'claude.cmd' : 'claude');
+    await copyFile(cli, path);
+    const waiting = await run('--quota-only', '--claude', path);
+    assert.equal(waiting.reason, 'claude-desktop-waiting');
+    assert.equal(waiting.quota, undefined);
+  }
+  assert.equal((await run('--quota-only')).reason, 'claude-statusline-required');
+});
+
+test('Claude Desktop recupera el mismo informe al volver la CLI sin cruzar cuentas', async t => {
+  const { login, run, desktop, cli } = await claudeFixture(t);
+  const monitor = () => run('--desktop-stream', '--watch', '--samples', '1', '--details', '--session-view');
+  const t0 = Date.now() - 60000;
+  await desktop([{ t: t0, org: 'personal', u: { sd: 39 } }]);
+  await writeFile(cli, process.platform === 'win32' ? '@echo off\r\nexit /b 1\r\n' : '#!/bin/sh\nexit 1\n');
+  const anonymous = await monitor();
+  assert.equal(anonymous.quota?.source, 'claude-desktop');
+  assert.equal(anonymous.accountComparable, false);
+  await login('first', 'personal');
+  const recovered = await monitor();
+  assert.equal(recovered.quota?.observedAt, new Date(t0).toISOString());
+  assert.notEqual(recovered.accountScope, anonymous.accountScope);
+  assert.equal(recovered.accountComparable, false);
+  await login('second', 'personal');
+  assert.equal((await monitor()).reason, 'claude-account-changed');
+  await desktop([{ t: t0 + 1000, org: 'personal', u: { sd: 14 } }]);
+  assert.equal((await monitor()).quota?.windows[0].usedPercent, 14);
+});
+
+test('Claude Desktop diferencia un informe ilegible y una organización distinta de la espera normal', async t => {
+  const { login, run, desktop } = await claudeFixture(t);
+  await login('demo', 'mine');
+  const now = Date.now();
+  const read = () => run('--quota-only');
+  await desktop([]);
+  assert.equal((await read()).reason, 'claude-desktop-waiting');
+  await desktop([{ t: now, u: { sd: 101 } }]);
+  assert.equal((await read()).reason, 'claude-desktop-unreadable');
+  await desktop([{ t: now - 3 * 3600000, org: 'mine', u: { sd: 21 } }]);
+  const previous = await read();
+  assert.equal(previous.reason, 'claude-desktop-stale');
+  assert.equal(previous.lastReportAt, new Date(now - 3 * 3600000).toISOString());
+  assert.equal(previous.quota, undefined);
+  await desktop([{ t: now, org: 'different', u: { sd: 99 } }], true);
+  const rejected = await read();
+  assert.equal(rejected.reason, 'claude-account-mismatch');
+  assert.equal(rejected.lastReportAt, undefined);
+  assert.equal(rejected.quota, undefined);
+  assert.ok(!JSON.stringify(rejected).includes('different'));
 });
 
 test('Claude usa la hora de cachedUsageUtilization y la captura más nueva sin mezclar ventanas', async t => {

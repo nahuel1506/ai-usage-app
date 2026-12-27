@@ -51,7 +51,7 @@ def run_antigravity_native(
         "--dangerously-skip-permissions",
         "--settings", str(settings_path),
         "--output-format", "stream-json",
-        "--print-timeout", f"{max(60, timeout_sec - 30)}s",
+        "--print-timeout", "0s" if timeout_sec == 0 else f"{max(60, timeout_sec - 30)}s",
     ]
     if not skills_loaded:
         cmd.append("--disable-slash-commands")

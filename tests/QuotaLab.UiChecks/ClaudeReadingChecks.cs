@@ -3,6 +3,8 @@ using System.IO;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Windows;
+using System.Windows.Controls;
 using QuotaLab;
 using QuotaLab.Core.Config;
 using QuotaLab.Core.Models;
@@ -44,6 +46,12 @@ internal static class ClaudeReadingChecks
         var current = Install(store, "2.1.310");
         if (ClaudeLocator.FindDesktopCli(local, roaming) != current)
             throw new Exception("No se encontró la CLI más reciente de Desktop cuando Claude estaba cerrado.");
+        var report = Path.Combine(store, "plan-usage-history.json");
+        if (ClaudeLocator.HasDesktopReport(local, roaming))
+            throw new Exception("Una carpeta sin capturas no confirma un informe de Claude Desktop.");
+        File.WriteAllText(report, """{"samples":[]}""");
+        if (!ClaudeLocator.HasDesktopReport(local, roaming) || ClaudeLocator.HasClaudeData(store))
+            throw new Exception("El informe de Desktop debe detectarse sin confundir su ruta con el perfil de la terminal.");
     }
 
     private static void CheckMonitor()
@@ -73,6 +81,11 @@ internal static class ClaudeReadingChecks
 
             var claude = states[ProviderKind.ClaudeCode];
             Observe(claude, now, "claude-statusline");
+            var afterTest = new ProviderState(ProviderKind.ClaudeCode) { AccountScope = "demo" };
+            afterTest.RecordReaderResult(false, "claude-desktop-stale", now.AddHours(-4));
+            if (!afterTest.AcceptBenchmarkBalance(claude.LatestSample!, now) ||
+                afterTest.LastReportAt != now || afterTest.QuotaFailure is not null)
+                throw new Exception("El cierre de una prueba dejó el aviso y la hora de un informe vencido.");
             if (!claude.HasFreshReading(now) || claude.FreshBalance(300, "claude", now) != 73)
                 throw new Exception("El monitor clasificó una lectura en vivo como recuperada del disco.");
             Observe(claude, now, "claude-statusline", accountComparable: false);
@@ -110,6 +123,60 @@ internal static class ClaudeReadingChecks
             claude.QuotaFailure = "claude-desktop-stale";
             if (!AgentSourceRow.For(claude, now).Message.Contains("Claude Desktop"))
                 throw new Exception("La lectura vencida de Desktop no identifica la fuente que hay que actualizar.");
+            void Failed(string reason, string expected, ProviderStatusLevel level, DateTimeOffset? lastReportAt = null)
+            {
+                var body = JsonSerializer.SerializeToElement(new { type = "collection-error", reason, accountScope = "demo", lastReportAt });
+                var message = new MonitorEvent("collection-error", claude.QuotaRevision + 1, body);
+                ((Task)receive.Invoke(window, [claude, true, message])!).GetAwaiter().GetResult();
+                Program.Layout(window.TitleBar, 540, 40);
+                if (window.TitleBar.Status.Text != expected || claude.StatusLevel != level || claude.LatestSucceeded ||
+                    claude.HasFreshReading(now) || claude.HasPassiveReading(now))
+                    throw new Exception($"Estado de Claude con {reason}: {window.TitleBar.Status.Text}, {claude.StatusLevel}.");
+            }
+            Failed("claude-desktop-waiting", "Esperando cuota", ProviderStatusLevel.Neutral);
+            claude.LatestSample = null;
+            var previous = now.AddHours(-3);
+            Failed("claude-desktop-stale", "Informe anterior", ProviderStatusLevel.Neutral, previous);
+            var oldReport = AgentSourceRow.For(claude, now);
+            Program.Layout(window.TitleBar, 900, 40);
+            if (oldReport.Quota.Complete is not null || !window.TitleBar.Status.Text.Contains(oldReport.LastRead) ||
+                !oldReport.Message.Contains("Configuración") || !oldReport.Message.Contains("Consultar cuota"))
+                throw new Exception("La barra y Configuración deben mostrar el mismo informe pasivo e indicar cómo actualizarlo.");
+            if (oldReport.LastRead == "—" || oldReport.Quota.Label != "Anterior" || claude.AccountBalance != null ||
+                !window.AgentDiagnostic(claude).Contains(previous.LocalDateTime.ToString("dd/MM/yyyy HH:mm")))
+                throw new Exception("Al abrir sin saldo, la hora del informe vencido debe seguir disponible en el diagnóstico.");
+            Failed("claude-account-changed", "Esperando cuota", ProviderStatusLevel.Neutral);
+            if (AgentSourceRow.For(claude, now).LastRead != "—")
+                throw new Exception("Una cuenta nueva heredó la hora del informe anterior.");
+            Observe(claude, earlier, "claude-desktop", accountComparable: false);
+            Failed("claude-sign-in-required", "Iniciá sesión", ProviderStatusLevel.Warning);
+            Failed("claude-desktop-unreadable", "Informe inválido", ProviderStatusLevel.Warning);
+            Failed("claude-account-mismatch", "Otra cuenta", ProviderStatusLevel.Warning);
+            if (window.TitleBar.FindName("MonitorStatus") is not Button status)
+                throw new Exception("Falta el acceso al diagnóstico de cuota.");
+            status.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (window.SettingsOverlay.Child is not SettingsView { AgentsTab.IsSelected: true } settingsView ||
+                settingsView.AgentInfo.Selected?.Provider != ProviderKind.ClaudeCode ||
+                !settingsView.AgentInfo.Selected.Message.Contains("otra cuenta"))
+                throw new Exception("La barra no abrió el diagnóstico de la cuenta afectada.");
+            var actions = settingsView.AgentInfo;
+            if (actions.FindName("RefreshQuota") is not Button { IsEnabled: true } consult ||
+                actions.FindName("CopyDiagnostic") is not Button ||
+                consult == actions.RefreshPricing)
+                throw new Exception("El diagnóstico debe separar la consulta del saldo de la actualización de tarifas.");
+            claude.ManualRefreshPending = true;
+            typeof(MainWindow).GetMethod("RefreshSourceCards", flags)!.Invoke(window, null);
+            if (consult.IsEnabled) throw new Exception("Se puede pedir una consulta duplicada.");
+            claude.ManualRefreshPending = false;
+            claude.SetCliPath(@"C:\Users\private-name\Claude.exe");
+            claude.StatusMessage = "private-message";
+            var diagnostic = window.AgentDiagnostic(claude);
+            if (!diagnostic.Contains("Otra cuenta") || !diagnostic.Contains("Claude Desktop") ||
+                !diagnostic.Contains("QuotaLab v") || diagnostic.Contains("private-") || diagnostic.Contains("demo"))
+                throw new Exception("El diagnóstico de Claude perdió la causa o expuso datos privados.");
+            Observe(claude, earlier, "claude-desktop", accountComparable: false);
+            if (window.TitleBar.Status.Text != "Último informe" || !claude.HasPassiveReading(now) || claude.QuotaFailure != null)
+                throw new Exception("Un informe local recuperado se sigue mostrando como error o como cuota en vivo.");
             var codex = states[ProviderKind.Codex];
             Observe(codex, earlier, "codex");
             if (!MiniViewData.For(codex, null, "Codex", now).Reading.StartsWith("Lectura anterior"))

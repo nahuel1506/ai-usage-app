@@ -27,19 +27,21 @@ async function main() {
   let cachedAuth = null;
   let lastAuthCheckMs = 0;
 
+  const homeIdentity = () => `claude-home:${resolve(claudeHome).toLowerCase()}`;
+
   async function resolveAuthAndScope() {
-    // Only cache positive auth for 60s; always re-check after a failure so manual Refresh picks up a fresh login immediately.
+    // Only automatic polling may reuse a successful auth check.
     if (!cachedAuth || !cachedAuth.ok || Date.now() - lastAuthCheckMs > 60_000) {
+      lastAuthCheckMs = Date.now();
       cachedAuth = await readClaudeAuthStatus(executable, undefined, {
         claudeHome,
         explicitHome: Boolean(options.home),
       });
-      lastAuthCheckMs = Date.now();
       if (!options.home && cachedAuth.configDirectory) {
         claudeHome = cachedAuth.configDirectory;
       }
     }
-    const rawIdentity = cachedAuth.accountId || `claude-home:${resolve(claudeHome).toLowerCase()}`;
+    const rawIdentity = cachedAuth.accountId || homeIdentity();
     const accountScope = await recordingScope(dataFolder, rawIdentity);
     return { auth: cachedAuth, accountScope };
   }
@@ -59,6 +61,7 @@ async function main() {
   let accountScope;
   let recorded = [];
   let lastOtherAccount = -Infinity;
+  let lastOtherDesktopAccount = -Infinity;
 
   async function useAccount(scope) {
     if (accountScope === scope) return;
@@ -66,7 +69,14 @@ async function main() {
     // capture is not evidence of the new account's balance.
     const records = await readClaudeRecordings(recordingsFolder);
     const now = Date.now();
-    lastOtherAccount = records.findLast(r => r.accountScope && r.accountScope !== scope && r.time <= now)?.time ?? -Infinity;
+    const other = r => r.accountScope && r.accountScope !== scope && r.time <= now;
+    lastOtherAccount = records.findLast(other)?.time ?? -Infinity;
+    // The CLI may have been unavailable at the time of a Desktop reading.
+    // Only that profile's provisional identity can be rechecked. Keep the
+    // strict cutoff for attribution and every report without an organization.
+    const homeScope = await recordingScope(dataFolder, homeIdentity());
+    lastOtherDesktopAccount = records.findLast(r => other(r) && !(r.accountScope === homeScope
+      && r.accountComparable === false && r.quota.source === 'claude-desktop'))?.time ?? -Infinity;
     if (!options.quotaOnly)
       recorded = claudeQuotaPoints(records.filter(r => r.accountScope === scope));
     accountScope = scope;
@@ -80,13 +90,15 @@ async function main() {
     await useAccount(accountScope);
     const [bridge, local] = await Promise.all([
       readClaudeStatusLineQuota(dataFolder, plan),
-      readClaudeLocalUsage(claudeHome, auth, options.quotaOnly ? Infinity : lastOtherAccount),
+      readClaudeLocalUsage(claudeHome, auth, options.quotaOnly ? Infinity : lastOtherAccount, executable),
     ]);
     quotaOptions.desktopIntervals = accountScope ? local.intervals : [];
     // Choose one report for display. Independent dated readings still belong to
     // their original intervals even when Desktop has posted a newer balance.
+    const desktopCutoff = local.sameOrganization && (auth.accountUuid || auth.email)
+      ? lastOtherDesktopAccount : lastOtherAccount;
     const readings = [bridge, latestClaudeSnapshot(plan, history?.snapshots), ...local.readings]
-      .filter(q => q && Date.parse(q.observedAt) > lastOtherAccount)
+      .filter(q => q && Date.parse(q.observedAt) > (q.source === 'claude-desktop' ? desktopCutoff : lastOtherAccount))
       .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt));
     const quota = readings[0];
     if (quota) {
@@ -104,10 +116,14 @@ async function main() {
     } else if ((reason === 'claude-sign-in-required' || reason === 'claude-unavailable') && await hasLocalActiveSession(history)) {
       reason = 'claude-statusline-required';
     }
-    if (local.reason) reason = local.reason;
-    else if (reason === 'claude-statusline-required' && /[\\/]Claude-Data[\\/]/i.test(executable))
+    if (local.readings.some(q => q.source === 'claude-desktop')) reason = 'claude-account-changed';
+    else if (local.reason) reason = local.reason;
+    else if (reason === 'claude-statusline-required' && local.desktopCli)
       reason = 'claude-desktop-waiting';
-    return { frame: { ...quotaReadingFrame('claude', null, accountScope), reason, plan }, points: [] };
+    const frame = { ...quotaReadingFrame('claude', null, accountScope), reason, plan };
+    if (reason === 'claude-desktop-stale' && Date.parse(local.lastReportAt) > lastOtherAccount)
+      frame.lastReportAt = local.lastReportAt;
+    return { frame, points: [] };
   }
 
   if (options.quotaOnly) {
@@ -120,6 +136,7 @@ async function main() {
   await runCollector(options, {
     workspace,
     quotaOptions,
+    onSample() { lastAuthCheckMs = 0; },
     recordedPoints(history) {
       if (!cachedAuth?.ok || !(cachedAuth.accountUuid || cachedAuth.email) || !accountScope) return recorded;
       const events = history.snapshots.filter(s => s.time > lastOtherAccount)

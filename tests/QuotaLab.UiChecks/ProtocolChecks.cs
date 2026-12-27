@@ -98,11 +98,21 @@ internal static class ProtocolChecks
             var recovered = BenchmarkStore.Read().Single(r => r.RunId == previous.RunId);
             Require(recovered.RunStatus == BenchmarkRun.Interrupted && recovered.Attempt.Ended == previous.Attempt.Sent,
                 "Reabrir no debe extender una corrida interrumpida hasta el presente.");
+            var path = BenchmarkStore.AttemptFile(previous.RunId, ".json")!;
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, """{"status":"ok","duration_ms":9000000}""");
+            var saved = BenchmarkExecutionService.ReadSavedAttempt(previous);
+            Require(saved?.Attempt.Ended == previous.Attempt.Sent.AddMinutes(150),
+                "La recuperación recortó una corrida nativa de dos horas y media al antiguo límite.");
+            File.WriteAllText(path, """{"status":"ok","duration_ms":9223372036854775807}""");
+            var oversized = BenchmarkExecutionService.ReadSavedAttempt(previous);
+            Require(oversized?.Attempt.Ended <= DateTimeOffset.UtcNow, "El fin de una corrida no puede quedar en el futuro.");
         }
         finally
         {
             BenchmarkStore.Delete(live);
             BenchmarkStore.Delete(previous);
+            BenchmarkStore.DeleteAttemptFiles(previous.RunId);
         }
     }
 
@@ -197,9 +207,11 @@ internal static class ProtocolChecks
             (ctx with { Provider = ProviderKind.Antigravity, AgentTimeoutSeconds = seconds }).CreateProtocol();
         var uncapped = Agy(0);
         var minute = Agy(60);
-        Require(uncapped?.TimeoutSeconds == 60 && Agy(600)?.TimeoutSeconds == 570 &&
+        Require(uncapped?.TimeoutSeconds == 0 && Agy(600)?.TimeoutSeconds == 570 &&
             Agy(5)?.TimeoutSeconds == 30 && minute?.TimeoutSeconds == 60 && uncapped.Version != minute.Version,
-            "Antigravity debe respetar ambos límites y distinguir presupuestos externos con igual límite efectivo.");
+            "Antigravity debe conservar el modo sin límite y respetar el tiempo efectivo con límite.");
+        Require((ctx with { AgentTimeoutSeconds = -1 }).CreateProtocol()?.TimeoutSeconds == 0 &&
+            new LabSpec().Timeout == 0, "Las pruebas nativas nuevas no tienen límite de tiempo por defecto.");
         Require((ctx with { Template = native with { IsCustom = true } }).CreateProtocol() is null,
             "Sin protocolo para tareas propias.");
         var docker = ctx with { Template = new("terminal-bench@4.1.0/t", "label", "", "", HarborTask: "t"),

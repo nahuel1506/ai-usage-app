@@ -226,6 +226,7 @@ public partial class MainWindow : Window
     {
         BenchmarksPanel.Preparing += WireBenchmarkViews;
         TitleBarUi.MiniButton.Click += (_, _) => OpenMiniView();
+        TitleBarUi.MonitorStatus.Click += (_, _) => OpenAgentDiagnostics();
         TitleBarUi.RefreshRequested += Refresh;
         TitleBarUi.ToggleRecordingRequested += ToggleRecording;
         TitleBarUi.ToggleThemeRequested += ToggleTheme;
@@ -535,7 +536,7 @@ public partial class MainWindow : Window
     internal void NotifyRecoverableError()
     {
         if (closing || TitleBarUi?.Status is null) return;
-        SetStatusDisplay("Se recuperó de un error interno (detalle guardado en crash.log)", ProviderStatusLevel.Warning);
+        SetStatusDisplay("Se recuperó de un error interno (detalle guardado en crash.log)", ProviderStatusLevel.Warning, "Error interno");
     }
 
     private void OpenRecordings(object sender, RoutedEventArgs e)

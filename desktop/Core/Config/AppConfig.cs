@@ -121,7 +121,7 @@ internal sealed class AppConfig
         public string[] HarborAllowedRefs { get; set; } = ["4.1.0", "v4.1.0"];
         public string DockerContext { get; set; } = "desktop-linux";
         public string MinAgyVersion { get; set; } = "1.5.19";
-        public int NativeAgentTimeoutSeconds { get; set; } = 3600;
+        public int NativeAgentTimeoutSeconds { get; set; }
         public int NativeAttemptTimeoutSeconds { get; set; } = 3900;
         public int HarborAttemptTimeoutSeconds { get; set; } = 7200;
         public int HarborPrepareTimeoutSeconds { get; set; } = 180;
@@ -137,7 +137,6 @@ internal sealed class AppConfig
             "DOCKER_HOST", "DOCKER_CONTEXT",
         ];
 
-        internal TimeSpan NativeAttemptTimeout => TimeSpan.FromSeconds(Math.Max(60, NativeAttemptTimeoutSeconds));
         internal TimeSpan HarborAttemptTimeout => TimeSpan.FromSeconds(Math.Max(300, HarborAttemptTimeoutSeconds));
         internal TimeSpan HarborPrepareTimeout => TimeSpan.FromSeconds(Math.Max(30, HarborPrepareTimeoutSeconds));
     }
@@ -598,7 +597,8 @@ internal sealed class AppConfig
                 if (TryStrArray(bm, "harborAllowedRefs", out var hr)) cfg.Benchmarks.HarborAllowedRefs = hr;
                 if (TryStr(bm, "dockerContext", out var dc)) cfg.Benchmarks.DockerContext = dc;
                 if (TryStr(bm, "minAgyVersion", out var mav)) cfg.Benchmarks.MinAgyVersion = mav;
-                if (TryInt(bm, "nativeAgentTimeoutSeconds", 60, 14400, out var nat)) cfg.Benchmarks.NativeAgentTimeoutSeconds = nat;
+                if (TryInt(bm, "nativeAgentTimeoutSeconds", 0, 14400, out var nat) && nat is 0 or >= 60)
+                    cfg.Benchmarks.NativeAgentTimeoutSeconds = nat;
                 if (TryInt(bm, "nativeAttemptTimeoutSeconds", 60, 14400, out var natt)) cfg.Benchmarks.NativeAttemptTimeoutSeconds = natt;
                 if (TryInt(bm, "harborAttemptTimeoutSeconds", 300, 28800, out var hat)) cfg.Benchmarks.HarborAttemptTimeoutSeconds = hat;
                 if (TryInt(bm, "harborPrepareTimeoutSeconds", 30, 1800, out var hpt)) cfg.Benchmarks.HarborPrepareTimeoutSeconds = hpt;

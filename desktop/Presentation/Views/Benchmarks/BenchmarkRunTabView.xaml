@@ -103,13 +103,44 @@
                         <Grid.RowDefinitions>
                             <RowDefinition Height="Auto"/>
                             <RowDefinition Height="Auto"/>
-                            <RowDefinition Height="Auto"/>
                         </Grid.RowDefinitions>
                         <StackPanel>
                             <bm:BenchmarkModelsHeading x:Name="ModelsHeading"/>
                             <TextBlock x:Name="ModelCatalogHint" Style="{StaticResource Meta}" Margin="0,0,0,8" TextWrapping="Wrap"
                                        Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
                             <bm:BenchmarkConfigurations x:Name="Configurations"/>
+                            <Expander x:Name="AdvancedConfigurations" Header="Personalizar por modelo" Margin="0,14,0,0">
+                                <StackPanel>
+                                    <TextBlock x:Name="ModelsCountText" Style="{StaticResource Meta}" Margin="0,6,0,0"/>
+                                    <WrapPanel Margin="0,8">
+                                        <Button x:Name="AddVersusContenderBtn" Content="Agregar modelo" Click="AddVersusContender"
+                                            Style="{StaticResource SubtleAccentButton}" Padding="12,6"
+                                            local:Ui.HeaderIcon="M2,8 H14 M8,2 V14" ContentTemplate="{StaticResource ActionCaption}"
+                                            ToolTip="Agregar una configuración de modelo y esfuerzo. Máximo 6."/>
+                                        <Button x:Name="SweepAllEffortsBtn" Margin="18,0,0,0" Click="PreviewEfforts" Style="{StaticResource SegmentButton}"
+                                            Padding="10,6" FontSize="12" Visibility="Collapsed" Content="Todos los esfuerzos"
+                                            local:Ui.HeaderIcon="{StaticResource IconEffortGeo}" ContentTemplate="{StaticResource ActionCaption}"/>
+                                        <Button x:Name="ResetVersusSlotsBtn" Margin="12,0,0,0" Content="Conservar solo la primera" Click="ResetVersusSlots"
+                                                Style="{StaticResource SegmentButton}" Padding="10,5" FontSize="12" Visibility="Collapsed"
+                                                ToolTip="Quitar las otras configuraciones. El historial se conserva."/>
+                                    </WrapPanel>
+                                    <Border x:Name="EffortPreview" Visibility="Collapsed" Background="{DynamicResource BgSurfaceTint}"
+                                            BorderBrush="{DynamicResource BorderTint}" BorderThickness="1"
+                                            Padding="13,11" CornerRadius="10" Margin="0,0,0,10">
+                                        <StackPanel>
+                                            <local:ModelMetadata x:Name="EffortPreviewText" IsEmphasized="True"/>
+                                            <TextBlock x:Name="EffortPreviewChange" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,3,0,10"/>
+                                            <StackPanel Orientation="Horizontal">
+                                                <Button x:Name="ApplyEffortPreview" Click="SweepBaseModelEfforts" Content="Usar estos niveles"
+                                                        Style="{StaticResource SubtleAccentButton}" Padding="12,6"/>
+                                                <Button x:Name="CancelEffortPreview" Click="CancelPreview" Content="Cancelar" Margin="10,0,0,0" Padding="12,6"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Border>
+                                    <bm:BenchmarkModelHeader/>
+                                    <StackPanel x:Name="VersusPickersGrid"/>
+                                </StackPanel>
+                            </Expander>
                         </StackPanel>
                         <Border x:Name="LibraryPanel" Grid.Column="2" BorderBrush="{DynamicResource BorderSubtle}"
                                 Padding="20,0,0,0" BorderThickness="1,0,0,0">
@@ -158,38 +189,85 @@
                                                 </StackPanel>
                                             </StackPanel>
                                         </Border>
+                                <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,12,0,0">
+                                    <StackPanel>
+                                        <DockPanel>
+                                            <Grid Width="148" DockPanel.Dock="Right">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="36"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="36"/>
+                                                </Grid.ColumnDefinitions>
+                                                <Button x:Name="BenchmarkRoundsDecBtn" Content="−" Tag="-1" Click="StepBenchmarkRounds"
+                                                        Padding="0" MinHeight="30" FontSize="13" FontWeight="SemiBold" ToolTip="Restar 1 ronda"/>
+                                                <TextBox x:Name="BenchmarkRoundsInput" Grid.Column="1" Text="1" MaxLength="2"
+                                                         HorizontalContentAlignment="Center" Margin="3,0"
+                                                         TextChanged="EditBenchmarkRounds" LostFocus="CommitBenchmarkRounds"
+                                                         AutomationProperties.Name="Rondas por configuración"
+                                                         ToolTip="Cantidad de rondas (1 a 20). Cada ronda ejecuta una vez cada condición."/>
+                                                <Button x:Name="BenchmarkRoundsIncBtn" Grid.Column="2" Content="+" Tag="1" Click="StepBenchmarkRounds"
+                                                        Padding="0" MinHeight="30" FontSize="13" FontWeight="SemiBold" ToolTip="Sumar 1 ronda"/>
+                                            </Grid>
+                                            <ContentControl Style="{StaticResource SettingCaption}" Content="Rondas"
+                                                            local:Ui.HeaderIcon="{StaticResource IconRefreshGeo}" Margin="0,0,10,0"/>
+                                        </DockPanel>
+                                        <TextBlock x:Name="BenchmarkSelectionSummary" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="22,4,0,0"/>
+                                        <TextBlock x:Name="BenchmarkUsageEstimate" Style="{StaticResource Meta}" Visibility="Collapsed" TextWrapping="Wrap" Margin="22,4,0,0"
+                                                   ToolTip="Suma de medianas históricas. Se necesitan al menos tres lecturas aisladas por tarea, configuración y conjunto de skills, en el mismo plan y grupo de cuota."/>
+                                        <StackPanel x:Name="NativeTimeLimit" Margin="0,8,0,0">
+                                            <DockPanel>
+                                                <ComboBox x:Name="BenchmarkTimeoutPreset" DockPanel.Dock="Right" Width="148" Margin="8,0,0,0" SelectedValuePath="Tag"
+                                                          SelectedIndex="0" SelectionChanged="SelectBenchmarkTimeoutPreset"
+                                                          AutomationProperties.Name="Límite de tiempo por corrida">
+                                                    <ComboBoxItem Content="Sin límite" Tag="0"/>
+                                                    <ComboBoxItem Content="5 min" Tag="300"/>
+                                                    <ComboBoxItem Content="15 min" Tag="900"/>
+                                                    <ComboBoxItem Content="25 min" Tag="1500"/>
+                                                    <ComboBoxItem Content="45 min" Tag="2700"/>
+                                                    <ComboBoxItem Content="1 h" Tag="3600"/>
+                                                    <ComboBoxItem Content="1 h 30 min" Tag="5400"/>
+                                                    <ComboBoxItem Content="2 h" Tag="7200"/>
+                                                    <ComboBoxItem Content="Personalizado" Tag="custom"/>
+                                                </ComboBox>
+                                                <ContentControl Style="{StaticResource SettingCaption}" Content="Tiempo por corrida"
+                                                                local:Ui.HeaderIcon="{StaticResource IconTimerGeo}"/>
+                                            </DockPanel>
+                                            <StackPanel x:Name="BenchmarkTimeoutCustomBox" HorizontalAlignment="Right" Orientation="Horizontal" Margin="0,5,0,0" Visibility="Collapsed">
+                                                <TextBox x:Name="BenchmarkTimeoutInput" Width="50" Text="60" MaxLength="3"
+                                                         HorizontalContentAlignment="Center"
+                                                         TextChanged="EditBenchmarkTimeout" LostFocus="CommitBenchmarkTimeout"
+                                                         AutomationProperties.Name="Minutos personalizados"
+                                                         ToolTip="Minutos máximos por corrida nativa (5 a 360)."/>
+                                                <TextBlock Text="minutos" Style="{StaticResource Meta}" VerticalAlignment="Center" Margin="4,0,0,0"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                        <TextBlock x:Name="TimeoutNotice" Style="{StaticResource Meta}" Margin="22,4,0,0" Visibility="Collapsed"
+                                                   TextWrapping="Wrap" Foreground="{DynamicResource AccentAmber}"/>
+                                        <DockPanel x:Name="QuotaPausePanel" Margin="0,8,0,0" Visibility="Collapsed">
+                                            <ComboBox x:Name="BenchmarkQuotaPausePct" DockPanel.Dock="Right" Width="82" SelectedValuePath="Tag" Margin="8,0,0,0"
+                                                      AutomationProperties.Name="Umbral de cuota para pausar"
+                                                      SelectedIndex="2" SelectionChanged="SelectBenchmarkQuotaPausePct">
+                                                <ComboBoxItem Content="5 %" Tag="5"/>
+                                                <ComboBoxItem Content="10 %" Tag="10"/>
+                                                <ComboBoxItem Content="15 %" Tag="15"/>
+                                                <ComboBoxItem Content="20 %" Tag="20"/>
+                                                <ComboBoxItem Content="25 %" Tag="25"/>
+                                                <ComboBoxItem Content="30 %" Tag="30"/>
+                                                <ComboBoxItem Content="40 %" Tag="40"/>
+                                                <ComboBoxItem Content="50 %" Tag="50"/>
+                                            </ComboBox>
+                                            <CheckBox x:Name="BenchmarkQuotaPauseCheck" Content="Pausar si la cuota baja del"
+                                                      Checked="ToggleBenchmarkQuotaPause" Unchecked="ToggleBenchmarkQuotaPause" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                        <CheckBox x:Name="VersusParallelCheck" Content="Grupos de cuota en paralelo"
+                                                  IsChecked="True" Visibility="Collapsed" Margin="0,10,0,2"
+                                                  ToolTip="Las corridas que comparten cuota se ejecutan en serie."
+                                                  Checked="ToggleBenchmarkParallel" Unchecked="ToggleBenchmarkParallel"/>
+                                    </StackPanel>
+                                </Border>
                                 <ContentControl Content="{Binding SkillsPanel, ElementName=Configurations}" HorizontalContentAlignment="Stretch"/>
                             </StackPanel>
                         </Border>
-                        <Expander x:Name="AdvancedConfigurations" Header="Personalizar por modelo" Grid.Row="2" Grid.ColumnSpan="3" Margin="0,14,0,0">
-                            <StackPanel>
-                                <TextBlock x:Name="ModelsCountText" Style="{StaticResource Meta}" Margin="0,6,0,0"/>
-                                <WrapPanel Margin="0,8">
-                                    <Button x:Name="AddVersusContenderBtn" Content="Agregar modelo" Click="AddVersusContender"
-                                        Style="{StaticResource SubtleAccentButton}" Padding="12,6"
-                                        local:Ui.HeaderIcon="M2,8 H14 M8,2 V14" ContentTemplate="{StaticResource ActionCaption}"
-                                        ToolTip="Agregar una configuración de modelo y esfuerzo. Máximo 6."/>
-                                    <Button x:Name="SweepAllEffortsBtn" Margin="18,0,0,0" Click="PreviewEfforts" Style="{StaticResource SegmentButton}"
-                                        Padding="10,6" FontSize="12" Visibility="Collapsed" Content="Todos los esfuerzos"
-                                        local:Ui.HeaderIcon="{StaticResource IconEffortGeo}" ContentTemplate="{StaticResource ActionCaption}"/>
-                                </WrapPanel>
-                                <Border x:Name="EffortPreview" Visibility="Collapsed" Background="{DynamicResource BgSurfaceTint}"
-                                        BorderBrush="{DynamicResource BorderTint}" BorderThickness="1"
-                                        Padding="13,11" CornerRadius="10" Margin="0,0,0,10">
-                                    <StackPanel>
-                                        <local:ModelMetadata x:Name="EffortPreviewText" IsEmphasized="True"/>
-                                        <TextBlock x:Name="EffortPreviewChange" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,3,0,10"/>
-                                        <StackPanel Orientation="Horizontal">
-                                            <Button x:Name="ApplyEffortPreview" Click="SweepBaseModelEfforts" Content="Usar estos niveles"
-                                                    Style="{StaticResource SubtleAccentButton}" Padding="12,6"/>
-                                            <Button x:Name="CancelEffortPreview" Click="CancelPreview" Content="Cancelar" Margin="10,0,0,0" Padding="12,6"/>
-                                        </StackPanel>
-                                    </StackPanel>
-                                </Border>
-                                <bm:BenchmarkModelHeader/>
-                                <StackPanel x:Name="VersusPickersGrid"/>
-                            </StackPanel>
-                        </Expander>
                     </Grid>
                 </StackPanel>
                 <StackPanel x:Name="TrackingPanel" Visibility="Collapsed">
@@ -283,114 +361,13 @@
                 <Button x:Name="BenchmarkRunButton" DockPanel.Dock="Right" Content="Iniciar prueba" Click="RunBenchmarkSuite"
                         Style="{StaticResource PrimaryButton}" Padding="14,7" Margin="8,0,0,0" VerticalAlignment="Center" IsEnabled="False"
                         local:Ui.HeaderIcon="{StaticResource IconPlayGeo}" ContentTemplate="{StaticResource ActionCaption}"/>
-                <Button x:Name="SettingsToggle" DockPanel.Dock="Right" Content="1 ronda · En serie" Click="OpenSettings"
-                        Style="{StaticResource MutedReadingLink}" Padding="6,7" Margin="8,0,0,0" FontSize="12" VerticalAlignment="Center"
-                        local:Ui.HeaderIcon="{StaticResource IconEffortGeo}" ContentTemplate="{StaticResource ActionCaption}"
-                        AutomationProperties.Name="Ajustes de ejecución"/>
-                <bm:BenchmarkSettingsDialog x:Name="SettingsDialog" Title="Ajustes de ejecución" MaxWidth="580">
-                    <StackPanel TextElement.Foreground="{DynamicResource TextPrimary}" TextElement.FontWeight="Normal">
-                        <DockPanel Margin="0,4,0,0">
-                            <Grid Width="106" DockPanel.Dock="Right">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="26"/>
-                                    <ColumnDefinition Width="*"/>
-                                    <ColumnDefinition Width="26"/>
-                                </Grid.ColumnDefinitions>
-                                <Button x:Name="BenchmarkRoundsDecBtn" Content="−" Tag="-1" Click="StepBenchmarkRounds"
-                                        Padding="0" MinHeight="30" FontSize="13" FontWeight="SemiBold" ToolTip="Restar 1 ronda"/>
-                                <TextBox x:Name="BenchmarkRoundsInput" Grid.Column="1" Text="1" MaxLength="2"
-                                         HorizontalContentAlignment="Center" Margin="3,0"
-                                         TextChanged="EditBenchmarkRounds" LostFocus="CommitBenchmarkRounds"
-                                         AutomationProperties.Name="Rondas por configuración"
-                                         ToolTip="Cantidad de rondas (1 a 20). Cada ronda ejecuta una vez cada condición."/>
-                                <Button x:Name="BenchmarkRoundsIncBtn" Grid.Column="2" Content="+" Tag="1" Click="StepBenchmarkRounds"
-                                        Padding="0" MinHeight="30" FontSize="13" FontWeight="SemiBold" ToolTip="Sumar 1 ronda"/>
-                            </Grid>
-                            <ContentControl Style="{StaticResource SettingCaption}" Content="Rondas por configuración"
-                                            local:Ui.HeaderIcon="{StaticResource IconRefreshGeo}" Margin="0,0,10,0"/>
-                        </DockPanel>
-                        <TextBlock x:Name="RoundSummary" Style="{StaticResource Meta}" Margin="24,3,0,4" TextWrapping="Wrap"/>
-                        <DockPanel x:Name="NativeTimeLimit" Margin="0,11,0,0">
-                            <StackPanel x:Name="BenchmarkTimeoutCustomBox" DockPanel.Dock="Right" Orientation="Horizontal" Margin="6,0,0,0" Visibility="Collapsed">
-                                <TextBox x:Name="BenchmarkTimeoutInput" Width="50" Text="60" MaxLength="3"
-                                         HorizontalContentAlignment="Center"
-                                         TextChanged="EditBenchmarkTimeout" LostFocus="CommitBenchmarkTimeout"
-                                         AutomationProperties.Name="Minutos personalizados"
-                                         ToolTip="Minutos máximos por corrida nativa (5 a 360)."/>
-                                <TextBlock Text="min" Style="{StaticResource Meta}" VerticalAlignment="Center" Margin="4,0,0,0"/>
-                            </StackPanel>
-                            <ComboBox x:Name="BenchmarkTimeoutPreset" DockPanel.Dock="Right" Width="138" SelectedValuePath="Tag"
-                                      SelectedIndex="4" SelectionChanged="SelectBenchmarkTimeoutPreset"
-                                      AutomationProperties.Name="Límite de tiempo por corrida">
-                                <ComboBoxItem Content="5 min" Tag="300"/>
-                                <ComboBoxItem Content="15 min" Tag="900"/>
-                                <ComboBoxItem Content="25 min" Tag="1500"/>
-                                <ComboBoxItem Content="45 min" Tag="2700"/>
-                                <ComboBoxItem Content="60 min" Tag="3600"/>
-                                <ComboBoxItem Content="90 min" Tag="5400"/>
-                                <ComboBoxItem Content="120 min" Tag="7200"/>
-                                <ComboBoxItem Content="Sin límite" Tag="0"/>
-                                <ComboBoxItem Content="Personalizado" Tag="custom"/>
-                            </ComboBox>
-                            <ContentControl Style="{StaticResource SettingCaption}" Content="Tiempo por corrida"
-                                            local:Ui.HeaderIcon="{StaticResource IconTimerGeo}"/>
-                        </DockPanel>
-                        <TextBlock x:Name="TimeoutNotice" Style="{StaticResource Meta}" Margin="24,4,0,0" Visibility="Collapsed"
-                                   TextWrapping="Wrap" Foreground="{DynamicResource AccentAmber}"/>
-
-                        <DockPanel x:Name="QuotaPausePanel" Margin="0,11,0,0">
-                            <ComboBox x:Name="BenchmarkQuotaPausePct" DockPanel.Dock="Right" Width="82" SelectedValuePath="Tag" Margin="8,0,0,0"
-                                      AutomationProperties.Name="Umbral de cuota para pausar"
-                                      SelectedIndex="2" SelectionChanged="SelectBenchmarkQuotaPausePct">
-                                <ComboBoxItem Content="5 %" Tag="5"/>
-                                <ComboBoxItem Content="10 %" Tag="10"/>
-                                <ComboBoxItem Content="15 %" Tag="15"/>
-                                <ComboBoxItem Content="20 %" Tag="20"/>
-                                <ComboBoxItem Content="25 %" Tag="25"/>
-                                <ComboBoxItem Content="30 %" Tag="30"/>
-                                <ComboBoxItem Content="40 %" Tag="40"/>
-                                <ComboBoxItem Content="50 %" Tag="50"/>
-                            </ComboBox>
-                            <StackPanel>
-                                <ContentControl Style="{StaticResource SettingCaption}" Content="Reserva de cuota"
-                                                Foreground="{DynamicResource AccentAmber}" local:Ui.HeaderIcon="{StaticResource IconPieGeo}"/>
-                                <CheckBox x:Name="BenchmarkQuotaPauseCheck" Content="Pausar si queda menos de"
-                                          Checked="ToggleBenchmarkQuotaPause" Unchecked="ToggleBenchmarkQuotaPause"
-                                          Margin="24,6,0,0" FontSize="12"
-                                          ToolTip="Se comprueba el saldo antes de cada corrida. Con poco saldo se espera al próximo reinicio confirmado."/>
-                            </StackPanel>
-                        </DockPanel>
-
-                        <Border Style="{StaticResource OptionLine}" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,11,0,0">
-                            <StackPanel>
-                                <DockPanel>
-                                    <CheckBox x:Name="VersusParallelCheck" DockPanel.Dock="Right" Content="Grupos en paralelo"
-                                              IsChecked="True" Visibility="Collapsed" VerticalAlignment="Center" Margin="10,0,0,0"
-                                              Checked="ToggleBenchmarkParallel" Unchecked="ToggleBenchmarkParallel"/>
-                                    <ContentControl x:Name="ExecutionMode" Style="{StaticResource SettingCaption}" Content="Ejecución"
-                                                    local:Ui.HeaderIcon="{StaticResource IconLayersGeo}" VerticalAlignment="Center"/>
-                                </DockPanel>
-                                <TextBlock x:Name="GuideIsolation" Style="{StaticResource Meta}" Margin="24,5,0,0" TextWrapping="Wrap"/>
-                            </StackPanel>
-                        </Border>
-
-                        <DockPanel Margin="0,10,0,0" Visibility="{Binding Visibility, ElementName=ResetVersusSlotsBtn}">
-                            <Button x:Name="ResetVersusSlotsBtn" HorizontalAlignment="Left" Content="Conservar solo la primera configuración" Click="ResetVersusSlots"
-                                    Style="{StaticResource SegmentButton}" Padding="10,5" FontSize="12" Visibility="Collapsed"
-                                    ToolTip="Quitar las otras configuraciones. El historial se conserva."/>
-                        </DockPanel>
-                    </StackPanel>
-                </bm:BenchmarkSettingsDialog>
                 <StackPanel VerticalAlignment="Center">
                     <WrapPanel Orientation="Horizontal">
                         <TextBlock x:Name="GuideTotal" Text="0" FontWeight="SemiBold"/>
                         <TextBlock x:Name="GuideTotalLabel" Text="corridas" Margin="4,0,0,0" FontWeight="SemiBold"/>
                     </WrapPanel>
-                    <TextBlock x:Name="BenchmarkSelectionSummary" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                     <TextBlock x:Name="BenchmarkPlanText" TextWrapping="Wrap" Style="{StaticResource Meta}" Margin="0,3,0,0" Visibility="Collapsed"
                                Foreground="{DynamicResource AccentAmber}"/>
-                    <TextBlock x:Name="BenchmarkUsageEstimate" Style="{StaticResource Meta}" Visibility="Collapsed" Margin="0,2,0,0"
-                               ToolTip="Suma de medianas históricas. Se necesitan al menos tres lecturas aisladas por tarea, configuración y conjunto de skills, en el mismo plan y grupo de cuota."/>
                 </StackPanel>
             </DockPanel>
         </Border>

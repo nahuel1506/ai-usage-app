@@ -253,74 +253,59 @@ internal static class ExperimentChecks
         void Layout() => view.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
         void Escape(UIElement source) => source.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, surface, 0, Key.Escape)
             { RoutedEvent = Keyboard.PreviewKeyDownEvent });
-        FrameworkElement Open(Button trigger, FrameworkElement field)
-        {
-            trigger.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Layout();
-            if (layer.CurrentContent is not { } content || !content.IsAncestorOf(field) ||
-                content.Parent is not Border card || card.ActualWidth < 500 ||
-                Math.Abs(card.TranslatePoint(new(), layer).Y * 2 + card.ActualHeight - layer.ActualHeight) > 2)
-                throw new Exception("Los ajustes deben abrirse en un diálogo centrado sobre la preparación.");
-            return content;
-        }
         Layout();
         view.BmLabTab.IsSelected = true;
         var lab = view.LabTab;
         _ = new LabEditorController(lab, new LabService(null!), new LabResultsView());
         lab.Prompt.Text = "Borrador sin guardar";
         Layout();
-        Open(lab.SettingsToggle, lab.ExperimentName);
-        lab.TimeoutBox.Text = "120";
+        if (lab.FindName("SettingsToggle") != null || !lab.ProjectPanel.IsAncestorOf(lab.Delivery) ||
+            !lab.ProjectPanel.IsAncestorOf(lab.TimePreset) || !lab.TimePreset.IsVisible || !lab.Delivery.IsVisible)
+            throw new Exception("Entrega y tiempo deben estar visibles en la configuración del proyecto.");
+        if (lab.AdvancedConfigurations.TranslatePoint(new(), lab.Configurations).Y - lab.Configurations.ActualHeight > 24)
+            throw new Exception("La personalización de cada modelo debe quedar junto a la matriz de esfuerzos.");
+        lab.TimeoutBox.Text = "95";
         Escape(lab.TimeoutBox);
-        if (layer.IsOpen || !lab.SettingsToggle.IsKeyboardFocused || !view.BmLabTab.IsSelected || lab.Prompt.Text != "Borrador sin guardar")
-            throw new Exception("Escape en los ajustes debe volver al borrador.");
-        Layout();
-        if (view.TryDismissEditor() || !view.BmLabTab.IsSelected || lab.Prompt.Text != "Borrador sin guardar")
-            throw new Exception("La preparación en pantalla completa no debe cerrarse al salir de los ajustes.");
+        if (layer.IsOpen || view.TryDismissEditor() || !view.BmLabTab.IsSelected || lab.Prompt.Text != "Borrador sin guardar")
+            throw new Exception("Escape debe mantener la preparación y conservar el borrador.");
         lab.ProjectTests.IsChecked = lab.Interactive.IsChecked = lab.Hidden.IsChecked = lab.Timed.IsChecked = true;
         lab.AutomatedChecks.IsExpanded = true;
+        lab.Tests.Text = "npm run smoke";
         Layout();
-        var docker = Program.Descendants<Button>(lab).Single(b => Equals(b.Content, "Configurar Docker"));
-        var project = Open(docker, lab.DockerImage);
-        lab.DockerTests.Text = "npm run smoke";
+        if (!lab.Tests.IsVisible || !lab.DockerImage.IsVisible || !lab.ProjectPanel.IsAncestorOf(lab.DockerStatus) ||
+            lab.FindName("DockerTests") != null || lab.FindName("CheckImage") != null || lab.TimeoutBox.Text != "95")
+            throw new Exception("Los tests deben mostrar un único comando y estado de Docker dentro del proyecto.");
+        lab.HiddenCommand.Text = "python -m unittest discover -s _hidden_eval";
+        lab.Preview.Text = "npm run preview";
+        lab.DockerImage.Text = "mi-imagen:local";
+        lab.UseDocker.IsChecked = false;
+        lab.ProjectTests.IsChecked = true;
         Layout();
-        if (lab.Tests.Text != "npm run smoke")
-            throw new Exception("El comando de Docker editado en el diálogo no se aplicó al proyecto.");
-        lab.Tests.Text = "npm test";
+        if (!lab.HiddenCommand.IsVisible || !lab.Preview.IsVisible || !lab.StepPreset.IsVisible ||
+            lab.Tests.Text != "npm run smoke" || lab.DockerImage.Text != "mi-imagen:local" ||
+            lab.HiddenCommand.Text != "python -m unittest discover -s _hidden_eval" || lab.Preview.Text != "npm run preview")
+            throw new Exception("Volver a Docker perdió los campos técnicos del proyecto.");
+        lab.EditorScroll.ScrollToEnd();
         Layout();
-        if (lab.DockerTests.Text != "npm test")
-            throw new Exception("El diálogo de Docker perdió el comando del formulario.");
-        var scroll = Program.Descendants<ScrollViewer>(project).First();
-        var top = lab.DockerImage.TranslatePoint(new(), scroll).Y;
-        if (!lab.DockerSection.IsExpanded || lab.TimeoutBox.Text != "120" || !lab.DockerImage.IsKeyboardFocused || scroll.VerticalOffset <= 0 ||
-            top < 0 || top + lab.DockerImage.ActualHeight > scroll.ViewportHeight)
-            throw new Exception("Configurar Docker debe mostrar la imagen en el área desplazable y conservar el borrador.");
-        var backdrop = (Border)layer.Children[^1];
-        backdrop.RaiseEvent(new MouseButtonEventArgs(Mouse.PrimaryDevice, 0, MouseButton.Left)
-            { RoutedEvent = UIElement.MouseLeftButtonUpEvent });
-        if (layer.IsOpen || !docker.IsKeyboardFocused) throw new Exception("El clic fuera debe volver a Configurar Docker.");
         lab.TimeoutBox.Text = "1";
-        var invalid = Open(lab.SaveButton, lab.TimeoutBox);
-        if (!lab.TimeoutBox.IsKeyboardFocused || !Program.Descendants<TextBlock>(invalid).Any(t => t.Text.Contains("7200")))
-            throw new Exception("Los errores de validación deben mostrarse dentro del diálogo sobre el campo a corregir.");
-        Escape(lab.TimeoutBox);
+        lab.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Layout();
+        var top = lab.TimeoutBox.TranslatePoint(new(), lab.EditorScroll).Y;
+        if (!lab.TimeoutBox.IsKeyboardFocused || !lab.Message.Text.Contains("7200") || top < 0 ||
+            top + lab.TimeoutBox.ActualHeight > lab.EditorScroll.ViewportHeight || layer.IsOpen)
+            throw new Exception("La validación debe desplazar el formulario al campo con error y darle el foco.");
         view.BmRunTab.IsSelected = true;
         Layout();
         view.RunTab.BenchmarkRoundsInput.Text = "3";
-        var library = Open(view.RunTab.SettingsToggle, view.RunTab.BenchmarkRoundsInput);
-        Program.Descendants<Button>(library).Single(b => AutomationProperties.GetName(b) == "Cerrar")
-            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        if (layer.IsOpen || !view.BmRunTab.IsSelected || view.RunTab.BenchmarkRoundsInput.Text != "3")
-            throw new Exception("Cerrar los ajustes de una corrida no debe cerrar la preparación.");
-        Open(view.RunTab.SettingsToggle, view.RunTab.BenchmarkRoundsInput);
         view.BmLabTab.IsSelected = true;
-        if (layer.IsOpen) throw new Exception("Los ajustes no deben quedar abiertos al cambiar de pestaña.");
+        Layout();
+        if (lab.Tests.Text != "npm run smoke" || lab.TimeoutBox.Text != "1" || lab.Prompt.Text != "Borrador sin guardar")
+            throw new Exception("Cambiar de origen perdió los campos del proyecto.");
         view.BmRunTab.IsSelected = true;
         Layout();
         Escape(view.RunTab.BenchmarkRoundsInput);
         if (!view.BmRunTab.IsSelected || view.RunTab.BenchmarkRoundsInput.Text != "3")
             throw new Exception("Escape debe conservar las rondas del borrador y la preparación.");
-        view.BmRunTab.IsSelected = true;
         view.SetRunning(true, false);
         Layout();
         Escape(view.RunTab.BenchmarkRoundsInput);

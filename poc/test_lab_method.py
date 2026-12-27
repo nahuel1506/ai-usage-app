@@ -51,12 +51,20 @@ class Method(unittest.TestCase):
         (self.src/"app.py").write_text("new")
         self.assertNotEqual(self.inspect()["hash"], data["hash"])
 
+    def test_invalid_project_deadlines_are_rejected_before_starting(self):
+        for mode, seconds in (("controlled", 0), ("session", 0), ("native", -1),
+                              ("native", 1), ("native", 7201), ("native", False),
+                              ("native", "0"), ("native", 60.5)):
+            with self.subTest(mode=mode, seconds=seconds), self.assertRaisesRegex(ValueError, "tiempo"):
+                prepare(self.folder, dict(self.spec, mode=mode, timeout=seconds), {})
+        self.assertFalse(self.folder.exists())
+
     def test_empty_project_starts_each_native_proposal_from_scratch(self):
         source = self.root/"juego"
         source.mkdir()
         binary = self.root/"claude.exe"
         binary.touch()
-        spec = dict(self.spec, source=str(source), mode="native", prompt="Haceme un juego",
+        spec = dict(self.spec, source=str(source), mode="native", timeout=0, prompt="Haceme un juego",
                     candidates=[dict(provider="Claude", model=name) for name in ("demo-a", "demo-b")])
         profile = self.inspect(**spec)
         self.assertEqual((profile["level"], profile["files"], profile["warnings"]), ("ready", 0, []))
@@ -66,6 +74,7 @@ class Method(unittest.TestCase):
         self.assertEqual((original["hash"], original["files"], original["excluded"]), (profile["hash"], 0, 0))
 
         def create_game(*, work_dir, model, **kwargs):
+            self.assertEqual(kwargs["timeout_sec"], 0)
             self.assertNotEqual(work_dir.resolve(), source.resolve())
             self.assertEqual(list(work_dir.iterdir()), [])
             (work_dir/"index.html").write_text(model)

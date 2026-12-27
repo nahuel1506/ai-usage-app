@@ -71,7 +71,7 @@ internal sealed partial class LabEditorController
         };
         view.ManualEvaluation.Checked += (_, _) =>
         {
-            // Keep an explicitly configured container or other checks in the advanced settings.
+            // Keep an explicitly configured container or other checks.
             if (dockerForTests && !Session && view.Hidden.IsChecked != true && view.Timed.IsChecked != true &&
                 view.Interactive.IsChecked != true && view.Npm.IsChecked != true && string.IsNullOrWhiteSpace(view.Setup.Text))
                 view.UseDocker.IsChecked = false;
@@ -142,24 +142,15 @@ internal sealed partial class LabEditorController
         view.ProjectNameLabel.Text = source.Length == 0 ? "Proyecto" : ProjectName(source);
         view.SourceBox.Visibility = source.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         var count = participants.Count;
-        view.SummaryRuns.Text = count switch
+        view.SummaryCount.Text = count switch
         {
             0 when ready && !loading => "Elegí un modelo y un esfuerzo.",
             0 => "",
-            1 => "1 corrida",
-            _ => $"{count} corridas"
+            1 => ReviewOnly ? "1 informe" : "1 copia",
+            _ => ReviewOnly ? $"{count} informes" : $"{count} copias"
         };
-        var delivery = ReviewOnly ? (count == 1 ? "1 informe" : $"{count} informes")
-            : count == 1 ? "1 copia" : $"{count} copias";
-        view.SummaryCount.Text = count == 0 ? "" : $"{delivery} · Original intacto" + (UseDockerMode ? " · Docker" : "");
         view.EvaluationMode.Visibility = ReviewOnly ? Visibility.Collapsed : Visibility.Visible;
         view.ResetCopiesDir.Visibility = UsesDefaultCopiesDir ? Visibility.Collapsed : Visibility.Visible;
-        view.DeliveryHint.Text = ReviewOnly ? "Cada modelo entrega su análisis sin editar archivos."
-            : "Cada modelo trabaja en su propia copia. El proyecto original queda intacto.";
-        view.DockerState.Text = UseDockerMode ? Session ? "Sesión de Codex" : "Controlado" : "Desactivado";
-        view.DockerState.SetResourceReference(System.Windows.Controls.TextBlock.ForegroundProperty,
-            UseDockerMode ? "AccentSecondary" : "TextMuted");
-        view.ReportHint.Visibility = ReviewOnly ? Visibility.Visible : Visibility.Collapsed;
         var issue = CandidateError;
         if (view.CandidateWarning.Text.Length > 0 && view.Message.Text == view.CandidateWarning.Text && view.Message.Text != issue)
             ShowMessage();
@@ -168,31 +159,11 @@ internal sealed partial class LabEditorController
         view.AutomatedChecks.Visibility = ReviewOnly ? Visibility.Collapsed : Visibility.Visible;
         view.Protocol.Visibility = CodexOnly || Session ? Visibility.Visible : Visibility.Collapsed;
         view.ProtocolHint.Text = Session
-            ? CodexOnly ? "Cada propuesta conserva el contexto en una sesión aislada de Codex. Los pasos cuentan operaciones sobre la copia."
-                        : "La sesión requiere que todos los modelos sean de Codex. Cambiá de modo o revisá los modelos."
-            : (CodexOnly ? "" : "Modo controlado · ") + "Todos usan las mismas herramientas aisladas en Linux. Cada paso solicita una respuesta al modelo.";
-        view.EvaluationHint.Text = ReviewOnly ? "Compará los informes y elegí el que te resulte más útil."
-            : "Cada propuesta se guarda en su propia carpeta para que las pruebes en tu entorno antes de votar.";
-        var evaluation = new List<string> { ReviewOnly ? "Voto entre informes" : "Voto manual en tu entorno" };
-        if (view.UseCriteria.IsChecked == true) evaluation.Add("Criterios propios");
-        if (UseDockerMode && !ReviewOnly)
-        {
-            if (view.Interactive.IsChecked == true) evaluation.Add("Vista previa");
-            if (view.ProjectTests.IsChecked == true) evaluation.Add("Pruebas del proyecto");
-            if (view.Hidden.IsChecked == true) evaluation.Add("Pruebas ocultas");
-            if (view.Timed.IsChecked == true) evaluation.Add("Rendimiento");
-        }
-        var measured = UseDockerMode && !ReviewOnly && view.Timed.IsChecked == true;
-        var tests = UseDockerMode && !ReviewOnly && (view.ProjectTests.IsChecked == true || view.Hidden.IsChecked == true);
-        view.ReviewEvidence.Text = ReviewOnly ? "Solo lectura. Recibís informes para comparar sin modificar los archivos."
-            : (tests, measured) switch
-            {
-                (true, true) => "Se contrastan los casos configurados y los tiempos con la copia inicial.",
-                (true, false) => "Se verifican solo los casos configurados. El rendimiento queda sin medir.",
-                (false, true) => "Vas a comparar tiempos sin verificar automáticamente que los resultados coincidan.",
-                _ when UseDockerMode && view.Interactive.IsChecked == true => "Se comprobará el arranque en Docker para la vista previa.",
-                _ => "Cada propuesta parte de la misma base. Al terminar vas a ver el tiempo, los tokens y la cuota observada."
-            };
-        view.SummaryEvaluation.Text = string.Join(" · ", evaluation);
+            ? CodexOnly ? "Cada sesión mantiene su contexto. Cada operación cuenta como un paso."
+                        : "La sesión requiere que todos los modelos sean de Codex."
+            : "Cada paso es una respuesta del modelo en un entorno Linux aislado.";
+        var timingOnly = !ReviewOnly && view.Timed.IsChecked == true &&
+                         view.ProjectTests.IsChecked != true && view.Hidden.IsChecked != true;
+        view.ReviewEvidence.Visibility = timingOnly ? Visibility.Visible : Visibility.Collapsed;
     }
 }

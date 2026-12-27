@@ -110,7 +110,7 @@ def main() -> int:
         print(json.dumps(digests))
         return 0
 
-    default_timeout = int(config.get("nativeAgentTimeoutSeconds") or 3600)
+    default_timeout = int(config.get("nativeAgentTimeoutSeconds", 0))
     parser = argparse.ArgumentParser()
     parser.add_argument("--provider", required=True, choices=["codex", "antigravity", "claude"])
     parser.add_argument("--binary", required=True)

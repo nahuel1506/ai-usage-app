@@ -17,7 +17,7 @@ import tempfile
 _DEFAULTS: dict = {
     "benchmarks": {
         "minAgyVersion": "1.5.19",
-        "nativeAgentTimeoutSeconds": 3600,
+        "nativeAgentTimeoutSeconds": 0,
         "nativeEvalTimeoutSeconds": 180,
         "harborAntigravityTimeoutSeconds": 1230,
         "cliVersionTimeoutSeconds": 15,

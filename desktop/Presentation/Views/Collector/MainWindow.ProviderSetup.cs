@@ -273,10 +273,15 @@ public partial class MainWindow
 
     private bool claudeStatusLineBridgeInstalled;
 
+    private const string RefreshDesktopUsage =
+        "En Claude Desktop, abrí Configuración → Uso o el panel de uso de la bandeja de Windows. Después tocá Consultar cuota en QuotaLab.";
+
     internal static string? ClaudeDesktopHelp(string? reason) => reason switch
     {
-        "claude-desktop-waiting" => "Claude Desktop todavía no guardó un informe de cuota. Revisá Uso en la app y volvé a consultar.",
-        "claude-desktop-stale" => "Claude Desktop no guardó un informe reciente. Abrí la app, revisá Uso y volvé a consultar.",
+        "claude-desktop-waiting" => "Todavía no hay un informe de cuota. " + RefreshDesktopUsage,
+        "claude-desktop-stale" => "El último informe tiene más de dos horas. " + RefreshDesktopUsage,
+        "claude-desktop-unreadable" => "No se pudo leer el informe de cuota. " + RefreshDesktopUsage,
+        "claude-account-changed" => "Cambió la cuenta detectada. " + RefreshDesktopUsage,
         "claude-account-mismatch" => "La cuota local corresponde a otra cuenta. Verificá que Claude Desktop y la terminal usen la misma cuenta y organización.",
         _ => null,
     };

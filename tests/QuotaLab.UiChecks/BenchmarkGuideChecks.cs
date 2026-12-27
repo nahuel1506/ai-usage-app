@@ -18,13 +18,16 @@ internal static class BenchmarkGuideChecks
             NativeTask: "lookup", RequiredRuntime: "node", Category: "Datos");
         var option = new VersusOption("m", ProviderKind.Codex, "gpt", "GPT", "Modelo", "medium", "Medio");
         view.BenchmarkQueuePanel.SetCatalog([task], [task.Id], null);
-        view.UpdateGuide(BenchmarkGuideSummary.Create([task], [(option, BenchmarkSkillMode.Without)], 1, false, 0, 2), "En serie · Sin límite", false);
+        view.UpdateGuide(BenchmarkGuideSummary.Create([task], [(option, BenchmarkSkillMode.Without)], 1));
         Layout(view, 940);
         if (!Shown(view, view.BenchmarkQueuePanel) || !Shown(view, view.SourceSwitch) ||
-            !Shown(view, view.Configurations) || !Shown(view, view.SettingsToggle) ||
+            !Shown(view, view.Configurations) || !Shown(view, view.BenchmarkRoundsInput) || !Shown(view, view.BenchmarkTimeoutPreset) ||
             !Shown(view, view.BenchmarkRunButton) || !Equals(view.BenchmarkRunButton.Content, "Iniciar prueba") ||
-            view.SettingsDialog.IsOpen || view.BenchmarkSelectionSummary.Text != "1 modelo × 1 prueba")
+            !view.LibraryPanel.IsAncestorOf(view.BenchmarkRoundsInput) || !view.LibraryPanel.IsAncestorOf(view.BenchmarkTimeoutPreset) ||
+            view.FindName("SettingsToggle") != null || view.BenchmarkSelectionSummary.Text != "1 modelo × 1 prueba")
             throw new InvalidOperationException("La preparación debe mostrar juntos modelos, origen, pruebas y resumen del lote.");
+        if (view.AdvancedConfigurations.TranslatePoint(new(), view.Configurations).Y - view.Configurations.ActualHeight > 24)
+            throw new InvalidOperationException("Las variantes avanzadas deben estar junto a los modelos.");
         var launches = 0;
         view.RunBenchmarkSuiteRequested += (_, _) => launches++;
         view.BenchmarkRunButton.IsEnabled = true;
@@ -210,16 +213,14 @@ internal static class BenchmarkGuideChecks
     {
         var low = medium with { Key = "l", EffortRaw = "low", EffortLabel = "Bajo" };
         var summary = BenchmarkGuideSummary.Create([task, task with { Id = "second", Label = "Pedidos" }],
-            [(low, BenchmarkSkillMode.Compare), (medium, BenchmarkSkillMode.Without)], 3, false, 3600, 2);
-        view.UpdateGuide(summary, "3 rondas · En serie · 60 min", true);
+            [(low, BenchmarkSkillMode.Compare), (medium, BenchmarkSkillMode.Without)], 3);
+        view.UpdateGuide(summary);
         if (view.GuideTotal.Text != "18" || view.BenchmarkSelectionSummary.Text != "3 configuraciones × 2 pruebas × 3 rondas" ||
-            !Equals(view.SettingsToggle.Content, summary.Execution) || view.SettingsToggle.ToolTip != null)
+            view.BenchmarkSelectionSummary.Visibility != Visibility.Visible)
             throw new InvalidOperationException("El formulario debe resumir todas las tareas, condiciones A/B y ajustes del lote.");
         var docker = new TaskTemplate("repo", "Repositorio", "", "Checks Harbor", HarborTask: "repo", RequiredRuntime: "docker");
-        view.UpdateGuide(BenchmarkGuideSummary.Create([docker], [(medium, BenchmarkSkillMode.Without)], 1, false, 0, 2),
-            "En serie · 2 h Docker", false);
-        if (view.GuideTotal.Text != "1" || view.BenchmarkSelectionSummary.Text != "1 modelo × 1 prueba" ||
-            !Equals(view.SettingsToggle.ToolTip, "En serie · 2 h Docker") || !Equals(view.SettingsToggle.Content, "1 ronda · En serie"))
+        view.UpdateGuide(BenchmarkGuideSummary.Create([docker], [(medium, BenchmarkSkillMode.Without)], 1));
+        if (view.GuideTotal.Text != "1" || view.BenchmarkSelectionSummary.Visibility != Visibility.Collapsed)
             throw new InvalidOperationException("Cambiar a Docker dejó datos de la tarea o de los ajustes anteriores.");
     }
 

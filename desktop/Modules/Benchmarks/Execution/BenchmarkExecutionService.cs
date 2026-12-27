@@ -348,9 +348,12 @@ internal static class BenchmarkExecutionService
             if (completed is null) return null;
 
             var attempt = completed.Attempt;
-            var bmCfg = AppConfig.Current.Benchmarks;
-            var timeout = template?.UsesDocker == true ? bmCfg.HarborAttemptTimeout : bmCfg.NativeAttemptTimeout;
-            var ended = attempt.Sent.AddMilliseconds(Math.Clamp(attempt.DurationMs, 0, timeout.TotalMilliseconds));
+            // A native run may have no deadline. Bound recovered durations by
+            // elapsed wall time, independently of the current runner settings.
+            var elapsed = Math.Max(0, (DateTimeOffset.UtcNow - attempt.Sent).TotalMilliseconds);
+            if (template?.UsesDocker == true)
+                elapsed = Math.Min(elapsed, AppConfig.Current.Benchmarks.HarborAttemptTimeout.TotalMilliseconds);
+            var ended = attempt.Sent.AddMilliseconds(Math.Clamp(attempt.DurationMs, 0, elapsed));
             return completed with { Attempt = attempt with { Ended = ended } };
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException) { return null; }

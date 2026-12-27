@@ -25,14 +25,15 @@
             <!-- Compact Live Status + Utility Actions -->
             <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="8,0,6,0"
                         shell:WindowChrome.IsHitTestVisibleInChrome="True">
-                <Border x:Name="MonitorStatus" Padding="8,3" Margin="0,0,5,0" VerticalAlignment="Center">
+                <Button x:Name="MonitorStatus" Style="{StaticResource TitleUtilityButton}" Padding="8,3" Margin="0,0,5,0"
+                        VerticalAlignment="Center" AutomationProperties.HelpText="Abrir el diagnóstico de agentes">
                     <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                         <Ellipse x:Name="StatusDot" Width="6.5" Height="6.5" Fill="{DynamicResource TextMuted}" Margin="0,0,6,0" VerticalAlignment="Center"/>
                         <TextBlock x:Name="StatusLabel" FontSize="12" MaxWidth="175" TextTrimming="CharacterEllipsis" Foreground="{DynamicResource TextMuted}" VerticalAlignment="Center">
                             <Run x:Name="Status" Text="Preparando…"/>
                         </TextBlock>
                     </StackPanel>
-                </Border>
+                </Button>
 
                 <Button x:Name="RefreshButton" Style="{StaticResource TitleUtilityButton}" Click="RefreshClick"
                         Padding="9,4" Margin="0,0,3,0" ToolTip="Consultar la cuota ahora y detectar agentes" AutomationProperties.Name="Consultar la cuota">

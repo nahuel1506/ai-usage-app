@@ -85,7 +85,7 @@
     "harborAllowedRefs": ["4.1.0", "v4.1.0"],
     "dockerContext": "desktop-linux",
     "minAgyVersion": "1.5.19",
-    "nativeAgentTimeoutSeconds": 3600,
+    "nativeAgentTimeoutSeconds": 0,
     "nativeEvalTimeoutSeconds": 180,
     "nativeAttemptTimeoutSeconds": 3900,
     "harborAttemptTimeoutSeconds": 7200,

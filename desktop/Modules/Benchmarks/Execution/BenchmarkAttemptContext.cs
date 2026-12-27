@@ -74,8 +74,7 @@ internal sealed record BenchmarkAttemptContext(
         if (Provider == ProviderKind.Antigravity)
         {
             // runner.py enforces the segment budget; drivers_antigravity.py also sets --print-timeout.
-            var print = Math.Max(60, segment - 30);
-            var effective = segment == 0 ? print : Math.Min(segment, print);
+            var effective = Math.Min(segment, Math.Max(60, segment - 30));
             return new(BenchmarkProtocol.Fingerprint("native-runner-v1", "agy-print-v1",
                 segment.ToString(CultureInfo.InvariantCulture)), VariantId, effective, Skills?.FullDigest, false);
         }

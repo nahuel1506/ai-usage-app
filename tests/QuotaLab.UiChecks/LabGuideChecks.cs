@@ -29,7 +29,7 @@ internal static class LabGuideChecks
         if (lab.StartButton.Content as string != "Iniciar prueba" || lab.StartButton.Visibility != Visibility.Visible ||
             !lab.SourceSwitch.ProjectSelected || lab.StartButton.IsEnabled)
             throw new Exception("El formulario debe ofrecer iniciar la prueba y volver a la biblioteca desde la primera vista.");
-        foreach (var element in new FrameworkElement[] { lab.ProjectButton, lab.Prompt, lab.SaveButton, lab.Configurations, lab.StartButton })
+        foreach (var element in new FrameworkElement[] { lab.ProjectButton, lab.Prompt, lab.Delivery, lab.TimePreset, lab.SaveButton, lab.Configurations, lab.StartButton })
             for (FrameworkElement? parent = element; parent != null; parent = parent.Parent as FrameworkElement)
                 if (parent.Visibility != Visibility.Visible || parent is Expander { IsExpanded: false })
                     throw new Exception($"El formulario de proyecto oculta {element.Name} en otro paso.");
@@ -37,22 +37,34 @@ internal static class LabGuideChecks
             throw new Exception("El modo predeterminado debe trabajar con copias locales aisladas sin exigir Docker.");
         var time = Find<ComboBox>("TimePreset");
         var budget = Find<ComboBox>("StepPreset");
-        if (time.SelectedValue as string != "900" || budget.SelectedValue as string != "60" ||
-            lab.SettingsToggle.Content as string != "Ajustes · 15 min")
-            throw new Exception("Los ajustes del proyecto deben indicar el límite real de la propuesta.");
+        if (time.SelectedValue as string != "0" || lab.TimeoutBox.Text != "0" || budget.SelectedValue as string != "60")
+            throw new Exception("Una propuesta nativa debe empezar sin límite de tiempo.");
+        lab.UseDocker.IsChecked = true;
+        if (time.SelectedValue as string != "7200" || lab.TimeoutBox.Text != "7200" ||
+            time.Items.Cast<ComboBoxItem>().Any(i => Equals(i.Tag, "0") && (i.IsEnabled || i.Visibility == Visibility.Visible)))
+            throw new Exception("Docker debe pasar a dos horas sin ofrecer un límite inválido.");
+        lab.UseDocker.IsChecked = false;
+        if (time.SelectedValue as string != "0")
+            throw new Exception("Volver a nativo debe recuperar la opción sin límite.");
         time.SelectedValue = "300";
         budget.SelectedValue = "120";
-        if (lab.TimeoutBox.Text != "300" || lab.MaxStepsBox.Text != "120" || lab.SettingsToggle.Content as string != "Ajustes · 5 min")
+        if (lab.TimeoutBox.Text != "300" || lab.MaxStepsBox.Text != "120")
             throw new Exception("El selector de límites no actualizó la configuración efectiva.");
         lab.TimeoutBox.Text = "95";
         lab.MaxStepsBox.Text = "29";
-        if (time.SelectedValue as string != "custom" || budget.SelectedValue as string != "custom" ||
-            lab.SettingsToggle.Content as string != "Ajustes · 1 min 35 s")
-            throw new Exception("Los valores personalizados perdieron precisión al abrir los ajustes.");
-        time.SelectedValue = "900";
+        lab.UseDocker.IsChecked = true;
+        if (time.SelectedValue as string != "custom" || lab.TimeoutBox.Text != "95" || budget.SelectedValue as string != "custom")
+            throw new Exception("Pasar a Docker perdió la precisión del tiempo personalizado.");
+        lab.TimeoutBox.Text = "240";
+        lab.UseDocker.IsChecked = false;
+        if (lab.TimeoutBox.Text != "95") throw new Exception("Cambiar el tiempo de Docker alteró la opción nativa.");
+        lab.UseDocker.IsChecked = true;
+        if (lab.TimeoutBox.Text != "240") throw new Exception("Cambiar de modo borró el tiempo personalizado de Docker.");
+        lab.UseDocker.IsChecked = false;
+        time.SelectedValue = "0";
         budget.SelectedValue = "60";
-        if (Find<Expander>("AutomatedChecks").IsExpanded || !lab.EvaluationHint.Text.Contains("tu entorno"))
-            throw new Exception("La guía debe priorizar que el usuario pruebe las copias en su entorno.");
+        if (lab.AutomatedChecks.IsExpanded || lab.ManualEvaluation.IsChecked != true)
+            throw new Exception("La evaluación manual debe ser la opción inicial.");
         if (lab.Blind.IsChecked == true || lab.UseCriteria.IsChecked == true || lab.ProjectTests.IsChecked == true ||
             lab.Timed.IsChecked == true || lab.Hidden.IsChecked == true || lab.Interactive.IsChecked == true || lab.Npm.IsChecked == true)
             throw new Exception("Una prueba nueva debe mostrar los modelos y no activar notas, tests, descargas ni vistas previas.");
@@ -100,8 +112,15 @@ internal static class LabGuideChecks
         lab.CopiesDirBox.Text = nativeCopiesDir;
         Click("SaveButton");
         var nativeSaved = service.Templates().Single();
-        if (nativeSaved.Mode != "native" || nativeSaved.Image.Length != 0 || nativeSaved.CopiesDir != nativeCopiesDir)
+        if (nativeSaved.Mode != "native" || nativeSaved.Timeout != 0 || nativeSaved.Image.Length != 0 || nativeSaved.CopiesDir != nativeCopiesDir)
             throw new Exception("El borrador nativo debe usar mode='native', sin imagen Docker y conservar la carpeta de copias elegida.");
+        lab.TimeoutBox.Text = "95";
+        Click("SaveButton");
+        time.SelectedValue = "900";
+        Click("LoadButton");
+        if (lab.TimeoutBox.Text != "95" || time.SelectedValue as string != "custom")
+            throw new Exception("El borrador debe restaurar el límite exacto, incluso si está fuera de la lista.");
+        time.SelectedValue = "0";
         var selector = lab.Configurations;
         var chooseSkills = selector.PickSkills;
         selector.PickSkills = (_, comparing, _) => ([skillA.FilePath, skillB.FilePath], !comparing);
@@ -135,6 +154,11 @@ internal static class LabGuideChecks
 
         // Enable optional Docker mode and verify Docker-specific validations
         lab.UseDocker.IsChecked = true;
+        lab.TimeoutBox.Text = "0";
+        Click("SaveButton");
+        if (!lab.Message.Text.Contains("7200") || time.SelectedValue as string != "custom")
+            throw new Exception("El tiempo personalizado de Docker no debe aceptar cero segundos.");
+        time.SelectedValue = "7200";
         lab.Hidden.IsChecked = true;
         lab.HiddenFolder.Text = "pruebas";
         foreach (var command in new[] { "npm test", "pytest _hidden_eval_copia" })
@@ -150,7 +174,7 @@ internal static class LabGuideChecks
         var delivery = Find<ListBox>("Delivery");
         var mode = Find<ListBox>("Protocol");
         var steps = Find<TextBox>("MaxStepsBox");
-        if (delivery.SelectedIndex != 0 || mode.SelectedIndex != 0 || !lab.SummaryEvaluation.Text.Contains("Voto"))
+        if (delivery.SelectedIndex != 0 || mode.SelectedIndex != 0 || lab.ManualEvaluation.IsChecked != true)
             throw new Exception("La comparación controlada debe estar disponible sin pruebas obligatorias.");
         if (mode.Visibility != Visibility.Visible) throw new Exception("Falta elegir el protocolo para los modelos de Codex.");
         mode.SelectedIndex = 1;
@@ -160,8 +184,8 @@ internal static class LabGuideChecks
         lab.Npm.IsChecked = true;
         lab.Setup.Text = "no preparar";
         delivery.SelectedIndex = 1;
-        if (!lab.SummaryEvaluation.Text.Contains("informe", StringComparison.OrdinalIgnoreCase) ||
-            lab.SummaryEvaluation.Text.Contains("Rendimiento"))
+        if (lab.SummaryCount.Text != "2 informes" || lab.EvaluationMode.Visibility != Visibility.Collapsed ||
+            lab.AutomatedChecks.Visibility != Visibility.Collapsed)
             throw new Exception("Un informe de solo lectura heredó la evaluación del código.");
         var templates = Path.Combine(AppConfig.Current.DataDir, "laboratory", "templates.json");
         if (File.Exists(templates)) throw new Exception("La prueba requiere un directorio de datos vacío.");
@@ -176,7 +200,7 @@ internal static class LabGuideChecks
             var saved = service.Templates().Single();
             var raw = JsonSerializer.SerializeToElement(saved, LabWorker.Json);
             if (!raw.GetProperty("reviewOnly").GetBoolean() || raw.GetProperty("mode").GetString() != "session" ||
-                raw.GetProperty("maxSteps").GetInt32() != 128 || saved.Tests.Length + saved.Performance.Length + saved.HiddenTests.Length +
+                saved.Timeout != 7200 || raw.GetProperty("maxSteps").GetInt32() != 128 || saved.Tests.Length + saved.Performance.Length + saved.HiddenTests.Length +
                 saved.HiddenDir.Length + saved.Preview.Length + saved.Setup.Length + saved.Criteria.Length != 0 || saved.Npm)
                 throw new Exception("La revisión debe conservar sus límites sin ejecutar comandos de implementación.");
             delivery.SelectedIndex = mode.SelectedIndex = 0;
@@ -312,14 +336,14 @@ internal static class LabGuideChecks
             view.UpdateLayout();
         }
         LabCandidateRow Row(int i) => Descendants<LabCandidateRow>(view.CandidatesPanel).ElementAt(i);
-        foreach (var width in new[] { 560, 1040 })
+        foreach (var width in new[] { 450, 560, 850, 1040, 1240, 1440 })
         {
             Layout(width);
-            var compact = width == 560;
             var first = Row(0);
-            if ((Grid.GetRow(first.EffortField) > 0) != compact || first.PickSkillsButton.ActualWidth < 80 ||
-                first.ProviderPicker.ActualWidth < 80 || first.ModelPicker.ActualWidth < 80 ||
-                first.EffortField.Children.OfType<ListBox>().Single().Items.Count != 2)
+            var levels = first.EffortField.Children.OfType<ListBox>().Single();
+            var controls = new FrameworkElement[] { first.ProviderPicker, first.ModelPicker, levels, first.PickSkillsButton };
+            if (Grid.GetRow(first.EffortField) <= Grid.GetRow(first.ModelPicker) || levels.Items.Count != 2 ||
+                controls.Any(c => c.ActualWidth < 80 || c.TranslatePoint(new(c.ActualWidth, 0), first).X > first.ActualWidth + 1))
                 throw new Exception($"No se pueden configurar proveedor, modelo, esfuerzo y skills a {width}px.");
         }
         var firstRow = Row(0);

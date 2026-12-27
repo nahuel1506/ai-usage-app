@@ -749,6 +749,21 @@ class Broker(Broker):
             self.assertEqual(tp["usage"]["calls"], 17)
             self.assertEqual(tp["usage"]["total_tokens"], 123456)
 
+    def test_native_runner_has_no_default_deadline_and_honors_configured_limits(self):
+        from unittest.mock import patch
+        from benchmarks import runner
+
+        base = ["runner", "--provider", "claude", "--binary", "unused", "--model", "fixture",
+                "--nonce", "test", "--result-out", "unused"]
+        for config, extra, expected in (({}, [], 0), ({"nativeAgentTimeoutSeconds": 0}, [], 0),
+                                        ({"nativeAgentTimeoutSeconds": 900}, [], 900),
+                                        ({"nativeAgentTimeoutSeconds": 900}, ["--timeout", "0"], 0)):
+            with self.subTest(config=config, extra=extra), patch.object(sys, "argv", base + extra), \
+                    patch.object(runner, "load_app_config", return_value={"benchmarks": config}), \
+                    patch.object(runner, "run_attempt", return_value=0) as run:
+                self.assertEqual(runner.main(), 0)
+                self.assertEqual(run.call_args.args[0].timeout, expected)
+
     def test_antigravity_native_stream_keeps_usage_and_audits_only_tool_inputs(self):
         from benchmarks import runner
 
@@ -767,6 +782,7 @@ from pathlib import Path
 assert Path(os.environ["HOME"]) == Path(os.environ["USERPROFILE"]) == Path(__file__).parent / "profile"
 assert Path(sys.argv[sys.argv.index("--settings") + 1]).parent == Path(os.environ["HOME"])
 assert "--sandbox" in sys.argv and "--disable-slash-commands" not in sys.argv
+assert sys.argv[sys.argv.index("--print-timeout") + 1] == "0s"
 assert not any(k.startswith("QUOTALAB_") for k in os.environ)
 print("{invalid")
 print("cat .agents/skills/external/SKILL.md")
@@ -780,7 +796,7 @@ print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response":
             rc, usage, err = runner.run_antigravity_native(
                 binary=str(command), model="gemini-fixture", prompt="hello",
                 work_dir=work, profile_dir=profile, skills_loaded=["current"],
-                timeout_sec=30, cli_version_hint="fixture", integrity_violations=violations,
+                timeout_sec=0, cli_version_hint="fixture", integrity_violations=violations,
                 unexpected_skills=unexpected, final_text_out=replies,
             )
             self.assertEqual(rc, 0, err)

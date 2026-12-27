@@ -38,7 +38,7 @@ internal sealed record LabSpec
     public string Performance { get; init; } = "";
     public string Preview { get; init; } = "";
     public int Port { get; init; } = 3000;
-    public int Timeout { get; init; } = 900;
+    public int Timeout { get; init; }
     public LabCandidate[] Candidates { get; init; } = [];
     public LabCriterion[] Criteria { get; init; } = [];
     public string ParentId { get; init; } = "";

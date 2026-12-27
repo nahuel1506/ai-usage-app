@@ -154,7 +154,8 @@ internal static class ClaudeLocator
             }
         }
 
-        if (FindClaudeHome() is not null && FindDesktopCli(local, roaming) is { } desktop) return desktop;
+        if ((FindClaudeHome() is not null || HasDesktopReport(local, roaming)) &&
+            FindDesktopCli(local, roaming) is { } desktop) return desktop;
 
         // Check VS Code / Cursor / Windsurf bundled Claude Code extension binaries
         foreach (var ideFolder in new[] { ".vscode", ".cursor", ".windsurf", ".vscode-insiders" })
@@ -189,18 +190,27 @@ internal static class ClaudeLocator
         return null;
     }
 
-    internal static string? FindDesktopCli(string local, string roaming)
-    {
-        // Desktop can migrate the executable and leave older versions behind.
-        var roots = new[]
+    private static IEnumerable<string> DesktopRoots(string local, string roaming) =>
+        new[]
         {
             Path.Combine(local, "Claude-Data", "claude_pzs8sxrjxfjjc"),
             Path.Combine(local, "Packages", "Claude_pzs8sxrjxfjjc", "LocalCache", "Roaming", "Claude"),
             Path.Combine(roaming, "Claude")
-        };
+        }.Where(Path.IsPathFullyQualified);
+
+    internal static bool HasDesktopReport(string local, string roaming) =>
+        DesktopRoots(local, roaming).Any(root => File.Exists(Path.Combine(root, "plan-usage-history.json")));
+
+    internal static bool HasInstallation(string? home) => HasClaudeData(home) ||
+        HasDesktopReport(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData));
+
+    internal static string? FindDesktopCli(string local, string roaming)
+    {
+        // Desktop can migrate the executable and leave older versions behind.
         Version? newest = null;
         string? result = null;
-        foreach (var root in roots.Where(Path.IsPathFullyQualified))
+        foreach (var root in DesktopRoots(local, roaming))
         {
             var code = Path.Combine(root, "claude-code");
             if (!Directory.Exists(code)) continue;
@@ -235,11 +245,9 @@ internal static class ClaudeLocator
         var defaultHome = AppConfig.Current.ResolveClaudeHome();
         if (HasClaudeData(defaultHome)) return defaultHome;
 
-        var roamingClaude = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "claude");
-        if (!string.Equals(roamingClaude, defaultHome, StringComparison.OrdinalIgnoreCase) && HasClaudeData(roamingClaude))
-            return roamingClaude;
-
-        return null;
+        // A plan report alone never makes a directory a writable CLI profile.
+        return DesktopRoots(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData)).FirstOrDefault(HasClaudeData);
     }
 
     internal static bool HasClaudeData(string? dir)

@@ -41,9 +41,7 @@ public partial class BenchmarksView : UserControl
     internal bool TryDismissEditor()
     {
         if (Keyboard.FocusedElement is ComboBox { IsDropDownOpen: true }) return false;
-        var settings = BmRunTab.IsSelected ? RunTab.SettingsDialog : LabTab.SettingsDialog;
-        if (settings.IsOpen) settings.Close();
-        else if (BmDetailTab.IsSelected || BmResultsTab.IsSelected || BmReportTab.IsSelected) BmLibraryTab.IsSelected = true;
+        if (BmDetailTab.IsSelected || BmResultsTab.IsSelected || BmReportTab.IsSelected) BmLibraryTab.IsSelected = true;
         else return false;
         return true;
     }
@@ -83,8 +81,6 @@ public partial class BenchmarksView : UserControl
     private void SelectBenchmarkTab(object sender, SelectionChangedEventArgs e)
     {
         if (!ReferenceEquals(e.OriginalSource, sender) || Library is null || BmRunTab is null || BmLabTab is null) return;
-        RunTab.SettingsDialog.Close();
-        LabTab.SettingsDialog.Close();
         SyncNavigation();
         SelectBenchmarkTabRequested?.Invoke(sender, e);
     }

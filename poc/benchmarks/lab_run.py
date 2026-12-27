@@ -321,11 +321,16 @@ def _validate_scope(spec):
 
 def prepare(folder, spec, binaries):
     session_dir(folder.parent, folder.name, spec)
-    if not (1 <= len(spec["candidates"]) <= 8 and 30 <= spec["timeout"] <= 7200 and
+    native = spec.get("mode", "controlled") == "native"
+    if "timeout" not in spec:
+        spec = {**spec, "timeout": 0 if native else 7200}
+    timeout = spec["timeout"]
+    if type(timeout) is not int or not (30 <= timeout <= 7200 or (native and timeout == 0)):
+        raise ValueError("Revisá el tiempo por modelo. Sin límite solo está disponible sin Docker.")
+    if not (1 <= len(spec["candidates"]) <= 8 and
             1 <= spec.get("port", 3000) <= 65535 and spec["prompt"].strip()):
         raise ValueError("Revisá los competidores, la consigna, el puerto y el tiempo.")
     _validate_scope(spec)
-    native = spec.get("mode", "controlled") == "native"
     image = "" if native else image_id(spec["image"])
     skills = []
     protected = _protected(folder, spec)

@@ -25,9 +25,17 @@ internal sealed class ProviderState(ProviderKind kind)
         ReaderAvailable = path is not null;
     }
 
-    internal void RecordReaderResult(bool succeeded, string? reason)
+    // A stale report can explain a missing reading, but cannot supply a balance.
+    private DateTimeOffset? staleDesktopAt;
+    internal DateTimeOffset? StaleDesktopAt => QuotaFailure == "claude-desktop-stale" ? staleDesktopAt : null;
+    internal DateTimeOffset? LastReportAt => StaleDesktopAt ?? AccountBalance?.At;
+
+    internal void RecordReaderResult(bool succeeded, string? reason, DateTimeOffset? lastReportAt = null)
     {
         QuotaFailure = succeeded ? null : reason;
+        staleDesktopAt = Kind == ProviderKind.ClaudeCode && QuotaFailure == "claude-desktop-stale" &&
+            lastReportAt is { } at && at <= DateTimeOffset.UtcNow && at > (AccountBalance?.At ?? DateTimeOffset.MinValue)
+                ? at : null;
         if (succeeded)
         {
             SetupError = null;
@@ -87,6 +95,7 @@ internal sealed class ProviderState(ProviderKind kind)
             || sample.At < LatestSample?.At || (now - sample.At).Duration() > TimeSpan.FromMinutes(1)) return false;
         LatestSample = sample;
         LatestSucceeded = true;
+        RecordReaderResult(true, null);
         return true;
     }
 

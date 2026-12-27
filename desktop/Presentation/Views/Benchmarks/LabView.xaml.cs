@@ -5,11 +5,36 @@ namespace QuotaLab.Presentation.Views.Benchmarks;
 
 public partial class LabView : UserControl
 {
+    private string nativeTime = "0";
+    private string? dockerTime;
+
     public LabView()
     {
         InitializeComponent();
         ConnectLimit(TimePreset, TimeoutBox, CustomTimeout);
         ConnectLimit(StepPreset, MaxStepsBox, MaxStepsBox);
+        UseDocker.Checked += (_, _) =>
+        {
+            if (nativeTime != TimeoutBox.Text) dockerTime = null;
+            nativeTime = TimeoutBox.Text;
+            UnlimitedTime.IsEnabled = false;
+            UnlimitedTime.Visibility = Visibility.Collapsed;
+            TimeoutBox.Text = dockerTime ?? (nativeTime == "0" ? "7200" : nativeTime);
+        };
+        UseDocker.Unchecked += (_, _) =>
+        {
+            dockerTime = TimeoutBox.Text;
+            UnlimitedTime.IsEnabled = true;
+            UnlimitedTime.Visibility = Visibility.Visible;
+            TimeoutBox.Text = nativeTime;
+        };
+    }
+
+    internal void RestoreTimeLimit(int seconds)
+    {
+        nativeTime = UseDocker.IsChecked == true ? "0" : seconds.ToString();
+        dockerTime = UseDocker.IsChecked == true ? (seconds == 0 ? 7200 : seconds).ToString() : null;
+        TimeoutBox.Text = dockerTime ?? nativeTime;
     }
 
     // The draft and the worker keep the exact number, including non-preset
@@ -19,7 +44,7 @@ public partial class LabView : UserControl
         void Match()
         {
             if (input.IsKeyboardFocused) return;
-            var item = preset.Items.Cast<ComboBoxItem>().FirstOrDefault(i => Equals(i.Tag, input.Text));
+            var item = preset.Items.Cast<ComboBoxItem>().FirstOrDefault(i => i.IsEnabled && Equals(i.Tag, input.Text));
             preset.SelectedValue = item?.Tag ?? "custom";
         }
         preset.SelectionChanged += (_, _) =>
@@ -49,19 +74,11 @@ public partial class LabView : UserControl
     private void CopyCandidateSkillsFromFirst(object sender, RoutedEventArgs e) => CopyFromFirstRequested?.Invoke(sender, e);
     private void ApplyCandidateSkillsToAll(string[] skillPaths) => ApplySkillsToAllRequested?.Invoke(skillPaths);
 
-    private void OpenSettings(object sender, RoutedEventArgs e) => SettingsDialog.Open(SettingsToggle);
-
-    private void ConfigureDocker(object sender, RoutedEventArgs e)
-    {
-        DockerSection.IsExpanded = true;
-        SettingsDialog.Open((Button)sender, UseDocker.IsChecked == true ? DockerImage : UseDocker, DockerSection);
-    }
-
     private void TogglePrivacy(object sender, RoutedEventArgs e)
     {
         var show = PrivacyDetails.Visibility != Visibility.Visible;
         PrivacyDetails.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
-        PrivacyButton.Content = show ? "Ocultar información" : "Qué reciben los proveedores";
+        PrivacyButton.Content = show ? "Ocultar información" : "Privacidad";
     }
 
     private void FitForm(object sender, SizeChangedEventArgs e)

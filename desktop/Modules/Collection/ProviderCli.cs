@@ -31,7 +31,7 @@ internal sealed class ProviderCli(
             resolveCandidate: ClaudeLocator.ResolveClaudeCliFromCandidate,
             savePath: AppSettings.SaveClaudeExecutablePath,
             findHome: ClaudeLocator.FindClaudeHome,
-            hasInstallation: ClaudeLocator.HasClaudeData),
+            hasInstallation: ClaudeLocator.HasInstallation),
     };
 
     internal static ProviderCli For(ProviderKind kind) => Tools[kind];

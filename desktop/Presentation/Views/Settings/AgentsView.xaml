@@ -97,6 +97,9 @@
         <Border Height="1" Background="{DynamicResource BorderSubtle}"/>
         <StackPanel Margin="0,27,0,0" DataContext="{Binding SelectedItem,ElementName=Sources}">
             <DockPanel>
+                <Button x:Name="RefreshQuota" DockPanel.Dock="Right" Style="{StaticResource OverviewLink}"
+                        Margin="8,0,0,0" VerticalAlignment="Center" Foreground="{DynamicResource AccentPrimary}"
+                        Content="Consultar cuota" AutomationProperties.Name="Consultar cuota del agente seleccionado"/>
                 <Path Style="{StaticResource Mark}" Data="{StaticResource IconInfoGeo}" Width="16" Height="16"/>
                 <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="16" TextWrapping="Wrap"/>
             </DockPanel>
@@ -123,6 +126,9 @@
                     <Border x:Name="Diagnostics" Padding="0,6"/>
                     <TextBlock x:Name="SourceStatus" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,2,0,0"/>
                     <TextBlock x:Name="SourceDetail" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,4,0,0"/>
+                    <Button x:Name="CopyDiagnostic" Content="Copiar diagnóstico" Style="{StaticResource OverviewLink}"
+                            HorizontalAlignment="Left" Margin="0,6,0,0" Foreground="{DynamicResource AccentPrimary}"
+                            ToolTip="Copia la versión y el estado de lectura. Excluye cuentas, rutas y contenido de chats."/>
                 </StackPanel>
             </Expander>
         </StackPanel>

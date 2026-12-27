@@ -28,6 +28,9 @@ internal static class Formatters
     internal static string LocalTime(DateTimeOffset time) =>
         time.ToLocalTime().ToString("dd/MM HH:mm", Locale);
 
+    internal static string ShortLocalTime(DateTimeOffset time, DateTimeOffset now) =>
+        time.LocalDateTime.ToString(time.LocalDateTime.Date == now.LocalDateTime.Date ? "HH:mm" : "dd/MM", Locale);
+
     internal static string ClockTime(DateTimeOffset time) =>
         time.ToLocalTime().ToString("HH:mm:ss", Locale);
 

@@ -2,7 +2,7 @@ using QuotaLab.Modules.Benchmarks.Domain;
 
 namespace QuotaLab.Presentation.Views.Benchmarks;
 
-internal sealed record BenchmarkGuideSummary(int Total, string Formula, string Settings, string Execution)
+internal sealed record BenchmarkGuideSummary(int Total, string Formula)
 {
     internal static string Participants((string Provider, string Model, string Effort)[] entries)
     {
@@ -14,7 +14,7 @@ internal sealed record BenchmarkGuideSummary(int Total, string Formula, string S
     }
 
     internal static BenchmarkGuideSummary Create(TaskTemplate[] tasks, (VersusOption Option, BenchmarkSkillMode SkillMode)[] slots,
-        int rounds, bool parallel, int timeoutSeconds, double dockerHours)
+        int rounds)
     {
         var count = VersusEngine.BuildSchedule(slots, 1).Length;
         var total = tasks.Length * count * rounds;
@@ -25,11 +25,6 @@ internal sealed record BenchmarkGuideSummary(int Total, string Formula, string S
             : count == slots.Length * 2 ? $"{models} × {tests} × con y sin skills"
             : $"{count} configuraciones × {tests}";
         if (rounds > 1) formula += $" × {rounds} rondas";
-        var repetitions = rounds == 1 ? "1 ronda" : $"{rounds} rondas";
-        var settings = $"{repetitions} · {(parallel ? "En paralelo" : "En serie")}";
-        var timeout = timeoutSeconds == 0 ? "Sin límite" : $"{timeoutSeconds / 60} min";
-        if (tasks.Any(t => t.UsesDocker))
-            timeout = (tasks.All(t => t.UsesDocker) ? "" : $"{timeout} nativas · ") + $"{dockerHours:0.#} h Docker";
-        return new(total, formula, settings, $"{settings} · {timeout}");
+        return new(total, formula);
     }
 }

@@ -181,7 +181,8 @@ public partial class MainWindow
                     SetProviderStatus(state, !state.LatestSucceeded ? FriendlyError(state.Kind, errors) : "Detenido", ProviderStatusLevel.Warning);
                 }
             }
-            else if (!state.LatestSucceeded) SetProviderStatus(state, FriendlyError(state.Kind, errors), ProviderStatusLevel.Warning);
+            else if (!state.LatestSucceeded && (state.QuotaRevision == 0 || process.ExitCode != 0))
+                SetProviderStatus(state, FriendlyError(state.Kind, errors), ProviderStatusLevel.Warning);
         }
         catch (Exception error) when (error is IOException or InvalidOperationException or Win32Exception or UnauthorizedAccessException)
         {
@@ -228,8 +229,6 @@ public partial class MainWindow
             var previousGemini = state.QuotaFor("gemini");
             var previousOther = state.QuotaFor("claude_gpt");
             var sample = QuotaSample.From(body, saved: false, state.Kind);
-            state.RecordReaderResult(sample is not null, body.Text("reason"));
-            UpdateProviderSetup(state.Kind);
             var scope = body.Text("accountScope");
             var accountChanged = body.Get("accountScope").ValueKind != JsonValueKind.Undefined && scope != state.AccountScope;
             if (accountChanged)
@@ -237,43 +236,27 @@ public partial class MainWindow
                 await ChangeQuotaAccountAsync(state, scope, sample?.At ?? DateTimeOffset.UtcNow);
                 if (state.AccountScope != scope) return;
             }
+            state.LatestSucceeded = sample is not null;
+            state.RecordReaderResult(state.LatestSucceeded, body.Text("reason"), body.Date("lastReportAt"));
+            UpdateProviderSetup(state.Kind);
             if (sample is not null)
             {
-                state.LatestSucceeded = true;
                 state.ReconnectAttempts = 0;
                 state.LatestSample = sample;
                 AddSample(state, sample);
                 ProcessQuotaAlertsAndTray(sample);
                 if (!state.Stopping)
-                    SetProviderStatus(state, state.Recording ? "En vivo" : watch ? "En pausa" : "Actualizado",
-                        watch && !state.Recording ? ProviderStatusLevel.Neutral : ProviderStatusLevel.Live);
+                {
+                    var paused = watch && !state.Recording;
+                    var status = paused ? "En pausa" : state.HasPassiveReading(DateTimeOffset.UtcNow)
+                        ? "Último informe" : state.Recording ? "En vivo" : "Actualizado";
+                    SetProviderStatus(state, status, paused ? ProviderStatusLevel.Neutral : ProviderStatusLevel.Live);
+                }
             }
             else if (!state.Stopping)
             {
-                state.LatestSucceeded = false;
-                var unavailable = body.Text("reason") switch
-                {
-                    "agy-missing" => "Falta el lector de cuota",
-                    "agy-sign-in-required" => "Iniciá sesión en Antigravity",
-                    "agy-no-windows" => "Sin ventanas de cuota reportadas",
-                    "agy-timeout" => "La consulta de cuota tardó demasiado",
-                    "agy-unavailable" => "No se pudo consultar la cuota",
-                    "codex-missing" => "No se encontró codex.exe",
-                    "codex-sign-in-required" => "Iniciá sesión en Codex con ChatGPT",
-                    "codex-timeout" => "La consulta de Codex tardó demasiado",
-                    "codex-unavailable" => "No se pudo iniciar Codex",
-                    "claude-missing" => "No se encontró claude.exe",
-                    "claude-sign-in-required" => "Iniciá sesión en Claude Code",
-                    "claude-statusline-required" => "Esperando informe de cuota de Claude Code",
-                    "claude-desktop-waiting" => "Esperando informe de Claude Desktop",
-                    "claude-desktop-stale" => "Informe anterior de Claude Desktop",
-                    "claude-account-mismatch" => "La cuota corresponde a otra cuenta de Claude",
-                    "claude-timeout" => "La consulta de Claude Code tardó demasiado",
-                    "claude-unavailable" => "No se pudo consultar Claude Code",
-                    _ => "Esperando lectura",
-                };
-                SetProviderStatus(state, state.LatestSample is null || state.Kind == ProviderKind.ClaudeCode
-                    ? unavailable : "Lectura anterior", ProviderStatusLevel.Warning);
+                var (label, level) = QuotaNotice(state.QuotaFailure);
+                SetProviderStatus(state, label, level);
                 RefreshTrayTooltip();
             }
             if (sample is not null || accountChanged)
@@ -376,6 +359,7 @@ public partial class MainWindow
         state.AccountScope = scope;
         ForgetModelCatalog(state.Kind);
         state.LatestSample = null;
+        state.QuotaFailure = null;
         state.LatestSucceeded = false;
         state.Samples.Clear();
         state.CurrentInteractions = default;
@@ -539,15 +523,38 @@ public partial class MainWindow
         }
     }
 
+    private (string Label, ProviderStatusLevel Level) QuotaNotice(string? reason) => reason switch
+    {
+        "claude-statusline-required" when !claudeStatusLineBridgeInstalled => ("Falta el lector", ProviderStatusLevel.Warning),
+        "claude-statusline-required" or "claude-desktop-waiting" or "claude-account-changed"
+            => ("Esperando cuota", ProviderStatusLevel.Neutral),
+        "claude-desktop-stale" => ("Informe anterior", ProviderStatusLevel.Neutral),
+        "claude-desktop-unreadable" => ("Informe inválido", ProviderStatusLevel.Warning),
+        "claude-account-mismatch" => ("Otra cuenta", ProviderStatusLevel.Warning),
+        "agy-missing" or "codex-missing" or "claude-missing" => ("Falta la CLI", ProviderStatusLevel.Warning),
+        "agy-sign-in-required" or "codex-sign-in-required" or "claude-sign-in-required"
+            => ("Iniciá sesión", ProviderStatusLevel.Warning),
+        "agy-timeout" or "codex-timeout" or "claude-timeout" => ("Sin respuesta", ProviderStatusLevel.Warning),
+        "agy-unavailable" or "codex-unavailable" or "claude-unavailable" => ("No disponible", ProviderStatusLevel.Warning),
+        "agy-no-windows" => ("Sin ventanas", ProviderStatusLevel.Warning),
+        _ => ("Sin lectura", ProviderStatusLevel.Warning),
+    };
+
+    private bool CanRefreshQuota(ProviderState state) =>
+        !closing && !detectingProviders && !state.Stopping && !state.ManualRefreshPending &&
+        (!state.Busy || state.WatchProcess && state.Active is not null);
+
     private void UpdateButtons()
     {
         var state = Current;
+        if (AgentsOpen && SettingsUi.AgentInfo.Selected is { } selected)
+            SettingsUi.AgentInfo.RefreshQuota.IsEnabled = CanRefreshQuota(providers[selected.Provider]);
         if (activePage == "overview")
         {
             var all = DetectedProviders();
             var anyStopping = all.Any(s => s.Stopping);
             var anyRecording = all.Any(s => s.Recording);
-            var canRefresh = all.Any(s => !s.Stopping && !s.ManualRefreshPending && (!s.Busy || (s.WatchProcess && s.Active is not null)));
+            var canRefresh = all.Any(CanRefreshQuota);
             var canToggle = all.Any(s => !s.Stopping && (!s.Busy || (s.WatchProcess && s.Active is not null)));
             TitleBarUi.RefreshButton.IsEnabled = !closing && !detectingProviders && (canRefresh || all.Length == 0);
             TitleBarUi.RecordButton.Visibility = VisibleWhen(all.Length > 0);
@@ -556,7 +563,7 @@ public partial class MainWindow
         }
         else
         {
-            TitleBarUi.RefreshButton.IsEnabled = !closing && !detectingProviders && !state.Stopping && !state.ManualRefreshPending && (!state.Busy || (state.WatchProcess && state.Active is not null));
+            TitleBarUi.RefreshButton.IsEnabled = CanRefreshQuota(state);
             TitleBarUi.RecordButton.Visibility = VisibleWhen(state.Detected);
             TitleBarUi.RecordButton.IsEnabled = !closing && state.Detected && !state.Stopping && (!state.Busy || (state.WatchProcess && state.Active is not null));
             UpdateRecordingAction(state.Stopping, state.Recording);
@@ -589,16 +596,21 @@ public partial class MainWindow
     private static string ProviderNotice(ProviderState state) => state.StatusLevel switch
     {
         ProviderStatusLevel.Live => "",
-        ProviderStatusLevel.Warning when state.LatestSample is { } sample =>
+        ProviderStatusLevel.Neutral when state.StaleDesktopAt is { } previous && !state.ManualRefreshPending =>
+            $"{state.StatusMessage} · {ShortLocalTime(previous, DateTimeOffset.Now)}",
+        ProviderStatusLevel.Warning when state.AccountBalance is { } sample =>
             $"{state.StatusMessage} · {LocalTime(sample.At)}",
         _ => state.StatusMessage,
     };
+
+    private ProviderKind? statusProvider;
 
     private void RefreshTopStatus()
     {
         ProviderState[] states = activePage == "activity" ? [Current] : DetectedProviders();
         if (states.Length == 0)
         {
+            statusProvider = null;
             SetStatusDisplay(providersChecked ? "Sin agentes" : "Buscando agentes…", ProviderStatusLevel.Neutral, "Buscando…");
             return;
         }
@@ -606,21 +618,23 @@ public partial class MainWindow
         // Never present a fresh reading from one provider as the time of a failed one.
         var affected = states.FirstOrDefault(s => s.StatusLevel == ProviderStatusLevel.Warning)
             ?? states.FirstOrDefault(s => s.StatusLevel != ProviderStatusLevel.Live);
+        statusProvider = affected?.Kind ?? states.FirstOrDefault(s => s.Kind == activeProvider)?.Kind ?? states[0].Kind;
         var headline = affected is null
-            ? (states.All(s => s.StatusMessage == "En vivo") ? "En vivo" : "Actualizado")
+            ? (states.Length == 1 ? states[0].StatusMessage : states.All(s => s.StatusMessage == "En vivo") ? "En vivo" : "Actualizado")
             : states.Length == 1 ? ProviderNotice(affected)
             : states.All(s => s.StatusMessage == "En pausa") ? "En pausa"
             : $"{affected.Kind.DisplayName()} · {ProviderNotice(affected)}";
         SetStatusDisplay(headline, affected?.StatusLevel ?? ProviderStatusLevel.Live, affected?.StatusMessage);
         var details = states.Select(s => $"{s.Kind.DisplayName()} · {s.StatusMessage}" +
-            (s.LatestSample is { } last ? $" · Última lectura {LocalTime(last.At)}" : "")).ToList();
+            (s.LastReportAt is { } last ? $" · Última lectura {LocalTime(last)}" : "")).ToList();
         if (states.Any(s => s.Recording)) details.Add($"Consulta automática cada {Collector.IntervalSeconds} s");
+        details.Add("Abrir diagnóstico de agentes");
         TitleBarUi.MonitorStatus.ToolTip = string.Join(Environment.NewLine, details);
     }
 
     private void SetStatusDisplay(string message, ProviderStatusLevel level, string? compact = null)
     {
-        var shortStatus = compact is { Length: <= 16 } ? compact : level == ProviderStatusLevel.Warning ? "Atención" : "En espera";
+        var shortStatus = compact is { Length: <= 16 } ? compact : level == ProviderStatusLevel.Warning ? "Ver diagnóstico" : "En espera";
         TitleBarUi.ShowStatus(message, shortStatus);
         TitleBarUi.MonitorStatus.ToolTip = message;
         TitleBarUi.StatusDot.SetResourceReference(Shape.FillProperty, ThemeManager.StatusBrushKey(level));

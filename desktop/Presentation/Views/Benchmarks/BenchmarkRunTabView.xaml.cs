@@ -15,12 +15,10 @@ public partial class BenchmarkRunTabView : UserControl
     private void FitForm(object sender, SizeChangedEventArgs e)
     {
         if (e.WidthChanged) BenchmarkPreparationLayout.Fit(e.NewSize.Width, ColumnGap, LibraryWidth, LibraryPanel);
-        if (e.HeightChanged) BenchmarkQueuePanel.FitRows(e.NewSize.Height - 310);
+        if (e.HeightChanged) BenchmarkQueuePanel.FitRows(e.NewSize.Height - 440);
     }
 
     private void ReturnToTasks(object sender, RoutedEventArgs e) => BenchmarkQueuePanel.SetCustom(false);
-
-    private void OpenSettings(object sender, RoutedEventArgs e) => SettingsDialog.Open(SettingsToggle);
 
     internal void AddModelRow(Border badge, LabChoiceList provider, ComboBox model, Control effort,
         Button variant, Button? remove, Button skillsButton, FrameworkElement selectedSkills,
@@ -94,11 +92,7 @@ public partial class BenchmarkRunTabView : UserControl
         EffortPreview.Visibility = Visibility.Collapsed;
         SweepBaseModelEffortsRequested?.Invoke(sender, e);
     }
-    private void ResetVersusSlots(object sender, RoutedEventArgs e)
-    {
-        SettingsDialog.Close();
-        ResetVersusSlotsRequested?.Invoke(sender, e);
-    }
+    private void ResetVersusSlots(object sender, RoutedEventArgs e) => ResetVersusSlotsRequested?.Invoke(sender, e);
     private void SelectBenchmarkTimeoutPreset(object sender, SelectionChangedEventArgs e) => SelectBenchmarkTimeoutPresetRequested?.Invoke(sender, e);
     private void StepBenchmarkRounds(object sender, RoutedEventArgs e) => StepBenchmarkRoundsRequested?.Invoke(sender, e);
     private void EditBenchmarkRounds(object sender, TextChangedEventArgs e) => EditBenchmarkRoundsRequested?.Invoke(sender, e);
