@@ -24,8 +24,9 @@ internal static class ClaudeSetup
         if (!File.Exists(settingsPath)) return false;
         try
         {
-            var text = File.ReadAllText(settingsPath);
-            return text.Contains(BridgeFileName, StringComparison.OrdinalIgnoreCase);
+            var settings = JsonNode.Parse(File.ReadAllText(settingsPath));
+            return settings?["statusLine"]?["command"]?.GetValue<string>()
+                .Contains(BridgeFileName, StringComparison.OrdinalIgnoreCase) == true;
         }
         catch { return false; }
     }
@@ -39,9 +40,6 @@ internal static class ClaudeSetup
     {
         var dataDir = AppConfig.Current.DataDir;
         Directory.CreateDirectory(dataDir);
-        var bridgePath = Path.Combine(dataDir, BridgeFileName);
-        var chainPath = Path.Combine(dataDir, ChainFileName);
-        var quotaPath = Path.Combine(dataDir, QuotaFileName);
 
         var home = claudeHome ?? ClaudeLocator.FindClaudeHome() ?? AppConfig.Current.ResolveClaudeHome();
         Directory.CreateDirectory(home);
@@ -58,17 +56,43 @@ internal static class ClaudeSetup
             settingsObj = new JsonObject();
         }
 
-        if (settingsObj["statusLine"] is JsonObject existing &&
-            existing["command"]?.GetValue<string>() is { Length: > 0 } prevCmd &&
+        if (settingsObj["statusLine"] is not JsonObject statusLine)
+        {
+            statusLine = new JsonObject();
+            settingsObj["statusLine"] = statusLine;
+        }
+        if (statusLine["command"]?.GetValue<string>() is { Length: > 0 } prevCmd &&
             !prevCmd.Contains(BridgeFileName, StringComparison.OrdinalIgnoreCase))
         {
-            File.WriteAllText(chainPath, JsonSerializer.Serialize(new { command = prevCmd }), Utf8NoBom);
+            File.WriteAllText(Path.Combine(dataDir, ChainFileName), JsonSerializer.Serialize(new { command = prevCmd }), Utf8NoBom);
         }
 
+        EnsureBridgeScript(dataDir);
+
+        statusLine["type"] = "command";
+        statusLine["command"] = BridgeCommand(dataDir);
+
+        var tmpSettings = settingsPath + ".tmp";
+        File.WriteAllText(tmpSettings, settingsObj.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), Utf8NoBom);
+        File.Move(tmpSettings, settingsPath, overwrite: true);
+    }
+
+    private static string BridgeCommand(string dataDir)
+    {
+        var node = AppConfig.Current.ResolveNode().Replace('\\', '/');
+        var script = Path.Combine(dataDir, BridgeFileName).Replace('\\', '/');
+        return $"\"{node}\" \"{script}\"";
+    }
+
+    private static void EnsureBridgeScript(string dataDir)
+    {
+        var bridgePath = Path.Combine(dataDir, BridgeFileName);
+        var quotaPath = Path.Combine(dataDir, QuotaFileName);
+        var chainPath = Path.Combine(dataDir, ChainFileName);
         var bridgeScript = $$"""
             // Passive official Claude Code statusLine telemetry bridge for QuotaLab.
             // Saves ONLY numeric rate_limits percentages & reset timestamps (zero prompts, zero credentials).
-            import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
+            import { readFileSync, writeFileSync, renameSync, existsSync, rmSync } from 'node:fs';
             import { spawnSync } from 'node:child_process';
 
             const QUOTA_PATH = {{JsonSerializer.Serialize(quotaPath)}};
@@ -77,16 +101,24 @@ internal static class ClaudeSetup
             let raw = '';
             try { raw = readFileSync(0, 'utf8'); } catch {}
             try {
-              const payload = JSON.parse(raw);
-              if (payload && typeof payload === 'object' && payload.rate_limits && typeof payload.rate_limits === 'object') {
-                const out = {
-                  source: 'claude-statusline',
-                  observedAt: new Date().toISOString(),
-                  rate_limits: payload.rate_limits,
-                };
-                const tmp = QUOTA_PATH + '.tmp';
-                writeFileSync(tmp, JSON.stringify(out), 'utf8');
-                renameSync(tmp, QUOTA_PATH);
+              const limits = JSON.parse(raw)?.rate_limits;
+              const now = Date.now();
+              const rate_limits = {};
+              for (const key of ['five_hour', 'seven_day']) {
+                const { used_percentage, resets_at } = limits?.[key] ?? {};
+                if (!Number.isFinite(used_percentage) || used_percentage < 0 || used_percentage > 100 ||
+                    !Number.isFinite(resets_at) || resets_at * 1000 <= now || resets_at * 1000 > 8.64e15) continue;
+                rate_limits[key] = { used_percentage, resets_at };
+              }
+              if (Object.keys(rate_limits).length) {
+                const out = { source: 'claude-statusline', observedAt: new Date(now).toISOString(), rate_limits };
+                const tmp = QUOTA_PATH + '.' + process.pid + '.tmp';
+                try {
+                  writeFileSync(tmp, JSON.stringify(out), 'utf8');
+                  renameSync(tmp, QUOTA_PATH);
+                } finally {
+                  rmSync(tmp, { force: true });
+                }
               }
             } catch {}
 
@@ -100,20 +132,8 @@ internal static class ClaudeSetup
               } catch {}
             }
             """;
-        File.WriteAllText(bridgePath, bridgeScript, Utf8NoBom);
-
-        var nodeExe = AppConfig.Current.ResolveNode().Replace('\\', '/');
-        var bridgeArg = bridgePath.Replace('\\', '/');
-        var command = $"\"{nodeExe}\" \"{bridgeArg}\"";
-        settingsObj["statusLine"] = new JsonObject
-        {
-            ["type"] = "command",
-            ["command"] = command,
-        };
-
-        var tmpSettings = settingsPath + ".tmp";
-        File.WriteAllText(tmpSettings, settingsObj.ToJsonString(new JsonSerializerOptions { WriteIndented = true }), Utf8NoBom);
-        File.Move(tmpSettings, settingsPath, overwrite: true);
+        if (!File.Exists(bridgePath) || File.ReadAllText(bridgePath) != bridgeScript)
+            File.WriteAllText(bridgePath, bridgeScript, Utf8NoBom);
     }
 
     /// <summary>
@@ -128,17 +148,13 @@ internal static class ClaudeSetup
         try
         {
             var raw = File.ReadAllText(settingsPath);
-            if (!raw.Contains(BridgeFileName, StringComparison.OrdinalIgnoreCase)) return;
-            var expectedNode = AppConfig.Current.ResolveNode().Replace('\\', '/');
-            var expectedBridge = Path.Combine(AppConfig.Current.DataDir, BridgeFileName).Replace('\\', '/');
-            var expectedCommand = $"\"{expectedNode}\" \"{expectedBridge}\"";
             var settingsObj = JsonNode.Parse(raw) as JsonObject;
             var currentCommand = settingsObj?["statusLine"]?["command"]?.GetValue<string>();
-            if (!string.Equals(currentCommand, expectedCommand, StringComparison.Ordinal) ||
-                !File.Exists(Path.Combine(AppConfig.Current.DataDir, BridgeFileName)))
-            {
+            if (currentCommand?.Contains(BridgeFileName, StringComparison.OrdinalIgnoreCase) != true) return;
+            if (string.Equals(currentCommand, BridgeCommand(AppConfig.Current.DataDir), StringComparison.Ordinal))
+                EnsureBridgeScript(AppConfig.Current.DataDir);
+            else
                 InstallStatusLineBridge(home);
-            }
         }
         catch { }
     }

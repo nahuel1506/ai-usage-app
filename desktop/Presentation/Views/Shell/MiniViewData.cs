@@ -38,13 +38,14 @@ internal sealed record MiniViewData(ProviderKind Provider, string? Pool, string?
         var fresh = hasReading && state.HasFreshReading(now);
         var stamp = sample?.At.ToLocalTime().ToString(sample.At.LocalDateTime.Date == now.LocalDateTime.Date
             ? "HH:mm" : "dd/MM HH:mm", Locale);
-        var status = !hasReading ? "Sin lectura" : fresh ? "Saldo disponible" : "Lectura anterior";
+        var passive = hasReading && state.HasPassiveReading(now);
+        var status = !hasReading ? "Sin lectura" : fresh ? "Saldo disponible" : passive ? "Último informe" : "Lectura anterior";
         var chats = hasReading ? RecentChats.For(state, pool, now, preferFiveHours: true) : null;
         var prompt = chats?.Minutes is null ? null : chats.Rows.FirstOrDefault();
         var message = !hasReading ? "Esperando una lectura de cuota"
             : state.QuotaRevision != state.AnalyticsRevision ? "Actualizando el historial…"
             : chats?.Minutes is null ? "Sin lectura para este período" : "Sin actividad en este período";
         return new(state.Kind, pool, state.AccountScope, label, hasReading ? $"{status} · {stamp}" : status,
-            fresh ? stamp! : status, fresh, shortCell, weekCell, prompt, chats?.Minutes, next, message);
+            fresh || passive ? stamp! : status, fresh, shortCell, weekCell, prompt, chats?.Minutes, next, message);
     }
 }

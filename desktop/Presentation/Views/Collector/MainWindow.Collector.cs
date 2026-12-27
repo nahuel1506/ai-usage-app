@@ -227,7 +227,7 @@ public partial class MainWindow
             var previousQuota = state.QuotaFor();
             var previousGemini = state.QuotaFor("gemini");
             var previousOther = state.QuotaFor("claude_gpt");
-            var sample = QuotaSample.From(body, watch, state.Kind);
+            var sample = QuotaSample.From(body, saved: false, state.Kind);
             state.RecordReaderResult(sample is not null, body.Text("reason"));
             UpdateProviderSetup(state.Kind);
             var scope = body.Text("accountScope");
@@ -264,12 +264,15 @@ public partial class MainWindow
                     "codex-unavailable" => "No se pudo iniciar Codex",
                     "claude-missing" => "No se encontró claude.exe",
                     "claude-sign-in-required" => "Iniciá sesión en Claude Code",
+                    "claude-statusline-required" when claudeStatusLineBridgeInstalled => "Esperando respuesta de Claude Code",
                     "claude-statusline-required" => "Solo chats locales (activá statusLine para cuota)",
                     "claude-timeout" => "La consulta de Claude Code tardó demasiado",
                     "claude-unavailable" => "No se pudo consultar Claude Code",
                     _ => "Esperando lectura",
                 };
-                SetProviderStatus(state, state.LatestSample is null ? unavailable : "Lectura anterior", ProviderStatusLevel.Warning);
+                SetProviderStatus(state, state.LatestSample is null || state.Kind == ProviderKind.ClaudeCode
+                    ? unavailable : "Lectura anterior", ProviderStatusLevel.Warning);
+                RefreshTrayTooltip();
             }
             if (sample is not null || accountChanged)
             {
@@ -446,11 +449,12 @@ public partial class MainWindow
         var plan = state.Kind == ProviderKind.Antigravity ? AntigravityQuotaLabel(sample)
             : FormatPlanLabel(sample.Quota.Text("plan"), sample.IsWeeklyOnly, state.Kind);
         var lines = new List<string> { state.Kind.DisplayName(), plan };
+        var now = DateTimeOffset.UtcNow;
         foreach (var group in OverviewPools.Where(p => p.Provider == state.Kind))
         {
             var balance = new List<string>();
-            if (sample.Left(300, group.Pool) is { } shortLeft) balance.Add($"{Percent(shortLeft)} en 5 h");
-            if (sample.Left(10080, group.Pool) is { } weekLeft) balance.Add($"{Percent(weekLeft)} semanal");
+            if (sample.Left(300, group.Pool, now) is { } shortLeft) balance.Add($"{Percent(shortLeft)} en 5 h");
+            if (sample.Left(10080, group.Pool, now) is { } weekLeft) balance.Add($"{Percent(weekLeft)} semanal");
             if (balance.Count > 0) lines.Add($"{group.Label} · Disponible {string.Join(" · ", balance)}");
         }
         if (state.LatestSample is not null) lines.Add($"Última lectura {LocalTime(sample.At)}");

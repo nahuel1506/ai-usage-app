@@ -48,16 +48,25 @@ internal sealed class ProviderState(ProviderKind kind)
 
     private static TimeSpan ReadingLifetime => TimeSpan.FromSeconds(2 * Modules.Collection.Collector.IntervalSeconds);
 
+    private bool ReaderActive => LatestSucceeded && (!WatchProcess || Recording);
+
     internal bool HasFreshReading(DateTimeOffset now) =>
-        LatestSample is { Saved: false } sample && LatestSucceeded && (!WatchProcess || Recording) &&
+        AccountBalance is { Saved: false, AccountComparable: true } sample && ReaderActive &&
         (now - sample.At).Duration() <= ReadingLifetime;
+
+    // Claude reports changes on events. Polling the same file is not a new balance for forecasts.
+    internal bool HasPassiveReading(DateTimeOffset now) =>
+        Kind == ProviderKind.ClaudeCode && ReaderActive && AccountBalance is { Saved: false } sample &&
+        sample.Quota.Text("source") is "claude-statusline" or "claude-jsonl" &&
+        (!sample.AccountComparable || now - sample.At > ReadingLifetime) && sample.At <= now && sample.HasActiveWindow(now);
 
     internal DateTimeOffset? NextBalanceExpiry(string? pool, DateTimeOffset now)
     {
-        if (AccountBalance is not { } sample || !HasFreshReading(now)) return null;
-        var expiry = sample.At + ReadingLifetime;
+        if (AccountBalance is not { } sample) return null;
+        DateTimeOffset? expiry = HasFreshReading(now) ? sample.At + ReadingLifetime : null;
+        if (expiry is null && Kind != ProviderKind.ClaudeCode) return null;
         foreach (var minutes in new[] { 300, 10080 })
-            if (sample.Window(minutes, pool).Date("resetsAt") is { } reset && reset > now && reset < expiry)
+            if (sample.Window(minutes, pool).Date("resetsAt") is { } reset && reset > now && (expiry is null || reset < expiry))
                 expiry = reset;
         return expiry;
     }
@@ -65,10 +74,8 @@ internal sealed class ProviderState(ProviderKind kind)
     // A saved, paused or expired reading can be plotted but can't predict a new balance.
     internal double? FreshBalance(int minutes, string? pool, DateTimeOffset now)
     {
-        if (AccountBalance is not { } sample || string.IsNullOrWhiteSpace(AccountScope) || !HasFreshReading(now) ||
-            sample.Window(minutes, pool).Date("resetsAt") <= now)
-            return null;
-        return sample.Left(minutes, pool);
+        if (string.IsNullOrWhiteSpace(AccountScope) || !HasFreshReading(now)) return null;
+        return AccountBalance?.Left(minutes, pool, now);
     }
 
     // The worker can finish while background monitoring is paused. A closing

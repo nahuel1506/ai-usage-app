@@ -11,7 +11,7 @@ Aplicación de escritorio **local-first** para Windows que monitorea en vivo el 
 - **Monitoreo multiproveedor en paralelo (`Codex`, `Antigravity` y `Claude Code`):**
   - **Codex:** consulta cuota oficial en vivo (`5 horas` y `Semanal`) vía `codex app-server` (`account/rateLimits/read`) y analiza rollouts locales (`.jsonl` / `.jsonl.zst`) con caché incremental.
   - **Antigravity:** consulta la cuota con `agy usage --json` agrupando por pool (`Gemini` y `Claude/GPT`, ventanas de `5 horas` y `Semanal`) y lee las bases locales de `~/.gemini/antigravity/conversations/*.db` en modo solo lectura.
-  - **Claude Code:** consulta cuota oficial (`5 horas` y `Semanal`) mediante el bridge de `statusLine` y lee los historiales JSONL locales sin tocar credenciales ni tokens de sesión.
+  - **Claude Code** muestra la captura válida más reciente de `statusLine` o del historial local. **Último informe** indica la hora en que Claude informó el saldo. **Consultar** vuelve a leer esos datos y conserva la hora original. Después de un reinicio, la cuota se actualiza cuando Claude Code vuelve a informarla.
 - **Equivalente API en USD**
   - Calcula el costo equivalente por **llamada**, por **pregunta**, por **sesión** y en ventanas de **24 h · 7 días · 30 días**.
   - Aplica la tarifa estándar por modelo y por solicitud. Separa entrada nueva, lectura y escritura de caché, y salida con razonamiento. El equivalente es una referencia para comparar actividad. El porcentaje de suscripción y la factura real pueden seguir reglas diferentes.
@@ -40,7 +40,7 @@ En **Todos los proyectos** y dentro de un **proyecto**, arriba ves el chat más 
 
 El centro del círculo muestra el consumo de la cuenta, del proyecto o del chat que estás viendo. En el reparto por proyecto o chat, podés abrir un sector de color o la fila correspondiente. En un proyecto o chat, el gris intermedio representa el resto del uso de la cuenta. Cuando hay una lectura de la cuenta, el tramo más claro muestra lo disponible o lo que quedó sin usar al cierre. **≈** indica que el total incluye estimaciones. El ícono de información aclara cómo se calculó el consumo.
 
-En **Chats**, elegí el agente en la barra principal. A su derecha se abre **Proyectos**, con el buscador y las carpetas de ese agente. Usá la flecha de una carpeta para ver sus chats o hacé clic en un nombre para abrir su actividad. La cabecera indica tu ubicación.
+En **Chats**, elegí el agente en la barra principal. A su derecha se abre **Proyectos**, con el buscador y las carpetas de ese agente. Usá la flecha de una carpeta para ver sus chats o hacé clic en un nombre para abrir su actividad. Al abrir un chat desde el árbol o la búsqueda, ves la ventana de 5 horas o semanal más reciente con actividad de ese chat. Si elegís un período del historial, se mantiene al actualizar. Volvé a pulsar el chat para regresar a la actividad más reciente.
 
 En cada lectura completa, QuotaLab verifica las carpetas locales de Codex, Antigravity y Claude Code. Si faltan todas las carpetas de un proyecto, sus chats pasan a **Proyectos anteriores** y siguen apareciendo en la búsqueda y en los períodos donde hubo consumo. Al restaurar la carpeta, el proyecto vuelve a la lista principal. Usá **Consultar** para actualizarla en el momento. Las rutas remotas, los discos desconectados y los errores de permisos quedan fuera de esta clasificación.
 

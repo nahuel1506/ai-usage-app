@@ -68,6 +68,18 @@ public partial class MainWindow
     {
         internal bool Active => Selection.IsCurrent;
         internal bool HasActivity => Total.Count("activities") > 0;
+
+        internal bool MissingRecentPrompts(JsonElement details)
+        {
+            var questions = details.Rows("turns").Where(t => t.Text("kind") == "question");
+            if (!HasActivity) return questions.Any();
+            if (Selection.Start is not { } start) return false;
+            var slice = Selection.Minutes == 300 ? Window.Get("short") : Window;
+            var ids = slice.Rows("turns").Select(t => t.Text("reference")).ToHashSet(StringComparer.Ordinal);
+            return questions.Any(t => (t.Date("sentAt") ?? t.Date("startedAt") ?? t.Date("lastRequestAt")) >= start &&
+                !ids.Contains(t.Text("reference")));
+        }
+
         internal ActivityPeriod Period(bool showWeekly, JsonElement account, ActivityAllocationData? detail)
         {
             var info = new List<string>();
@@ -112,7 +124,7 @@ public partial class MainWindow
 
         var minutes = weekly ? 10080 : 300;
         var pool = SelectedChatQuotaPool();
-        var source = state.SelectedChatBlock;
+        var source = state.SelectLatestChatWindow ? null : state.SelectedChatBlock;
         if (source?.Pool is not null && pool is not null && source.Pool != pool)
         {
             source = null;
@@ -145,10 +157,24 @@ public partial class MainWindow
         if (source is not null && !source.IsCurrent && entries.All(e => e.Selection.Key != source.Key))
             entries.Add(new(source, default, default));
         var ordered = entries.OrderBy(e => e.Active).ThenBy(e => e.Selection.Start).ToArray();
-        var selected = state.SelectLatestChatWindow || source?.IsCurrent == true
-            ? ordered.LastOrDefault(e => e.Active) ?? ordered.LastOrDefault(e => e.HasActivity) ?? ordered.LastOrDefault()
-            : ordered.FirstOrDefault(e => e.Selection.Key == source?.Key);
-        if (selected is not null) state.SelectLatestChatWindow = false;
+        // The account report can lag the chat index. Follow the newest period with prompts by date,
+        // even when another account window is marked active or the current one is empty.
+        ChatQuotaEntry? selected;
+        if (state.SelectLatestChatWindow)
+            selected = ordered.MaxBy(e => (e.HasActivity, e.Selection.Start, e.Active));
+        else if (source?.IsCurrent == true)
+            selected = ordered.LastOrDefault(e => e.Active || e.HasActivity) ?? ordered.LastOrDefault();
+        else
+            selected = ordered.FirstOrDefault(e => e.Selection.Key == source?.Key);
+        // Claude can deliver local prompts before the next status line. Keep them visible in
+        // history without assigning them to a quota window, then retry on the next index.
+        var pending = state.SelectLatestChatWindow && state.Kind == ProviderKind.ClaudeCode &&
+            selected?.MissingRecentPrompts(state.CurrentInteractions) == true;
+        if (pending)
+        {
+            hierarchySelections[activeProvider].HistoryOrigin = selected?.Selection;
+            selected = null;
+        }
         state.SelectedChatBlock = selected?.Selection;
         void Select(string key)
         {
@@ -158,6 +184,7 @@ public partial class MainWindow
 
         ChatUi.SetHistory(ordered.Length > 0, selected is null,
             ordered.Length == 0 ? "Todavía no hay períodos con actividad registrada."
+                : pending ? "Todo el historial · Hay prompts recientes sin ventana de cuota."
                 : weekly ? "Todo el historial · Cuota semanal por prompt" : "Todo el historial · Cuota de 5 h por prompt");
         if (selected is null)
         {

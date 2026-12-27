@@ -11,7 +11,7 @@ import { basename, join, win32 } from 'node:path';
 import { mapConcurrent } from '../../shared/async.mjs';
 import { projectPath, refreshProjectFolders, trackProjectRoot } from '../../shared/projects.mjs';
 import { addSkill, requestedSkills, skillFromPath } from '../../shared/skill-usage.mjs';
-import { parseClaudeRateLimits } from './cli.mjs';
+import { claudeTimestamp, parseClaudeRateLimits } from './cli.mjs';
 
 const MAX_FILES = 256;
 const STAT_CONCURRENCY = 16;
@@ -185,18 +185,20 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
     }
     const sessionRef = state.sessionRef;
 
-    const ts = Date.parse(rec.timestamp ?? rec.createdAt ?? '');
+    const hasLimits = rec.rate_limits || rec.rateLimits || rec.type === 'rate_limit_event';
+    const ts = claudeTimestamp(rec.timestamp ?? rec.createdAt ?? rec.observedAt);
+    if (hasLimits && ts > Date.now()) return;
     const time = Number.isFinite(ts) ? ts : (Number.isFinite(state.lastTs) ? state.lastTs : Date.now());
     if (Number.isFinite(ts)) {
       if (ts < state.firstTs) state.firstTs = ts;
       if (ts > state.lastTs) state.lastTs = ts;
     }
 
-    if (rec.rate_limits || rec.rateLimits || rec.type === 'rate_limit_event') {
-      const parsedRate = parseClaudeRateLimits(rec.rate_limits ? rec : (rec.rateLimits ?? rec), 'Claude', rec.timestamp);
+    if (hasLimits) {
+      const parsedRate = parseClaudeRateLimits(rec, 'Claude', ts);
       if (parsedRate?.windows?.length) {
         for (const w of parsedRate.windows) {
-          state.snapshots.push({ ...w, time, source: 'claude-jsonl', plan: parsedRate.plan });
+          state.snapshots.push({ ...w, time: ts, source: 'claude-jsonl', plan: parsedRate.plan });
         }
       }
     }

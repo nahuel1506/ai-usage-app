@@ -22,6 +22,7 @@ internal sealed record QuotaSample(DateTimeOffset At, JsonElement Root, bool Sav
 {
     internal JsonElement Quota => Root.Get("quota");
     internal string? AccountScope => Root.Text("accountScope");
+    internal bool AccountComparable => Root.Get("accountComparable").ValueKind != JsonValueKind.False;
 
     internal static QuotaSample? From(JsonElement root, bool saved, ProviderKind provider) =>
         root.Text("type") == "sample" && root.Get("quota").Date("observedAt") is { } time &&
@@ -42,10 +43,18 @@ internal sealed record QuotaSample(DateTimeOffset At, JsonElement Root, bool Sav
     internal QuotaAvailability AvailableWindows(string? pool = null) =>
         new(Left(300, pool).HasValue, Left(10080, pool).HasValue);
 
+    internal bool HasActiveWindow(DateTimeOffset now) =>
+        Quota.Rows("windows").Any(w => w.Number("usedPercent") is not null &&
+            (w.Date("resetsAt") is not { } reset || reset > now));
+
     internal bool IsWeeklyOnly => AvailableWindows().WeeklyOnly;
 
-    internal double? Left(int minutes, string? pool = null) =>
-        Window(minutes, pool).Number("usedPercent") is { } used ? Math.Clamp(100 - used, 0, 100) : null;
+    internal double? Left(int minutes, string? pool = null, DateTimeOffset? asOf = null)
+    {
+        var window = Window(minutes, pool);
+        if (asOf is not null && window.Date("resetsAt") <= asOf) return null;
+        return window.Number("usedPercent") is { } used ? Math.Clamp(100 - used, 0, 100) : null;
+    }
 
     internal bool? OrdinaryUsageAllowed => Quota.Get("ordinaryUsageAllowed").ValueKind switch
     {

@@ -23,6 +23,8 @@ internal sealed record BalanceCell(string Text, double? Available, string Reset,
                 : new("Sin lectura", null, "", "El agente todavía no informó el saldo de esta ventana.");
         }
         var reset = sample.Window(minutes, pool).Date("resetsAt");
+        if (state.Kind == ProviderKind.ClaudeCode && reset <= now)
+            return new("—", null, "Esperando lectura", "La cuota se reinició. Esperando el próximo informe de Claude Code.");
         var notes = new List<string>();
         var caption = ResetCaption(reset, minutes, now);
         if (reset is { Year: >= 2000 } time) notes.Add("Reinicio informado · " + LocalTime(time));
@@ -46,12 +48,12 @@ internal sealed record BalanceCell(string Text, double? Available, string Reset,
 
 internal sealed record BalanceRow(ProviderKind Provider, string Name, string Source, BalanceCell Short, BalanceCell Week,
     string LastRead, string Notice, string BadgeText = "", string BadgeTooltip = "", bool IsWarningBadge = false,
-    string? Pool = null, string? ReadingWarning = null)
+    string? Pool = null, string? ReadingWarning = null, bool Passive = false)
 {
     public string AccountLabel => Provider == ProviderKind.Antigravity
         ? $"{Provider.DisplayName()} · {Name.Replace(" / ", "\u00a0/\u00a0")}" : Name;
     public bool HasBadge => BadgeText.Length > 0;
-    public string ReadingLabel => $"{ReadingWarning ?? "Última lectura"} · {LastRead}";
+    public string ReadingLabel => $"{ReadingWarning ?? (Passive ? "Último informe" : "Última lectura")} · {LastRead}";
     public string AccessibleName => AccountLabel + (Source == Provider.DisplayName() ? "" : $", {Source}") +
         (HasBadge ? $", {BadgeText}" : "") + $". 5 horas: {Short.Text} {Short.Reset}. Semanal: {Week.Text} {Week.Reset}. {ReadingLabel}.";
 }

@@ -155,6 +155,119 @@ test('parseClaudeRateLimits y readClaudeStatusLineQuota leen ventanas 5 h y sema
   }
 });
 
+async function claudeFixture(t) {
+  const home = await mkdtemp(join(tmpdir(), 'claude-quota-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const dir = join(home, 'projects', 'demo');
+  await mkdir(dir, { recursive: true });
+  const win = process.platform === 'win32';
+  const cli = join(home, win ? 'claude.cmd' : 'claude');
+  async function login(accountId) {
+    const auth = JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'pro', accountId });
+    await writeFile(cli, win ? '@echo off\r\necho ' + auth + '\r\n' : "#!/bin/sh\necho '" + auth + "'\n", { mode: 0o700 });
+  }
+  await login('demo');
+  async function run(...args) {
+    const { stdout } = await execFileAsync(process.execPath,
+      ['poc/claude-poc.mjs', '--json', '--home', home, '--claude', cli, ...args], {
+        windowsHide: true, timeout: 15000,
+        env: { ...process.env, QUOTALAB_DATA_DIR: home, QUOTALAB_PRICING_URL: 'disabled:' },
+      });
+    return JSON.parse(stdout.split('\n')[0]);
+  }
+  return { home, dir, login, run };
+}
+
+test('Claude elige la última captura válida entre statusLine y los chats sin mezclar fechas', async t => {
+  const { home, dir, run } = await claudeFixture(t);
+  const collect = async () => (await run()).quota;
+  const now = Date.now();
+  const iso = offset => new Date(now + offset).toISOString();
+  const short = { used_percentage: 20, resets_at: iso(3600000) };
+  const week = { used_percentage: 42, resets_at: iso(86400000) };
+  const bridge = offset => writeFile(join(home, STATUSLINE_QUOTA_FILENAME), JSON.stringify({
+    observedAt: iso(offset), rate_limits: { seven_day: { ...week, used_percentage: 11 } },
+  }));
+  const file = join(dir, 'chat.jsonl');
+  const event = (offset, rate_limits) => JSON.stringify({ timestamp: iso(offset), rate_limits }) + '\n';
+  await writeFile(file, event(-10000, { five_hour: short, seven_day: week }));
+  await bridge(-600000);
+  const latest = await collect();
+  assert.equal(latest.source, 'claude-jsonl');
+  assert.equal(latest.observedAt, iso(-10000));
+  assert.deepEqual(latest.windows.map(w => w.usedPercent), [20, 42]);
+  await bridge(-10000);
+  assert.equal((await collect()).source, 'claude-statusline');
+  await appendFile(file, event(-2000, { five_hour: { used_percentage: 7 } }));
+  assert.equal((await collect()).source, 'claude-statusline');
+  await appendFile(file, event(-1000, { five_hour: short }));
+  const next = await collect();
+  assert.equal(next.observedAt, iso(-1000));
+  assert.deepEqual(next.windows.map(w => w.minutes), [300]);
+  await bridge(0);
+  assert.equal((await collect()).windows[0].usedPercent, 11);
+});
+
+test('Claude no reasigna una captura de otra cuenta al cambiar de sesión', async t => {
+  const { home, login, run } = await claudeFixture(t);
+  const now = Date.now();
+  const capture = offset => writeFile(join(home, STATUSLINE_QUOTA_FILENAME), JSON.stringify({
+    observedAt: new Date(now + offset).toISOString(),
+    rate_limits: { five_hour: { used_percentage: 31, resets_at: (now + 3600000) / 1000 } },
+  }));
+  const monitor = () => run('--desktop-stream', '--watch', '--samples', '1', '--details', '--session-view');
+  await capture(-5000);
+  const first = await monitor();
+  assert.equal(first.type, 'sample');
+  assert.equal((await monitor()).quota.observedAt, first.quota.observedAt);
+  await login('second');
+  const waiting = await monitor();
+  assert.notEqual(waiting.accountScope, first.accountScope);
+  assert.equal(waiting.type, 'collection-error');
+  assert.equal(waiting.reason, 'claude-statusline-required');
+  assert.equal((await run('--quota-only')).type, 'collection-error');
+  await capture(-2000);
+  assert.equal((await monitor()).quota.windows[0].usedPercent, 31);
+});
+
+test('Sin identidad de Claude se puede ver la captura local pero no atribuirla a una cuenta', async t => {
+  const { home, login, run } = await claudeFixture(t);
+  await login(null);
+  await writeFile(join(home, STATUSLINE_QUOTA_FILENAME), JSON.stringify({
+    observedAt: new Date().toISOString(),
+    rate_limits: { seven_day: { used_percentage: 12, resets_at: (Date.now() + 86400000) / 1000 } },
+  }));
+  const frame = await run();
+  assert.equal(frame.quota.windows[0].usedPercent, 12);
+  assert.equal(frame.accountComparable, false);
+});
+
+test('La cuota de Claude conserva el historial y descarta fechas inválidas, futuras o reiniciadas para el saldo', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'claude-quota-time-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const now = Math.floor(Date.now() / 1000);
+  const window = resets_at => ({ five_hour: { used_percentage: 26, resets_at } });
+  for (const [observedAt, reset] of [[undefined, now + 500], ['fecha inválida', now + 500],
+    [now + 600, now + 1000], [now - 90, now - 10], [now - 90, 1e20]]) {
+    await writeFile(join(home, STATUSLINE_QUOTA_FILENAME), JSON.stringify({ observedAt, rate_limits: window(reset) }));
+    assert.equal(await readClaudeStatusLineQuota(home), null);
+  }
+  const dir = join(home, 'projects', 'demo');
+  await mkdir(dir, { recursive: true });
+  const events = [
+    { timestamp: now - 600, rate_limits: window(now - 300) },
+    { timestamp: now - 10, rateLimits: window(now + 1800) },
+    { rate_limits: window(now + 3600) },
+    { timestamp: now + 600, rate_limits: window(now + 3600) },
+    { timestamp: now - 1, rate_limits: window(1e20) },
+  ];
+  await writeFile(join(dir, 'demo.jsonl'), events.map(e => JSON.stringify(e)).join('\n') + '\n');
+  const history = await recentClaudeHistory(home, randomBytes(32), false);
+  assert.equal(history.coverage.scannedFiles, 1);
+  assert.equal(Date.parse(history.sessionCatalog[0].updatedAt), (now - 1) * 1000);
+  assert.deepEqual(history.snapshots.map(s => s.time), [(now - 600) * 1000, (now - 10) * 1000]);
+});
+
 test('Claude revalida la carpeta raíz al borrar y restaurar, sin tocar el JSONL en caché', async t => {
   const home = await mkdtemp(join(tmpdir(), 'claude-folder-'));
   t.after(() => rm(home, { recursive: true, force: true }));

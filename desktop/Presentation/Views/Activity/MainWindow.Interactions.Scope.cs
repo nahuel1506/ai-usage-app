@@ -98,11 +98,11 @@ public partial class MainWindow
         ActivityUi.ActivityScroll.ScrollToTop();
     }
 
-    private async void OpenChatFromExplorer(string sessionRef, string? requestedPool = null, string? promptKey = null)
+    private async void OpenChatFromExplorer(string sessionRef, string? requestedPool = null, string? promptKey = null,
+        bool selectLatest = false)
     {
         try
         {
-            CloseInteractionDetail(this, new RoutedEventArgs());
             var state = Current;
             var target = state.AvailableSessions.FirstOrDefault(s => s.Reference == sessionRef);
             if (target is null)
@@ -110,11 +110,12 @@ public partial class MainWindow
                 SetChatStatus("Este chat no figura en el historial local. Consultá el uso para actualizar la lista.");
                 return;
             }
-            if (state.SelectedChatFilter == sessionRef && HasCurrentSession && promptKey is null) return;
-            var fromChat = IsSingleChatSelected();
+            if (state.SelectedChatFilter == sessionRef && HasCurrentSession && promptKey is null &&
+                (!selectLatest || state.SelectLatestChatWindow)) return;
+            CloseInteractionDetail(this, new RoutedEventArgs());
             var fromTimeline = hierarchySelections[activeProvider].Timeline;
-            var source = fromChat ? state.SelectedChatBlock : CurrentActivityWindow();
-            var fullHistory = source is null && fromChat && !state.SelectLatestChatWindow;
+            // Tree and search results identify only a chat. Rows and prompt links belong to a specific period.
+            var source = selectLatest ? null : CurrentActivityWindow();
             RememberLocation();
             var previousPool = AggregatePool;
             var wasUpdating = updatingSessionPicker;
@@ -136,7 +137,7 @@ public partial class MainWindow
                 state.ExpandedProjects.Add(target.ProjectReference);
             }
             state.SelectedChatBlock = previousPool == AggregatePool ? source : null;
-            state.SelectLatestChatWindow = state.SelectedChatBlock is null && !fullHistory;
+            state.SelectLatestChatWindow = state.SelectedChatBlock is null;
             state.PromptsPager.Reset();
             state.ToolsPager.Reset();
             state.RequestsPager.Reset();

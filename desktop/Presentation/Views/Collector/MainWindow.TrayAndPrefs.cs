@@ -126,6 +126,7 @@ public partial class MainWindow
             trayIcon.UpdateTooltip("QuotaLab · Sin agentes detectados");
             return;
         }
+        var now = DateTimeOffset.UtcNow;
         var lines = new List<string> { "QuotaLab" };
         foreach (var state in detected)
         {
@@ -135,8 +136,8 @@ public partial class MainWindow
                 continue;
             }
             var pool = state.PrimaryQuotaPool;
-            var left5h = sample.Left(300, pool);
-            var leftW = sample.Left(10080, pool);
+            var left5h = sample.Left(300, pool, now);
+            var leftW = sample.Left(10080, pool, now);
             var parts = new List<string>();
             if (left5h.HasValue) parts.Add($"{Percent(left5h)} 5h");
             if (leftW.HasValue) parts.Add($"{Percent(leftW)} sem");

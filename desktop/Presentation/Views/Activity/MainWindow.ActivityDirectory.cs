@@ -6,7 +6,6 @@ using QuotaLab.Core.Models;
 using QuotaLab.Modules.Analytics;
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Modules.Benchmarks.Storage;
-using QuotaLab.Modules.Collection;
 using QuotaLab.Presentation.Shared;
 using QuotaLab.Presentation.Views.Activity;
 using static QuotaLab.Core.Formatting.Formatters;
@@ -29,8 +28,11 @@ public partial class MainWindow
         {
             var history = Current.SelectedChatBlock is null && !Current.SelectLatestChatWindow;
             if (history) selection.HistoryOrigin = CorrespondingChatPeriod(ActivityWindowMinutes, origin);
-            else Current.SelectedChatBlock = CorrespondingChatPeriod(ActivityWindowMinutes, oldWindow);
-            Current.SelectLatestChatWindow = !history && Current.SelectedChatBlock is null;
+            else if (!Current.SelectLatestChatWindow || Current.PromptDetailOpen)
+            {
+                Current.SelectedChatBlock = CorrespondingChatPeriod(ActivityWindowMinutes, oldWindow);
+                Current.SelectLatestChatWindow = Current.SelectedChatBlock is null;
+            }
             Current.PromptsPager.Reset();
         }
         else if (oldWindow is { Start: { } start, End: { } end })
@@ -209,12 +211,14 @@ public partial class MainWindow
         note.Visibility = Visibility.Collapsed;
         if (SelectedProjectFilter() is not null || activityWindowScale == "api" ||
             hierarchySelections[activeProvider].Timeline) return;
-        var sample = Current.LatestSample;
-        if (sample is null || sample.Left(minutes, AggregatePool) is not { } left) return;
-        var stale = !Current.LatestSucceeded || sample.At.AddSeconds(2 * Collector.IntervalSeconds) < DateTimeOffset.UtcNow;
+        var now = DateTimeOffset.UtcNow;
+        var sample = Current.AccountBalance;
+        if (sample?.Left(minutes, AggregatePool, now) is not { } left) return;
+        var fresh = Current.HasFreshReading(now);
         var missingHistory = AggregateUi.UsageHierarchyPanel.Children.Count == 0;
-        if (!stale && !missingHistory) return;
-        var reading = stale ? $"Lectura anterior · {ClockTime(sample.At)}" : "En curso";
+        if (fresh && !missingHistory) return;
+        var reading = fresh ? "En curso" : Current.HasPassiveReading(now)
+            ? $"Último informe · {LocalTime(sample.At)}" : $"Lectura anterior · {ClockTime(sample.At)}";
         note.Text = missingHistory ? $"{reading} · {Percent(Math.Clamp(100 - left, 0, 100))} usado en la cuenta" : reading;
         note.Visibility = Visibility.Visible;
     }

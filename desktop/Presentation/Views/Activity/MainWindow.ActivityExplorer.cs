@@ -110,7 +110,7 @@ public partial class MainWindow
                 SelectProjectFromExplorer(id);
                 return;
             case "chat":
-                OpenChatFromExplorer(id);
+                OpenChatFromExplorer(id, selectLatest: true);
                 return;
             case "history" when ProjectExplorer.HasQuery:
                 state.ExpandedProjects.Add(id);

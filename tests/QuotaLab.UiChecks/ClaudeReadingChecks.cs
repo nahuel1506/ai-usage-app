@@ -1,0 +1,124 @@
+using System.Diagnostics;
+using System.IO;
+using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using QuotaLab;
+using QuotaLab.Core.Config;
+using QuotaLab.Core.Models;
+using QuotaLab.Modules.Collection;
+using QuotaLab.Presentation.Views.Overview;
+using QuotaLab.Presentation.Views.Settings;
+using QuotaLab.Presentation.Views.Shell;
+
+internal static class ClaudeReadingChecks
+{
+    internal static void Run(string dataDir)
+    {
+        CheckMonitor();
+        CheckBridge(dataDir);
+        Console.WriteLine("OK · Claude Code, lectura pasiva, reinicios y captura de statusLine");
+    }
+
+    private static void CheckMonitor()
+    {
+        var window = new MainWindow();
+        try
+        {
+            const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
+            var states = (Dictionary<ProviderKind, ProviderState>)typeof(MainWindow).GetField("providers", flags)!.GetValue(window)!;
+            var receive = typeof(MainWindow).GetMethod("ReceiveMonitorEvent", flags)!;
+            var now = DateTimeOffset.UtcNow;
+            var reset = now.AddHours(1);
+            void Observe(ProviderState state, DateTimeOffset at, string source, bool accountComparable = true)
+            {
+                state.AccountScope = "demo";
+                state.Detected = state.WatchProcess = state.Recording = true;
+                var body = JsonSerializer.SerializeToElement(new
+                {
+                    type = "sample", accountScope = "demo", accountComparable,
+                    quota = new { observedAt = at, source, windows = new[] {
+                        new { pool = state.Kind.DefaultPool(), minutes = 300, usedPercent = 27, resetsAt = reset } } }
+                });
+                var message = new MonitorEvent("sample", state.QuotaRevision + 1, body);
+                ((Task)receive.Invoke(window, [state, true, message])!).GetAwaiter().GetResult();
+            }
+
+            var claude = states[ProviderKind.ClaudeCode];
+            Observe(claude, now, "claude-statusline");
+            if (!claude.HasFreshReading(now) || claude.FreshBalance(300, "claude", now) != 73)
+                throw new Exception("El monitor clasificó una lectura en vivo como recuperada del disco.");
+            Observe(claude, now, "claude-statusline", accountComparable: false);
+            if (claude.FreshBalance(300, "claude", now) is not null || MiniViewData.For(claude, "claude", "Claude Code", now).Fresh)
+                throw new Exception("Un informe sin identidad de cuenta habilitó un pronóstico de saldo.");
+            var earlier = now.AddMinutes(-10);
+            foreach (var source in new[] { "claude-statusline", "claude-jsonl" })
+            {
+                Observe(claude, earlier, source);
+                var mini = MiniViewData.For(claude, "claude", "Claude Code", now);
+                var settings = AgentSourceRow.For(claude, now);
+                if (claude.LatestSample?.At != earlier || claude.FreshBalance(300, "claude", now) != null ||
+                    mini.Fresh || !mini.Reading.StartsWith("Último informe · ") || mini.Short?.Available != 73 ||
+                    window.SelectedOverviewBalance?.ReadingLabel.StartsWith("Último informe · ") != true ||
+                    settings.Quota.Label != "Último informe" || !settings.Message.Contains("Claude Code"))
+                    throw new Exception($"La captura pasiva de {source} se confundió con un error o un saldo en vivo.");
+                if (claude.NextBalanceExpiry("claude", now) != reset)
+                    throw new Exception("El saldo pasivo de Claude no se iba a actualizar al reiniciar.");
+                if (MiniViewData.For(claude, "claude", "Claude Code", reset).Short?.Measured == true ||
+                    BalanceCell.From(claude, "claude", 300, reset).Measured ||
+                    AgentSourceRow.For(claude, reset).Quota.Label == "Último informe")
+                    throw new Exception("La captura de Claude continuó vigente después del reinicio.");
+            }
+            claude.Recording = false;
+            if (!MiniViewData.For(claude, "claude", "Claude Code", now).Reading.StartsWith("Lectura anterior"))
+                throw new Exception("La pausa del monitor pasó inadvertida.");
+            claude.Recording = true;
+            claude.LatestSucceeded = false;
+            if (AgentSourceRow.For(claude, now).Quota.Label != "Anterior")
+                throw new Exception("Un fallo de lectura pasó inadvertido.");
+            var codex = states[ProviderKind.Codex];
+            Observe(codex, earlier, "codex");
+            if (!MiniViewData.For(codex, null, "Codex", now).Reading.StartsWith("Lectura anterior"))
+                throw new Exception("Una consulta antigua de Codex se trató como captura pasiva.");
+        }
+        finally { window.Close(); }
+    }
+
+    private static void CheckBridge(string dataDir)
+    {
+        if (AppConfig.Current.DataDir != dataDir) throw new Exception("El puente debe ejecutarse en la carpeta de prueba.");
+        var home = Path.Combine(dataDir, "claude-demo");
+        var path = Path.Combine(dataDir, "claude-statusline-bridge.mjs");
+        var capture = Path.Combine(dataDir, "claude-statusline-quota.json");
+        Directory.CreateDirectory(home);
+        var settingsPath = Path.Combine(home, "settings.json");
+        File.WriteAllText(settingsPath, """{"statusLine":{"type":"command","command":"node old/claude-statusline-bridge.mjs","padding":2}}""");
+        ClaudeSetup.RefreshStatusLineBridgeIfStale(home);
+        var settings = JsonNode.Parse(File.ReadAllText(settingsPath))!;
+        if (!ClaudeSetup.IsStatusLineBridgeInstalled(home) || settings["statusLine"]?["padding"]?.GetValue<int>() != 2)
+            throw new Exception("La actualización del lector perdió la configuración de la barra de Claude.");
+        void Send(object payload)
+        {
+            var start = new ProcessStartInfo(AppConfig.Current.ResolveNode())
+            {
+                UseShellExecute = false, CreateNoWindow = true, RedirectStandardInput = true, ArgumentList = { path }
+            };
+            using var node = Process.Start(start)!;
+            node.StandardInput.Write(JsonSerializer.Serialize(payload));
+            node.StandardInput.Close();
+            if (!node.WaitForExit(10000) || node.ExitCode != 0) throw new Exception("Falló el puente de Claude.");
+        }
+        var reset = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeSeconds();
+        Send(new { rate_limits = new { five_hour = new { used_percentage = 0, resets_at = reset, other = "extra" }, unrelated = "extra" } });
+        var valid = File.ReadAllText(capture);
+        Send(new { rate_limits = new { } });
+        Send(new { rate_limits = new { five_hour = new { used_percentage = 99, resets_at = reset - 4000 } } });
+        if (File.ReadAllText(capture) != valid || valid.Contains("extra") || !valid.Contains("\"used_percentage\":0"))
+            throw new Exception("El puente descartó un cero válido o guardó datos ajenos a la cuota.");
+        File.WriteAllText(path, "// versión anterior");
+        ClaudeSetup.RefreshStatusLineBridgeIfStale(home);
+        Send(new { rate_limits = new { seven_day = new { used_percentage = 58, resets_at = reset } } });
+        if (!File.ReadAllText(capture).Contains("\"used_percentage\":58"))
+            throw new Exception("El puente instalado no se actualizó.");
+    }
+}

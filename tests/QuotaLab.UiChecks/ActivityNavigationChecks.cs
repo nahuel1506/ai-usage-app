@@ -815,6 +815,7 @@ internal static class ActivityNavigationChecks
                     chat.InteractionsGrid.Items.OfType<InteractionRow>().Single() is not { Key: "claude", TotalTokens: 83 } ||
                     chat.ChatDetails.Visibility != Visibility.Visible || Buttons(chat.ChatRing).Any() || Buttons(chat.ChatCurve).Any())
                     throw new Exception("Un chat sin cuota debe conservar los prompts y los resúmenes sin inventar una medición.");
+                CheckLatestChatWindow(window, click);
             }
         }
         click(nav.Antigravity);
@@ -824,6 +825,128 @@ internal static class ActivityNavigationChecks
         if (window.Current.SelectedChatFilter != "a" || !window.TitleBar.LocationScope.Text.Contains("Optimizar búsquedas") ||
             !tree.Items.OfType<ExplorerRow>().Any(r => r.IsChat && r.Active && r.Reference == "a"))
             throw new Exception("Al volver a Codex deben coincidir el chat, la cabecera y la selección del árbol.");
+    }
+
+    private static void CheckLatestChatWindow(MainWindow window, Action<Button> click)
+    {
+        var state = window.Current;
+        var view = window.ActivityPanel;
+        var chat = view.SingleChatView;
+        var periods = chat.ChatPeriods;
+        var tree = window.ProjectExplorer.ExplorerTreePanel;
+        var store = typeof(MainWindow).GetMethod("StoreInteractionIndex", BindingFlags.Instance | BindingFlags.NonPublic)!;
+        var now = DateTimeOffset.UtcNow;
+        DateTimeOffset Start(int i) => now.AddDays(7 * (i - 2)).AddHours(-1);
+        var blocks = Enumerable.Range(0, 3).Select(i => new { pool = "claude", windowId = $"h{i}",
+            startsAt = Start(i), endsAt = Start(i).AddHours(5), active = i == 2 }).ToArray();
+        var weeks = blocks.Select((block, i) => new { block.pool, windowId = $"s{i}", block.startsAt,
+            endsAt = block.startsAt.AddDays(7), block.active, hasOfficialWeek = true, blocks5h = new[] { block } }).ToArray();
+        state.LatestSample = new(now, JsonSerializer.SerializeToElement(new
+        {
+            quota = new { windows = new[] { new { pool = "claude", minutes = 300, usedPercent = 24 },
+                new { pool = "claude", minutes = 10080, usedPercent = 36 } } }
+        }), false, state.Kind);
+        void Report(params object[] quotaHierarchy) => state.CurrentAnalytics = JsonSerializer.SerializeToElement(new {
+            periods = new Dictionary<string, object> { ["30d"] = new { quotaHierarchy } }
+        });
+        void Refresh(string session, params int[] activity) => Load(session, activity, activity);
+        void Load(string session, int[] prompts, int[] activity)
+        {
+            var turns = prompts.Select(i => new { reference = session + i, sentAt = Start(i).AddMinutes(15),
+                kind = "question", promptPreview = $"Pregunta {i}" }).ToArray();
+            var slices = blocks.Select((_, i) => new { questions = new { activities = activity.Contains(i) ? 1 : 0 },
+                turns = turns.Where(t => activity.Contains(i) && t.reference == session + i) }).ToArray();
+            object Block(int i) => new { blocks[i].pool, blocks[i].windowId, blocks[i].startsAt, blocks[i].endsAt,
+                blocks[i].active, @short = slices[i] };
+            var details = JsonSerializer.SerializeToElement(new
+            {
+                selectionId = state.SessionSelectionId, selectedSession = session, turns,
+                sessions = new[] { "a", "b" }.Select(reference => new { reference, title = "Chat " + reference, projectReference = "p" }),
+                projects = new[] { new { reference = "p", name = "Claude Code" } },
+                sessionQuotaHistory = new
+                {
+                    blocks = activity.Select(Block), current = activity.Contains(2) ? Array.Empty<object>() : [Block(2)],
+                    weeks = activity.Append(2).Distinct().Select(i => new { weeks[i].pool, weeks[i].windowId, weeks[i].startsAt,
+                        weeks[i].endsAt, weeks[i].active, slices[i].questions, slices[i].turns })
+                }
+            });
+            store.Invoke(window, [state, details, state.ChatRevision + 1]);
+            Program.Layout(window.WindowChromeBorder, 1430, 850);
+        }
+        Button Open(string id) => Buttons(tree).Single(b => b.Name == "Open" && b.DataContext is ExplorerRow row && row.Reference == id);
+        void Expect(string period, string prompt)
+        {
+            if (periods.SelectedPeriod?.Key != period || chat.Latest?.Row.Key != prompt)
+                throw new Exception($"Claude Code debía mostrar {period} con {prompt}. Se abrió {periods.SelectedPeriod?.Key} con {chat.Latest?.Row.Key}.");
+        }
+        Report(weeks);
+        Refresh("a", 2, 0);
+        click(Open("*"));
+        state.PendingSession = "b";
+        click(Open("b"));
+        Refresh("b", 1, 0);
+        Expect("h1", "b1");
+        click(periods.ReturnCurrent);
+        if (periods.SelectedPeriod?.Key != "h2" || chat.Latest is not null)
+            throw new Exception("Volver al actual debe permitir consultar una ventana vacía de la cuenta.");
+        click(periods.PrepareHistory().Single(b => Equals(b.Tag, "h0")));
+        Refresh("b", 2, 1, 0);
+        Expect("h0", "b0");
+        state.PendingSession = "a";
+        click(Open("a"));
+        Refresh("a", 0, 1);
+        Expect("h1", "a1");
+        click(periods.Weeks);
+        Expect("s1", "a1");
+        Refresh("a", 1, 2, 0);
+        Expect("s2", "a2");
+        click(periods.Hours);
+        Expect("h2", "a2");
+        state.PendingSession = "b";
+        click(view.NavBack);
+        Refresh("b", 2, 0, 1);
+        Expect("h0", "b0");
+        click(periods.Weeks);
+        Expect("s0", "b0");
+        click(chat.HistoryButton);
+        Refresh("b", 0, 2, 1);
+        if (periods.SelectedPeriod is not null || chat.InteractionsGrid.Items.Count != 3)
+            throw new Exception("Actualizar el chat debe respetar la consulta a todo el historial.");
+        state.PendingSession = "a";
+        click(Open("a"));
+        // A session index can arrive before the account report for the new revision.
+        Report(weeks[0] with { active = true });
+        Refresh("a", 1, 0);
+        Expect("s1", "a1");
+        Report(weeks);
+        Refresh("a", 0, 2, 1);
+        Expect("s2", "a2");
+        click(periods.PrepareHistory().Single(b => Equals(b.Tag, "s0")));
+        click(Open("a"));
+        Expect("s2", "a2");
+        click(Open("a"));
+        click(view.NavBack);
+        Expect("s0", "a0");
+        click(chat.HistoryButton);
+        click(Open("a"));
+        Expect("s2", "a2");
+
+        // Local turns can arrive before Claude reports their quota period.
+        Load("a", [1, 2, 0], [0, 1]);
+        if (periods.SelectedPeriod is not null ||
+            !chat.InteractionsGrid.Items.OfType<InteractionRow>().Select(row => row.Key).SequenceEqual(["a2", "a1", "a0"]))
+            throw new Exception("Una lectura semanal demorada ocultó el último prompt local o lo mezcló en otra ventana.");
+        click(chat.HistoryButton);
+        Expect("s1", "a1");
+        click(Open("a"));
+        Refresh("a", 0, 2, 1);
+        Expect("s2", "a2");
+        click(periods.Hours);
+        Load("a", [2], []);
+        if (periods.SelectedPeriod is not null || chat.InteractionsGrid.Items.OfType<InteractionRow>().Single().Key != "a2")
+            throw new Exception("La primera lectura pendiente de 5 h debe conservar los prompts locales del chat.");
+        Refresh("a", 2);
+        Expect("h2", "a2");
     }
 
     private static IEnumerable<T> Descendants<T>(DependencyObject node) where T : DependencyObject

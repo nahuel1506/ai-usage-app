@@ -24,7 +24,7 @@ internal static class BenchmarkQuota
         if (before.Provider != after.Provider || before.Quota.Text("source") != after.Quota.Text("source") ||
             before.AccountScope != after.AccountScope || before.At >= after.At)
             return Both(BenchmarkReading.Unavailable);
-        if (before.AccountScope is null)
+        if (before.AccountScope is null || !before.AccountComparable || !after.AccountComparable)
             return Both(new BenchmarkReading("unverified", null, before.At, after.At, null));
 
         if (after.At <= sent || before.At >= ended) return Both(BenchmarkReading.Unavailable);

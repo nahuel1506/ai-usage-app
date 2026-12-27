@@ -54,6 +54,7 @@ internal static class Program
         ActivitySummaryChecks.Run();
         ShellChecks.Run();
         AgentSourceChecks.Run();
+        ClaudeReadingChecks.Run(dataDir);
         ModelCatalogChecks.Run();
         CheckPromptQuota();
         CheckExistingRows();

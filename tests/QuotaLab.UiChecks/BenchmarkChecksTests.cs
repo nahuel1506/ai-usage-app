@@ -424,6 +424,10 @@ internal static class BenchmarkChecksTests
             var previous = Sample(-30, 70, Now);
             var next = Sample(30, 2, Now + duration);
             var peak = Sample(-5, 73, Now);
+            var localOnly = peak with { Root = JsonSerializer.SerializeToElement(new {
+                accountScope = "test", accountComparable = false, quota = peak.Quota
+            }) };
+            Require(Read(previous, localOnly).Status == "unverified", "Se midió una cuota de Claude sin una cuenta verificable.");
             var midway = Read(previous, peak,
                 sent: Now.AddSeconds(-25), ended: Now.AddSeconds(-1));
             Require(midway.Status == "partial" && midway.ObservedDrop is null, "Se presentó una lectura intermedia como final.");

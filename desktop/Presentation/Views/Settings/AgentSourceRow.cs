@@ -50,9 +50,10 @@ internal sealed record AgentSourceRow(ProviderKind Provider, AgentReading Quota,
 
         var sample = state.AccountBalance;
         var hasQuota = sample?.AvailableWindows().Any == true;
-        var current = hasQuota && state.HasFreshReading(now) && sample!.Quota.Rows("windows").Any(w =>
-            w.Number("usedPercent") is not null && (w.Date("resetsAt") is not { } reset || reset > now));
-        var quota = new AgentReading(current ? "Disponible" : hasQuota ? "Anterior" : "Sin lectura", current, state.StatusMessage);
+        var current = hasQuota && state.HasFreshReading(now) && sample!.HasActiveWindow(now);
+        var passive = hasQuota && state.HasPassiveReading(now);
+        var quota = passive ? new AgentReading("Último informe", true, "La cuota se actualiza cuando Claude Code vuelve a informarla.")
+            : new AgentReading(current ? "Disponible" : hasQuota ? "Anterior" : "Sin lectura", current, state.StatusMessage);
         var stamp = sample == null || !hasQuota ? "—" : sample.At.ToLocalTime().ToString(
             sample.At.LocalDateTime.Date == now.LocalDateTime.Date ? "HH:mm" : "dd/MM", Locale);
         var history = state.SourceEvidence.Get("historyCoverage");
@@ -79,7 +80,15 @@ internal sealed record AgentSourceRow(ProviderKind Provider, AgentReading Quota,
             : new AgentReading("—", Hint: "Sin llamadas comparables en los últimos 30 días.");
 
         string title, message;
-        if (!hasQuota || !current)
+        if (passive)
+        {
+            title = $"Último informe de {name}";
+            message = sample!.AccountComparable
+                ? $"Claude Code informó la cuota el {LocalTime(sample.At)}. Se actualizará cuando vuelva a responder."
+                : "Claude Code informó la cuota local. No se pudo confirmar la cuenta para estimar el saldo.";
+            if (gap > 0) message += $" También hay {CountLabel(gap, "llamada")} sin equivalente API.";
+        }
+        else if (!hasQuota || !current)
         {
             title = hasQuota ? $"Última lectura de {name}" : $"Sin lectura de cuota en {name}";
             message = hasQuota ? $"La lectura del {LocalTime(sample!.At)} ya no está vigente."

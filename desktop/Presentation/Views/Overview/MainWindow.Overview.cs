@@ -66,6 +66,7 @@ public partial class MainWindow
     private void RefreshLiveBalances()
     {
         balanceExpiry.Stop();
+        RefreshTrayTooltip();
         if (!IsVisible) return;
         if (AgentsOpen) RefreshSourceCards();
         if (activePage != "overview") return;
@@ -88,7 +89,7 @@ public partial class MainWindow
                 (next is null || expiry < next)) next = expiry;
         }
         if (next is not { } at) return;
-        balanceExpiry.Interval = at - now + TimeSpan.FromMilliseconds(50);
+        balanceExpiry.Interval = TimeSpan.FromMilliseconds(Math.Clamp((at - now).TotalMilliseconds + 50, 50, int.MaxValue));
         balanceExpiry.Start();
     }
 
@@ -132,13 +133,14 @@ public partial class MainWindow
                 var source = FormatPlanLabel(sample?.Quota.Text("plan"), false, group.Provider);
                 var last = sample?.AvailableWindows(group.Pool).Any == true ? sample.At.ToLocalTime() : (DateTimeOffset?)null;
                 var time = last is { } at ? at.ToString(at.Date == now.Date ? "HH:mm" : "dd/MM HH:mm", Locale) : "—";
-                var readingWarning = last is null || state.HasFreshReading(now) ? null
+                var passive = state.HasPassiveReading(now);
+                var readingWarning = last is null || state.HasFreshReading(now) || passive ? null
                     : sample is { Saved: true } ? "Lectura guardada" : "Lectura anterior";
                 var (badgeText, badgeTip, isWarn) = FormatAccountBadge(group.Provider, sample);
                 var notice = source + " · " + state.StatusMessage + (last is { } t ? " · " + LocalTime(t) : "");
                 if (!string.IsNullOrEmpty(badgeTip)) notice += Environment.NewLine + badgeTip;
                 var row = new BalanceRow(group.Provider, group.Label, source, BalanceCell.From(state, group.Pool, 300, now),
-                    BalanceCell.From(state, group.Pool, 10080, now), time, notice, badgeText, badgeTip, isWarn, group.Pool, readingWarning);
+                    BalanceCell.From(state, group.Pool, 10080, now), time, notice, badgeText, badgeTip, isWarn, group.Pool, readingWarning, passive);
                 if (!Equals(item.Content, row)) item.Content = row;
             }
             var previous = selectedOverviewGroup;
@@ -353,8 +355,8 @@ public partial class MainWindow
         {
             var state = providers[group.Provider];
             if (!state.Detected || state.AccountBalance is not { } sample) continue;
-            var shortLeft = sample.Left(300, group.Pool);
-            var weekLeft = sample.Left(10080, group.Pool);
+            var shortLeft = sample.Left(300, group.Pool, now);
+            var weekLeft = sample.Left(10080, group.Pool, now);
             if (shortLeft is null && weekLeft is null) continue;
             var stale = !state.HasFreshReading(now);
             pools.Add(new(state.Kind, group.Pool ?? state.Kind.DefaultPool(),

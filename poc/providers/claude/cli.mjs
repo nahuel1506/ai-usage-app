@@ -276,76 +276,89 @@ export async function hasLocalClaudeCredentials(claudeHome) {
   }
 }
 
-function normalizeResetIso(raw) {
-  if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0) {
-    const ms = raw > 1e12 ? raw : raw * 1000;
-    return new Date(ms).toISOString();
-  }
-  if (typeof raw === 'string' && raw.trim()) {
-    const num = Number(raw);
-    if (Number.isFinite(num) && num > 0) return normalizeResetIso(num);
-    const parsed = Date.parse(raw);
-    if (Number.isFinite(parsed)) return new Date(parsed).toISOString();
-  }
-  return null;
+export function claudeTimestamp(raw) {
+  if (typeof raw !== 'string' && typeof raw !== 'number') return NaN;
+  const n = Number(raw);
+  const ms = Number.isFinite(n) ? (n > 1e12 ? n : n * 1000) : Date.parse(raw);
+  return ms > 0 && ms <= 8.64e15 ? ms : NaN;
 }
 
-export function parseClaudeRateLimits(payload, fallbackPlan = 'Claude', observedAtOverride = null) {
-  if (!payload || typeof payload !== 'object') return null;
-  const limits = payload.rate_limits ?? payload.rateLimits ?? payload;
-  if (!limits || typeof limits !== 'object') return null;
+const CLAUDE_WINDOWS = [
+  { key: 'five_hour', alt: 'fiveHour', minutes: 300, slot: 'primary' },
+  { key: 'seven_day', alt: 'sevenDay', minutes: 10080, slot: 'secondary' },
+];
 
-  const nowMs = Date.now();
-  const observedAt = normalizeResetIso(observedAtOverride ?? payload.observedAt ?? payload.timestamp) ?? new Date(nowMs).toISOString();
+// A captured payload is historical evidence even after its window has reset.
+// Only a caller processing a live payload may omit the capture time.
+export function parseClaudeRateLimits(payload, fallbackPlan = 'Claude',
+    capturedAt = payload?.observedAt ?? payload?.timestamp ?? Date.now()) {
+  const limits = payload?.rate_limits ?? payload?.rateLimits ?? payload;
+  const time = claudeTimestamp(capturedAt);
+  if (!limits || !Number.isFinite(time) || time > Date.now()) return null;
+
   const windows = [];
-
-  const specs = [
-    { key: 'five_hour', alt: 'fiveHour', minutes: 300, slot: 'primary' },
-    { key: 'seven_day', alt: 'sevenDay', minutes: 10080, slot: 'secondary' },
-  ];
-
-  for (const spec of specs) {
-    const entry = limits[spec.key] ?? limits[spec.alt];
-    if (!entry || typeof entry !== 'object') continue;
-    const rawPct = entry.used_percentage ?? entry.usedPercentage ?? entry.utilization;
-    if (typeof rawPct !== 'number' || !Number.isFinite(rawPct)) continue;
-    // Accept 0..100 (statusLine) or 0..1 fraction only if explicitly named remaining_fraction
-    const usedPercent = Math.max(0, Math.min(100, Number(rawPct.toFixed(4))));
-    const resetsAt = normalizeResetIso(entry.resets_at ?? entry.resetsAt ?? entry.reset_time);
-    // Drop expired windows that have already reset long ago
-    if (resetsAt && Date.parse(resetsAt) < nowMs - 60_000) continue;
+  for (const { key, alt, minutes, slot } of CLAUDE_WINDOWS) {
+    const entry = limits[key] ?? limits[alt];
+    const pct = entry?.used_percentage ?? entry?.usedPercentage ?? entry?.utilization;
+    if (!Number.isFinite(pct) || pct < 0 || pct > 100) continue;
+    const reset = entry.resets_at ?? entry.resetsAt ?? entry.reset_time;
+    const end = claudeTimestamp(reset);
+    if (!Number.isFinite(end) || end <= time) continue;
     windows.push({
-      pool: 'claude',
-      slot: spec.slot,
-      minutes: spec.minutes,
-      usedPercent,
-      resetsAt,
+      pool: 'claude', slot, minutes, usedPercent: Number(pct.toFixed(4)),
+      resetsAt: new Date(end).toISOString(),
     });
   }
 
   if (!windows.length) return null;
   return {
-    source: payload.source || 'claude-statusline',
-    observedAt,
+    source: 'claude-statusline',
+    observedAt: new Date(time).toISOString(),
     readMs: Number.isFinite(payload.readMs) ? payload.readMs : 0,
     plan: normalizeClaudePlan(payload.plan || fallbackPlan),
     windows,
   };
 }
 
+function activeWindow(window, time, now) {
+  return time <= now && Date.parse(window.resetsAt) > now && now - time <= 14 * 86_400_000;
+}
+
 export async function readClaudeStatusLineQuota(dataFolder, fallbackPlan = 'Claude') {
-  const path = join(dataFolder, STATUSLINE_QUOTA_FILENAME);
   try {
-    const raw = JSON.parse(await readFile(path, 'utf8'));
-    const sample = parseClaudeRateLimits(raw, fallbackPlan);
+    const raw = JSON.parse(await readFile(join(dataFolder, STATUSLINE_QUOTA_FILENAME), 'utf8'));
+    const sample = parseClaudeRateLimits(raw, fallbackPlan, raw?.observedAt ?? raw?.timestamp ?? null);
     if (!sample) return null;
-    // Ignore stale statusLine snapshots older than 14 days
-    const ageMs = Date.now() - Date.parse(sample.observedAt);
-    if (!Number.isFinite(ageMs) || ageMs > 14 * 86_400_000) return null;
-    return sample;
+    const time = Date.parse(sample.observedAt);
+    const now = Date.now();
+    sample.windows = sample.windows.filter(w => activeWindow(w, time, now));
+    return sample.windows.length ? sample : null;
   } catch {
     return null;
   }
+}
+
+export async function readLatestClaudeQuota(dataFolder, plan, snapshots = []) {
+  const bridge = await readClaudeStatusLineQuota(dataFolder, plan);
+  const bridgeTime = bridge ? Date.parse(bridge.observedAt) : -Infinity;
+  const now = Date.now();
+  let latest = bridgeTime;
+  const windows = new Map();
+  // One frame has one timestamp. Never give an older window the time of a newer event.
+  for (const snap of snapshots) {
+    if (snap.time <= bridgeTime || snap.time < latest || !activeWindow(snap, snap.time, now)) continue;
+    if (snap.time > latest) {
+      latest = snap.time;
+      windows.clear();
+    }
+    const { pool, slot, minutes, usedPercent, resetsAt } = snap;
+    windows.set(minutes, { pool, slot, minutes, usedPercent, resetsAt });
+  }
+  if (!windows.size) return bridge;
+  return {
+    source: 'claude-jsonl', observedAt: new Date(latest).toISOString(), readMs: 0, plan,
+    windows: [...windows.values()],
+  };
 }
 
 const CLAUDE_TIER_ORDER = { opus: 0, sonnet: 1, fable: 2, haiku: 3 };
