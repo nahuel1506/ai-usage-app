@@ -2,6 +2,7 @@
 // Pure, read-only parser independent of UI and attribution rules.
 
 import { loadAppConfig } from '../../shared/config.mjs';
+import { MAX_PROMPT_CHARS } from '../../shared/prompt-text.mjs';
 import { skillFromPath } from '../../shared/skill-usage.mjs';
 
 function readVarint(buf, pos) {
@@ -111,39 +112,45 @@ const EFFORT_TITLE = new Map([
   ['max', 'Max'], ['ultra', 'Ultra'],
 ]);
 
+export function splitModelVariant(variant) {
+  const separator = variant.lastIndexOf('-');
+  const suffix = variant.slice(separator + 1).toLowerCase();
+  return separator > 0 && EFFORT_TITLE.has(suffix)
+    ? { id: variant.slice(0, separator), effort: suffix }
+    : { id: variant, effort: null };
+}
+
 export function normalizeTranscriptModelName(rawModel) {
-  if (typeof rawModel !== 'string' || !rawModel.trim()) return null;
+  if (typeof rawModel !== 'string' || rawModel.length > 160 || !rawModel.trim()
+      || /[\u0000-\u001f\u007f<>]/.test(rawModel) || /^MODEL_M?\d+$/i.test(rawModel.trim())) return null;
   const trimmed = rawModel.trim();
   if (/\s/.test(trimmed)) return trimmed; // Already human-readable display label
-  let slug = trimmed.toLowerCase();
-  let effort = null;
-  const effortMatch = /-(minimal|low|medium|high|xhigh|max|ultra|none)$/.exec(slug);
-  if (effortMatch) {
-    effort = EFFORT_TITLE.get(effortMatch[1]) ?? null;
-    slug = slug.slice(0, -effortMatch[0].length);
-  }
-  slug = slug.replace(/-tiered$/, '');
-  const formatted = slug
+  const { id, effort } = splitModelVariant(trimmed.toLowerCase().replace(/-tiered$/, ''));
+  const formatted = id.replace(/-tiered$/, '')
     .replace(/^claude-(opus|sonnet|haiku)-(\d+)-(\d+)$/, (_, fam, maj, min) =>
       `Claude ${fam[0].toUpperCase()}${fam.slice(1)} ${maj}.${min}`)
     .replace(/^gemini-(\d+(?:\.\d+)?)-([a-z]+)$/, (_, ver, name) =>
       `Gemini ${ver} ${name[0].toUpperCase()}${name.slice(1)}`)
     .replace(/^gemini-pro-orchestrator(?:-(.+))?$/, (_, kind) =>
       kind ? `Orchestrator (${kind[0].toUpperCase()}${kind.slice(1)})` : 'Orchestrator (Carbon)');
-  return effort ? `${formatted} (${effort})` : formatted;
+  return effort ? `${formatted} (${EFFORT_TITLE.get(effort)})` : formatted;
 }
 
-export function splitModelAndEffort(displayLabel) {
+export function splitModelAndEffort(displayLabel, variantEffort = null) {
   if (typeof displayLabel !== 'string' || !displayLabel.trim()) return { model: null, effort: null };
   const trimmed = displayLabel.trim();
-  const match = /^(.+?)\s*\((None|Minimal|Low|Medium|High|XHigh|Max|Ultra)\)$/i.exec(trimmed);
-  if (!match) return { model: trimmed, effort: null };
-  return { model: match[1].trim(), effort: match[2].toLowerCase() };
+  const match = /^(.+?)(?:\s*\(([a-z]+)\)|\s+([a-z]+))$/i.exec(trimmed);
+  const suffix = (match?.[2] ?? match?.[3])?.toLowerCase();
+  // Bare "Max" and "Ultra" can be part of the model name. Require confirmation
+  // from the executable id, or the explicit parenthesized form in the log.
+  if (!EFFORT_TITLE.has(suffix) || (match[3] && suffix !== variantEffort && !/^(minimal|low|medium|high|xhigh)$/.test(suffix)))
+    return { model: trimmed, effort: null };
+  return { model: match[1].trim(), effort: suffix };
 }
 
-export function modelLabelFromEnum(enumNumber, dynamicMap = null) {
+export function modelLabelFromEnum(enumNumber) {
   if (!Number.isSafeInteger(enumNumber) || enumNumber <= 0) return null;
-  const known = dynamicMap?.get(enumNumber) ?? KNOWN_MODELS.get(enumNumber);
+  const known = KNOWN_MODELS.get(enumNumber);
   if (known) return known;
   if (enumNumber >= 1000 && enumNumber < 2000) return `MODEL_M${enumNumber - 1000}`;
   return `MODEL_${enumNumber}`;
@@ -281,7 +288,9 @@ export function parseStepMetadata(blob, checkSkill = false) {
   };
 }
 
-export function parseUserText(stepPayloadBlob, maxBytes = 12000) {
+// UTF-8 takes at most three bytes per UTF-16 code unit. Keep one extra
+// unit so the shared message builder can flag a truncated prompt.
+export function parseUserText(stepPayloadBlob, maxBytes = (MAX_PROMPT_CHARS + 1) * 3) {
   const top = decodeFields(stepPayloadBlob);
   if (!top) return undefined;
   const f19 = top.find(item => item.field === 19 && item.wire === 2);
@@ -292,9 +301,7 @@ export function parseUserText(stepPayloadBlob, maxBytes = 12000) {
   if (!textBuf) return undefined;
   const raw = decodeUtf8(textBuf, maxBytes);
   if (!raw) return undefined;
-  const trimmed = raw.trim();
-  if (!trimmed) return undefined;
-  return trimmed.length > 8000 ? trimmed.slice(0, 8000).trimEnd() + '…' : trimmed;
+  return textBuf.length > maxBytes ? raw : raw.trim() || undefined;
 }
 
 export function parseUserPreview(stepPayloadBlob) {

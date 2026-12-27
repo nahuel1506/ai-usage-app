@@ -2,7 +2,7 @@ namespace QuotaLab.Modules.Pricing;
 
 internal sealed record PlanComparison(decimal ExtraPercent, decimal? Target)
 {
-    internal static double MonthlyPrice(IReadOnlyDictionary<string, double> prices, string planKey, double fallback) =>
+    internal static double? MonthlyPrice(IReadOnlyDictionary<string, double> prices, string planKey, double? fallback) =>
         prices.TryGetValue(planKey, out var value) ? value : fallback;
 
     // Equal monthly cost per successful task at the same quality.

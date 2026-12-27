@@ -80,11 +80,15 @@ let externalUpdatedAt = null;
 const tariffCache = new Map();
 const MAX_TARIFF_CACHE = 512;
 
+function validRate(value) {
+  return Number.isFinite(value) && value >= 0;
+}
+
 export function applyExternalPricing(cachePayload) {
-  if (!cachePayload?.models || typeof cachePayload.models !== 'object') return 0;
+  if (!cachePayload?.models || typeof cachePayload.models !== 'object' || Array.isArray(cachePayload.models)) return 0;
   const next = new Map();
   for (const [key, entry] of Object.entries(cachePayload.models)) {
-    if (entry?.standard && typeof entry.standard.input === 'number' && typeof entry.standard.output === 'number') {
+    if (validRate(entry?.standard?.input) && validRate(entry.standard.output)) {
       next.set(key.toLowerCase(), entry);
     }
   }
@@ -137,6 +141,12 @@ export function resolveTariff(modelName, timestampMs = Date.now()) {
     const slug = lower.replace(/[\s_]+/g, '-');
     const stripped = base.toLowerCase().replace(/[\s_]+/g, '-');
     resolved = externalCatalog.get(slug) ?? externalCatalog.get(stripped) ?? externalCatalog.get(lower) ?? null;
+    // Claude may expose the same release as "Claude Tier X.Y" or "claude-tier-X-Y".
+    // Never relax the version, tier or suffix (e.g. preview).
+    if (!resolved && /^claude-[a-z][a-z0-9]*-\d+[.-]\d+$/.test(stripped)) {
+      const alias = stripped.includes('.') ? stripped.replace('.', '-') : stripped.replace(/-(\d+)$/, '.$1');
+      resolved = externalCatalog.get(alias) ?? null;
+    }
   }
   if (tariffCache.size >= MAX_TARIFF_CACHE) tariffCache.clear();
   tariffCache.set(cacheKey, resolved);
@@ -166,10 +176,9 @@ export function priceRequest(usage, modelName, options = {}) {
   const isLongContext = Boolean(!options.forceStandardRates && tariff.longContext && contextTokens > tariff.longContext.threshold);
   const rates = isLongContext ? tariff.longContext : tariff.standard;
   const hour = usage.cache_write_1h_input_tokens ?? 0;
-  const valid = n => Number.isFinite(n) && n >= 0;
-  if (!valid(rates.input) || !valid(rates.output) || (cacheRead && !valid(rates.cacheRead)) ||
-      (cacheWrite && !valid(rates.cacheWrite)) || !Number.isSafeInteger(hour) || hour < 0 || hour > cacheWrite ||
-      (hour && !valid(rates.cacheWrite1h))) {
+  if (!validRate(rates.input) || !validRate(rates.output) || (cacheRead && !validRate(rates.cacheRead)) ||
+      (cacheWrite && !validRate(rates.cacheWrite)) || !Number.isSafeInteger(hour) || hour < 0 || hour > cacheWrite ||
+      (hour && !validRate(rates.cacheWrite1h))) {
     return { available: false, sku: tariff.sku, reason: 'incomplete-pricing' };
   }
 
@@ -226,9 +235,13 @@ export function aggregateCosts(pricedRequests, composition = null) {
   let totalInputPool = 0;
   let totalCacheRead = 0;
   const sources = new Set();
+  let missingReasons;
 
   for (const item of pricedRequests) {
-    if (!item?.available) continue;
+    if (!item?.available) {
+      if (item?.reason) (missingReasons ??= new Set()).add(item.reason);
+      continue;
+    }
     pricedCount++;
     usd += item.usd;
     cacheSavingsUsd += item.cacheSavingsUsd ?? 0;
@@ -258,6 +271,7 @@ export function aggregateCosts(pricedRequests, composition = null) {
     cacheHitRatePct,
     pricedRequests: pricedCount,
     totalRequests: pricedRequests.length,
+    ...(missingReasons && { missingReasons: [...missingReasons] }),
     longContextRequests: longContextCount,
     maxContextTokens,
     breakdown: {

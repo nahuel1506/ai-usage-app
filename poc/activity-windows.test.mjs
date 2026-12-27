@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { quotaExplorer } from './analytics/quota-explorer.mjs';
 import { analyticsSummary, prepareQuotaReport, interactionSummary } from './analytics/report.mjs';
-import { sessionQuotaHistory } from './analytics/interaction-quota.mjs';
+import { quotaObservations, quotaWindowHistory, sessionQuotaHistory } from './analytics/interaction-quota.mjs';
 
 const row = (reference, deltaPp, status = 'observed') => ({ reference, deltaPp, status });
 const block = (start, end, records, pool = 'codex') => ({
@@ -18,6 +18,34 @@ function weekAndChat(records, blocks) {
   const week = quotaHierarchy.find(w => w.hasOfficialWeek);
   return { week, chat: week.weeklyProjects[0].chats[0] };
 }
+
+test('el historial conserva el pico de la cuenta y marca un reinicio anticipado observado entre lecturas', () => {
+  const reset = Date.parse('2026-12-26T22:33:12Z');
+  const week = 7 * 86400000;
+  function periods(previousDeadline, plan = 'lite', gap = 5000) {
+    const sample = (time, usedPercent, deadline, source, plan) => ({
+      time, usedPercent, resetsAt: new Date(deadline).toISOString(), source, plan,
+      scope: 'same', minutes: 10080, pool: 'codex',
+    });
+    const history = { turns: new Map(), requests: new Map(), snapshots: [
+      sample(reset - 3600000, 60, previousDeadline, 'app-server', 'lite'),
+      sample(reset - gap, 65, previousDeadline, 'rollout', 'lite'),
+      sample(reset, 0, reset + week, 'rollout', plan),
+      sample(reset + 600000, 18, reset + week, 'app-server', plan),
+    ] };
+    const until = reset + 900000;
+    const windows = quotaWindowHistory(quotaObservations(history, [], until), [], history, until);
+    return quotaExplorer(windows, new Map(), reset - week, until).quotaHierarchy;
+  }
+  const [current, previous] = periods(reset + 5 * 86400000);
+  assert.equal(current.usedPct, 18);
+  assert.equal(previous.usedPct, 65);
+  assert.equal(previous.earlyResetObservedAt, new Date(reset).toISOString());
+  assert.equal(current.earlyResetObservedAt, undefined);
+  assert.equal(periods(reset)[1].earlyResetObservedAt, undefined);
+  assert.equal(periods(reset + 5 * 86400000, 'other')[1].earlyResetObservedAt, undefined);
+  assert.equal(periods(reset + 5 * 86400000, 'lite', 600000)[1].earlyResetObservedAt, undefined);
+});
 
 test('Actividad conserva duración y baja de 5 h por prompt sin sumar ventanas en la semana', () => {
   const { week, chat } = weekAndChat([row('a', 1), row('b', 2)], [
@@ -121,6 +149,8 @@ test('un prompt que cruza un reinicio solo cuenta las llamadas de cada tramo y c
   const weekly = week.weeklyProjects[0].chats[0].items[0];
   assert.deepEqual(weekly.skills, chat.turns[0].skills);
   assert.equal(weekly.apiCost.usd, chat.turns[0].apiCost.usd);
+  assert.ok(weekly.apiCost.breakdown?.inputUsd > 0);
+  assert.deepEqual(weekly.apiCost.breakdown, chat.turns[0].apiCost.breakdown);
   assert.deepEqual([weekly.steps, weekly.tokenSamples, weekly.tokens], [3, 2, 3700]);
   assert.equal(chat.sessionQuotaHistory.weeks[0].turns[0].usage, undefined);
   const items = week.blocks5h.map(b => b.projects[0].chats[0].items[0]);
@@ -129,7 +159,10 @@ test('un prompt que cruza un reinicio solo cuenta las llamadas de cada tramo y c
   assert.equal(Number(items.reduce((n, i) => n + i.apiCost.usd, 0).toFixed(6)), weekly.apiCost.usd);
   for (const [index, item] of items.entries()) {
     const usage = chat.sessionQuotaHistory.blocks[index].short.turns[0].usage;
-    assert.deepEqual(item.apiCost, { usd: usage.apiCost.usd, pricedRequests: 1, totalRequests: item.steps });
+    const missing = index === 0 ? { missingReasons: ['unpriced-model'] } : {};
+    assert.deepEqual(item.apiCost, { usd: usage.apiCost.usd, pricedRequests: 1, totalRequests: item.steps,
+      breakdown: usage.apiCost.breakdown, ...missing });
+    assert.deepEqual(usage.apiCost.missingReasons, missing.missingReasons);
     assert.equal(usage.tokensObserved, item.tokens);
     assert.ok(usage.apiCost.breakdown.inputUsd > 0);
     assert.equal(item.effort, 'high');

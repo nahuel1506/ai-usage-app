@@ -100,7 +100,7 @@
                     <TextBlock x:Name="ContextLine" FontWeight="SemiBold" TextWrapping="Wrap"/>
                     <TextBlock x:Name="Evidence" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,4,0,12"/>
                     <Border Style="{StaticResource TableFrame}">
-                        <DataGrid x:Name="Scores" Style="{StaticResource ChatQuotaGrid}" MaxHeight="384" RowHeight="50" FrozenColumnCount="1"
+                        <DataGrid x:Name="Scores" Style="{StaticResource ChatQuotaGrid}" MaxHeight="384" RowHeight="NaN" MinRowHeight="50" FrozenColumnCount="1"
                                   ScrollViewer.HorizontalScrollBarVisibility="Auto" ScrollViewer.VerticalScrollBarVisibility="Auto"
                                   AutomationProperties.Name="Resultados comparables por modelo y esfuerzo">
                             <DataGrid.Columns>
@@ -109,7 +109,7 @@
                                 <DataGridTemplateColumn.CellTemplate>
                                     <DataTemplate>
                                         <StackPanel VerticalAlignment="Center" ToolTip="{Binding Note}">
-                                            <TextBlock Text="{Binding Model}" Style="{StaticResource Cell}"/>
+                                            <local:ModelMetadata Model="{Binding Model}" Effort="{Binding Effort}" IsEmphasized="True"/>
                                             <TextBlock Text="{Binding Sample}" Style="{StaticResource Hint}"/>
                                         </StackPanel>
                                     </DataTemplate>
@@ -148,7 +148,7 @@
                                     </DataTemplate>
                                 </DataGridTemplateColumn.CellTemplate>
                             </DataGridTemplateColumn>
-                            <DataGridTextColumn Header="Tiempo" Binding="{Binding Duration}" Width="0.8*" MinWidth="78" ElementStyle="{StaticResource Value}"/>
+                            <DataGridTextColumn Header="Tiempo" local:Ui.HeaderIcon="{StaticResource IconTimerGeo}" Binding="{Binding Duration}" Width="0.8*" MinWidth="78" ElementStyle="{StaticResource Value}"/>
                         </DataGrid.Columns>
                         </DataGrid>
                     </Border>

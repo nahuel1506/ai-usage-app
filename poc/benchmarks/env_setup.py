@@ -292,19 +292,52 @@ def prepend_runtime_paths(
     return added
 
 
+def explicit_effort(effort: str) -> bool:
+    """Keep automatic catalog choices out of model-specific CLI flags."""
+    return bool(effort) and effort not in ("default", "unspecified")
+
+
+def lab_executable(provider: str, model: str, effort: str, binary: str | None) -> Path:
+    """Check the shared input contract before applying each lab mode's path and tool policy."""
+    if (provider not in ("Codex", "Claude", "Antigravity")
+            or not re.fullmatch(r"[\w][\w./:+ -]{0,160}", model)
+            or not re.fullmatch(r"[a-zA-Z0-9_]{0,30}", effort)):
+        raise ValueError("Modelo o esfuerzo inválido.")
+    executable = Path(binary or "")
+    if not executable.is_absolute() or not executable.is_file():
+        raise ValueError(f"Revisá la instalación de {provider} y la ruta de su ejecutable.")
+    return executable
+
+
+def native_agent_env(
+    bm_cfg: dict,
+    cache_dir: Path | None,
+    *,
+    python_bin: str | None,
+    node_bin: str | None,
+) -> dict[str, str]:
+    """Apply the same isolation and runtime search path to all native CLIs."""
+    env = dict(os.environ)
+    _strip_sensitive_agent_env(env, bm_cfg)
+    if cache_dir is not None:
+        configure_isolated_tool_caches(env, cache_dir)
+    prepend_runtime_paths(env, python_bin=python_bin, node_bin=node_bin)
+    return env
+
+
 def _preflight_runtime(runtime: str, python_bin: str | None, node_bin: str | None) -> None:
     """Fast 0-token verification that the required task runtime executes cleanly before invoking any LLM."""
     if runtime == "python":
         exe = python_bin or shutil.which("python")
         if not exe:
-            raise RuntimeError("Falta Python 3 para ejecutar esta tarea. Instalalo desde Pruebas o Configuración → Entornos y dependencias.")
+            raise RuntimeError("Falta Python 3 para ejecutar esta tarea. Instalalo desde Configuración → Agentes.")
         res = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=10, creationflags=0x08000000)
         if res.returncode != 0:
             raise RuntimeError(f"Python ({exe}) falló en la comprobación previa (--version).")
     elif runtime == "node":
         exe = node_bin or shutil.which("node")
         if not exe:
-            raise RuntimeError("Falta Node.js para ejecutar esta tarea. Instalalo desde Pruebas o Configuración → Entornos y dependencias.")
+            raise RuntimeError("Falta Node.js para ejecutar esta tarea. Instalalo desde Configuración → Agentes.")
         res = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=10, creationflags=0x08000000)
         if res.returncode != 0:
             raise RuntimeError(f"Node.js ({exe}) falló en la comprobación previa (--version).")

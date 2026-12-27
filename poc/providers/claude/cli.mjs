@@ -5,6 +5,7 @@ import { execFile } from 'node:child_process';
 import { access, open, readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
+import { mapConcurrent } from '../../shared/async.mjs';
 import { expandEnvPath, loadAppConfig } from '../../shared/config.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -479,56 +480,47 @@ async function discoverPricingCacheClaudeModels(dataFolder, baselineByTier) {
 }
 
 async function discoverLocalClaudeModels(claudeHome, env = process.env) {
-  const rawCandidates = [];
-  if (typeof env?.ANTHROPIC_MODEL === 'string' && env.ANTHROPIC_MODEL.trim()) {
-    rawCandidates.push(env.ANTHROPIC_MODEL.trim());
+  const unique = new Map();
+  function add(raw, source) {
+    const model = parseClaudeModelId(raw, { allowCustomTier: true });
+    if (model) unique.set(model.id, { ...model, source });
   }
+  add(env?.ANTHROPIC_MODEL, 'configured');
 
   if (claudeHome && typeof claudeHome === 'string') {
     try {
       const settings = JSON.parse(await readFile(join(claudeHome, 'settings.json'), 'utf8'));
-      if (typeof settings?.model === 'string' && settings.model.trim()) {
-        rawCandidates.push(settings.model.trim());
-      }
+      add(settings?.model, 'configured');
     } catch { /* missing or unreadable settings.json */ }
 
     try {
       const projectsRoot = join(claudeHome, 'projects');
       const projectEntries = await readdir(projectsRoot, { withFileTypes: true });
-      const files = [];
-      for (const entry of projectEntries.slice(0, 32)) {
-        if (!entry.isDirectory()) continue;
-        const projPath = join(projectsRoot, entry.name);
-        let children;
-        try { children = await readdir(projPath, { withFileTypes: true }); } catch { continue; }
-        for (const child of children) {
-          if (!child.isFile() || !child.name.endsWith('.jsonl')) continue;
-          const full = join(projPath, child.name);
-          try {
-            const info = await stat(full);
-            files.push({ full, mtimeMs: info.mtimeMs });
-          } catch { /* ignore disappearing files */ }
-        }
-      }
-      files.sort((a, b) => b.mtimeMs - a.mtimeMs);
-      const modelRe = /"model"\s*:\s*"([^"\r\n]{3,90})"/g;
-      for (const file of files.slice(0, SESSION_MODEL_MAX_FILES)) {
-        const tail = await readTailUtf8(file.full);
-        if (!tail) continue;
-        modelRe.lastIndex = 0;
-        let match;
-        while ((match = modelRe.exec(tail)) !== null) {
-          rawCandidates.push(match[1]);
+      const folders = projectEntries.filter(entry => entry.isDirectory());
+      const candidates = await mapConcurrent(folders, 6, async entry => {
+        const folder = join(projectsRoot, entry.name);
+        try {
+          const children = await readdir(folder, { withFileTypes: true });
+          return children.filter(child => child.isFile() && child.name.endsWith('.jsonl')).map(child => join(folder, child.name));
+        } catch { return []; }
+      });
+      const files = await mapConcurrent(candidates.flat(), 12, async full => {
+        try { return { full, mtimeMs: (await stat(full)).mtimeMs }; } catch { return null; }
+      });
+      const recent = files.filter(Boolean).sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, SESSION_MODEL_MAX_FILES);
+      const tails = await Promise.all(recent.map(file => readTailUtf8(file.full)));
+      for (const tail of tails) {
+        for (const line of tail.split('\n')) {
+          if (!line.includes('"model"')) continue;
+          let row;
+          try { row = JSON.parse(line); } catch { continue; } // The tail can start or end mid-record.
+          if (row?.type === 'assistant' && typeof row.message?.model === 'string')
+            add(row.message.model, 'local');
         }
       }
     } catch { /* no local Claude projects folder yet */ }
   }
 
-  const unique = new Map();
-  for (const raw of rawCandidates) {
-    const parsed = parseClaudeModelId(raw, { allowCustomTier: true });
-    if (parsed && !unique.has(parsed.id)) unique.set(parsed.id, parsed);
-  }
   return [...unique.values()];
 }
 
@@ -553,7 +545,7 @@ export async function discoverClaudeModels({ dataFolder = null, claudeHome = nul
 
   for (const entry of readClaudeModels()) {
     const key = entry.id.toLowerCase();
-    byId.set(key, entry);
+    byId.set(key, { ...entry, source: 'configured' });
     const parsed = parseClaudeModelId(entry.id, { allowCustomTier: true });
     if (parsed) {
       const prev = baselineByTier.get(parsed.tier);
@@ -566,12 +558,15 @@ export async function discoverClaudeModels({ dataFolder = null, claudeHome = nul
     discoverLocalClaudeModels(claudeHome, env),
   ]);
 
-  for (const candidate of [...fromPricing, ...fromLocal]) {
+  for (const candidate of [...fromLocal, ...fromPricing]) {
     const key = candidate.id.toLowerCase();
-    if (!byId.has(key)) {
-      const normalized = normalizeModelEntry(candidate);
-      if (normalized) byId.set(key, normalized);
+    const existing = byId.get(key);
+    if (existing) {
+      if (candidate.source === 'local') existing.source = 'local';
+      continue;
     }
+    const normalized = normalizeModelEntry(candidate);
+    if (normalized) byId.set(key, { ...normalized, source: candidate.source ?? 'pricing' });
   }
 
   return sortClaudeModels([...byId.values()]);

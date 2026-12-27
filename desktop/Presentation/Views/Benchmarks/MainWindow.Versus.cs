@@ -1,20 +1,11 @@
-using System.ComponentModel;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Data;
-using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Shapes;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
-using QuotaLab.Modules.Benchmarks.Execution;
 using QuotaLab.Modules.Benchmarks.Storage;
-using QuotaLab.Presentation.Charts;
-using QuotaLab.Presentation.Shared;
 using QuotaLab.Presentation.Views.Benchmarks;
-using static QuotaLab.Core.Formatting.Formatters;
 using SkillMode = QuotaLab.Modules.Benchmarks.Domain.BenchmarkSkillMode;
 
 namespace QuotaLab;
@@ -46,33 +37,24 @@ public partial class MainWindow
     private sealed record VersusProviderChoice(ProviderKind Provider, string Label, string IconKey);
     private sealed record VersusModelChoice(string Model, string Label, string IconKey);
 
-    private readonly List<VersusSlotState> versusSlots = [new()];
+    private readonly List<VersusSlotState> versusSlots = [];
     private readonly Dictionary<ProviderKind, BenchmarkModelOption[]> versusLiveCatalogs = [];
     private VersusOption[] versusOptions = [];
     private VersusOption[] renderedPickerOptions = [];
     private string[] renderedPickerSignatures = [];
     private bool pickersWereLocked;
     private bool pickersWereLoading;
-    private VersusRaceSummary[] versusRaces = [];
-    private VersusContenderSnapshot[] currentVersusSnapshots = [];
-    private string? selectedVersusBatchId;
-    private string? plannedBatchId;
-    private PlannedTrial[] plannedTrials = [];
-    private bool requestedVersusCatalogs;
-    private bool loadingVersusCatalogs;
-    private bool updatingVersusFilters;
-
     private bool IsVersusVisible => BenchmarksPanel.RunningTab;
 
     private bool AnySlotUsesSkills => versusSlots.Any(s => s.SkillPaths.Count > 0);
 
-    private (VersusSlotState Slot, VersusOption Option)[] ConfiguredVersusSlotEntries(bool includeHistory = false)
+    private (VersusSlotState Slot, VersusOption Option)[] ConfiguredVersusSlotEntries()
     {
         var list = new List<(VersusSlotState, VersusOption)>();
         foreach (var slot in versusSlots)
         {
             var opt = versusOptions.FirstOrDefault(option =>
-                (includeHistory || (option.VariantId is not null && CanRunProvider(option.Provider)))
+                option.VariantId is not null && CanRunProvider(option.Provider)
                 && option.Key.Equals(slot.OptionKey, StringComparison.OrdinalIgnoreCase));
             if (opt is not null) list.Add((slot, opt));
         }
@@ -82,33 +64,18 @@ public partial class MainWindow
     private void SelectBenchmarkTab(object sender, SelectionChangedEventArgs e)
     {
         if (MountedBenchmarks is not { } view || !ReferenceEquals(e.OriginalSource, view.BenchmarksTabControl)) return;
-        if (!view.BmRunTab.IsSelected) preparedExperiment = null;
+        if (!view.BmRunTab.IsSelected)
+        {
+            preparedExperiment = null;
+            pendingProjectChoices = null;
+        }
         UpdateBenchmarkBadge();
         if (!IsLoaded || activePage != "benchmarks") return;
         RenderBenchmarkWorkspace();
         _ = Dispatcher.InvokeAsync(RedrawActiveCharts, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
-    private string[] lastSuiteBatchIds = [];
     private string[] resultBatchIds = [];
-
-    private void JumpToBenchmarkResultsTab(object sender, RoutedEventArgs e)
-    {
-        // Un lote puede incluir varias tareas. Mantener la selección concreta, no todas las corridas de esas tareas.
-        ResetResultFilters(imported: false);
-        resultBatchIds = ReferenceEquals(sender, RunUi.BenchmarkFinishedButton) ? lastSuiteBatchIds
-            : selectedVersusBatchId is { } id ? [id] : [];
-        ResultsUi.AnalysisTabs.SelectedItem = ResultsUi.MatrixTab;
-        BenchmarksUi.BenchmarksTabControl.SelectedItem = BenchmarksUi.BmResultsTab;
-        BenchmarksUi.BenchmarkResultsScroll.ScrollToTop();
-    }
-
-    private void SelectVersusRace(object sender, SelectionChangedEventArgs e)
-    {
-        if (updatingVersusFilters || RunUi.VersusRacePicker.SelectedItem is not VersusRaceSummary race) return;
-        selectedVersusBatchId = race.BatchId;
-        RenderVersus();
-    }
 
     private VersusOption? NextContender(VersusOption[] options)
     {
@@ -117,7 +84,8 @@ public partial class MainWindow
         var models = options.Where(o => versusSlots.Any(s => o.Key == s.OptionKey))
             .Select(o => (o.Provider, o.Model)).ToHashSet();
         return options.Where(o => !used.Contains(o.Key))
-            .OrderBy(o => models.Contains((o.Provider, o.Model)))
+            .OrderBy(o => o.PriceOnly)
+            .ThenBy(o => models.Contains((o.Provider, o.Model)))
             .ThenBy(o => versusSlots.Any(s => s.OptionKey == o.Key))
             .FirstOrDefault();
     }
@@ -138,8 +106,7 @@ public partial class MainWindow
         if (benchmarkSuiteRunning || versusSlots.Count >= VersusEngine.SlotLetters.Length) return;
         if (NextContender(RunnableOptions()) is not { } next) return;
         versusSlots.Add(new VersusSlotState { OptionKey = next.Key });
-        SaveBenchmarkPreferences();
-        RenderVersus();
+        CommitModelSelection();
     }
 
     private void AddEffortVariant(int index)
@@ -160,14 +127,13 @@ public partial class MainWindow
             var existing = versusSlots.Where(s => s.OptionKey == src.OptionKey).ToArray();
             var sets = existing.Select(s => s.SkillPaths.ToArray()).ToList();
             if (existing.Any(s => s.CompareAB)) sets.Add([]);
-            var paths = SkillPickerDialog.PickVariant(this, active.Model, AvailableBenchmarkSkills(), sets.ToArray());
+            var paths = SkillPickerDialog.PickVariant(this, active.Model, AvailableBenchmarkSkills().Values.ToArray(), sets.ToArray());
             if (paths == null) return;
             clone.OptionKey = src.OptionKey;
             clone.SetSkills(paths);
         }
         versusSlots.Insert(index + 1, clone);
-        SaveBenchmarkPreferences();
-        RenderVersus();
+        CommitModelSelection();
     }
 
     private VersusOption[] BaseEffortOptions()
@@ -186,7 +152,7 @@ public partial class MainWindow
 
     private void SweepBaseModelEfforts(object sender, RoutedEventArgs e)
     {
-        if (benchmarkSuiteRunning || loadingVersusCatalogs) return;
+        if (benchmarkSuiteRunning || LoadingVersusCatalogs) return;
         var sameModelEfforts = BaseEffortOptions();
         if (sameModelEfforts.Length <= 1) return;
         var baseSkills = versusSlots.Count > 0 ? versusSlots[0].SkillPaths.ToArray() : [];
@@ -198,8 +164,7 @@ public partial class MainWindow
             next.SetSkills(baseSkills, baseCompare);
             versusSlots.Add(next);
         }
-        SaveBenchmarkPreferences();
-        RenderVersus();
+        CommitModelSelection();
     }
 
     private void ResetVersusSlots(object sender, RoutedEventArgs e)
@@ -208,140 +173,36 @@ public partial class MainWindow
         var first = versusSlots[0];
         versusSlots.Clear();
         versusSlots.Add(first);
-        SaveBenchmarkPreferences();
-        RenderVersus();
+        CommitModelSelection();
     }
 
-    private bool CanRunProvider(ProviderKind kind) => kind switch
-    {
-        ProviderKind.Codex => providers[kind].Detected && detectedCodexPath is not null,
-        ProviderKind.Antigravity => providers[kind].Detected && agyAvailable,
-        ProviderKind.ClaudeCode => providers[kind].Detected && detectedClaudePath is not null,
-        _ => false,
-    };
-
-    private async Task EnsureVersusCatalogsAsync(bool reload = false)
-    {
-        if (benchmarkSuiteRunning || loadingVersusCatalogs || (requestedVersusCatalogs && !reload)) return;
-        requestedVersusCatalogs = true;
-        loadingVersusCatalogs = true;
-        UpdateBenchmarkControls();
-        try
-        {
-            var fetches = DetectedProviders().Select(state => state.Kind).Where(CanRunProvider).Select(async kind =>
-                (kind, options: Ui.ParseModelCatalog(await BenchmarkExecutionService.ReadProviderAsync(kind, models: true, GetOrCreateCollector))));
-            foreach (var (kind, options) in await Task.WhenAll(fetches))
-                versusLiveCatalogs[kind] = options;
-        }
-        finally
-        {
-            loadingVersusCatalogs = false;
-            if (IsVersusVisible) RenderVersus();
-            else UpdateBenchmarkControls();
-        }
-    }
+    private bool CanRunProvider(ProviderKind kind) =>
+        providers[kind] is { Detected: true, ReaderAvailable: true };
 
     private void RenderVersus()
     {
         if (RunUi.VersusPickersGrid is null || !IsVersusVisible) return;
         _ = EnsureVersusCatalogsAsync();
 
-        BenchmarkRun[] runs;
-        try { runs = BenchmarkStore.ReadResultScopes().Local; }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or JsonException)
-        {
-            RunUi.VersusRaceEmptyHint.Visibility = Visibility.Visible;
-            RunUi.BenchmarkBatchDetails.Visibility = Visibility.Visible;
-            RunUi.VersusRaceEmptyHint.Text = "No se pudo leer el registro de pruebas.";
-            RunUi.VersusResultsBody.Visibility = Visibility.Collapsed;
-            return;
-        }
-        _ = EnsureBenchmarkApiCostsAsync(runs);
+        // RenderBenchmarks ya obtuvo una instantánea local al entrar o cambiar el historial.
+        var runs = estimateHistory;
         var analyticsMap = AnalyticsByProvider();
-        var weeklyCal = BenchmarkWeeklyCalibration.BuildMap(runs.Where(IsCurrentBenchmark), analyticsMap, providers[ProviderKind.Codex].AccountScope);
-
         versusOptions = VersusEngine.CollectOptions(analyticsMap, runs, versusLiveCatalogs);
         var available = RunnableOptions();
-        if (available.Length > 0)
+        if (!LoadingVersusCatalogs)
         {
             TryRestoreSavedVersusSlots(available);
-            var used = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (var slot in versusSlots)
-            {
-                if (available.Any(o => o.Key.Equals(slot.OptionKey, StringComparison.OrdinalIgnoreCase)))
-                {
-                    used.Add(slot.OptionKey!);
-                    continue;
-                }
-
-                var candidate = available.OrderBy(o => used.Contains(o.Key))
-                    .ThenByDescending(o => o.VariantId is not null)
-                    .ThenByDescending(o => o.Provider == Current.Kind)
-                    .ThenByDescending(o => o.EffortRaw == "medium")
-                    .First();
-                slot.OptionKey = candidate.Key;
-                used.Add(candidate.Key);
-            }
+            RestoreProjectChoices(available);
+            ApplyPreparedExperiment(available);
         }
-        if (!loadingVersusCatalogs) ApplyPreparedExperiment(available);
+        var hint = RunUi.ModelCatalogHint;
+        hint.Text = LoadingVersusCatalogs ? "" : available.Length == 0
+            ? (catalogNotice.Length == 0 ? "No hay modelos disponibles. Revisá la conexión de tus agentes y actualizá el catálogo." : catalogNotice)
+            : versusSlots.Any(s => !available.Any(o => o.Key.Equals(s.OptionKey, StringComparison.OrdinalIgnoreCase)))
+                ? "Falta un modelo de tu selección. Actualizá el catálogo o elegí una configuración disponible."
+                : catalogNotice;
+        hint.Visibility = VisibleWhen(hint.Text.Length > 0);
         RenderVersusContenderPickers(available);
-
-        versusRaces = VersusEngine.CollectRaces(runs);
-        var selectedRace = versusRaces.FirstOrDefault(r => r.BatchId == selectedVersusBatchId);
-        var preparingBatch = benchmarkSuiteRunning && selectedVersusBatchId == plannedBatchId;
-        if (selectedRace is null && !preparingBatch)
-        {
-            selectedRace = versusRaces.FirstOrDefault();
-            selectedVersusBatchId = selectedRace?.BatchId;
-        }
-
-        updatingVersusFilters = true;
-        try
-        {
-            RunUi.VersusRacePicker.ItemsSource = versusRaces;
-            RunUi.VersusRacePicker.SelectedItem = selectedRace;
-            RunUi.VersusRacePicker.IsEnabled = !benchmarkSuiteRunning;
-            RunUi.VersusRacePicker.Visibility = selectedRace is not null ? Visibility.Visible : Visibility.Collapsed;
-            RunUi.VersusRaceEmptyHint.Visibility = selectedRace is null ? Visibility.Visible : Visibility.Collapsed;
-            RunUi.VersusRaceEmptyHint.Text = preparingBatch
-                ? "Preparando la prueba…"
-                : "Todavía no hay lotes ejecutados.";
-        }
-        finally { updatingVersusFilters = false; }
-
-        var cases = GetRaceCases(selectedRace);
-        IReadOnlyList<BenchmarkRun> scopeRuns = selectedRace?.Runs ?? [];
-        currentVersusSnapshots = cases.Select(entry => VersusEngine.BuildSnapshot(
-            entry.Slot, entry.Option, scopeRuns, null,
-            entry.WithSkills.HasValue ? (entry.WithSkills.Value ? "Con skills" : "Sin skills") : "Todas",
-            showSkillCondition: entry.WithSkills.HasValue, plannedRuns: entry.PlannedRuns,
-            apiCosts: benchmarkApiCosts, weeklyCalibration: weeklyCal)).ToArray();
-
-        var showResults = currentVersusSnapshots.Length > 0;
-        var hasCompleted = currentVersusSnapshots.Any(s => s.LatestRun is { RunStatus: not BenchmarkRun.Running });
-        RunUi.VersusResultsBody.Visibility = VisibleWhen(showResults);
-        RunUi.VersusBestLegend.Visibility = VisibleWhen(showResults && currentVersusSnapshots.Length > 1);
-        RunUi.BenchmarkBatchDetails.Visibility = VisibleWhen(selectedRace is not null && !benchmarkSuiteRunning);
-        RunUi.InspectSelectedBatch.Visibility = VisibleWhen(selectedRace is not null &&
-            (RunUi.BenchmarkFinishedButton.Visibility != Visibility.Visible || selectedRace.BatchId != plannedBatchId));
-        RunUi.VersusDetails.Visibility = VisibleWhen(hasCompleted);
-        if (showResults)
-        {
-            RenderVersusMatrices(currentVersusSnapshots);
-            RenderVersusRunDetails(currentVersusSnapshots);
-        }
         UpdateBenchmarkControls();
-    }
-
-    private VersusResultCase[] GetRaceCases(VersusRaceSummary? race)
-    {
-        if (plannedBatchId is not null && selectedVersusBatchId == plannedBatchId)
-        {
-            var compare = plannedTrials.Select(t => t.WithSkills).Distinct().Count() > 1;
-            var rounds = plannedTrials.Max(t => t.Round);
-            return plannedTrials.Select(t => new VersusResultCase(t.Slot, t.Option, compare ? t.WithSkills : null, rounds))
-                .Distinct().OrderBy(c => c.Slot).ThenBy(c => c.WithSkills).ToArray();
-        }
-        return race is null ? [] : VersusEngine.BuildRaceCases(race, versusOptions);
     }
 }

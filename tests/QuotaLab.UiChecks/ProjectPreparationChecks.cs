@@ -1,0 +1,142 @@
+using System.Windows;
+using System.Windows.Controls;
+using QuotaLab.Core.Models;
+using QuotaLab.Modules.Benchmarks.Domain;
+using QuotaLab.Modules.Benchmarks.Execution;
+using QuotaLab.Presentation.Views.Activity;
+using QuotaLab.Presentation.Views.Benchmarks;
+
+internal static class ProjectPreparationChecks
+{
+    internal static void Run()
+    {
+        var view = new LabView();
+        var editor = new LabEditorController(view, new LabService(null!), new LabResultsView());
+        Program.Layout(view, 1024, 700);
+        if (view.FindName("SourceSwitch") is not FrameworkElement source ||
+            source.TranslatePoint(new Point(), view).X <= view.Configurations.TranslatePoint(new Point(), view).X ||
+            view.StartButton.IsEnabled)
+            throw new Exception("Mi proyecto debe estar junto a la matriz, sin habilitar el inicio hasta revisar la carpeta.");
+        Program.Layout(view, 740, 700);
+        if (source.TranslatePoint(new Point(), view).Y <= view.Configurations.TranslatePoint(new Point(), view).Y)
+            throw new Exception("El selector se debe ubicar debajo de los modelos en una ventana estrecha.");
+
+        if (view.FindName("ManualEvaluation") is not RadioButton { IsChecked: true } manual ||
+            view.FindName("ProjectTests") is not RadioButton tests)
+            throw new Exception("La evaluación manual debe ser la predeterminada.");
+        tests.IsChecked = true;
+        if (view.UseDocker.IsChecked != true || view.ProjectTests.IsChecked != true || view.Npm.IsChecked == true ||
+            view.Interactive.IsChecked == true || view.StartButton.IsEnabled)
+            throw new Exception("Ejecutar tests requiere Docker y un comando autorizado, sin descargar paquetes ni iniciar la aplicación.");
+        view.Tests.Text = "pruebas del proyecto";
+        manual.IsChecked = true;
+        if (view.ProjectTests.IsChecked == true || view.Tests.Text != "pruebas del proyecto" || view.UseDocker.IsChecked == true)
+            throw new Exception("Volver a probar manualmente debe desactivar los tests sin borrar el comando.");
+        tests.IsChecked = true;
+        view.Delivery.SelectedIndex = 1;
+        if (view.UseDocker.IsChecked == true || view.ProjectTests.IsChecked == true || view.EvaluationMode.Visibility != Visibility.Collapsed)
+            throw new Exception("Un informe de solo lectura no debe exigir el contenedor habilitado para las pruebas.");
+        view.Delivery.SelectedIndex = 0;
+        view.UseDocker.IsChecked = true;
+        tests.IsChecked = true;
+        manual.IsChecked = true;
+        if (view.UseDocker.IsChecked != true)
+            throw new Exception("Alternar tests no debe quitar Docker si se había activado explícitamente.");
+        var option = new VersusOption("a", ProviderKind.Codex, "gpt", "GPT", "Ejemplo", "low", "Bajo", "modelo");
+        var skill = new SkillOption("Diseñar", "d/SKILL.md", "hash", "Local", "Diseño");
+        editor.LoadCatalog = (_, _) => Task.FromResult<(VersusOption[], SkillOption[], string)>(([option], [skill], ""));
+        view.Prompt.Text = "Borrador compartido";
+        editor.BeginEditor([new(option, [skill.FilePath], true)]);
+        view.ModelsHeading.RefreshButton.RaiseEvent(new(Button.ClickEvent));
+        if (view.CandidatesPanel.Items.Count != 2 ||
+            editor.LibraryChoices() is not [{ Compare: true, Skills: [var path] }] || path != skill.FilePath)
+            throw new Exception("Se perdió una variante al entrar desde Biblioteca antes de cargar el catálogo.");
+        editor.BeginEditor([]);
+        if (editor.LibraryChoices() is not [] || view.Prompt.Text != "Borrador compartido")
+            throw new Exception("Limpiar los modelos no debe descartar la consigna ni restaurar opciones predeterminadas.");
+        editor.BeginEditor([new(option, ["retirada/SKILL.md"])]);
+        if (editor.LibraryChoices() != null || view.StartButton.IsEnabled || !view.AdvancedConfigurations.IsExpanded)
+            throw new Exception("Una skill faltante debe poder corregirse sin perder la configuración.");
+        var hidden = new LabExperiment
+        {
+            Spec = new() { Blind = true, Candidates = [new("Codex", "privado", "low", Skills: ["carpeta/d/SKILL.md"])] },
+            Results = [new() { Slot = "A" }], Status = "Finalizado"
+        };
+        if (LabJournalItem.From(hidden).Candidates.Count != 0 ||
+            LabJournalItem.From(hidden with { Review = new("A", []) }).Candidates is not [{ Model: "privado", Skills: ["d"] }])
+            throw new Exception("El historial debe identificar modelos y skills solo al terminar la evaluación a ciegas.");
+        editor.ImportProject(hidden.Spec);
+        if (view.Blind.IsChecked != true) throw new Exception("Se perdió la decisión de evaluar a ciegas al restaurar el borrador.");
+        editor.ImportProject(hidden.Spec with { Blind = false });
+        if (view.Blind.IsChecked == true) throw new Exception("Se cambió el modo de evaluación al restaurar el borrador.");
+        CheckCopies();
+        Console.WriteLine("OK · Mi proyecto comparte la matriz y mantiene el control de la ejecución y el voto.");
+    }
+
+    private static void CheckCopies()
+    {
+        var view = new LabResultsView();
+        var controller = new LabResultsController(view);
+        var layer = new ActivityDialogLayer();
+        layer.Children.Add(view);
+        var now = DateTimeOffset.UtcNow;
+        var reading = new BenchmarkReading("observed", 3, now, now.AddMinutes(1), now.AddDays(3));
+        var a = new LabResult { Slot = "A", Candidate = new("Codex", "gpt-test", "low"), DurationMs = 60_000, Tokens = 123, WeekReading = reading };
+        var b = a with
+        {
+            Slot = "B", Candidate = new("Codex", "gpt-test", "high"), Tokens = 321,
+            WeekReading = reading with { Before = now.AddMinutes(2), After = now.AddMinutes(3), Drop = 4 }
+        };
+        void Show(bool blind, params LabResult[] copies)
+        {
+            controller.ShowExperiment(new LabService(null!), new()
+            {
+                Spec = new() { Source = "Proyecto", Blind = blind, Prompt = "Corregir totales" },
+                Results = copies, Status = "Finalizado"
+            }, _ => { }, () => { });
+            Program.Layout(layer, 910, 690);
+        }
+        string Value(string property) => view.ProviderTotals.Items[0].GetType().GetProperty(property)!
+            .GetValue(view.ProviderTotals.Items[0])!.ToString()!;
+        Show(false, a, b);
+        if (view.ProviderTotals.Items.Count != 1 || Value("Week") != "7 %" || Value("UsageLabel") != "Tokens" || Value("UsageValue") != "444" ||
+            view.CompareButton.Visibility != Visibility.Visible || view.Save.IsEnabled)
+            throw new Exception("Se deben agrupar las lecturas compatibles y habilitar el voto solo tras elegir una entrega.");
+        var open = Program.Descendants<Button>(view.Proposals).Last(button => button.Name == "TryCopy");
+        open.RaiseEvent(new(Button.ClickEvent));
+        Program.Layout(layer, 910, 690);
+        if (layer.CurrentContent is not { } single ||
+            Program.Descendants<Button>(single).Single(button => button.Name == "ChooseCopy").DataContext != view.Proposals.Items[1])
+            throw new Exception("Probar debe abrir la entrega elegida sin lanzar código del proyecto.");
+        layer.Close();
+        Show(false, a, b with { WeekReading = reading });
+        if (Value("Week").Contains('%')) throw new Exception("Se sumaron lecturas solapadas.");
+        Show(false, a, b with { WeekReading = b.WeekReading! with { Reset = now.AddDays(8) } });
+        if (Value("Week").Contains('%')) throw new Exception("Se sumaron cuotas de distintas semanas.");
+        Show(false, a, b with { Plan = "Distinto" });
+        if (Value("Week").Contains('%')) throw new Exception("Se sumaron cuotas con un cambio de plan.");
+        Show(false, a, b with { Candidate = new("Desconocido", "gpt-test", "low", "codex") });
+        if (view.ProviderTotals.Items.Count != 1 || Value("Week") != "3 %" || Value("UsageValue") != "123")
+            throw new Exception("Una copia sin proveedor reconocido se imputó a la cuenta de Codex.");
+        Show(false, a, b with { Candidate = new("Claude", "claude-test", "low") });
+        if (view.ProviderTotals.Items.Count != 2)
+            throw new Exception("Se mezclaron los saldos de distintos proveedores.");
+        Show(false, a with { Candidate = new("Antigravity", "gemini-test", "low", "gemini") },
+            b with { Candidate = new("Antigravity", "claude-test", "high", "claude_gpt") });
+        if (view.ProviderTotals.Items.Count != 2)
+            throw new Exception("Se mezclaron los grupos de cuota de Antigravity.");
+        Show(true, a, b);
+        if (view.ProviderTotals.Items.Count != 0 || view.RepeatButton.Visibility == Visibility.Visible)
+            throw new Exception("La vista a ciegas reveló datos antes de votar.");
+        view.CompareButton.RaiseEvent(new(Button.ClickEvent));
+        Program.Layout(layer, 910, 690);
+        if (layer.CurrentContent is not { } dialog)
+            throw new Exception("Falta la comparación de copias en el modal de la aplicación.");
+        var votes = Program.Descendants<Button>(dialog).Where(button => button.Name == "ChooseCopy").ToArray();
+        if (votes.Length != 2 || Program.Descendants<TextBlock>(dialog).Any(t => t.Text.Contains("gpt-test")))
+            throw new Exception("El modal debe permitir comparar y elegir sin ver el modelo.");
+        votes[1].RaiseEvent(new(Button.ClickEvent));
+        if (layer.IsOpen || view.Vote.SelectedValue as string != "B" || !view.Save.IsEnabled || view.ProviderTotals.Items.Count != 0)
+            throw new Exception("Elegir una copia debe preparar el voto y cerrar el modal sin revelar los modelos.");
+    }
+}

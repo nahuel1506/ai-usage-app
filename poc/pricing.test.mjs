@@ -7,6 +7,10 @@ import { join } from 'node:path';
 import { loadAppConfig } from './shared/config.mjs';
 import { parseExternalPricingJson, syncPricingCache } from './analytics/pricing-sync.mjs';
 import { analyticsSummary, interactionSummary } from './analytics/report.mjs';
+import { runBenchmarkValueCli } from './analytics/benchmark-value.mjs';
+import { createMonitorLifecycle, createPricingSyncController } from './shared/collector-runtime.mjs';
+import { pricingCatalogStatus } from './analytics/pricing.mjs';
+import { PassThrough, Readable } from 'node:stream';
 
 test('calcula costo de Gemini 4 Neon con entrada exclusiva de caché y salida inclusiva de razonamiento', () => {
   const result = priceRequest({
@@ -104,6 +108,24 @@ test('parsea y aplica catálogo externo sincronizado (incluye tramo >200k y desc
   assert.equal(r.available, true);
   assert.equal(r.tier, 'long-context');
   assert.equal(r.usd, 1.725);
+});
+
+test('el modelo nuevo conserva su versión al enlazar la tarifa del catálogo externo', () => {
+  const entry = { sku: 'claude-sample-9-2', standard: { input: 5, output: 15 } };
+  assert.equal(resolveTariff('Claude Sample 9.2'), null);
+  try {
+    applyExternalPricing({ models: { [entry.sku]: entry, 'claude-sample-9-3': {
+      standard: { input: -1, output: 12 } } } });
+    for (const name of ['Claude Sample 9.2', 'claude-sample-9.2-high', 'claude-sample-9-2-20261201']) {
+      assert.equal(resolveTariff(name)?.sku, entry.sku);
+    }
+    for (const name of ['Claude Sample 9', 'Claude Sample 9.3', 'Claude Sample 9.20', 'Claude Sample 9.2 Preview']) {
+      assert.equal(resolveTariff(name), null);
+    }
+    const missing = priceRequest({input_tokens: 2, cached_input_tokens: 1, output_tokens: 1}, 'Claude Sample 9.2');
+    assert.equal(missing.reason, 'incomplete-pricing');
+    assert.deepEqual(aggregateCosts([missing]).missingReasons, ['incomplete-pricing']);
+  } finally { applyExternalPricing({ models: {} }); }
 });
 
 test('analyticsSummary agrupa 24h, 7d y 30d con ahorro de caché, modelos, proyectos y series', () => {
@@ -399,8 +421,35 @@ test('analyticsSummary detecta alertas de desperdicio (cache-bust, long-context 
   assert.equal(waste.cacheBust.topExamples[0].title, 'Chat pesado');
 });
 
-test('buildPeriodRollups coincide bit a bit con 3 llamadas independientes a buildPeriodAnalytics', async () => {
-  const { buildPeriodAnalytics, buildPeriodRollups, modelEffortLabels } = await import('./analytics/cost-analytics.mjs');
+test('el chat conserva su historial completo y un modelo heredado solo se usa al estimar el prompt', () => {
+  const now = Date.UTC(2026, 11, 6);
+  const old = now - 40 * 86_400_000;
+  const turn = (key, time, extra) => ({ key, session: 's', scope: 'same', composer: true,
+    started: time - 1, first: time, last: time, ended: time, models: ['gpt-6.2-sol'], ...extra });
+  const call = (turn, time) => ({ turn, time, scope: 'same', usage: { input_tokens: 1000, output_tokens: 40 } });
+  const history = {
+    selectedSession: 's', sessionCatalog: [{ reference: 's' }], snapshots: [],
+    turns: new Map([
+      ['old', turn('old', old, { efforts: ['low'] })],
+      ['root', turn('root', now, { family: 'f', efforts: ['high'] })],
+      ['child', turn('child', now, { family: 'f', models: [], child: true, composer: false })],
+    ]),
+    requests: new Map([['old', call('old', old)], ['root', call('root', now)], ['child', call('child', now)]]),
+  };
+  const chat = interactionSummary(history, old - 1, now, [], true);
+  const prompt = chat.turns.find(row => row.reference === 'root');
+  assert.equal(prompt.childRequests, 1);
+  assert.equal(prompt.apiCost.pricedRequests, 2);
+  assert.equal(chat.sessionModelComparison.find(row => row.effort === 'low').requests, 1);
+  assert.equal(chat.sessionModelComparison.find(row => row.model === 'Sin identificar').pricedRequests, 0);
+  for (const month of [chat.sessionPeriods['30d'], analyticsSummary(history, now).periods['30d']]) {
+    assert.equal(month.observedRequests, 2);
+    assert.equal(month.apiCost.pricedRequests, 1);
+  }
+});
+
+test('las ventanas en una pasada coinciden con cortes independientes de 24 horas, 7 y 30 días', async () => {
+  const { buildPeriodRollups } = await import('./analytics/cost-analytics.mjs');
   const now = Date.UTC(2026, 11, 6, 18, 0, 0);
   const requests = [
     { turn: 't1', time: now - 2 * 3_600_000, model: 'gpt-6.2-sol', effort: 'high', scope: 'same', usage: { input_tokens: 80_000, cached_input_tokens: 60_000, output_tokens: 1_200, reasoning_output_tokens: 400 } },
@@ -419,22 +468,19 @@ test('buildPeriodRollups coincide bit a bit con 3 llamadas independientes a buil
   const projectNames = new Map([['p1', 'Proyecto A'], ['p2', 'Proyecto B']]);
   const sessionProjects = new Map([['s1', 'p1'], ['s2', 'p2'], ['s3', 'p1'], ['s4', 'p1']]);
   const sessionTitles = new Map([['s1', 'Chat 1'], ['s2', 'Chat 2'], ['s3', 'Chat 3']]);
-  const turnQuotaMap = new Map();
-  const resolveRoot = k => k;
-  const labels = modelEffortLabels(requests, history, resolveRoot);
-  const measuredWindows = [];
-  const windowPrompts = new Map();
-
-  const rollup = buildPeriodRollups(
-    requests, history, now, 'codex', projectNames, sessionProjects, sessionTitles,
-    turnQuotaMap, resolveRoot, measuredWindows, windowPrompts, labels, new WeakMap(),
-  );
-  const expected = {
-    '24h': buildPeriodAnalytics(requests, history, now - 24 * 3_600_000, now, 'codex', 'hour', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveRoot, measuredWindows, windowPrompts, labels, new WeakMap()),
-    '7d': buildPeriodAnalytics(requests, history, now - 7 * 86_400_000, now, 'codex', '7d', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveRoot, measuredWindows, windowPrompts, labels, new WeakMap()),
-    '30d': buildPeriodAnalytics(requests, history, now - 30 * 86_400_000, now, 'codex', '30d', projectNames, sessionProjects, sessionTitles, turnQuotaMap, resolveRoot, measuredWindows, windowPrompts, labels, new WeakMap()),
+  const context = {
+    history, until: now, provider: 'codex', projectNames, sessionProjects, sessionTitles,
+    turnQuotaMap: new Map(), resolveTurnRoot: key => key, measuredWindows: [], windowPrompts: new Map(),
   };
-  assert.deepEqual(rollup, expected);
+
+  const { periods } = buildPeriodRollups(requests, context);
+  const expected = { '24h': [requests[0]], '7d': requests.slice(0, 2), '30d': requests.slice(0, 3) };
+  assert.deepEqual(Object.keys(periods), Object.keys(expected));
+  for (const [name, subset] of Object.entries(expected)) {
+    const independent = buildPeriodRollups(subset, context).periods[name];
+    assert.equal(periods[name].observedRequests, subset.length);
+    assert.deepEqual(periods[name], independent);
+  }
 });
 
 async function pricingTempDir(t) {
@@ -442,6 +488,52 @@ async function pricingTempDir(t) {
   t.after(() => rm(dir, { recursive: true, force: true }));
   return dir;
 }
+
+test('Actualizar tarifas conserva la caché sin red y comunica el catálogo nuevo al monitor en pausa', async t => {
+  const folder = await pricingTempDir(t);
+  const old = process.env.QUOTALAB_DATA_DIR;
+  process.env.QUOTALAB_DATA_DIR = folder;
+  t.after(() => {
+    if (old === undefined) delete process.env.QUOTALAB_DATA_DIR;
+    else process.env.QUOTALAB_DATA_DIR = old;
+    applyExternalPricing({ models: {} });
+  });
+  const path = join(folder, 'pricing-cache.json');
+  const cached = { updatedAt: new Date(Date.now() - 5000).toISOString(), models: {} };
+  await writeFile(path, JSON.stringify(cached));
+  const commands = new PassThrough();
+  let samples = 0;
+  const sync = await createPricingSyncController(folder);
+  const watch = createMonitorLifecycle({ watch: true, stream: { handle: () => false }, commands,
+    pricingSync: sync, onSample: () => samples++, intervalMs: 30000 });
+  t.after(() => { watch.cleanup(); commands.destroy(); });
+  commands.write('pause\n');
+  const force = async () => {
+    let result = '';
+    await runBenchmarkValueCli(['--refresh-pricing'], Readable.from(['[]']), { write: value => { result += value; } });
+    return JSON.parse(result);
+  };
+  let online = false;
+  const rates = Object.fromEntries(Array.from({ length: 12 }, (_, i) => ['gpt-ejemplo-' + i,
+    { input_cost_per_token: 0.000001, output_cost_per_token: 0.000002 }]));
+  t.mock.method(globalThis, 'fetch', async () => {
+    if (!online) throw new Error('Sin red');
+    return Response.json(rates);
+  });
+  assert.deepEqual(await force(), { updated: false });
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), cached);
+  online = true;
+  const fresh = await force();
+  assert.equal(fresh.updated, true);
+  assert.equal(fresh.externalModels, 12);
+  assert.equal(fresh.builtInVersion, pricingCatalogStatus().builtInVersion);
+  assert.equal(pricingCatalogStatus().externalModels, 0);
+  commands.write('reload-pricing\n');
+  await sync.maybeRefresh();
+  assert.equal(samples, 0, 'actualizar tarifas no debe hacer una consulta de cuota');
+  assert.equal(pricingCatalogStatus().externalModels, 12);
+  assert.equal(pricingCatalogStatus().syncedAt, fresh.syncedAt);
+});
 
 test('la sincronización cancela descargas excesivas y conserva la caché', async t => {
   const path = join(await pricingTempDir(t), 'pricing-cache.json');

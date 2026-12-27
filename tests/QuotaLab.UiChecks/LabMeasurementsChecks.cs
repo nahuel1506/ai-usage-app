@@ -7,11 +7,13 @@ using QuotaLab.Core.Config;
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Modules.Benchmarks.Execution;
 using QuotaLab.Presentation.Views.Benchmarks;
+using QuotaLab.Modules.Pricing;
 
 internal static class LabMeasurementsChecks
 {
     internal static void Run()
     {
+        CheckPricing();
         CheckComparison();
         CheckRubrics();
         Console.WriteLine("OK · Laboratorio, mediciones contra la base y criterios reutilizables");
@@ -22,6 +24,34 @@ internal static class LabMeasurementsChecks
         var text = new TextBlock();
         text.SetBinding(TextBlock.TextProperty, new Binding(path) { Source = row });
         return text.Text;
+    }
+
+    private static void CheckPricing()
+    {
+        var row = JsonSerializer.Deserialize<LabResult>("""
+            {"slot":"A","candidate":{"provider":"Codex","model":"gpt","effort":"high"},
+             "tokens":140,"calls":2,"measuredCalls":2,"billing":[
+                {"input":90,"cacheRead":40,"cacheWrite":0,"output":10},
+                {"input":30,"cacheRead":0,"cacheWrite":0,"output":10}]}
+            """, LabWorker.Json)!;
+        LabExperiment Project(string mode, params LabResult[] results) =>
+            new() { Spec = new() { Mode = mode }, Created = DateTimeOffset.UtcNow, Results = results };
+        var calls = PlanValueEngine.ProjectRequests(Project("controlled", row));
+        if (calls.Length != 2 || calls[0].Tokens?.CacheRead != 40 || calls.Any(c => c.Calls != 1))
+            throw new Exception("Cada petición del proyecto debe usar su propio contexto y caché.");
+        foreach (var invalid in new[] { row with { Billing = null }, row with { Calls = 3 },
+            row with { MeasuredCalls = 1 }, row with { Tokens = 180 }, row with { Error = "interrumpida" } })
+            if (PlanValueEngine.ProjectRequests(Project("controlled", invalid)).Length != 0)
+                throw new Exception("Se calculó un precio sin desglose completo.");
+        var native = row with { Candidate = new("Claude", "opus", "high"), Billing = [new(70, 30, 20, 20)] };
+        if (PlanValueEngine.ProjectRequests(Project("native", native)) is not [{ Calls: 2, Tokens.CacheWrite: 20 }])
+            throw new Exception("La entrada de Claude se suma a la caché de lectura y creación.");
+        var session = row with { Operations = 4, Calls = null, MeasuredCalls = null, Billing = [new(120, 20, 20)] };
+        if (PlanValueEngine.ProjectRequests(Project("session", session)) is not [{ Calls: > 1 }])
+            throw new Exception("Una sesión con contexto agregado requiere un intervalo de precios.");
+        if (BenchmarkApiCost.Sum([new(1, 2), null]) != null ||
+            BenchmarkApiCost.Sum([new(1, 2), new(2, 3)]) != new BenchmarkApiCost(3, 5))
+            throw new Exception("Solo se suman importes completos.");
     }
 
     private static void CheckComparison()

@@ -2,9 +2,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Media;
-using System.Windows.Shapes;
 using System.Windows.Threading;
 using QuotaLab.Core.Config;
 using QuotaLab.Core.Models;
@@ -64,6 +61,7 @@ public partial class MainWindow
 
     private void RestoreFromTray()
     {
+        DismissMiniView();
         ShowInTaskbar = true;
         if (!IsVisible) Show();
         if (WindowState == WindowState.Minimized) WindowState = WindowState.Normal;
@@ -175,6 +173,7 @@ public partial class MainWindow
             SettingsUi.SetThreshold(userPrefs.LowQuotaThresholdPct);
 
             RefreshSettingsSection();
+            UpdateAppUpdateButton();
         }
         finally
         {
@@ -186,13 +185,13 @@ public partial class MainWindow
     {
         if (SettingsUi.AgentsTab.IsSelected)
         {
+            RefreshSourceCards();
             RenderProviderDiagnostics();
-            _ = RefreshRuntimeDiagnosticsAsync(forceRefresh: false);
+            if (SettingsUi.RuntimeTools.IsExpanded) _ = RefreshRuntimeDiagnosticsAsync(forceRefresh: false);
         }
         else if (SettingsUi.DataTab.IsSelected)
         {
             RefreshStorageSectionAsync();
-            UpdateAppUpdateButton();
         }
     }
 
@@ -375,67 +374,53 @@ public partial class MainWindow
 
     private void RenderProviderDiagnostics()
     {
-        SettingsUi.CodexDiagnostics.Child = SettingsUi.AntigravityDiagnostics.Child = SettingsUi.ClaudeDiagnostics.Child = null;
+        var host = SettingsUi.AgentInfo;
+        if (host.Selected is not { } selected) return;
+        var diag = GetProviderDiagnostics().Single(agent => agent.Kind == selected.Provider);
+        var actions = new StackPanel { Orientation = Orientation.Horizontal };
+        var kind = diag.Kind;
 
-        foreach (var diag in GetProviderDiagnostics())
+        if (kind == ProviderKind.Antigravity && string.IsNullOrWhiteSpace(diag.CliPath))
         {
-            var actions = new StackPanel { Orientation = Orientation.Horizontal };
-            var kind = diag.Kind;
-
-            if (kind == ProviderKind.Antigravity && string.IsNullOrWhiteSpace(diag.CliPath))
-            {
-                var installAgyBtn = DiagnosticAction(installingAntigravityReader ? "Instalando…" : "Instalar CLI", emphasized: true);
-                installAgyBtn.Margin = new Thickness(0, 0, 6, 0);
-                installAgyBtn.IsEnabled = !installingAntigravityReader;
-                installAgyBtn.ToolTip = "Descarga e instala el CLI oficial de Google Antigravity (agy.exe) con verificación SHA-512.";
-                installAgyBtn.Click += (s, e) => SetupAntigravity(s, e);
-                actions.Children.Add(installAgyBtn);
-            }
-            if (kind == ProviderKind.ClaudeCode && diag.Detected)
-            {
-                var slBtn = DiagnosticAction(
-                    claudeStatusLineBridgeInstalled ? "Reinstalar statusLine" : "Activar statusLine",
-                    emphasized: !claudeStatusLineBridgeInstalled);
-                slBtn.Margin = new Thickness(0, 0, 6, 0);
-                slBtn.ToolTip = "Configura el puente oficial statusLine en ~/.claude/settings.json para leer la cuota 5 h y semanal sin tocar credenciales.";
-                slBtn.Click += (s, e) => InstallClaudeStatusLine(s, e);
-                actions.Children.Add(slBtn);
-            }
-
-            var locateBtn = DiagnosticAction("Ubicar CLI…");
-            System.Windows.Automation.AutomationProperties.SetName(locateBtn, $"Ubicar CLI de {diag.Name}");
-            locateBtn.Click += async (_, _) =>
-            {
-                var ok = kind switch
-                {
-                    ProviderKind.Codex => await LocateCodexInteractiveAsync(),
-                    ProviderKind.Antigravity => await LocateAgyInteractiveAsync(),
-                    ProviderKind.ClaudeCode => await LocateClaudeInteractiveAsync(),
-                    _ => false,
-                };
-                if (ok && SettingsOpen) RenderProviderDiagnostics();
-            };
-            actions.Children.Add(locateBtn);
-
-            var missingCli = string.IsNullOrWhiteSpace(diag.CliPath);
-            var statusLabel = !diag.Detected ? "Sin detectar" : missingCli ? "Sin ejecutable" : "Detectado";
-            var (content, details) = DiagnosticRow(diag.Name, statusLabel, diag.Detected && missingCli, actions);
-            if (!missingCli) AddDiagnosticDetail(details, $"Ejecutable · {diag.CliPath}");
-            if (diag.Detected && !string.IsNullOrWhiteSpace(diag.HomePath))
-                AddDiagnosticDetail(details, $"Datos · {diag.HomePath}");
-            if (kind == ProviderKind.ClaudeCode && diag.Detected)
-                AddDiagnosticDetail(details, claudeStatusLineBridgeInstalled
-                    ? "Puente statusLine · Activo (la cuota se actualiza con cada turno de Claude Code)"
-                    : "Puente statusLine · Inactivo (activalo para leer cuota 5 h y semanal)");
-
-            var row = kind switch
-            {
-                ProviderKind.Codex => SettingsUi.CodexDiagnostics,
-                ProviderKind.Antigravity => SettingsUi.AntigravityDiagnostics,
-                _ => SettingsUi.ClaudeDiagnostics,
-            };
-            row.Child = content;
+            var installAgyBtn = DiagnosticAction(installingAntigravityReader ? "Instalando…" : "Instalar CLI", emphasized: true);
+            installAgyBtn.Margin = new Thickness(0, 0, 6, 0);
+            installAgyBtn.IsEnabled = !installingAntigravityReader;
+            installAgyBtn.ToolTip = "Descarga e instala el CLI oficial de Google Antigravity (agy.exe) con verificación SHA-512.";
+            installAgyBtn.Click += (s, e) => SetupAntigravity(s, e);
+            actions.Children.Add(installAgyBtn);
         }
+        if (kind == ProviderKind.ClaudeCode && diag.Detected)
+        {
+            var slBtn = DiagnosticAction(
+                claudeStatusLineBridgeInstalled ? "Reinstalar statusLine" : "Activar statusLine",
+                emphasized: !claudeStatusLineBridgeInstalled);
+            slBtn.Margin = new Thickness(0, 0, 6, 0);
+            slBtn.ToolTip = "Configura el puente oficial statusLine en ~/.claude/settings.json para leer la cuota 5 h y semanal sin tocar credenciales.";
+            slBtn.Click += (s, e) => InstallClaudeStatusLine(s, e);
+            actions.Children.Add(slBtn);
+        }
+
+        var locateBtn = DiagnosticAction("Ubicar CLI…");
+        System.Windows.Automation.AutomationProperties.SetName(locateBtn, $"Ubicar CLI de {diag.Name}");
+        locateBtn.Click += async (_, _) =>
+        {
+            var ok = await LocateProviderAsync(kind);
+            if (ok && AgentsOpen) RenderProviderDiagnostics();
+        };
+        actions.Children.Add(locateBtn);
+
+        var missingCli = string.IsNullOrWhiteSpace(diag.CliPath);
+        var statusLabel = !diag.Detected ? "Sin detectar" : missingCli ? "Sin ejecutable" : "Detectado";
+        var (content, details) = DiagnosticRow(diag.Name, statusLabel, diag.Detected && missingCli, actions);
+        if (!missingCli) AddDiagnosticDetail(details, $"Ejecutable · {diag.CliPath}");
+        if (diag.Detected && !string.IsNullOrWhiteSpace(diag.HomePath))
+            AddDiagnosticDetail(details, $"Datos · {diag.HomePath}");
+        if (kind == ProviderKind.ClaudeCode && diag.Detected)
+            AddDiagnosticDetail(details, claudeStatusLineBridgeInstalled
+                ? "Puente statusLine · Activo (la cuota se actualiza con cada turno de Claude Code)"
+                : "Puente statusLine · Inactivo (activalo para leer cuota 5 h y semanal)");
+
+        host.Diagnostics.Child = content;
     }
 
     private void OnSettingsPreferenceChanged(object sender, RoutedEventArgs e)
@@ -484,12 +469,10 @@ public partial class MainWindow
         SettingsUi.RescanProvidersButton.IsEnabled = false;
         try
         {
-            Collector.InvalidateCodexPath();
-            Collector.InvalidateAgyPath();
-            Collector.InvalidateClaudePath();
+            foreach (var kind in providers.Keys) ProviderCli.For(kind).Invalidate();
             await DetectProvidersAsync();
             await Task.WhenAll(DetectedProviders().Select(InitializeProviderAsync));
-            if (SettingsOpen) RenderProviderDiagnostics();
+            if (AgentsOpen) RenderProviderDiagnostics();
         }
         finally
         {
@@ -506,7 +489,7 @@ public partial class MainWindow
             var list = await RuntimeManager.InspectAllAsync(forceRefresh);
             if (closing) return;
             cachedRuntimeDiagnostics = list;
-            if (SettingsOpen) RenderRuntimeDiagnostics();
+            if (AgentsOpen) RenderRuntimeDiagnostics();
             UpdateBenchmarkControls();
         }
         catch { /* ignore transient scan errors */ }
@@ -655,19 +638,19 @@ public partial class MainWindow
             return false;
         installingRuntimeId = runtimeId;
         runtimeInstallProgressText = "Iniciando descarga oficial…";
-        if (SettingsOpen) RenderRuntimeDiagnostics();
+        if (AgentsOpen) RenderRuntimeDiagnostics();
         UpdateBenchmarkControls();
         try
         {
             var progress = new Progress<string>(msg =>
             {
                 runtimeInstallProgressText = msg;
-                if (SettingsOpen) RenderRuntimeDiagnostics();
+                if (AgentsOpen) RenderRuntimeDiagnostics();
                 if (MountedBenchmarks?.RunTab.BenchmarkDepsBanner.Visibility == Visibility.Visible)
                     RunUi.BenchmarkDepsDetail.Text = msg;
             });
-            var installed = await RuntimeManager.InstallPortableAsync(runtimeId, progress, lifetime.Token);
-            cachedRuntimeDiagnostics = await RuntimeManager.InspectAllAsync(forceRefresh: true);
+            cachedRuntimeDiagnostics = await RuntimeManager.InstallPortableAsync(runtimeId, progress, lifetime.Token);
+            var installed = cachedRuntimeDiagnostics.First(d => d.Id.Equals(runtimeId, StringComparison.OrdinalIgnoreCase));
             ShowRuntimeActionStatus($"{installed.Name} ({installed.Version ?? "portable"}) instalado y verificado en {installed.ExecutablePath}.");
             return true;
         }
@@ -688,7 +671,7 @@ public partial class MainWindow
         {
             installingRuntimeId = null;
             runtimeInstallProgressText = null;
-            if (SettingsOpen) RenderRuntimeDiagnostics();
+            if (AgentsOpen) RenderRuntimeDiagnostics();
             UpdateBenchmarkControls();
         }
     }

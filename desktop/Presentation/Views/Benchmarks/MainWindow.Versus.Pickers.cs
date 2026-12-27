@@ -13,10 +13,47 @@ namespace QuotaLab;
 
 public partial class MainWindow
 {
+    private void ApplyConfigurations(BenchmarkChoice[] choices)
+    {
+        if (benchmarkSuiteRunning || LoadingVersusCatalogs || choices.Length > VersusEngine.SlotLetters.Length) return;
+        var available = RunnableOptions();
+        if (choices.Any(c => !available.Contains(c.Option))) return;
+        SetConfigurations(choices);
+        RenderVersus();
+    }
+
+    private void SetConfigurations(BenchmarkChoice[] choices)
+    {
+        versusSlots.Clear();
+        foreach (var choice in choices)
+        {
+            var slot = new VersusSlotState { OptionKey = choice.Option.Key };
+            slot.SetSkills(choice.Skills, choice.Compare);
+            versusSlots.Add(slot);
+        }
+        CommitModelSelection(render: false);
+    }
+
+    private void CommitModelSelection(bool render = true)
+    {
+        keepProjectSelection = false;
+        unresolvedDraft = false;
+        versusSlotsRestored = true;
+        renderedPickerSignatures = [];
+        RunUi.BenchmarkSetupError.Visibility = Visibility.Collapsed;
+        SaveBenchmarkPreferences();
+        if (render) RenderVersus();
+    }
+
     private void RenderVersusContenderPickers(VersusOption[] options)
     {
+        var choices = ConfiguredVersusSlotEntries()
+            .Select(x => new BenchmarkChoice(x.Option, x.Slot.SkillPaths.ToArray(), x.Slot.CompareAB)).ToArray();
+        RunUi.Configurations.Update(options, choices, VersusEngine.SlotLetters.Length, copies: false,
+            locked: benchmarkSuiteRunning || LoadingVersusCatalogs);
+        if (!RunUi.AdvancedConfigurations.IsExpanded) return;
         var usedKeys = new HashSet<string>(versusSlots.Select(s => s.OptionKey ?? ""), StringComparer.OrdinalIgnoreCase);
-        var canAdd = !benchmarkSuiteRunning && !loadingVersusCatalogs
+        var canAdd = !benchmarkSuiteRunning && !LoadingVersusCatalogs
             && versusSlots.Count < VersusEngine.SlotLetters.Length
             && NextContender(options) is not null;
         var baseModelEfforts = BaseEffortOptions();
@@ -25,20 +62,21 @@ public partial class MainWindow
             && versusSlots.Count == baseModelEfforts.Length;
 
         if (RunUi.ModelsCountText is not null)
-            RunUi.ModelsCountText.Text = $"{versusSlots.Count} de {VersusEngine.SlotLetters.Length}";
+            RunUi.ModelsCountText.Text = $"{choices.Length} de {VersusEngine.SlotLetters.Length}";
         if (RunUi.AddVersusContenderBtn is not null)
             RunUi.AddVersusContenderBtn.IsEnabled = canAdd;
         if (RunUi.SweepAllEffortsBtn is not null)
         {
             var showSweep = baseModelEfforts.Length > 1 && !allBaseEffortsLoaded;
             RunUi.SweepAllEffortsBtn.Visibility = VisibleWhen(showSweep);
-            RunUi.SweepAllEffortsBtn.IsEnabled = !benchmarkSuiteRunning && !loadingVersusCatalogs && showSweep;
+            RunUi.SweepAllEffortsBtn.IsEnabled = !benchmarkSuiteRunning && !LoadingVersusCatalogs && showSweep;
             if (showSweep)
             {
                 var main = baseModelEfforts[0];
                 RunUi.SweepAllEffortsBtn.Content = $"Todos los esfuerzos ({baseModelEfforts.Length})";
                 RunUi.SweepAllEffortsBtn.ToolTip = $"Revisar los niveles de {main.Model} antes de cambiar las filas.";
-                RunUi.EffortPreviewText.Text = $"{main.Model}   ·   {string.Join("   ·   ", baseModelEfforts.Select(o => o.EffortLabel))}";
+                RunUi.EffortPreviewText.Model = main.Model;
+                RunUi.EffortPreviewText.Effort = string.Join("   ·   ", baseModelEfforts.Select(o => o.EffortLabel));
                 RunUi.EffortPreviewChange.Text = versusSlots.Count > 1
                     ? "Se conserva A y se reemplazan las demás filas. Todos los niveles conservarán las skills de A."
                     : "Se agrega una fila por cada nivel adicional. Todas conservarán las skills de A.";
@@ -54,11 +92,11 @@ public partial class MainWindow
         var sigs = versusSlots.Select(slot =>
             $"{slot.OptionKey}|{slot.CanonicalSkillKey()}|{slot.CompareAB}|{firstHasSkills}").ToArray();
         if (renderedPickerSignatures.SequenceEqual(sigs) && renderedPickerOptions.SequenceEqual(options)
-            && pickersWereLocked == benchmarkSuiteRunning && pickersWereLoading == loadingVersusCatalogs) return;
+            && pickersWereLocked == benchmarkSuiteRunning && pickersWereLoading == LoadingVersusCatalogs) return;
         renderedPickerSignatures = sigs;
         renderedPickerOptions = options;
         pickersWereLocked = benchmarkSuiteRunning;
-        pickersWereLoading = loadingVersusCatalogs;
+        pickersWereLoading = LoadingVersusCatalogs;
 
         RunUi.EffortPreview.Visibility = Visibility.Collapsed;
         RunUi.VersusPickersGrid.Children.Clear();
@@ -72,23 +110,18 @@ public partial class MainWindow
 
         var brandedTemplate = (DataTemplate)FindResource("BrandedChoiceTemplate");
 
-        var skillNamesByPath = benchmarkSkillItems.Length > 0
-            ? benchmarkSkillItems.ToDictionary(i => i.Skill.FilePath, i => i.Skill, StringComparer.OrdinalIgnoreCase)
-            : (AnySlotUsesSkills
-                ? AvailableBenchmarkSkills().ToDictionary(s => s.FilePath, StringComparer.OrdinalIgnoreCase)
-                : new Dictionary<string, SkillOption>(StringComparer.OrdinalIgnoreCase));
+        var skillNamesByPath = AnySlotUsesSkills ? AvailableBenchmarkSkills() : null;
 
         for (var i = 0; i < versusSlots.Count; i++)
         {
             var index = i;
             var slot = versusSlots[index];
             var letter = VersusEngine.SlotLetters[index];
-            var currentOpt = options.FirstOrDefault(o => o.Key.Equals(slot.OptionKey, StringComparison.OrdinalIgnoreCase))
-                ?? options.FirstOrDefault();
+            var currentOpt = options.FirstOrDefault(o => o.Key.Equals(slot.OptionKey, StringComparison.OrdinalIgnoreCase));
 
             var selectedProvider = currentOpt is not null
                 ? providerChoices.FirstOrDefault(p => p.Provider == currentOpt.Provider) ?? providerChoices.FirstOrDefault()
-                : providerChoices.FirstOrDefault();
+                : null;
 
             var providerPicker = new LabChoiceList
             {
@@ -114,7 +147,7 @@ public partial class MainWindow
 
             var selectedModel = currentOpt is not null
                 ? providerModels.FirstOrDefault(m => m.Model.Equals(currentOpt.Model, StringComparison.OrdinalIgnoreCase)) ?? providerModels.FirstOrDefault()
-                : providerModels.FirstOrDefault();
+                : null;
 
             var modelPicker = new ComboBox
             {
@@ -159,8 +192,7 @@ public partial class MainWindow
                 if (pick is not null && !pick.Key.Equals(slot.OptionKey, StringComparison.OrdinalIgnoreCase))
                 {
                     slot.OptionKey = pick.Key;
-                    SaveBenchmarkPreferences();
-                    RenderVersus();
+                    CommitModelSelection();
                 }
             };
 
@@ -178,8 +210,7 @@ public partial class MainWindow
                 if (pick is not null && !pick.Key.Equals(slot.OptionKey, StringComparison.OrdinalIgnoreCase))
                 {
                     slot.OptionKey = pick.Key;
-                    SaveBenchmarkPreferences();
-                    RenderVersus();
+                    CommitModelSelection();
                 }
             };
 
@@ -188,8 +219,7 @@ public partial class MainWindow
                 if (effortPicker.SelectedItem is VersusOption chosenOpt && !chosenOpt.Key.Equals(slot.OptionKey, StringComparison.OrdinalIgnoreCase))
                 {
                     slot.OptionKey = chosenOpt.Key;
-                    SaveBenchmarkPreferences();
-                    RenderVersus();
+                    CommitModelSelection();
                 }
             };
 
@@ -215,8 +245,7 @@ public partial class MainWindow
                 {
                     if (benchmarkSuiteRunning || versusSlots.Count <= 1) return;
                     versusSlots.RemoveAt(index);
-                    SaveBenchmarkPreferences();
-                    RenderVersus();
+                    CommitModelSelection();
                 };
             }
 
@@ -244,7 +273,7 @@ public partial class MainWindow
                 foreach (var skillPath in visiblePaths)
                 {
                     var pathCopy = skillPath;
-                    var resolved = skillNamesByPath.GetValueOrDefault(pathCopy);
+                    var resolved = skillNamesByPath?.GetValueOrDefault(pathCopy);
                     var displayName = resolved?.Name ?? System.IO.Path.GetFileName(System.IO.Path.GetDirectoryName(pathCopy)) ?? pathCopy;
                     var chip = new Button
                     {
@@ -262,8 +291,7 @@ public partial class MainWindow
                         if (benchmarkSuiteRunning) return;
                         var next = slot.SkillPaths.Where(p => !string.Equals(p, pathCopy, StringComparison.OrdinalIgnoreCase)).ToArray();
                         slot.SetSkills(next);
-                        SaveBenchmarkPreferences();
-                        RenderVersus();
+                        CommitModelSelection();
                     };
                     chipsHost.Children.Add(chip);
                 }
@@ -303,8 +331,7 @@ public partial class MainWindow
                 {
                     if (benchmarkSuiteRunning || versusSlots.Count == 0) return;
                     slot.SetSkills(versusSlots[0].SkillPaths);
-                    SaveBenchmarkPreferences();
-                    RenderVersus();
+                    CommitModelSelection();
                 };
             }
 
@@ -324,8 +351,7 @@ public partial class MainWindow
             {
                 if (benchmarkSuiteRunning || slot.SkillPaths.Count == 0) return;
                 slot.CompareAB = abCheck.IsChecked == true;
-                SaveBenchmarkPreferences();
-                RenderVersus();
+                CommitModelSelection();
             };
 
             var badge = Ui.BuildBadge(letter, "BgSurfaceAlt", "TextMuted");

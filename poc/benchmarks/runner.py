@@ -1,9 +1,7 @@
 """Unified native-harness benchmark orchestrator for Codex, Antigravity, and Claude Code.
 
-Coordinates workspace isolation, skill staging, per-provider CLI drivers, pause/resume,
-hidden evaluation, and artifact export. Provider-specific CLI drivers live in
-`drivers_codex.py`, `drivers_antigravity.py`, `drivers_claude.py`, and shared environment
-setup lives in `env_setup.py`.
+The catalog owns task preparation, pause/resume, hidden evaluation and artifact
+export. Native provider selection is shared with the project laboratory.
 """
 
 from __future__ import annotations
@@ -36,6 +34,7 @@ from .env_setup import (
     scan_codex_host_skill_paths,
 )
 from .evaluators import evaluate_attempt, extract_eval_error_snippet, parse_test_output
+from .native_drivers import run_native_driver
 from .process_io import (
     PauseRequestedError,
     RUN_LOG,
@@ -48,10 +47,10 @@ from .process_io import (
     log_line,
     sanitize_eval_workspace,
     save_artifacts,
-    stage_skills_into_workspace,
     stream_process_with_timeout,
     write_result,
 )
+from .skill_bundle import stage_skills_into_workspace
 from .tasks_standard import NATIVE_TASKS, stage_native_workspace
 
 __all__ = [
@@ -89,29 +88,6 @@ __all__ = [
     "stream_process_with_timeout",
     "write_result",
 ]
-
-
-def _merge_usage(acc: dict | None, part: dict | None) -> dict | None:
-    if part is None:
-        return acc
-    if acc is None:
-        return dict(part)
-    merged = dict(acc)
-    for key in (
-        "calls", "input_tokens", "cached_input_tokens", "cache_write_input_tokens",
-        "output_tokens", "reasoning_output_tokens", "total_tokens",
-    ):
-        merged[key] = int(acc.get(key) or 0) + int(part.get(key) or 0)
-    if merged.get("input_tokens", 0) > 0:
-        merged["cache_hit_rate_pct"] = round(
-            (merged.get("cached_input_tokens", 0) / merged["input_tokens"]) * 100.0, 1
-        )
-    seen_act = list(acc.get("skills_activated") or [])
-    for sk in part.get("skills_activated") or []:
-        if sk not in seen_act:
-            seen_act.append(sk)
-    merged["skills_activated"] = seen_act
-    return merged
 
 
 def main() -> int:
@@ -204,6 +180,7 @@ def run_attempt(args: argparse.Namespace) -> int:
             python_bin = (getattr(args, "python_bin", "") or "").strip() or None
             node_bin = (getattr(args, "node_bin", "") or "").strip() or None
             cli_version_hint = (getattr(args, "cli_version", "") or "").strip() or None
+            auth_json = Path(args.auth_json) if getattr(args, "auth_json", "") else None
             host_skills_cache_raw = (getattr(args, "codex_host_skills_cache", "") or "").strip()
             host_skills_cache_file = Path(host_skills_cache_raw) if host_skills_cache_raw else None
 
@@ -245,9 +222,6 @@ def run_attempt(args: argparse.Namespace) -> int:
             unexpected_skills: list[str] = []
             active_elapsed = 0.0
             pause_count = 0
-            combined_usage: dict | None = None
-            rc = 0
-            err_text = ""
 
             while True:
                 if should_pause is not None and should_pause():
@@ -259,64 +233,28 @@ def run_attempt(args: argparse.Namespace) -> int:
                 seg_timeout = 0 if args.timeout <= 0 else max(30, int(args.timeout - active_elapsed))
                 seg_start = time.monotonic()
                 try:
-                    if args.provider == "codex":
-                        rc, seg_usage, err_text = run_codex_native(
-                            binary=args.binary,
-                            model=args.model,
-                            effort=args.effort,
-                            prompt=active_prompt,
-                            work_dir=work_dir,
-                            auth_json=Path(args.auth_json),
-                            skills_loaded=skills_loaded,
-                            timeout_sec=seg_timeout,
-                            cache_dir=cache_dir,
-                            python_bin=python_bin,
-                            node_bin=node_bin,
-                            cli_version_hint=cli_version_hint,
-                            host_skills_cache_file=host_skills_cache_file,
-                            integrity_violations=integrity_violations,
-                            audit_warnings=audit_warnings,
-                            unexpected_skills=unexpected_skills,
-                            should_pause=should_pause,
-                        )
-                    elif args.provider == "claude":
-                        rc, seg_usage, err_text = run_claude_native(
-                            binary=args.binary,
-                            model=args.model,
-                            effort=args.effort,
-                            prompt=active_prompt,
-                            work_dir=work_dir,
-                            skills_loaded=skills_loaded,
-                            timeout_sec=seg_timeout,
-                            cache_dir=cache_dir,
-                            python_bin=python_bin,
-                            node_bin=node_bin,
-                            cli_version_hint=cli_version_hint,
-                            integrity_violations=integrity_violations,
-                            audit_warnings=audit_warnings,
-                            unexpected_skills=unexpected_skills,
-                            should_pause=should_pause,
-                        )
-                    else:
-                        rc, seg_usage, err_text = run_antigravity_native(
-                            binary=args.binary,
-                            model=args.model,
-                            prompt=active_prompt,
-                            work_dir=work_dir,
-                            profile_dir=profile_dir,
-                            skills_loaded=skills_loaded,
-                            timeout_sec=seg_timeout,
-                            cache_dir=cache_dir,
-                            python_bin=python_bin,
-                            node_bin=node_bin,
-                            cli_version_hint=cli_version_hint,
-                            integrity_violations=integrity_violations,
-                            audit_warnings=audit_warnings,
-                            unexpected_skills=unexpected_skills,
-                            should_pause=should_pause,
-                        )
+                    rc, usage, err_text = run_native_driver(
+                        args.provider,
+                        binary=args.binary,
+                        model=args.model,
+                        effort=args.effort,
+                        prompt=active_prompt,
+                        work_dir=work_dir,
+                        profile_dir=profile_dir,
+                        auth_json=auth_json,
+                        skills_loaded=skills_loaded,
+                        timeout_sec=seg_timeout,
+                        cache_dir=cache_dir,
+                        python_bin=python_bin,
+                        node_bin=node_bin,
+                        cli_version_hint=cli_version_hint,
+                        host_skills_cache_file=host_skills_cache_file,
+                        integrity_violations=integrity_violations,
+                        audit_warnings=audit_warnings,
+                        unexpected_skills=unexpected_skills,
+                        should_pause=should_pause,
+                    )
                     active_elapsed += max(0.0, time.monotonic() - seg_start)
-                    combined_usage = _merge_usage(combined_usage, seg_usage)
                     break
                 except PauseRequestedError:
                     active_elapsed += max(0.0, time.monotonic() - seg_start)
@@ -334,7 +272,6 @@ def run_attempt(args: argparse.Namespace) -> int:
                         f"until the original task is fully complete:\n\n{base_prompt}{skills_note}"
                     )
 
-            usage = combined_usage or {}
             duration_ms = int(active_elapsed * 1000)
 
             entry_file = None

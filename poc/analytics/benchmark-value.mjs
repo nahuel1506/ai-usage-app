@@ -1,8 +1,8 @@
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { resolveDataFolder } from '../shared/config.mjs';
-import { applyExternalPricing, priceRequest, resolveTariff } from './pricing.mjs';
-import { readPricingCache } from './pricing-sync.mjs';
+import { applyExternalPricing, priceRequest, pricingCatalogStatus, resolveTariff } from './pricing.mjs';
+import { readPricingCache, syncPricingCache } from './pricing-sync.mjs';
 
 export function priceBenchmarkTokens(tokens, model, provider, calls, at) {
   if (!tokens || /^orchestrator\b/i.test(model) || !Number.isFinite(at) || !Number.isSafeInteger(calls) || calls < 1) return null;
@@ -71,7 +71,17 @@ export function estimateBenchmarkValue(attempts) {
 }
 
 export async function runBenchmarkValueCli(argv = process.argv, stdin = process.stdin, stdout = process.stdout) {
-  const cachedPricing = await readPricingCache(join(resolveDataFolder(), 'pricing-cache.json'));
+  const path = join(resolveDataFolder(), 'pricing-cache.json');
+  const cachedPricing = await readPricingCache(path);
+  if (argv.includes('--refresh-pricing')) {
+    // The sync service falls back to the last usable cache on network or validation errors.
+    const latest = await syncPricingCache(path, { force: true });
+    const updated = Boolean(latest && latest.updatedAt !== cachedPricing?.updatedAt);
+    stdout.write(JSON.stringify(updated
+      ? { updated, builtInVersion: pricingCatalogStatus().builtInVersion, syncedAt: latest.updatedAt, externalModels: Object.keys(latest.models).length }
+      : { updated }));
+    return;
+  }
   if (cachedPricing) applyExternalPricing(cachedPricing);
   stdin.setEncoding('utf8');
   let input = '';

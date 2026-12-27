@@ -114,8 +114,8 @@ internal static class MatrixPresentation
             });
             var model = aliases.Contains((group.Key.Model, group.Key.Effort)) && group.Key.Variant.Length > 0
                 ? group.Key.Variant : group.Key.Model;
-            var name = Text($"{model} · {group.Key.Effort}", strong: true);
-            name.ToolTip = name.Text;
+            var name = new ModelMetadata { Model = model, Effort = group.Key.Effort, IsEmphasized = true,
+                ToolTip = $"{model} · {group.Key.Effort}" };
             content.Children.Add(name);
             Place(Head(content, true), 0, col, group.Count());
             var packs = group.Count(c => c.HasSkills);
@@ -240,8 +240,8 @@ internal static class MatrixPresentation
     {
         var panel = ui.MatrixDetail;
         panel.Children.Clear();
-        var title = Text($"{entry.Model} · {entry.Effort}", size: 15, strong: true);
-        title.TextWrapping = TextWrapping.Wrap;
+        var title = new ModelMetadata { Model = entry.Model, Effort = entry.Effort, IsEmphasized = true };
+        System.Windows.Documents.TextElement.SetFontSize(title, 15);
         var variant = BenchmarkMatrix.Variant(entry);
         if (variant.Length > 0 && variant != entry.Model) title.ToolTip = variant;
         panel.Children.Add(title);

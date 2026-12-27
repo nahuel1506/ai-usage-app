@@ -3,6 +3,8 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using QuotaLab;
+using QuotaLab.Presentation.Views.Benchmarks;
+using QuotaLab.Presentation.Views.Settings;
 
 internal static class ShellChecks
 {
@@ -15,9 +17,32 @@ internal static class ShellChecks
         var window = new MainWindow();
         try
         {
+            var title = window.TitleBar;
+            var mini = title.FindName("MiniButton") as Button ?? throw new InvalidOperationException("Falta la minivista en el título.");
+            if (title.FindName("BenchmarkNavigation") != null || title.FindName("RankingLink") != null ||
+                title.FindName("LibraryLink") != null)
+                throw new InvalidOperationException("La barra de título no debe repetir la navegación de Benchmarks.");
+            var notice = "Antigravity · Reconectando… · 11:02";
+            title.ShowStatus(notice, "Reconectando…");
+            Program.Layout(title, 512, 40);
+            if (title.Status.Text != "Reconectando…" || title.RefreshLabel.Visibility != Visibility.Collapsed ||
+                System.Windows.Automation.AutomationProperties.GetName(title.MonitorStatus) != notice)
+                throw new InvalidOperationException("La barra compacta perdió el estado actual o su descripción completa.");
+            title.ShowStatus("En vivo");
+            Program.Layout(title, 850, 40);
+            if (title.RefreshLabel.Visibility != Visibility.Visible || title.Status.Text != "En vivo")
+                throw new InvalidOperationException("Al ampliar la ventana no se recuperó la barra de estado.");
             var panel = window.BenchmarksPanel;
+            void CheckUnopenedDetail()
+            {
+                if (Program.Descendants<QuotaLab.Presentation.Views.Activity.PromptDetailModalView>(window.WindowChromeBorder).Any())
+                    throw new InvalidOperationException("La aplicación construyó el detalle antes de elegir un prompt.");
+            }
+            CheckUnopenedDetail();
             if (panel.Visibility != Visibility.Collapsed || panel.Mounted is not null)
                 throw new InvalidOperationException("Abrir Resumen construyó el editor de benchmarks.");
+            if (Program.Descendants<SettingsView>(window.WindowChromeBorder).Any())
+                throw new InvalidOperationException("Abrir Resumen construyó Configuración antes de solicitarla.");
             var initialColor = window.FindResource("TextPrimary").ToString();
             window.TitleBar.ThemeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if (initialColor == window.FindResource("TextPrimary").ToString() || panel.Mounted is not null)
@@ -40,8 +65,8 @@ internal static class ShellChecks
             if (window.WorkspaceSidebar.Width != railWidth || window.ActivityPanel.Visibility != Visibility.Visible)
                 throw new Exception("El icono Chats debe navegar sin desplegar la barra.");
             Navigate(window, "SettingsNav");
-            if (window.SettingsPanel.Visibility != Visibility.Visible) throw new Exception("Configuración debe abrirse desde la barra plegada.");
-            window.SettingsPanel.CloseDialogButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (window.SettingsOverlay.Child is not SettingsView { Visibility: Visibility.Visible } settings) throw new Exception("Configuración debe abrirse desde la barra plegada.");
+            settings.CloseDialogButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Navigate(window, "SidebarToggle");
             if (window.WorkspaceSidebar.Width != sidebarWidth ||
                 System.Windows.Automation.AutomationProperties.GetName(window.ActivityNav) != "Chats" ||
@@ -49,14 +74,14 @@ internal static class ShellChecks
                 throw new Exception("Chats perdió su selección o el ancho de la barra abierta.");
             Navigate(window, "OverviewNav");
             if (panel.Mounted is not null) throw new InvalidOperationException("Navegar por Chats construyó Benchmarks.");
+            CheckUnopenedDetail();
             Navigate(window, "SettingsNav");
-            var settings = window.SettingsPanel;
-            if (settings.Visibility != Visibility.Visible || window.MainScroll.Visibility != Visibility.Visible ||
+            if (window.SettingsOverlay.Child != settings || settings.Visibility != Visibility.Visible || window.MainScroll.Visibility != Visibility.Visible ||
                 settings.FindName("CloseDialogButton") is not Button close || settings.FindName("Backdrop") is not Button outside)
                 throw new InvalidOperationException("Configuración debe abrirse sobre la página actual y ofrecer cierre por la X y el fondo.");
             if (settings.FindName("SettingsTabs") is not TabControl { SelectedIndex: 0, Items.Count: 3 } tabs ||
                 !tabs.Items.OfType<TabItem>().Select(tab => tab.Header).SequenceEqual(new[] { "General", "Agentes", "Datos" }) ||
-                settings.PaletteChoices.Items.Count != 4 || settings.CodexDiagnostics.Child is not null)
+                settings.PaletteChoices.Items.Count != 4 || settings.AgentInfo.Diagnostics.Child is not null)
                 throw new InvalidOperationException("Preferencias debe mostrar el umbral guardado sin cargar el diagnóstico.");
             var savedPalette = (string)settings.PaletteChoices.SelectedValue;
             var otherPalette = savedPalette == "sand-terracotta" ? "obsidian-cobalt" : "sand-terracotta";
@@ -74,7 +99,7 @@ internal static class ShellChecks
             if (settings.LowQuotaThreshold != expectedThreshold || settings.ThresholdValue.Text != $"{expectedThreshold} %")
                 throw new InvalidOperationException("El control de umbral no reflejó el nuevo valor.");
             tabs.SelectedIndex = 2;
-            if (settings.DataDirPathText.Text is "" or "—" || settings.CodexDiagnostics.Child is not null)
+            if (settings.DataDirPathText.Text is "" or "—" || settings.AgentInfo.Diagnostics.Child is not null)
                 throw new InvalidOperationException("La sección de datos no cargó su carpeta o inició un diagnóstico ajeno.");
             tabs.SelectedIndex = 0;
             if (settings.LowQuotaThreshold != expectedThreshold || panel.Mounted is not null)
@@ -100,6 +125,45 @@ internal static class ShellChecks
             Navigate(window, "BenchmarksNav");
             if (panel.Visibility != Visibility.Visible || panel.Mounted is not { } view)
                 throw new InvalidOperationException("La primera visita no creó la pantalla de benchmarks.");
+            var library = view.ModelsButton;
+            var ranking = view.ResultsButton;
+            if (view.Navigation.Visibility != Visibility.Visible || !System.Windows.Controls.Primitives.Selector.GetIsSelected(library))
+                throw new InvalidOperationException("Modelos debe identificarse como el destino activo.");
+            foreach (var width in new[] { 480, 662, 842, 1140 })
+            {
+                Program.Layout(title, width, 42);
+                var previousRight = 0d;
+                foreach (var action in new[] { mini, title.ThemeButton, title.CloseButton })
+                {
+                    var rect = new Rect(action.TranslatePoint(default, title), action.RenderSize);
+                    if (rect.Width < 24 || rect.Right > width + 1 || rect.Left < previousRight - 1)
+                        throw new InvalidOperationException($"Acción de título {action.Name} fuera de lugar a {width}px. {rect}.");
+                    previousRight = rect.Right;
+                }
+            }
+            ranking.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var board = view.Library.Results;
+            if (!view.BmLibraryTab.IsSelected || board.Visibility != Visibility.Visible ||
+                !System.Windows.Controls.Primitives.Selector.GetIsSelected(ranking) || System.Windows.Controls.Primitives.Selector.GetIsSelected(library))
+                throw new InvalidOperationException("El ranking debe abrirse directamente desde Benchmarks.");
+            Navigate(window, "OverviewNav");
+            if (panel.Visibility == Visibility.Visible) throw new InvalidOperationException("Los destinos de Benchmarks quedaron visibles en Resumen.");
+            Navigate(window, "BenchmarksNav");
+            if (!System.Windows.Controls.Primitives.Selector.GetIsSelected(ranking))
+                throw new InvalidOperationException("Volver a Benchmarks perdió el destino.");
+            library.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (!System.Windows.Controls.Primitives.Selector.GetIsSelected(library))
+                throw new InvalidOperationException("No se pudo regresar a la biblioteca.");
+            ranking.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (!ReferenceEquals(board, view.Library.Results) || !view.BmLibraryTab.IsSelected)
+                throw new InvalidOperationException("Al alternar entre ranking y biblioteca se debe conservar el ranking ya cargado.");
+            library.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Program.Layout(window.WindowChromeBorder, 960, 720);
+            window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            var projectButton = view.RunTab.SourceSwitch.ProjectButton;
+            var icon = Program.Descendants<System.Windows.Shapes.Path>(projectButton).Single();
+            if (icon.Data != projectButton.FindResource("IconFolderGeo") || icon.RenderedGeometry.Bounds.IsEmpty)
+                throw new InvalidOperationException($"La acción Usar mi proyecto perdió su icono ({icon.GetBindingExpression(System.Windows.Shapes.Path.DataProperty)?.Status}).");
             if (view.ResultsTab.BenchmarkStatus.Visibility != Visibility.Visible ||
                 !view.ResultsTab.BenchmarkStatus.Text.Contains("recuperar"))
                 throw new InvalidOperationException("Se perdió el aviso de recuperación al abrir Benchmarks.");

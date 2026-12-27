@@ -72,7 +72,6 @@ public partial class MainWindow
         string SampleText,
         string SampleHint)
     {
-        public string Configuration => $"{Effort} · {Provider}";
         public bool Included { get; set; }
     }
 
@@ -198,15 +197,15 @@ public partial class MainWindow
         RenderBenchmarks();
     }
 
-    private void SelectCodexLeaderboardModels(object sender, RoutedEventArgs e) => FilterLeaderboardModelsByProvider("Codex");
-    private void SelectAntigravityLeaderboardModels(object sender, RoutedEventArgs e) => FilterLeaderboardModelsByProvider("Antigravity");
-    private void SelectClaudeLeaderboardModels(object sender, RoutedEventArgs e) => FilterLeaderboardModelsByProvider("ClaudeCode");
+    private void SelectCodexLeaderboardModels(object sender, RoutedEventArgs e) => FilterLeaderboardModelsByProvider(ProviderKind.Codex);
+    private void SelectAntigravityLeaderboardModels(object sender, RoutedEventArgs e) => FilterLeaderboardModelsByProvider(ProviderKind.Antigravity);
+    private void SelectClaudeLeaderboardModels(object sender, RoutedEventArgs e) => FilterLeaderboardModelsByProvider(ProviderKind.ClaudeCode);
 
-    private void FilterLeaderboardModelsByProvider(string providerName)
+    private void FilterLeaderboardModelsByProvider(ProviderKind provider)
     {
         excludedLeaderboardModels.Clear();
         foreach (var item in availableLeaderboardModels)
-            if (!string.Equals(item.Provider, providerName, StringComparison.OrdinalIgnoreCase))
+            if (!ProviderKindExtensions.TryParseName(item.Provider, out var kind) || kind != provider)
                 excludedLeaderboardModels.Add(item.Model);
         highlightedLeaderboardSeries = null;
         bmLeaderboardPager.Reset();
@@ -245,7 +244,7 @@ public partial class MainWindow
         runs.Where(r =>
         {
             var model = string.IsNullOrWhiteSpace(r.Attempt.Model) ? "Sin modelo" : r.Attempt.Model;
-            var effort = string.IsNullOrWhiteSpace(r.Attempt.Effort) ? "Por defecto" : EffortLabel(r.Attempt.Effort);
+            var effort = EffortLabel(r.Attempt.Effort);
             return !excludedLeaderboardModels.Contains(model) && !excludedLeaderboardEfforts.Contains(effort);
         }).ToArray();
 
@@ -394,7 +393,7 @@ public partial class MainWindow
             .ToArray();
 
         var efforts = scopedRuns
-            .GroupBy(r => string.IsNullOrWhiteSpace(r.Attempt.Effort) ? "Por defecto" : EffortLabel(r.Attempt.Effort), StringComparer.OrdinalIgnoreCase)
+            .GroupBy(r => EffortLabel(r.Attempt.Effort), StringComparer.OrdinalIgnoreCase)
             .Select(g => (Effort: g.Key, RunCount: g.Count()))
             .OrderBy(x => EffortRank(x.Effort))
             .ThenBy(x => x.Effort, TextOrder)
@@ -670,11 +669,8 @@ public partial class MainWindow
         header.Children.Add(closeBtn);
 
         var titleCol = new StackPanel();
-        titleCol.Children.Add(new TextBlock
-        {
-            Text = $"{entry.RankText} · {entry.Model} ({entry.Effort}) · {(entry.HasSkills ? "Con skills" : "Sin skills")}",
-            FontWeight = FontWeights.SemiBold, FontSize = 13.5, Foreground = primary, TextWrapping = TextWrapping.Wrap,
-        });
+        titleCol.Children.Add(ModelMetadata.Heading(entry.RankText, entry.Model, entry.Effort, 13.5,
+            entry.HasSkills ? "Con skills" : "Sin skills"));
         var summaryParts = new List<string>
         {
             entry.PlanLabel,
@@ -771,7 +767,7 @@ public partial class MainWindow
             }
             if (run.RunId is not null && ResultApiCosts?.TryGetValue(run.RunId, out var rCost) == true)
                 AddMetricItem(metricsRow, MakeMetricText($"API {rCost.FormatCompact()}", benchmarkAxisMode == "api" ? accent : muted), rCost.FormatTooltip());
-            AddMetricItem(metricsRow, MakeMetricText(FormatDuration(att.DurationMs), muted));
+            if (att.DurationMs > 0) AddMetricItem(metricsRow, Ui.WithTimer(MakeMetricText(FormatDuration(att.DurationMs), muted)), "Duración");
             if (att.Calls.HasValue || att.TokensTotal.HasValue)
             {
                 var stepTok = (att.Calls.HasValue ? $"{Number(att.Calls)} {(att.Calls == 1 ? "paso" : "pasos")}" : "")

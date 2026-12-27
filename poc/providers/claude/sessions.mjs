@@ -4,11 +4,12 @@
 // Strictly credential-free: never reads .credentials.json or OAuth tokens.
 
 import { createHmac } from 'node:crypto';
+import { promptMessage } from '../../shared/prompt-text.mjs';
 import { createReadStream } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
-import { basename, join } from 'node:path';
+import { basename, join, win32 } from 'node:path';
 import { mapConcurrent } from '../../shared/async.mjs';
-import { projectPath } from '../../shared/projects.mjs';
+import { projectPath, refreshProjectFolders, trackProjectRoot } from '../../shared/projects.mjs';
 import { addSkill, requestedSkills, skillFromPath } from '../../shared/skill-usage.mjs';
 import { parseClaudeRateLimits } from './cli.mjs';
 
@@ -47,10 +48,11 @@ function claudeRoot(cwd, dirName) {
   const path = projectPath(cwd);
   if (!path) return null;
   const directory = dirName.toLowerCase();
-  for (let root = path; root.includes('\\'); root = root.slice(0, root.lastIndexOf('\\'))) {
-    if (root.replace(/[^a-z0-9]/g, '-') === directory) return root;
+  for (let folder = cwd; ; folder = win32.dirname(folder)) {
+    if (projectPath(folder)?.replace(/[^a-z0-9]/g, '-') === directory) return folder;
+    if (win32.dirname(folder) === folder) break;
   }
-  return path;
+  return cwd;
 }
 
 function extractTextFromContent(content) {
@@ -61,7 +63,7 @@ function extractTextFromContent(content) {
     if (typeof item === 'string') parts.push(item);
     else if (item?.type === 'text' && typeof item.text === 'string') parts.push(item.text);
   }
-  return parts.join(' ').replace(/\s+/g, ' ').trim();
+  return parts.join('\n\n').trim();
 }
 
 function isToolResultOnlyUserMessage(message) {
@@ -131,7 +133,7 @@ function finalizeFileState(state, salt) {
     state.sessionRef = reference(salt, 'claude-session/' + state.sessionId);
   }
   const root = claudeRoot(state.cwd, state.dirName);
-  const projKey = root ?? `claude-dir/${state.dirName}`;
+  const projKey = projectPath(root) ?? `claude-dir/${state.dirName}`;
   const projectReference = reference(salt, 'claude-project/' + projKey);
   const projectName = projectNameFromCwd(root, state.dirName);
   const updatedAt = Number.isFinite(state.lastTs) ? new Date(state.lastTs).toISOString() : undefined;
@@ -149,6 +151,7 @@ function finalizeFileState(state, salt) {
       projectReference,
       projectSource: 'claude',
       projectName,
+      projectRoot: root,
       partial: false,
     },
   };
@@ -233,10 +236,7 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
       if (state.slashSkill) state.requested.add(state.slashSkill);
 
       let preview;
-      let fullText;
       if (includePreviews) {
-        const trimmed = text.trim();
-        if (trimmed) fullText = trimmed.length > 8000 ? trimmed.slice(0, 8000).trimEnd() + '…' : trimmed;
         const compact = text.slice(0, 180).replace(/\s+/g, ' ').trim();
         preview = compact.length > 96 ? compact.slice(0, 96).trimEnd() + '…' : compact || undefined;
         if (preview && !state.latestTitle) state.latestTitle = preview;
@@ -259,7 +259,7 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
       turn.first = Math.min(turn.first, time);
       turn.last = Math.max(turn.last, time);
       const msgKey = reference(salt, `msg/${state.sessionId}/${turnId}`);
-      turn.messages.set(msgKey, { time, preview, ...(fullText ? { fullText } : {}) });
+      turn.messages.set(msgKey, promptMessage(time, preview, includePreviews ? text : undefined));
       state.turns.set(turnKey, turn);
       return;
     }
@@ -452,7 +452,7 @@ export async function recentClaudeHistory(claudeHome, salt, includePreviews = fa
     const selectedSession = cachedResult.sessionCatalog.some(s => s.reference === selected)
       ? selected
       : cachedResult.sessionCatalog[0]?.reference ?? null;
-    return { ...cachedResult, selectedSession };
+    return refreshProjectFolders({ ...cachedResult, selectedSession }, workspace.mergedCache.projectRoots);
   }
 
   const cache = workspace?.fileCache ?? new Map();
@@ -514,9 +514,11 @@ export async function recentClaudeHistory(claudeHome, salt, includePreviews = fa
     }
   }
 
+  const projectRoots = new Map();
   const sessionCatalog = [...sessionsMap.values()]
     .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
-    .map(({ projectName, ...session }) => {
+    .map(({ projectName, projectRoot, ...session }) => {
+      if (projectRoot) trackProjectRoot(projectRoots, session.projectReference, projectRoot);
       if (!projectsMap.has(session.projectReference)) {
         projectsMap.set(session.projectReference, { reference: session.projectReference, name: projectName });
       }
@@ -543,7 +545,7 @@ export async function recentClaudeHistory(claudeHome, salt, includePreviews = fa
     projects,
   };
   if (workspace && mergedKey !== null) {
-    workspace.mergedCache = { key: mergedKey, salt, result };
+    workspace.mergedCache = { key: mergedKey, salt, result, projectRoots };
   }
-  return result;
+  return refreshProjectFolders(result, projectRoots);
 }

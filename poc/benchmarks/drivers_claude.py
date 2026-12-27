@@ -5,24 +5,12 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
-import subprocess
 
-from .config import load_app_config, resolve_data_dir
-from .env_setup import (
-    _runner_app_root,
-    _strip_sensitive_agent_env,
-    configure_isolated_tool_caches,
-    prepend_runtime_paths,
-    probe_cli_version,
-)
-from .isolation import normalize_usage_summary
-from .process_io import (
-    detect_activated_skills,
-    detect_integrity_violations,
-    detect_unexpected_skill_reads,
-    log_line,
-    stream_process_with_timeout,
-)
+from .config import load_app_config
+from .env_setup import explicit_effort, native_agent_env, probe_cli_version
+from .native_stream import NativeStream
+from .process_io import log_line
+from .usage import normalize_usage_summary
 
 
 def _claude_command(binary: str, args: list[str]) -> list[str]:
@@ -67,95 +55,42 @@ def run_claude_native(
         cli_args.extend(["--no-session-persistence", "--strict-mcp-config", "--setting-sources", "project"])
     if not skills_loaded:
         cli_args.append("--disable-slash-commands")
-    if effort and effort not in {"default", "unspecified"}:
+    if explicit_effort(effort):
         cli_args.extend(["--effort", effort])
 
-    env = dict(os.environ)
-    _strip_sensitive_agent_env(env, bm_cfg)
-    if cache_dir is not None:
-        configure_isolated_tool_caches(env, cache_dir)
-    prepend_runtime_paths(env, python_bin=python_bin, node_bin=node_bin)
+    env = native_agent_env(bm_cfg, cache_dir, python_bin=python_bin, node_bin=node_bin)
 
     cli_version = cli_version_hint or probe_cli_version(_claude_command(binary, ["--version"]), timeout_sec=cli_ver_timeout)
 
     log_line(f"[FASE] Ejecutando Claude Code nativo ({model} · {effort})...")
-    proc = subprocess.Popen(
-        _claude_command(binary, cli_args),
-        cwd=str(work_dir),
-        env=env,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        creationflags=0x08000000,
+    stream = NativeStream(
+        work_dir, skills_loaded, integrity_violations=integrity_violations,
+        audit_warnings=audit_warnings, unexpected_skills=unexpected_skills,
     )
-    assert proc.stdout is not None and proc.stderr is not None
-
-    loaded_map = {s.lower(): s for s in skills_loaded}
-    activated: list[str] = []
-    activated_seen: set[str] = set()
-    unexpected_skills_list = unexpected_skills if unexpected_skills is not None else []
-    unexpected_seen: set[str] = set(s.lower() for s in unexpected_skills_list)
-    app_root = _runner_app_root()
-    data_dir = resolve_data_dir()
-    violations = integrity_violations if integrity_violations is not None else []
-    violation_seen: set[str] = set(v.lower() for v in violations)
-    audit_warnings_list = audit_warnings if audit_warnings is not None else []
-    audit_seen: set[str] = set(audit_warnings_list)
-    error_lines: list[str] = []
-
     step_num = 0
     seen_tool_ids: set[str] = set()
     msg_usage: dict[str, dict[str, int]] = {}
     result_usage: dict | None = None
     result_turns = 0
 
-    def handle_claude_line(raw_line: str) -> None:
+    def on_event(ev: dict) -> None:
         nonlocal step_num, result_usage, result_turns
-        line = raw_line.strip()
-        if not line:
-            return
-        if not line.startswith("{"):
-            detect_activated_skills(line, loaded_map, activated_seen, activated)
-            detect_unexpected_skill_reads(line, loaded_map, unexpected_seen, unexpected_skills_list)
-            return
-        try:
-            ev = json.loads(line)
-        except json.JSONDecodeError:
-            return
-        if not isinstance(ev, dict):
-            return
-
         kind = ev.get("type") or ""
         if kind == "assistant":
             msg = ev.get("message") if isinstance(ev.get("message"), dict) else {}
             content = msg.get("content")
-            if isinstance(content, list):
-                for block in content:
-                    if not isinstance(block, dict):
-                        continue
-                    if block.get("type") == "tool_use":
-                        tool_name = str(block.get("name") or "tool")
-                        tool_id = str(block.get("id") or f"{step_num}:{tool_name}")
-                        tool_input = json.dumps(block.get("input") or {}, ensure_ascii=False)
-                        detect_activated_skills(tool_input, loaded_map, activated_seen, activated, tool_name=tool_name)
-                        detect_unexpected_skill_reads(tool_input, loaded_map, unexpected_seen, unexpected_skills_list)
-                        detect_integrity_violations(
-                            tool_input,
-                            work_dir=work_dir,
-                            app_root=app_root,
-                            data_dir=data_dir,
-                            seen=violation_seen,
-                            violations=violations,
-                            audit_seen=audit_seen,
-                            audit_warnings=audit_warnings_list,
-                        )
-                        if tool_id not in seen_tool_ids:
-                            seen_tool_ids.add(tool_id)
-                            step_num += 1
-                            log_line(f"[PASO {step_num}] Herramienta: {tool_name}")
+            for block in content if isinstance(content, list) else ():
+                if not isinstance(block, dict) or block.get("type") != "tool_use":
+                    continue
+                tool_name = str(block.get("name") or "tool")
+                tool_id = str(block.get("id") or f"{step_num}:{tool_name}")
+                tool_input = json.dumps(block.get("input") or {}, ensure_ascii=False)
+                stream.inspect_skills(tool_input, tool_name=tool_name)
+                stream.inspect_integrity(tool_input)
+                if tool_id not in seen_tool_ids:
+                    seen_tool_ids.add(tool_id)
+                    step_num += 1
+                    log_line(f"[PASO {step_num}] Herramienta: {tool_name}")
             usage_obj = msg.get("usage")
             if isinstance(usage_obj, dict):
                 mid = str(msg.get("id") or f"msg-{len(msg_usage) + 1}")
@@ -174,22 +109,14 @@ def run_claude_native(
             if isinstance(ev.get("num_turns"), int):
                 result_turns = ev["num_turns"]
             if ev.get("is_error") and ev.get("result"):
-                error_lines.append(str(ev["result"])[:240])
+                stream.errors.append(str(ev["result"])[:240])
             elif final_text_out is not None and isinstance(ev.get("result"), str) and ev["result"].strip():
                 final_text_out.append(ev["result"].strip())
 
-    try:
-        rc, stderr_lines = stream_process_with_timeout(proc, timeout_sec, "Claude Code", handle_claude_line, should_pause=should_pause)
-    except TimeoutError as exc:
-        rc = 124
-        stderr_lines = []
-        msg = str(exc)
-        error_lines.append(msg)
-        log_line(f"[TIMEOUT] {msg} Evaluando código parcial en disco...")
-    if stderr_lines and rc not in {0, 124}:
-        for l in stderr_lines[-6:]:
-            error_lines.append(l)
-            log_line(f"[stderr] {l}")
+    rc = stream.run(
+        "Claude Code", _claude_command(binary, cli_args), env=env, timeout_sec=timeout_sec,
+        on_event=on_event, should_pause=should_pause,
+    )
 
     if msg_usage:
         in_tok = sum(u["input"] for u in msg_usage.values())
@@ -218,6 +145,6 @@ def run_claude_native(
         cli_version=cli_version,
         mode="Agéntico",
         skills_loaded=skills_loaded,
-        skills_activated=activated,
+        skills_activated=stream.activated,
     )
-    return rc, usage, "\n".join(error_lines)
+    return rc, usage, "\n".join(stream.errors)

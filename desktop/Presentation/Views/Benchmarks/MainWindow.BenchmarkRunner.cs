@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Windows;
 using System.Windows.Controls;
 using QuotaLab.Core.Config;
-using QuotaLab.Core.Json;
 using QuotaLab.Modules.Benchmarks.Storage;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
@@ -21,27 +20,13 @@ namespace QuotaLab;
 /// </summary>
 public partial class MainWindow
 {
-    private sealed class LiveTrialTracker(int index, string letter, string model, string effort, bool withSkills)
-    {
-        public int Index { get; } = index;
-        public string Letter { get; } = letter;
-        public string Model { get; } = model;
-        public string Effort { get; } = effort;
-        public bool WithSkills { get; } = withSkills;
-        public string State { get; set; } = "pending"; // pending | running | paused | passed | failed | timeout | other
-        public string ScoreText { get; set; } = "";
-        public volatile bool PausedByUser;
-        public string? PauseFlagPath { get; set; }
-        public bool SupportsMidRunPause { get; set; } = true;
-    }
-
     private bool benchmarkSuiteRunning;
     private bool stopBenchmarkSuite;
     private volatile bool benchmarkAllPaused;
     private CancellationTokenSource? benchmarkCancelCts;
     private readonly HashSet<TaskCompletionSource> quotaWaits = [];
     private string? benchmarkSkillsFolder;
-    private SkillCheckItem[] benchmarkSkillItems = [];
+    private Dictionary<string, SkillOption>? benchmarkSkillsByPath;
     private bool restoringBenchmarkPrefs;
     private bool benchmarkPrefsRestored;
     private bool versusSlotsRestored;
@@ -63,6 +48,7 @@ public partial class MainWindow
         if (benchmarkPrefsRestored) return;
         benchmarkPrefsRestored = true;
         var bm = AppSettings.Load().Benchmarks;
+        benchmarkSkillsFolder ??= bm.SkillsFolder;
         restoringBenchmarkPrefs = true;
         try
         {
@@ -120,14 +106,14 @@ public partial class MainWindow
     private void SaveBenchmarkPreferences()
     {
         if (restoringBenchmarkPrefs || !IsLoaded) return;
-        var taskId = (RunUi.BenchmarkTaskPicker?.SelectedItem as TaskTemplate)?.Id;
-        var queuedIds = RunUi.MultipleTasks ? SelectedExecutionTasks().Select(t => t.Id).ToArray() : [];
+        var tasks = SelectedExecutionTasks();
+        var taskId = tasks.Length == 1 ? tasks[0].Id : null;
+        var queuedIds = tasks.Where(t => !t.IsCustom).Select(t => t.Id).ToArray();
         var timeoutSec = SelectedNativeTimeoutSeconds();
         var rounds = SelectedRounds();
-        var skillIdx = versusSlots.Count > 0 ? (int)versusSlots[0].SkillMode : 0;
         var qpEnabled = RunUi.BenchmarkQuotaPauseCheck?.IsChecked == true;
         var qpThreshold = SelectedQuotaPauseThresholdPct();
-        var savedSlots = ConfiguredVersusSlotEntries(includeHistory: true)
+        var savedSlots = ConfiguredVersusSlotEntries()
             .Select(s => new AppSettings.SavedVersusSlot(
                 s.Option.Provider.ToString(),
                 s.Option.Model,
@@ -141,14 +127,17 @@ public partial class MainWindow
 
         AppSettings.Update(s =>
         {
-            s.Benchmarks.LastTaskId = taskId;
-            s.Benchmarks.QueuedTaskIds = queuedIds.Length > 0 ? queuedIds : null;
+            if (RunUi.BenchmarkQueuePanel.Catalog.Length > 0)
+            {
+                s.Benchmarks.LastTaskId = taskId;
+                s.Benchmarks.QueuedTaskIds = RunUi.BenchmarkQueuePanel.CustomSelected ? null : queuedIds;
+            }
             s.Benchmarks.NativeTimeoutSeconds = timeoutSec;
             s.Benchmarks.Rounds = rounds;
-            s.Benchmarks.SkillModeIndex = skillIdx;
             s.Benchmarks.QuotaPauseEnabled = qpEnabled;
             s.Benchmarks.QuotaPauseThresholdPct = qpThreshold;
-            if (savedSlots.Length > 0) s.Benchmarks.VersusSlots = savedSlots;
+            if (versusSlotsRestored && !LoadingVersusCatalogs && savedSlots.Length == versusSlots.Count && !unresolvedDraft)
+                s.Benchmarks.VersusSlots = savedSlots;
             s.Benchmarks.LeaderboardTask = lbTask;
             s.Benchmarks.LeaderboardSkillIndex = lbSkill;
             s.Benchmarks.LeaderboardMinRunsIndex = lbMin;
@@ -161,34 +150,31 @@ public partial class MainWindow
     {
         if (versusSlotsRestored || available.Length == 0) return;
         versusSlotsRestored = true;
-        var bm = AppSettings.Load().Benchmarks;
-        var saved = bm.VersusSlots;
-        if (saved is not { Length: > 0 }) return;
-        var matched = new List<VersusSlotState>();
-        var anySavedPaths = saved.Any(entry => entry.SkillPaths is { Length: > 0 });
-        HashSet<string>? validSkillPaths = null;
-        if (anySavedPaths)
-            validSkillPaths = new HashSet<string>(AvailableBenchmarkSkills().Select(s => s.FilePath), StringComparer.OrdinalIgnoreCase);
+        var saved = AppSettings.Load().Benchmarks.VersusSlots;
+        versusSlots.Clear();
+        if (saved == null)
+        {
+            var initial = available.OrderBy(o => o.PriceOnly)
+                .ThenByDescending(o => o.Provider == Current.Kind)
+                .ThenByDescending(o => o.EffortRaw == "medium").First();
+            versusSlots.Add(new() { OptionKey = initial.Key });
+            return;
+        }
+        // Preservar también las selecciones ausentes. Se reactivan si el proveedor vuelve
+        // al catálogo y bloquean el inicio si todavía falta algún modelo o skill.
         foreach (var entry in saved)
         {
-            if (!ProviderKindExtensions.TryParseName(entry.Provider, out var provider)) continue;
-            var key = $"{provider}|{entry.ModelId}|{VersusEngine.NormalizeEffortKey(entry.EffortRaw)}";
-            var opt = available.FirstOrDefault(o => o.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
-            if (opt is null) continue;
-            var slot = new VersusSlotState { OptionKey = opt.Key };
-            if (entry.SkillPaths is { Length: > 0 } paths && validSkillPaths is not null)
+            var key = $"{entry.Provider}|{entry.ModelId}|{NormalizeEffortKey(entry.EffortRaw)}";
+            if (entry.SkillMode > (int)SkillMode.Without && entry.SkillPaths is not { Length: > 0 })
             {
-                var valid = paths.Where(validSkillPaths.Contains).ToArray();
-                slot.SetSkills(valid, compareAB: entry.SkillMode == (int)SkillMode.Compare);
+                InvalidateDraft("Faltan las skills de la selección anterior. Elegí la configuración para esta prueba.");
+                return;
             }
-            var sig = $"{slot.OptionKey}|{slot.CanonicalSkillKey()}";
-            if (matched.All(m => !string.Equals($"{m.OptionKey}|{m.CanonicalSkillKey()}", sig, StringComparison.OrdinalIgnoreCase)))
-                matched.Add(slot);
-        }
-        if (matched.Count > 0)
-        {
-            versusSlots.Clear();
-            versusSlots.AddRange(matched);
+            var slot = new VersusSlotState { OptionKey = key };
+            slot.SetSkills(entry.SkillPaths ?? [], compareAB: entry.SkillMode == (int)SkillMode.Compare);
+            if (!versusSlots.Any(m => m.OptionKey == slot.OptionKey &&
+                string.Equals(m.CanonicalSkillKey(), slot.CanonicalSkillKey(), StringComparison.OrdinalIgnoreCase)))
+                versusSlots.Add(slot);
         }
     }
 
@@ -226,7 +212,11 @@ public partial class MainWindow
     private async void ReloadBenchmarkModels(object sender, RoutedEventArgs e)
     {
         digestRuntime = null;
-        try { await EnsureVersusCatalogsAsync(reload: true); }
+        try
+        {
+            await EnsureVersusCatalogsAsync(reload: true);
+            labEditor?.InvalidateCatalog();
+        }
         catch (Exception error)
         {
             App.LogCrash("ReloadBenchmarkModels", error);
@@ -241,6 +231,9 @@ public partial class MainWindow
         return Math.Clamp(benchmarkRoundsValue, 1, 20);
     }
 
+    private bool TryReadRounds(out int value) =>
+        int.TryParse(RunUi.BenchmarkRoundsInput.Text.Trim(), out value) && value is >= 1 and <= 20;
+
     private void StepBenchmarkRounds(object sender, RoutedEventArgs e)
     {
         if (benchmarkSuiteRunning || sender is not Button { Tag: string raw } || !int.TryParse(raw, out var delta)) return;
@@ -253,8 +246,7 @@ public partial class MainWindow
     private void EditBenchmarkRounds(object sender, TextChangedEventArgs e)
     {
         if (restoringBenchmarkPrefs || RunUi.BenchmarkRoundsInput is null) return;
-        if (int.TryParse(RunUi.BenchmarkRoundsInput.Text.Trim(), out var parsed) && parsed is >= 1 and <= 20)
-            benchmarkRoundsValue = parsed;
+        if (TryReadRounds(out var parsed)) benchmarkRoundsValue = parsed;
         UpdateBenchmarkControls();
     }
 
@@ -337,6 +329,7 @@ public partial class MainWindow
 
     private static bool CanParallelizeBenchmark(TaskTemplate[] tasks, IEnumerable<VersusOption> options) =>
         tasks.Length > 0 && !tasks.Any(t => t.UsesDocker || t.IsHard51) &&
+        !options.Any(o => o.QuotaPool == ProviderKindExtensions.UnknownPool) &&
         options.Select(o => (o.Provider, o.QuotaPool.ToLowerInvariant())).Distinct().Skip(1).Any();
 
     // Each enabled comparison includes a baseline without skills. Do not schedule that
@@ -370,6 +363,8 @@ public partial class MainWindow
         var slots = slotEntries.Select(e => (e.Option, e.Slot.SkillMode)).ToArray();
         var options = slotEntries.Select(e => e.Option).ToArray();
         var ready = slots.Length > 0 && slots.Length == versusSlots.Count && options.All(option => CanRunProvider(option.Provider));
+        var missingSkills = AnySlotUsesSkills && versusSlots.Any(slot => slot.SkillPaths.Any(path => !AvailableBenchmarkSkills().ContainsKey(path)));
+        var queueBlocked = primaryTask?.IsCustom != true && RunUi.PendingQueueBanner.Visibility == Visibility.Visible;
         var conflict = RepeatedRun(slotEntries);
         var unique = conflict is null;
         var includesAntigravity = options.Any(o => o.Provider == ProviderKind.Antigravity);
@@ -377,9 +372,10 @@ public partial class MainWindow
         var supportsModels = tasks.All(t =>
             (!includesAntigravity || t.SupportsAntigravity) &&
             (!includesClaude || !t.UsesDocker));
-        var rounds = SelectedRounds();
+        var validRounds = TryReadRounds(out var rounds);
+        if (!validRounds) rounds = 0;
 
-        RunUi.BenchmarkReload.IsEnabled = !loadingVersusCatalogs && !benchmarkSuiteRunning;
+        RunUi.ModelsHeading.RefreshButton.IsEnabled = !LoadingVersusCatalogs && !benchmarkSuiteRunning;
         if (RunUi.BenchmarkTimeoutPreset is not null)
         {
             RunUi.BenchmarkTimeoutPreset.IsEnabled = !benchmarkSuiteRunning && !allDocker;
@@ -396,7 +392,8 @@ public partial class MainWindow
         var guide = BenchmarkGuideSummary.Create(tasks, slots, rounds, parallel,
             timeoutSeconds, AppConfig.Current.Benchmarks.HarborAttemptTimeout.TotalHours);
         var totalCount = guide.Total;
-        var windows = CombineWindows(options.Select(option => providers[option.Provider].QuotaFor(option.QuotaPool)));
+        var windows = CombineWindows(options.Select(option => providers[option.Provider].QuotaFor(
+            option.QuotaPool == ProviderKindExtensions.UnknownPool ? null : option.QuotaPool)));
         var quotaPauseOn = windows.Any && RunUi.BenchmarkQuotaPauseCheck.IsChecked == true;
         var quotaPct = SelectedQuotaPauseThresholdPct();
         var settingsParts = new List<string>();
@@ -417,13 +414,13 @@ public partial class MainWindow
         if (RunUi.BenchmarkQuotaPausePct is not null)
             RunUi.BenchmarkQuotaPausePct.IsEnabled = !benchmarkSuiteRunning && windows.Any && RunUi.BenchmarkQuotaPauseCheck?.IsChecked == true;
 
-        RunUi.BenchmarkRunButton.IsEnabled = !benchmarkSuiteRunning && !loadingVersusCatalogs && !applyingUpdate && !closing
-            && tasks.Length > 0 && tasks.All(t => t.CanRunIsolated) && ready && unique && supportsModels;
+        RunUi.BenchmarkRunButton.IsEnabled = validRounds && !benchmarkSuiteRunning && !LoadingVersusCatalogs && !applyingUpdate && !closing
+            && tasks.Length > 0 && tasks.All(t => t.CanRunIsolated) && ready && unique && supportsModels && !missingSkills && !queueBlocked;
         RunUi.NativeTimeLimit.Visibility = VisibleWhen(!allDocker);
         RunUi.ExecutionMode.Content = allDocker
             ? $"Docker · {AppConfig.Current.Benchmarks.HarborAttemptTimeout.TotalHours:0.#} h por corrida"
             : totalCount <= 1 || canParallel ? "Ejecución" : "Ejecución en serie";
-        var estimate = ready && unique && supportsModels && !benchmarkSuiteRunning && !loadingVersusCatalogs
+        var estimate = validRounds && ready && unique && supportsModels && !benchmarkSuiteRunning && !LoadingVersusCatalogs
             ? EstimateBenchmarkUsage(slotEntries, tasks, rounds, windows)
             : null;
         RunUi.BenchmarkUsageEstimate.Text = estimate ?? "";
@@ -431,11 +428,15 @@ public partial class MainWindow
 
         UpdateBenchmarkDepsBanner(tasks, options);
 
-        RunUi.BenchmarkPlanText.Text = loadingVersusCatalogs ? "Buscando modelos disponibles…"
-            : tasks.Length == 0 ? RunUi.MultipleTasks ? "Marcá al menos una tarea para empezar." : "Elegí una tarea para comenzar."
-            : !agyAvailable && providers[ProviderKind.Antigravity].Detected && !providers[ProviderKind.Codex].Detected && !providers[ProviderKind.ClaudeCode].Detected
+        RunUi.BenchmarkPlanText.Text = LoadingVersusCatalogs ? "Buscando modelos disponibles…"
+            : queueBlocked ? "Reanudá o descartá la tanda pendiente para iniciar otra."
+            : missingSkills ? "Hay skills que ya no están disponibles. Revisá la selección."
+            : tasks.Length == 0 ? "Marcá al menos una prueba para empezar."
+            : providers[ProviderKind.Antigravity] is { Detected: true, ReaderAvailable: false }
+                && providers.Values.Count(state => state.Detected) == 1
                 ? "Instalá el lector de Antigravity desde Resumen para ejecutar pruebas."
-            : !ready ? "Elegí un modelo disponible por configuración. Si falta, actualizá los modelos."
+            : slots.Length != versusSlots.Count && options.Length > 0 ? "Hay modelos que ya no están disponibles. Revisá la selección."
+            : !ready ? "Marcá un nivel de esfuerzo en al menos un modelo disponible."
             : conflict is not null ? conflict
             : !supportsModels ? (includesClaude && anyDocker ? "Claude Code requiere tareas [Nativo] o [Personalizado] (sin Docker)." : "Esta tarea requiere Codex.")
             : primaryTask?.UsesDocker == true && tasks.Length == 1 && includesAntigravity
@@ -479,7 +480,10 @@ public partial class MainWindow
     private string? EstimateBenchmarkUsage((VersusSlotState Slot, VersusOption Option)[] slotEntries,
         TaskTemplate[] tasks, int rounds, QuotaAvailability windows)
     {
-        if (!windows.Any || slotEntries.Length == 0 || tasks.Length == 0) return null;
+        if (slotEntries.Length == 0 || tasks.Length == 0) return null;
+        if (slotEntries.Any(entry => entry.Option.QuotaPool == ProviderKindExtensions.UnknownPool))
+            return "Las corridas van en serie. Al modelo sin grupo identificado no se le asignará consumo de cuota.";
+        if (!windows.Any) return null;
         const string noBasis = "Sin estimación de cuota · faltan lecturas comparables.";
         if (tasks.Any(t => t.IsCustom)) return "Sin estimación previa para tareas personalizadas.";
         if (estimateHistory.Length < 3) return noBasis;

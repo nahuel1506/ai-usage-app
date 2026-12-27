@@ -109,13 +109,16 @@ internal static class MeasurementsChecks
 
     private static void CheckQuotaSamples()
     {
-        var measured = new PromptQuotaCell(0, "0 %", "Medida", "");
+        var measured = new PromptQuotaCell(0, ActivityReading.Complete, "");
         var row = ChatPromptRows.Build([Json("""{"kind":"question","reference":"t"}""")], null, true, default, null, null).Single();
         PromptQuotaCell[] samples = [
             measured, measured, measured with { Value = 9 },
-            measured with { IsShared = true, Value = 8 }, measured with { CrossedReset = true, Value = 12 },
-            measured with { Status = "Parcial", Value = 4 }, measured with { Value = null },
+            measured with { Reading = ActivityReading.Shared, Value = 8 }, measured with { CrossedReset = true, Value = 12 },
+            measured with { Reading = ActivityReading.Partial, Value = 4 }, measured with { Value = null },
         ];
+        if (samples[0].Attributed != 0 || samples[3].Attributed.HasValue || samples[4].Attributed.HasValue ||
+            !samples[5].Partial || samples[5].Attributed != 4 || samples[6].Complete)
+            throw new InvalidOperationException("La atribución del prompt confundió una cuota parcial, compartida o ausente.");
         var models = AccountModelUsage.Group(samples.Select((cell, i) => row with
             { WeeklyQuota = cell, Effort = "Alto", DurationMs = i == 0 ? 0 : i == 1 ? 3000 : null })
             .Append(row with { Effort = "Medio", WeeklyQuota = measured with { Value = 5 } }));

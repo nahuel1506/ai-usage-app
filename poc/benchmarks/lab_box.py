@@ -15,7 +15,7 @@ import time
 import uuid
 
 from .lab_snapshot import _SKIP, _path, _regular, _walk, allowed_file, validate_relative
-from .process_io import kill_process_tree
+from .process_io import feed_stdin, kill_process_tree
 
 DOCKER = os.environ.get("QUOTALAB_LAB_DOCKER") or "docker"
 MAX_TREE = 256 * 1024 * 1024
@@ -37,17 +37,9 @@ def capture_process(args, data, timeout, limit, *, env, cwd=None, stop=None):
             while part := stream.read(65536):
                 dest.extend(part[:max(0, max_bytes + 1 - len(dest))])
 
-    def feed():
-        try:
-            with proc.stdin:
-                if data:
-                    proc.stdin.write(data)
-        except (OSError, ValueError):
-            pass
-
     threads = [threading.Thread(target=read, args=(proc.stdout, output, limit), daemon=True),
                threading.Thread(target=read, args=(proc.stderr, error, MAX_LOG), daemon=True),
-               threading.Thread(target=feed, daemon=True)]
+               threading.Thread(target=feed_stdin, args=(proc.stdin, data), daemon=True)]
     for thread in threads:
         thread.start()
     try:

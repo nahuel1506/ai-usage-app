@@ -13,13 +13,10 @@ internal sealed record PromptEstimate(string Value, string Basis, string? Detail
     // A range is meaningful only for the account, group and quota represented by the selected cell.
     internal static PromptEstimate For(ProviderState state, string? pool, int minutes, DateTimeOffset now)
     {
-        if (state.LatestSample is not { } sample || sample.Left(minutes, pool) is not { } left ||
-            !state.LatestSucceeded || (state.WatchProcess && !state.Recording) ||
-            (now - sample.At).Duration().TotalSeconds > 2 * Modules.Collection.Collector.IntervalSeconds ||
-            sample.Window(minutes, pool).Date("resetsAt") <= now)
-            return new("", "Hace falta una lectura actual de cuota.");
-        if (string.IsNullOrWhiteSpace(sample.AccountScope) || sample.AccountScope != state.AccountScope)
+        if (state.LatestSample is { } sample && (string.IsNullOrWhiteSpace(sample.AccountScope) || sample.AccountScope != state.AccountScope))
             return new("", "Falta verificar la cuenta para estimar cuántos prompts te quedan.");
+        if (state.FreshBalance(minutes, pool, now) is not { } left)
+            return new("", "Hace falta una lectura actual de cuota.");
         if (state.QuotaRevision != state.AnalyticsRevision)
             return new("", "Actualizando el historial de consumo…");
 

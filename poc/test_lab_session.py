@@ -59,7 +59,7 @@ class Session(unittest.TestCase):
             calls.append(True)
             return [json.dumps(e) for e in [dict(type="thread.started"),dict(type="turn.started"),*steps,
                 dict(type="item.completed",item={"type":"agent_message","text":json.dumps({"report":"Done"})}),
-                dict(type="turn.completed",usage=dict(input_tokens=100,output_tokens=22))]]
+                dict(type="turn.completed",usage=dict(input_tokens=100,cached_input_tokens=72,output_tokens=22))]]
 
         with tempfile.TemporaryDirectory() as tmp, patch("benchmarks.lab_session._call",side_effect=local):
             box=OfflineBox()
@@ -67,6 +67,7 @@ class Session(unittest.TestCase):
                 lambda _:None,profile=Path(tmp),protected=[],context='{"root":["app.py"]}',max_steps=2)
         self.assertEqual(box.commands,["cat app.py","echo fixed > app.py"])
         self.assertEqual(len(calls),1)
+        self.assertEqual(result["billing"], [dict(input=100, cacheRead=72, cacheWrite=0, output=22)])
         self.assertEqual((result["tokens"],result["operations"],result["report"]),(122,2,"Done"))
 
     def test_process_honors_the_session_operation_limit(self):

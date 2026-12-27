@@ -5,10 +5,6 @@ using static QuotaLab.Core.Formatting.Formatters;
 
 namespace QuotaLab.Modules.Benchmarks.Domain;
 
-/// <summary>
-/// Scalable N-contender Versus engine supporting cascading (Family -> Model -> Effort) selection,
-/// concrete race inspection vs historical aggregation, and optional real-world usage context.
-/// </summary>
 internal sealed record VersusOption(
     string Key,
     ProviderKind Provider,
@@ -18,84 +14,17 @@ internal sealed record VersusOption(
     string EffortRaw,
     string EffortLabel,
     string? VariantId = null,
-    string? Pool = null)
+    string? Pool = null,
+    bool PriceOnly = false)
 {
-    internal string QuotaPool => Provider switch
-    {
-        ProviderKind.Codex => "codex",
-        ProviderKind.ClaudeCode => "claude",
-        _ => Pool ?? "gemini",
-    };
+    internal string QuotaPool => Provider.ModelPool(Model, Pool) ?? ProviderKindExtensions.UnknownPool;
 }
 
 internal enum BenchmarkSkillMode { Without, With, Compare }
 
 internal sealed record PlannedTrial(VersusOption Option, int Slot, int Round, bool WithSkills);
 
-internal sealed record VersusResultCase(int Slot, VersusOption Option, bool? WithSkills, int? PlannedRuns = null);
-
-internal sealed record VersusRaceSummary(
-    string BatchId,
-    string Task,
-    string ShortTask,
-    DateTimeOffset StartedAt,
-    string SkillsSummary,
-    BenchmarkRun[] Runs)
-{
-    public string DisplayLabel
-    {
-        get
-        {
-            var local = StartedAt.ToLocalTime();
-            var when = local.Date == DateTime.Today
-                ? $"Hoy {local:HH:mm}"
-                : local.ToString("dd/MM HH:mm", Locale);
-            var stateTag = Runs.Any(r => r.RunStatus == BenchmarkRun.Running) ? " · En curso"
-                : Runs.Any(r => r.RunStatus == BenchmarkRun.Interrupted) ? " · Interrumpida"
-                : $" · {Runs.Length} ejec.";
-            return $"{when} · {ShortTask} · {SkillsSummary}{stateTag}";
-        }
-    }
-}
-
-internal sealed record VersusContenderSnapshot(
-    string SlotLabel,
-    int ColorIndex,
-    VersusOption Option,
-    int BmRuns,
-    int BmEvaluated,
-    int BmPassed,
-    double? BmPassRatePct,
-    int BmTestsPassed,
-    int BmTestsTotal,
-    double? BmTestScorePct,
-    double? BmMed5hDrop,
-    double? BmMedWeekDrop,
-    double? BmMedDurationSec,
-    double? BmMedCalls,
-    double? BmMedTokens,
-    double? BmMedCachePct,
-    BenchmarkRun? LatestRun,
-    string? SkillCondition = null,
-    int? PlannedRuns = null,
-    int Observed5h = 0,
-    int ObservedWeek = 0,
-    BenchmarkRun[]? Runs = null,
-    BenchmarkApiCost? BmMedApiCost = null,
-    bool BmWeekIsEstimated = false,
-    bool BmWeekIsSubOnePct = false,
-    string? BmWeekTooltip = null)
-{
-    internal string ConditionLabel => SkillCondition is null ? SlotLabel : $"{SlotLabel} · {SkillCondition}";
-}
-
-internal sealed record VersusMatrixRow(
-    string Metric,
-    string[] Values,
-    string Summary,
-    int? BestIndex,
-    string? BestDelta = null,
-    string?[]? Tooltips = null);
+internal sealed record VersusRaceSummary(string BatchId, BenchmarkRun[] Runs);
 
 internal static class VersusEngine
 {
@@ -120,55 +49,12 @@ internal static class VersusEngine
         return schedule.ToArray();
     }
 
-    internal static VersusResultCase[] BuildRaceCases(VersusRaceSummary race, IReadOnlyList<VersusOption> options)
+    private static (string Label, int Order) FamilyGroup(string model) => ModelFamilies.Identify(model) switch
     {
-        var anyMixedSkills = race.Runs.Any(run => run.Trial?.ComparesSkills == true)
-            || (race.Runs.Any(run => run.Attempt.HasSkills) && race.Runs.Any(run => !run.Attempt.HasSkills));
-        var cases = new List<VersusResultCase>();
-        foreach (var group in race.Runs.GroupBy(run => OptionKey(run.Attempt), StringComparer.OrdinalIgnoreCase))
-        {
-            var option = options.FirstOrDefault(o => string.Equals(o.Key, group.Key, StringComparison.OrdinalIgnoreCase));
-            if (option is null) continue;
-            var groupRuns = group.ToArray();
-            var trial = groupRuns.FirstOrDefault(run => run.Trial is not null)?.Trial;
-            var slot = trial?.Slot ?? cases.Select(row => row.Slot).Distinct().Count();
-            var slotCompares = groupRuns.Any(r => r.Trial?.ComparesSkills == true)
-                || (groupRuns.Any(r => r.Attempt.HasSkills) && groupRuns.Any(r => !r.Attempt.HasSkills));
-            if (slotCompares)
-            {
-                cases.Add(new VersusResultCase(slot, option, false, trial?.Rounds));
-                cases.Add(new VersusResultCase(slot, option, true, trial?.Rounds));
-            }
-            else if (anyMixedSkills)
-            {
-                var withSkills = groupRuns.Any(r => r.Attempt.HasSkills);
-                cases.Add(new VersusResultCase(slot, option, withSkills, trial?.Rounds));
-            }
-            else
-            {
-                cases.Add(new VersusResultCase(slot, option, null, trial?.Rounds));
-            }
-        }
-        return cases.OrderBy(row => row.Slot).ThenBy(row => row.WithSkills).ToArray();
-    }
-
-    private static string OptionKey(BenchmarkCandidate attempt) =>
-        $"{attempt.Provider}|{attempt.Model}|{NormalizeEffortKey(attempt.Effort)}";
-
-    internal static string ModelFamily(string modelName) => ResolveModelFamily(modelName) switch
-    {
-        "gemini" or "orchestrator" => "Gemini",
-        "claude" => "Claude",
-        "openai" => "GPT",
-        _ => "Otros",
-    };
-
-    internal static int ModelFamilyOrder(string modelName) => ModelFamily(modelName) switch
-    {
-        "Gemini" => 0,
-        "Claude" => 1,
-        "GPT" => 2,
-        _ => 3,
+        ModelFamily.Gemini or ModelFamily.Orchestrator => ("Gemini", 0),
+        ModelFamily.Claude => ("Claude", 1),
+        ModelFamily.OpenAI => ("GPT", 2),
+        _ => ("Otros", 3),
     };
 
     internal static string ShortTaskName(string taskId)
@@ -187,22 +73,22 @@ internal static class VersusEngine
         var catalogOrder = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         var nextCatalogRank = 0;
 
-        void Add(ProviderKind provider, string model, string effortRaw, string? variantId = null, string? pool = null)
+        void Add(ProviderKind provider, string model, string effortRaw, string? variantId = null, string? pool = null, bool priceOnly = false)
         {
             if (string.IsNullOrWhiteSpace(model) || model is "—" or "Sin identificar") return;
             var normEffort = NormalizeEffortKey(effortRaw);
-            var effortDisp = normEffort == "unspecified" ? "Predeterminado" : EffortLabel(normEffort);
-            var family = ModelFamily(model);
-            var familyKey = $"{provider}|{family}";
-            var familyLabel = $"{provider.DisplayName()} · {family}";
             var key = $"{provider}|{model}|{normEffort}";
             if (!map.TryGetValue(key, out var existing))
             {
-                map[key] = new VersusOption(key, provider, familyKey, familyLabel, model, normEffort, effortDisp, variantId, pool);
+                var effortDisp = EffortLabel(normEffort);
+                var family = FamilyGroup(model).Label;
+                var familyKey = $"{provider}|{family}";
+                var familyLabel = $"{provider.DisplayName()} · {family}";
+                map[key] = new VersusOption(key, provider, familyKey, familyLabel, model, normEffort, effortDisp, variantId, pool, priceOnly);
             }
             else if (existing.VariantId is null && variantId is not null)
             {
-                map[key] = existing with { VariantId = variantId, Pool = pool ?? existing.Pool };
+                map[key] = existing with { VariantId = variantId, Pool = pool ?? existing.Pool, PriceOnly = priceOnly };
             }
         }
 
@@ -217,7 +103,7 @@ internal static class VersusEngine
                     if (!catalogOrder.ContainsKey(rankKey))
                         catalogOrder[rankKey] = nextCatalogRank++;
                     foreach (var eff in m.Efforts)
-                        Add(kind, m.Label, eff.Id, eff.Variant, m.Pool);
+                        Add(kind, m.Label, eff.Id, eff.Variant, m.Pool, m.Source == "pricing");
                 }
             }
         }
@@ -243,7 +129,7 @@ internal static class VersusEngine
 
         return map.Values
             .OrderBy(o => o.Provider)
-            .ThenBy(o => ModelFamilyOrder(o.Model))
+            .ThenBy(o => FamilyGroup(o.Model).Order)
             .ThenBy(o => catalogOrder.TryGetValue($"{o.Provider}|{o.Model}", out var rank) ? rank : int.MaxValue)
             .ThenBy(o => o.Model, TextOrder)
             .ThenBy(o => EffortOrder(o.EffortRaw) ?? 99)
@@ -262,12 +148,7 @@ internal static class VersusEngine
         foreach (var g in allBenchmarks.Where(r => !string.IsNullOrWhiteSpace(r.BatchId)).GroupBy(r => r.BatchId!))
         {
             var ordered = g.OrderBy(r => r.Attempt.Sent).ToArray();
-            var first = ordered[0];
-            var skillsSummary = ordered.Any(r => r.Trial?.ComparesSkills == true) ? "A/B"
-                : ordered.All(r => !r.Attempt.HasSkills) ? "Sin skills"
-                : ordered.All(r => r.Attempt.HasSkills) ? "Con skills"
-                : "A/B";
-            races.Add(new VersusRaceSummary(g.Key, first.Task, ShortTaskName(first.Task), first.Attempt.Sent, skillsSummary, ordered));
+            races.Add(new VersusRaceSummary(g.Key, ordered));
         }
 
         // 2. Legacy runs without BatchId (cluster Versus runs of same task within 8 minutes)
@@ -291,310 +172,9 @@ internal static class VersusEngine
             var arr = clusters[i].ToArray();
             var first = arr[0];
             var batchId = $"legacy-{first.Attempt.Sent.ToUnixTimeSeconds()}-{i}";
-            var skillsSummary = arr.All(r => !r.Attempt.HasSkills) ? "Sin skills"
-                : arr.All(r => r.Attempt.HasSkills) ? "Con skills"
-                : "A/B";
-            races.Add(new VersusRaceSummary(batchId, first.Task, ShortTaskName(first.Task), first.Attempt.Sent, skillsSummary, arr));
+            races.Add(new VersusRaceSummary(batchId, arr));
         }
 
-        return races.OrderByDescending(r => r.StartedAt).ToArray();
-    }
-
-    internal static VersusContenderSnapshot BuildSnapshot(
-        int slotIndex,
-        VersusOption option,
-        IReadOnlyList<BenchmarkRun> scopeBenchmarks,
-        string? taskFilter,
-        string skillsFilter,
-        bool showSkillCondition = false,
-        int? plannedRuns = null,
-        IReadOnlyDictionary<string, BenchmarkApiCost>? apiCosts = null,
-        IReadOnlyDictionary<string, WeeklyCalibrationPool>? weeklyCalibration = null)
-    {
-        // Match benchmarks inside the active scope (concrete race OR historical pool)
-        var matchedBm = scopeBenchmarks.Where(run =>
-            run.Attempt.IsProvider(option.Provider) &&
-            string.Equals(run.Attempt.Model, option.Model, StringComparison.OrdinalIgnoreCase) &&
-            string.Equals(NormalizeEffortKey(run.Attempt.Effort), option.EffortRaw, StringComparison.OrdinalIgnoreCase) &&
-            (string.IsNullOrEmpty(taskFilter) || taskFilter == "Todas las tareas" || string.Equals(run.Task, taskFilter, StringComparison.OrdinalIgnoreCase)) &&
-            (skillsFilter == "Todas"
-                || (skillsFilter == "Sin skills" && !run.Attempt.HasSkills)
-                || (skillsFilter == "Con skills" && run.Attempt.HasSkills)))
-            .OrderByDescending(r => r.Attempt.Sent)
-            .ToArray();
-
-        var latest = matchedBm.FirstOrDefault();
-        var bmEval = matchedBm.Count(r => r.IsOptimization
-            ? BenchmarkLeaderboardEngine.RunScorePct(r).HasValue : r.Passed.HasValue);
-        var bmPass = matchedBm.Count(r => r.Passed == true);
-        double? bmPassRate = bmEval > 0 ? 100.0 * bmPass / bmEval : null;
-
-        // Mathematically consistent pooled test counts and percentage
-        var scored = matchedBm.Where(r => r.Evaluation is { Completed: not null, Total: > 0 }).ToArray();
-        var sumPassed = scored.Sum(r => r.Evaluation!.Completed!.Value);
-        var sumTotal = scored.Sum(r => r.Evaluation!.Total!.Value);
-        double? bmTestPct = sumTotal > 0 ? 100.0 * sumPassed / sumTotal : null;
-
-        var bmMed5h = BenchmarkLeaderboardEngine.MedianObserved(matchedBm, weekly: false);
-        var weekCal = BenchmarkWeeklyCalibration.ResolveGroup(matchedBm, weeklyCalibration);
-        var bmMedW = weekCal.MedianEffective;
-        string? weekTooltip = null;
-        if (matchedBm.Length == 1)
-            weekTooltip = BenchmarkWeeklyCalibration.ResolveRun(matchedBm[0], weeklyCalibration).Tooltip;
-        else if (!string.IsNullOrWhiteSpace(weekCal.CalibrationNote))
-            weekTooltip = weekCal.CalibrationNote;
-        var finished = matchedBm.Where(r => r.RunStatus != BenchmarkRun.Running
-            && r.RunStatus != BenchmarkRun.Interrupted && r.Attempt.DurationMs > 0).ToArray();
-        double? bmMedSec = finished.Length > 0 ? BenchmarkLeaderboardEngine.Median(finished.Select(r => r.Attempt.DurationMs / 1000.0)) : null;
-        var bmMedCalls = BenchmarkLeaderboardEngine.MedianNullable(finished.Select(r => r.Attempt.Calls.HasValue ? (double?)r.Attempt.Calls.Value : null));
-        var bmMedTokens = BenchmarkLeaderboardEngine.MedianNullable(finished.Select(r => r.Attempt.TokensTotal.HasValue ? (double?)r.Attempt.TokensTotal.Value : null));
-        var bmMedCache = BenchmarkLeaderboardEngine.MedianNullable(finished.Select(r => r.Attempt.CacheHitPct));
-
-        BenchmarkApiCost? bmMedApi = null;
-        if (apiCosts is not null)
-        {
-            var priced = matchedBm
-                .Select(r => r.RunId is not null && apiCosts.TryGetValue(r.RunId, out var c) ? c : null)
-                .OfType<BenchmarkApiCost>().ToArray();
-            if (priced.Length > 0)
-                bmMedApi = new BenchmarkApiCost(
-                    BenchmarkLeaderboardEngine.Median(priced.Select(c => c.Low)),
-                    BenchmarkLeaderboardEngine.Median(priced.Select(c => c.High)));
-        }
-
-        var letter = slotIndex < SlotLetters.Length ? SlotLetters[slotIndex] : $"#{slotIndex + 1}";
-        return new VersusContenderSnapshot(
-            letter, slotIndex, option,
-            matchedBm.Length, bmEval, bmPass, bmPassRate, sumPassed, sumTotal, bmTestPct,
-            bmMed5h, bmMedW, bmMedSec, bmMedCalls, bmMedTokens, bmMedCache, latest,
-            showSkillCondition ? skillsFilter : null, plannedRuns,
-            matchedBm.Count(run => run.Attempt.Measurement(false).ObservedDrop.HasValue),
-            matchedBm.Count(run => run.Attempt.Measurement(true).ObservedDrop.HasValue), matchedBm, bmMedApi,
-            weekCal.IsEstimated, weekCal.IsSubOnePct, weekTooltip);
-    }
-
-    internal static VersusMatrixRow[] BuildBenchmarkMatrix(IReadOnlyList<VersusContenderSnapshot> snapshots, bool isConcreteRace,
-        Func<VersusContenderSnapshot, QuotaAvailability> quotaFor)
-    {
-        if (snapshots.Count == 0) return [];
-        var rows = new List<VersusMatrixRow>();
-        var medians = !isConcreteRace || snapshots.Any(s => s.BmRuns > 1 || s.PlannedRuns > 1);
-        var completeBatch = !isConcreteRace || snapshots.All(s =>
-            s.BmEvaluated > 0 && s.BmEvaluated == (s.PlannedRuns ?? s.BmRuns));
-        var samePool = snapshots.Select(s => (s.Option.Provider, s.Option.QuotaPool.ToLowerInvariant())).Distinct().Count() == 1;
-        var comparableTests = completeBatch && snapshots.Select(s => s.BmTestsTotal).Distinct().Count() == 1;
-
-        if (isConcreteRace && snapshots.Any(s => s.PlannedRuns is > 1))
-        {
-            rows.Add(new VersusMatrixRow("Corridas evaluadas",
-                snapshots.Select(s => $"{s.BmEvaluated}/{s.PlannedRuns ?? s.BmRuns}").ToArray(),
-                completeBatch ? "" : "Prueba incompleta", null));
-        }
-
-        var singleRunWithTests = isConcreteRace && !medians && snapshots.Any(s => s.BmTestsTotal > 0);
-        if (isConcreteRace && snapshots.Any(s => s.LatestRun?.IsOptimization == true))
-        {
-            double? Quality(VersusContenderSnapshot s) =>
-                s.BmEvaluated > 0 && s.BmEvaluated == s.BmRuns && s.Runs is { Length: > 0 }
-                    ? s.Runs.Average(BenchmarkLeaderboardEngine.RunScorePct) : null;
-            AddComparisonRow(rows, snapshots, medians ? "Calidad media" : "Calidad",
-                Quality, s => Quality(s) is { } quality ? Percent(quality) : RunStatusText(s),
-                lowerIsBetter: false, isPercentPoint: true, compare: comparableTests);
-            rows.Add(new VersusMatrixRow("Instancias válidas", snapshots.Select(s => s.BmTestsTotal > 0
-                ? $"{s.BmTestsPassed}/{s.BmTestsTotal}" : RunStatusText(s)).ToArray(), "", null));
-        }
-        else if (singleRunWithTests)
-        {
-            AddComparisonRow(rows, snapshots,
-                "Resultado",
-                s => s.BmTestScorePct ?? s.BmPassRatePct,
-                s => s.BmTestsTotal > 0
-                    ? $"{(s.BmPassed == s.BmEvaluated && s.BmEvaluated > 0 ? "✓ " : s.BmEvaluated > 0 ? "✗ " : "")}{s.BmTestsPassed}/{s.BmTestsTotal} tests ({Percent(s.BmTestScorePct)})"
-                    : s.BmEvaluated > 0 ? (s.BmPassed > 0 ? "✓ Pasó" : "✗ Falló") : RunStatusText(s),
-                lowerIsBetter: false, isPercentPoint: true, compare: comparableTests);
-        }
-        else
-        {
-            AddComparisonRow(rows, snapshots,
-                "Tarea aprobada",
-                s => s.BmPassRatePct,
-                s => s.BmEvaluated > 0 ? $"{s.BmPassed}/{s.BmEvaluated} ({Percent(s.BmPassRatePct)})" : RunStatusText(s),
-                lowerIsBetter: false, isPercentPoint: true, compare: completeBatch);
-
-            if (snapshots.Any(s => s.BmTestsTotal > 0))
-            {
-                AddComparisonRow(rows, snapshots,
-                    "Tests aprobados",
-                    s => s.BmTestScorePct,
-                    s => s.BmTestsTotal > 0 ? $"{s.BmTestsPassed}/{s.BmTestsTotal} ({Percent(s.BmTestScorePct)})" : RunStatusText(s),
-                    lowerIsBetter: false, isPercentPoint: true, compare: comparableTests);
-            }
-        }
-
-        if (snapshots.Any(s => quotaFor(s).HasFiveHours))
-            AddComparisonRow(rows, snapshots,
-                medians ? "Cuota 5 h (mediana)" : "Cuota 5 h",
-                s => quotaFor(s).HasFiveHours ? s.BmMed5hDrop : null,
-                s => quotaFor(s).HasFiveHours ? FormatQuota(s.BmMed5hDrop, s.Observed5h, medians, s.LatestRun?.Attempt.Measurement(false)) : "—",
-                lowerIsBetter: true, isPercentPoint: true,
-                compare: samePool && completeBatch && snapshots.All(s => quotaFor(s).HasFiveHours &&
-                    (s.Observed5h == s.BmEvaluated || !isConcreteRace)));
-
-        if (snapshots.Any(s => quotaFor(s).HasWeekly))
-        {
-            var anyUncalibratedQuantized = snapshots.Any(s =>
-                BenchmarkWeeklyCalibration.IsIntegerQuantizedProvider(s.Option.Provider.ToString())
-                && !s.BmWeekIsEstimated
-                && s.BmMedWeekDrop is <= 5.0);
-            var anyEstimatedWeek = snapshots.Any(s => s.BmWeekIsEstimated);
-            AddComparisonRow(rows, snapshots,
-                medians
-                    ? (anyEstimatedWeek ? "Cuota semanal (est. med.)" : "Cuota semanal (mediana)")
-                    : (anyEstimatedWeek ? "Cuota semanal (est.)" : "Cuota semanal"),
-                s => quotaFor(s).HasWeekly ? s.BmMedWeekDrop : null,
-                s => quotaFor(s).HasWeekly ? FormatWeeklyQuota(s, medians) : "—",
-                lowerIsBetter: true, isPercentPoint: true,
-                compare: !anyUncalibratedQuantized && samePool && completeBatch && snapshots.All(s => quotaFor(s).HasWeekly &&
-                    (s.ObservedWeek == s.BmEvaluated || !isConcreteRace)),
-                tooltips: snapshots.Select(s => s.BmWeekTooltip).ToArray());
-        }
-
-        if (snapshots.Any(s => s.BmMedApiCost is not null))
-        {
-            AddComparisonRow(rows, snapshots,
-                medians ? "Costo API equiv. (mediana)" : "Costo API equiv.",
-                s => s.BmMedApiCost?.Low,
-                s => s.BmMedApiCost?.FormatCompact() ?? "—",
-                lowerIsBetter: true, compare: completeBatch,
-                tooltips: snapshots.Select(s => s.BmMedApiCost?.FormatTooltip()).ToArray());
-        }
-
-        AddComparisonRow(rows, snapshots,
-            medians ? "Tiempo (mediana)" : "Tiempo",
-            s => s.BmMedDurationSec,
-            s => s.BmMedDurationSec.HasValue ? FormatDuration((long)(s.BmMedDurationSec.Value * 1000.0)) : "—",
-            lowerIsBetter: true, unitSuffix: " s", compare: completeBatch);
-
-        AddComparisonRow(rows, snapshots,
-            medians ? "Pasos · tokens (mediana)" : "Pasos · tokens",
-            s => s.BmMedCalls,
-            s => s.BmMedCalls.HasValue || s.BmMedTokens.HasValue
-                ? $"{s.BmMedCalls?.ToString("0.#", Locale) ?? "—"} p. · "
-                    + (s.BmMedTokens is { } tokens ? $"{ShortNumber((long)Math.Round(tokens))} tok" : "—")
-                    + (s.BmMedCachePct is { } cache ? $" · {Percent(cache)} caché" : "")
-                : "—",
-            lowerIsBetter: true, compare: false);
-
-        return rows.ToArray();
-    }
-
-    private static string RunStatusText(VersusContenderSnapshot snapshot) =>
-        snapshot.LatestRun?.RunStatus
-        ?? (snapshot.LatestRun is null ? "Sin corrida" : "Sin evaluar");
-
-    private static string FormatWeeklyQuota(VersusContenderSnapshot snapshot, bool median)
-    {
-        if (!snapshot.BmMedWeekDrop.HasValue)
-            return FormatQuota(null, snapshot.ObservedWeek, median, snapshot.LatestRun?.Attempt.Measurement(true));
-        var core = snapshot.BmWeekIsSubOnePct
-            ? "↓ < 1 %"
-            : snapshot.BmWeekIsEstimated
-                ? $"↓ ~{Percent(snapshot.BmMedWeekDrop)}"
-                : snapshot.BmMedWeekDrop > 0
-                    ? $"↓ {Percent(snapshot.BmMedWeekDrop)}"
-                    : Percent(snapshot.BmMedWeekDrop);
-        return core + (median ? $" ({snapshot.ObservedWeek} med.)" : "");
-    }
-
-    private static string FormatQuota(double? value, int observed, bool median, BenchmarkReading? latest) =>
-        value.HasValue
-            ? (value > 0 ? $"↓ {Percent(value)}" : Percent(value)) + (median ? $" ({observed} med.)" : "")
-            : latest?.Status switch
-        {
-            "discontinuity" or "reset" or "split" => "Reinicio",
-            "shared" => "Compartida",
-            "partial" => "Parcial",
-            "unverified" => "Sin confirmar",
-            _ => "Sin lectura",
-        };
-
-    private static void AddComparisonRow(
-        List<VersusMatrixRow> rows,
-        IReadOnlyList<VersusContenderSnapshot> snapshots,
-        string metric,
-        Func<VersusContenderSnapshot, double?> numeric,
-        Func<VersusContenderSnapshot, string> format,
-        bool lowerIsBetter,
-        bool isPercentPoint = false,
-        string unitSuffix = "",
-        bool compare = true,
-        string?[]? tooltips = null)
-    {
-        var vals = snapshots.Select(format).ToArray();
-        if (snapshots.Count == 1 || !compare)
-        {
-            rows.Add(new VersusMatrixRow(metric, vals, "", null, null, tooltips));
-            return;
-        }
-        var nums = snapshots.Select(numeric).Select(n => isPercentPoint && n.HasValue ? Math.Round(n.Value, 2) : n).ToArray();
-        var present = nums.Select((v, i) => (Value: v, Index: i)).Where(x => x.Value.HasValue).ToArray();
-        if (present.Length == 0)
-        {
-            rows.Add(new VersusMatrixRow(metric, vals, "Sin datos", null, null, tooltips));
-            return;
-        }
-        var bestValue = lowerIsBetter ? present.Min(x => x.Value!.Value) : present.Max(x => x.Value!.Value);
-        var best = present.Where(x => Math.Abs(x.Value!.Value - bestValue) < 0.001).ToArray();
-        string summary;
-        string? bestDelta = null;
-        int? bestIndex = null;
-        if (present.Length < snapshots.Count)
-        {
-            summary = $"{present.Length}/{snapshots.Count} medidos";
-        }
-        else if (best.Length == snapshots.Count)
-        {
-            summary = "Empate";
-        }
-        else if (best.Length == 1)
-        {
-            bestIndex = best[0].Index;
-            var winnerVal = nums[bestIndex.Value]!.Value;
-            var runnerUpVal = present.Where(x => x.Index != bestIndex.Value)
-                .Select(x => x.Value!.Value)
-                .Aggregate((a, b) => lowerIsBetter ? Math.Min(a, b) : Math.Max(a, b));
-            var signed = winnerVal - runnerUpVal;
-            if (isPercentPoint)
-            {
-                var mag = Math.Abs(signed).ToString("0.##", Locale);
-                bestDelta = lowerIsBetter ? $"−{mag} pp" : $"+{mag} pp";
-                summary = $"Mejor {snapshots[bestIndex.Value].ConditionLabel} ({bestDelta})";
-            }
-            else if (Math.Abs(runnerUpVal) > 0.0001)
-            {
-                var pct = (signed / runnerUpVal) * 100.0;
-                bestDelta = $"{pct.ToString("+0;-0;0", Locale)} %";
-                summary = $"Mejor {snapshots[bestIndex.Value].ConditionLabel} ({bestDelta})";
-            }
-            else
-            {
-                bestDelta = $"{signed.ToString("+0.##;-0.##;0", Locale)}{unitSuffix}";
-                summary = $"Mejor {snapshots[bestIndex.Value].ConditionLabel} ({bestDelta})";
-            }
-        }
-        else
-        {
-            summary = string.Join(" / ", best.Select(x => snapshots[x.Index].ConditionLabel));
-        }
-
-        rows.Add(new VersusMatrixRow(metric, vals, summary, bestIndex, bestDelta, tooltips));
-    }
-
-    internal static string NormalizeEffortKey(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw) || raw is "—" or "Sin especificar" or "Predeterminado" or "Por defecto" or "default")
-            return "unspecified";
-        var key = QuotaLab.Core.Formatting.Formatters.NormalizeEffortKey(raw);
-        return key == "default" ? "unspecified" : key;
+        return races.OrderByDescending(r => r.Runs[0].Attempt.Sent).ToArray();
     }
 }

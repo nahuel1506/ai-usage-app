@@ -9,30 +9,22 @@ namespace QuotaLab.Presentation.Views.Activity;
 
 internal static partial class HierarchyRenderer
 {
-    internal static void ChatSkills(StackPanel body, SkillUsage[] skills, int used, int total,
-        PaginatorState pager, string? selected, Action<string> select, bool? projectView = null)
+    private static void ChatSkills(StackPanel body, SkillHistory history,
+        PaginatorState pager, string? selected, Action<Button, SkillUsage> open, bool? projectView)
     {
+        var (skills, used, total, _, _, _) = history;
         body.Children.Clear();
-        if (skills.Length == 0 && projectView is null) return;
         var directory = projectView.HasValue;
         var entity = projectView == true ? "chat" : "proyecto";
         var (page, _) = pager.Slice(skills);
-        var title = new DockPanel { Margin = new Thickness(0, 18, 0, 6) };
+        var title = new DockPanel { Margin = new Thickness(0, 0, 0, 6) };
         var tools = new StackPanel { Orientation = Orientation.Horizontal };
         AddPageButtons(tools, "skills", pager, skills.Length,
-            () => ChatSkills(body, skills, used, total, pager, selected, select, projectView));
+            () => ChatSkills(body, history, pager, selected, open, projectView));
         DockPanel.SetDock(tools, Dock.Right);
         title.Children.Add(tools);
-        title.Children.Add(Ui.Icon("IconBoltGeo", Ui.Theme("TextMuted"), 16, new Thickness(0, 0, 8, 0)));
-        var heading = AccountText("Skills usadas", bold: true);
-        heading.FontSize = 15;
-        var labels = new WrapPanel();
-        labels.Children.Add(heading);
         var suffix = directory && selected is not null ? " del período" : "";
-        var coverage = AccountText($"en {Number(used)} de {CountLabel(total, "prompt")}{suffix}", muted: true);
-        coverage.Margin = new Thickness(10, 0, 0, 0);
-        labels.Children.Add(coverage);
-        title.Children.Add(labels);
+        title.Children.Add(AccountText($"En {Number(used)} de {CountLabel(total, "prompt")}{suffix}", muted: true));
         body.Children.Add(title);
         if (skills.Length == 0)
         {
@@ -71,7 +63,7 @@ internal static partial class HierarchyRenderer
                 caption.Children.Add(Meta(text));
                 SetCell(header, caption, column, true);
             }
-            Label(3, compact ? "Vos" : "Por vos", "AccentPrimary", "Pedido explícito con carga registrada.");
+            Label(3, compact ? "Vos" : "Manual", "AccentPrimary", "Pedido explícito con carga registrada.");
             Label(4, "Agente", "AccentSecondary", "Origen inferido al detectar una carga sin pedido explícito.");
             Label(5, compact ? "S/d" : "Sin definir", "TextMuted", "Hay una carga registrada, pero falta información sobre el origen.");
             if (directory && !compact) SetCell(header, Meta(projectView == true ? "Chats" : "Proyectos"), 6, true);
@@ -79,8 +71,7 @@ internal static partial class HierarchyRenderer
             foreach (var skill in page)
             {
                 var line = Line();
-                var name = AccountText(skill.Name, bold: true);
-                if (compact) name.ToolTip = skill.Name;
+                var name = LinkText(skill.Name, bold: true);
                 var reach = directory ? CountLabel(skill.Reach, entity) : "";
                 if (directory && compact)
                 {
@@ -98,20 +89,7 @@ internal static partial class HierarchyRenderer
                 Count(skill.Agent, 4);
                 Count(skill.Unknown, 5);
                 if (directory && !compact) Count(skill.Reach, 6);
-                var active = selected == skill.Name;
-                var action = active ? "Quitar filtro de" : "Filtrar por";
-                var label = $"{action} {skill.Name} · {CountLabel(skill.Total, "prompt")}";
-                var button = AccountLink(line, label, () => select(skill.Name));
-                System.Windows.Automation.AutomationProperties.SetHelpText(button,
-                    $"Por vos {skill.Manual} · Agente {skill.Agent} · Sin definir {skill.Unknown}" + (directory ? $" · {reach}" : ""));
-                button.ToolTip = directory ? $"{label} · {reach}" : $"{action} {skill.Name}";
-                if (active)
-                {
-                    button.Background = Ui.Theme("BgSelected");
-                    button.BorderBrush = Ui.Theme("AccentPrimary");
-                    button.BorderThickness = new Thickness(2, 0, 0, 0);
-                }
-                table.Children.Add(WindowLine(button));
+                table.Children.Add(WindowLine(SkillLink(line, skill, selected, open, projectView)));
             }
         }
         Draw(body.ActualWidth);
@@ -122,7 +100,25 @@ internal static partial class HierarchyRenderer
         body.Children.Add(note);
     }
 
-    private static Grid SkillBar(SkillUsage skill, int max)
+    private static Button SkillLink(FrameworkElement content, SkillUsage skill, string? selected,
+        Action<Button, SkillUsage> open, bool? projectView)
+    {
+        var active = string.Equals(selected, skill.Name, StringComparison.OrdinalIgnoreCase);
+        var label = $"Ver ficha de {skill.Name} · {CountLabel(skill.Total, "prompt")}";
+        var reach = projectView.HasValue ? $" · {CountLabel(skill.Reach, projectView.Value ? "chat" : "proyecto")}" : "";
+        var help = $"Manual {Number(skill.Manual)} · Agente {Number(skill.Agent)} · Sin definir {Number(skill.Unknown)}{reach}";
+        var button = ActivityLink(content, label, button => open(button, skill));
+        System.Windows.Automation.AutomationProperties.SetHelpText(button, help);
+        if (active)
+        {
+            button.SetResourceReference(Control.BackgroundProperty, "BgSelected");
+            button.SetResourceReference(Control.BorderBrushProperty, "AccentPrimary");
+            button.BorderThickness = new Thickness(2, 0, 0, 0);
+        }
+        return button;
+    }
+
+    internal static Grid SkillBar(SkillUsage skill, int max)
     {
         var bar = new Grid { Height = 7, Margin = new Thickness(8, 0, 12, 0) };
         void Add(int count, string color)

@@ -1,5 +1,12 @@
+using System.ComponentModel;
+using System.IO;
+using System.Text.Json;
 using System.Windows.Media;
+using QuotaLab.Modules.Pricing;
+using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
+using QuotaLab.Modules.Benchmarks.Execution;
+using QuotaLab.Presentation.Shared;
 using static QuotaLab.Core.Formatting.Formatters;
 
 namespace QuotaLab.Presentation.Views.Benchmarks;
@@ -8,6 +15,69 @@ internal sealed partial class LabResultsController
 {
     private const string ShortUsage = "Uso 5 h";
     private const string WeekUsage = "Uso semanal";
+
+    private const string ApiLabel = "Equiv. API";
+    private Task<Dictionary<string, BenchmarkApiCost>>? projectCosts;
+    private sealed record ProviderUsage(ProviderKind Provider, string Label, string Short, string Week, string Duration,
+        string UsageLabel, string UsageValue);
+
+    private async Task RefreshProjectCostsAsync(Proposal[] proposals)
+    {
+        var experiment = current;
+        Dictionary<string, BenchmarkApiCost> costs;
+        try
+        {
+            projectCosts ??= Task.Run(() => PlanValueEngine.EstimateProjectApiCostAsync(experiment));
+            costs = await projectCosts;
+        }
+        catch (Exception error) when (error is IOException or JsonException or OperationCanceledException or Win32Exception or InvalidOperationException)
+        {
+            // Price lookup is optional. Keep the measured tokens available offline.
+            return;
+        }
+        if (costs.Count == 0 || !ReferenceEquals(view.Proposals.ItemsSource, proposals) || Blind) return;
+        view.UsageHeader.Text = ApiLabel;
+        view.ProviderTotals.ItemsSource = UsageByProvider(experiment.Results, costs).ToArray();
+        var icon = (Geometry)view.FindResource("IconDollarGeo");
+        foreach (var proposal in proposals)
+            proposal.ShowPrice(costs.GetValueOrDefault(proposal.Slot), icon);
+    }
+
+    private static string UsageLabel(BenchmarkReading? reading, string fallback = "")
+    {
+        if (reading?.ObservedDrop is { } observed) return Percent(observed);
+        var label = reading is null ? fallback : LabResult.FormatQuota(reading);
+        return label switch
+        {
+            null or "" => "—",
+            "Actividad compartida" => "Compartida",
+            "Lectura parcial" => "Parcial",
+            _ => label.Replace(" % observado", " %", StringComparison.Ordinal)
+        };
+    }
+
+    private static IEnumerable<ProviderUsage> UsageByProvider(IEnumerable<LabResult> results,
+        IReadOnlyDictionary<string, BenchmarkApiCost>? costs = null)
+    {
+        // The Gemini and Claude/GPT balances in Antigravity are independent.
+        var groups = results.Where(r => r.Slot != "Original").GroupBy(r => r.Candidate?.QuotaGroup());
+        foreach (var group in groups)
+        {
+            if (group.Key is not (var provider, var pool)) continue;
+            var name = provider == ProviderKind.Antigravity
+                ? $"{provider.DisplayName()} · {Ui.PoolLabel(pool)}" : provider.DisplayName();
+            var planChanged = group.Select(r => r.Plan).Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any();
+            string Usage(Func<LabResult, BenchmarkReading?> select) =>
+                UsageLabel(BenchmarkReading.Combine(
+                    group.Select(r => select(r) ?? BenchmarkReading.Unavailable).ToArray(), planChanged));
+            var duration = group.All(r => r.DurationMs > 0) ? PromptDuration(group.Sum(r => r.DurationMs)) : "—";
+            var value = costs is not null
+                ? BenchmarkApiCost.Sum(group.Select(r => costs.GetValueOrDefault(r.Slot)))?.FormatCompact() ?? "—"
+                : group.All(r => r.Tokens >= 0) ? ShortNumber(group.Sum(r => r.Tokens)) : "—";
+            yield return new(provider, name, Usage(r => r.ShortReading), Usage(r => r.WeekReading),
+                duration, costs is null ? "Tokens" : ApiLabel, value);
+        }
+    }
 
     private sealed record ProposalMetric(string Label, string Value, Geometry Icon)
     {
@@ -34,23 +104,23 @@ internal sealed partial class LabResultsController
         var parts = new List<string>();
         var elapsed = b.DurationMs - a.DurationMs;
         if (a.DurationMs > 0 && b.DurationMs > 0 && Math.Abs(elapsed) >= 1000)
-            parts.Add($"{FormatDuration(Math.Abs(elapsed))} {(elapsed > 0 ? "más" : "menos")}");
+            parts.Add($"{PromptDuration(Math.Abs(elapsed))} {(elapsed > 0 ? "más" : "menos")}");
         if (a.Tokens is long first && b.Tokens is long second && first != second && first >= 0 && second >= 0)
             parts.Add($"{ShortNumber(Math.Abs(second - first))} tokens {(second > first ? "más" : "menos")}");
         return parts.Count == 0 ? null : $"{b.Slot} frente a {a.Slot} · {string.Join(" · ", parts)}";
     }
 
-    private ProposalMetric[] ManualMetrics(LabResult result)
+    private ProposalMetric[] CopyMetrics(LabResult result)
     {
         var rows = new List<ProposalMetric>();
         void Add(string label, string value, string icon) =>
             rows.Add(new(label, value, (Geometry)view.FindResource(icon)));
 
         if (result.ShortQuota is { Length: > 0 } shortQuota && !string.IsNullOrWhiteSpace(shortQuota))
-            Add(ShortUsage, shortQuota, "IconTimerGeo");
+            Add(ShortUsage, UsageLabel(result.ShortReading, shortQuota), "IconClockGeo");
         if (result.WeekQuota is { Length: > 0 } weekQuota && !string.IsNullOrWhiteSpace(weekQuota))
-            Add(WeekUsage, weekQuota, "IconCalendarGeo");
-        if (result.DurationMs > 0) Add("Tiempo del agente", FormatDuration(result.DurationMs), "IconClockGeo");
+            Add(WeekUsage, UsageLabel(result.WeekReading, weekQuota), "IconCalendarGeo");
+        if (result.DurationMs > 0) Add("Tiempo del agente", PromptDuration(result.DurationMs), "IconTimerGeo");
         var tokens = TokenSummary(result);
         if (tokens != "—") Add("Tokens", tokens, "IconLayersGeo");
         var session = current.Spec.Mode == "session";

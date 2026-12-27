@@ -11,7 +11,7 @@
                     <Border x:Name="Row" CornerRadius="6" Margin="0,1" Padding="9,9" Background="Transparent">
                         <DockPanel>
                             <Viewbox Width="15" Height="15" Margin="0,0,8,0" VerticalAlignment="Center">
-                                <Path Width="16" Height="16" Data="{Binding Path=(local:Ui.HeaderIcon), RelativeSource={RelativeSource TemplatedParent}}"
+                                <Path Width="16" Height="16" Data="{TemplateBinding local:Ui.HeaderIcon}"
                                       Stroke="{TemplateBinding Foreground}" StrokeThickness="1.4" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
                             </Viewbox>
                             <TextBlock Text="{TemplateBinding Header}" TextWrapping="Wrap" VerticalAlignment="Center"/>

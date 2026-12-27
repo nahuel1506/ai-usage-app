@@ -4,17 +4,28 @@ using QuotaLab.Modules.Benchmarks.Domain;
 
 namespace QuotaLab.Presentation.Views.Benchmarks;
 
-// The journal deliberately receives no candidates, file changes, metrics or logs.
+// Blind and unfinished comparisons must not reveal models in search results.
 internal sealed record LabJournalItem(string Id, string Project, string Name, DateTimeOffset Created,
     string Status, int Proposals, bool AwaitingReview, bool Blind, string? Category = null)
 {
+    internal IReadOnlyList<LabCandidate> Candidates { get; init; } = [];
+
     internal static LabJournalItem From(LabExperiment e)
     {
         var project = Path.GetFileName(Path.TrimEndingDirectorySeparator(e.Spec.Source));
         var pending = e.Status != "En curso" && e.Review is null &&
             e.Results.Any(r => r.Slot != "Original" && string.IsNullOrWhiteSpace(r.Error));
-        return new(e.Id, project, e.Spec.Name, e.Created, e.Status, e.Spec.Candidates.Length, pending, e.Spec.Blind, e.Spec.Category);
+        return new(e.Id, project, e.Spec.Name, e.Created, e.Status, e.Spec.Candidates.Length, pending, e.Spec.Blind, e.Spec.Category)
+        {
+            Candidates = e.Status == "En curso" || pending && e.Spec.Blind ? [] :
+                e.Spec.Candidates.Select(c => c with { Skills = c.Skills?.Select(SkillLabel).ToArray() }).ToArray()
+        };
     }
+
+    internal static string SkillLabel(string path) =>
+        string.Equals(Path.GetFileName(path), "SKILL.md", StringComparison.OrdinalIgnoreCase)
+            ? Path.GetFileName(Path.GetDirectoryName(path)) ?? "skill"
+            : Path.GetFileNameWithoutExtension(path);
 }
 
 internal sealed partial class LabEditorController
@@ -28,6 +39,7 @@ internal sealed partial class LabEditorController
     // A truncated export can still be valid JSON with null objects.
     private static bool IsReadable(LabExperiment e) =>
         e.Spec is { Source: not null, Name: not null, Candidates: not null, Criteria: not null }
+        && e.Spec.Candidates.All(c => c != null && c.Skills?.All(path => path != null) != false)
         && e.Results != null && e.Results.All(r => r is { Slot: not null, Checks: not null, Files: not null }
             && r.Files.All(file => file is { Path: not null, Status: not null, Patch: not null }))
         && e.Review is not { Scores: null };
@@ -62,11 +74,12 @@ internal sealed partial class LabEditorController
         return true;
     }
 
-    internal void BeginEditor()
+    internal void BeginEditor(BenchmarkChoice[]? choices = null)
     {
         if (IsRunning) return;
         view.EditorScroll.ScrollToTop();
         ShowEditor();
+        if (choices is not null) UseLibraryChoices(choices);
     }
 
     private void ShowEditor()

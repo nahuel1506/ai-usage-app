@@ -64,15 +64,21 @@ internal static class LegacyScopeChecks
                 throw new InvalidOperationException("Importados heredó filtros, detalles o costos personales.");
             CheckExports(window, "externa");
 
-            Open(view.BmRunTab);
-            if (view.RunTab.VersusRacePicker.SelectedItem is not VersusRaceSummary { Runs: [{ Task: "propia" }] })
-                throw new InvalidOperationException("Una importación alteró un lote local de Versus con el mismo ID.");
-            view.RunTab.InspectSelectedBatch.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            const System.Reflection.BindingFlags fields = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            typeof(MainWindow).GetField("lastSuiteBatchIds", fields)!.SetValue(window, new[] { "compartido" });
+            typeof(MainWindow).GetField("pendingCompletion", fields)!.SetValue(window, true);
+            Open(view.BmLibraryTab);
+            if (view.Library.Completion.Visibility != Visibility.Visible || !Equals(view.Library.ScopePicker.SelectedValue, "propia"))
+                throw new InvalidOperationException("Una importación alteró el resultado de una tanda local con el mismo ID.");
+            view.Library.ViewBatchButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (!view.BmReportTab.IsSelected || view.Report.Runs is not [{ Task: "propia" }])
+                throw new InvalidOperationException("El informe mezcló las fuentes del historial.");
+            view.Report.Back.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            view.Library.FilesButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Open(view.BmResultsTab);
-            if (source.SelectedIndex != 0 || results.BmBatchFilter.Visibility != Visibility.Visible
-                || results.BenchmarkRunsGrid.Items.Count != 1 || results.BenchmarkFilterTask.Items.Contains("externa"))
-                throw new InvalidOperationException("Abrir un lote no restauró el historial personal.");
-            CheckExports(window, "propia");
+            if (source.SelectedIndex != 0 || results.BenchmarkRunsGrid.Items.Count != 3 || results.BenchmarkFilterTask.Items.Contains("externa"))
+                throw new InvalidOperationException("Abrir los archivos no restauró el historial personal.");
+            CheckExports(window, "antigua", "captura", "propia");
 
             source.SelectedIndex = 1;
             if (results.BmBatchFilter.Visibility == Visibility.Visible || !BenchmarkStore.Delete(imported))

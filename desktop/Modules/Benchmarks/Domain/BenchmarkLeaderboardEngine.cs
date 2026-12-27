@@ -61,7 +61,7 @@ internal static class BenchmarkLeaderboardEngine
                 r.Attempt.Pool,
                 Hash: r.Attempt.HasSkills ? r.Attempt.SkillsHash ?? "" : "",
                 Model: string.IsNullOrWhiteSpace(r.Attempt.Model) ? "Sin modelo" : r.Attempt.Model,
-                Effort: string.IsNullOrWhiteSpace(r.Attempt.Effort) ? "Por defecto" : EffortLabel(r.Attempt.Effort),
+                Effort: EffortLabel(r.Attempt.Effort),
                 HasSkills: r.Attempt.HasSkills,
                 SkillsGroup: r.Attempt.HasSkills ? r.Attempt.NormalizedSkills : "Sin skills"))
             .Select(g =>

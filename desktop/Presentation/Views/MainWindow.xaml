@@ -3,11 +3,11 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         xmlns:sh="clr-namespace:QuotaLab.Presentation.Views.Shell"
+        xmlns:local="clr-namespace:QuotaLab.Presentation.Shared"
         xmlns:ov="clr-namespace:QuotaLab.Presentation.Views.Overview"
         xmlns:bm="clr-namespace:QuotaLab.Presentation.Views.Benchmarks"
         xmlns:act="clr-namespace:QuotaLab.Presentation.Views.Activity"
         xmlns:col="clr-namespace:QuotaLab.Presentation.Views.Collector"
-        xmlns:cfg="clr-namespace:QuotaLab.Presentation.Views.Settings"
         Title="QuotaLab" Icon="../../Assets/App.ico" Width="1340" Height="880" MinWidth="840" MinHeight="520"
         WindowStartupLocation="CenterScreen" WindowStyle="SingleBorderWindow"
         Background="{DynamicResource BgCanvas}" Foreground="{DynamicResource TextPrimary}"
@@ -19,7 +19,7 @@
     </shell:WindowChrome.WindowChrome>
 
     <Border x:Name="WindowChromeBorder" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" Background="{DynamicResource BgCanvas}">
-        <Grid>
+        <act:ActivityDialogLayer x:Name="ActivityDialogs">
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition/>
@@ -96,27 +96,25 @@
                 <col:UpdateBannerView x:Name="UpdateBanner" Grid.Row="0" Margin="24,14,24,0"/>
 
                 <ScrollViewer x:Name="MainScroll" Background="{DynamicResource BgSurface}" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                    <StackPanel Margin="24,18,24,26">
+                    <StackPanel Margin="24,18,24,0">
                         <!-- Modular Views -->
                         <ov:OverviewView x:Name="OverviewPanel"/>
-                        <StackPanel x:Name="PlanPanel" Visibility="Collapsed">
-                            <StackPanel Orientation="Horizontal" Margin="0,0,0,14">
-                                <Button x:Name="BackToOverview" Content="← Resumen" Style="{StaticResource SegmentButton}" Margin="0,0,16,0"/>
-                                <TextBlock Text="Mi plan" FontSize="22" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                            </StackPanel>
+                        <StackPanel x:Name="PlanPanel" Visibility="Collapsed" Margin="10,4,8,0">
+                            <Button x:Name="BackToOverview" Content="Resumen" Style="{StaticResource TextAction}"
+                                    FontSize="13" HorizontalAlignment="Left" Margin="-6,0,0,9" ContentTemplate="{StaticResource ActionCaption}"
+                                    local:Ui.HeaderIcon="{StaticResource IconArrowLeftGeo}"/>
                             <ContentControl x:Name="PlanContent" HorizontalContentAlignment="Stretch"/>
                         </StackPanel>
                     </StackPanel>
                 </ScrollViewer>
 
                 <!-- Full-height workspaces with independent scrolling -->
-                <bm:BenchmarkHost x:Name="BenchmarksPanel" Grid.Row="1" Margin="24,18,24,10" Visibility="Collapsed"/>
+                <bm:BenchmarkHost x:Name="BenchmarksPanel" Grid.Row="1" Visibility="Collapsed"/>
                 <act:ActivityView x:Name="ActivityPanel" Grid.Row="1" Visibility="Collapsed"/>
             </Grid>
 
-            <!-- Reusable Prompt Detail Modal Overlay -->
-            <act:PromptDetailModalView x:Name="PromptDetailModal" Grid.Row="1" Grid.ColumnSpan="3" Visibility="Collapsed"/>
-            <cfg:SettingsView x:Name="SettingsPanel" Grid.RowSpan="2" Grid.ColumnSpan="3" Visibility="Collapsed" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
-        </Grid>
+            <Decorator x:Name="PromptOverlay" Grid.Row="1" Grid.ColumnSpan="3"/>
+            <Decorator x:Name="SettingsOverlay" Grid.RowSpan="2" Grid.ColumnSpan="3" shell:WindowChrome.IsHitTestVisibleInChrome="True"/>
+        </act:ActivityDialogLayer>
     </Border>
 </Window>

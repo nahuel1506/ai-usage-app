@@ -16,6 +16,7 @@ internal static class ProtocolChecks
             var skill = Path.Combine(temp.FullName, "SKILL.md");
             File.WriteAllText(skill, "v1");
             var selected = new SkillOption("private-name", skill, "stale", "local", "group");
+            CheckQueuedSkills(selected);
             var one = BenchmarkStore.StageSkillsBundle([selected], Path.Combine(temp.FullName, "one"));
             File.WriteAllText(skill, "v2");
             var two = BenchmarkStore.StageSkillsBundle([selected], Path.Combine(temp.FullName, "two"));
@@ -76,6 +77,7 @@ internal static class ProtocolChecks
 
     private static void CheckInterruption(BenchmarkRun sample)
     {
+        CheckResumableQueue(sample);
         var sent = DateTimeOffset.UtcNow.AddMinutes(-2);
         var live = sample with { RunId = "quotalab-" + Guid.NewGuid().ToString("N"),
             RunStatus = BenchmarkRun.Running, Origin = BenchmarkRun.Suite,
@@ -104,35 +106,187 @@ internal static class ProtocolChecks
         }
     }
 
+    private static void CheckResumableQueue(BenchmarkRun sample)
+    {
+        var item = new PersistedQueueItem("primera", sample.Task, "lote", 0, 1, "Codex", "codex", "model",
+            "high", "Alto", "id", sample.Attempt.HasSkills, false, "pending");
+        var queue = new PersistedBenchmarkQueue("serie", DateTimeOffset.UtcNow, 2, 60, false, 5, false, [],
+            [item, item with { ItemId = "segunda", Round = 2 }]);
+        Require(!File.Exists(BenchmarkQueueStore.QueueFilePath), "Las pruebas requieren una cola aislada.");
+        try
+        {
+            BenchmarkQueueStore.Create(queue);
+            try
+            {
+                BenchmarkQueueStore.Create(queue with { QueueId = "otra" });
+                throw new InvalidOperationException("No se puede reemplazar una cola sin terminar.");
+            }
+            catch (IOException) { }
+            Require(BenchmarkQueueStore.LoadPending()?.QueueId == queue.QueueId, "Se debe conservar la tanda previa.");
+            var run = sample with { BatchId = "lote", Trial = new(0, 1, 2, false, queue.QueueId),
+                Origin = BenchmarkRun.Suite, Passed = false, RunStatus = null };
+            try
+            {
+                BenchmarkQueueStore.Reconcile([run with { RunStatus = BenchmarkRun.Running }]);
+                throw new InvalidOperationException("Reanudar debe esperar a que termine la corrida activa.");
+            }
+            catch (InvalidOperationException ex) when (ex.Message.Contains("Todavía")) { }
+            Require(BenchmarkQueueStore.Reconcile([run with { RunStatus = "Cancelado" },
+                run with { Origin = BenchmarkRun.Imported }])?.PendingCount == 2, "Una interrupción se puede reintentar.");
+            Require(BenchmarkQueueStore.Reconcile([run])?.PendingCount == 1 &&
+                BenchmarkQueueStore.LoadPending()?.Items[0].Status == "failed",
+                "No hay que gastar cuota otra vez después de guardar un resultado.");
+            BenchmarkQueueStore.MarkItemStatus(queue.QueueId, "segunda", "completed");
+            Require(!File.Exists(BenchmarkQueueStore.QueueFilePath), "La cola debe desaparecer cuando termina.");
+        }
+        finally { BenchmarkQueueStore.Clear(); }
+    }
+
+    private static void CheckQueuedSkills(SkillOption selected)
+    {
+        var catalog = new Dictionary<string, SkillOption>(StringComparer.OrdinalIgnoreCase) { [selected.FilePath] = selected };
+        var item = new PersistedQueueItem("id", "task", "batch", 0, 1, "Codex", "codex", "model",
+            "high", "Alto", "id", true, false, "pending");
+        Require(item.ResolveSkills(catalog, [selected.FilePath]).Single() == selected, "Cola anterior con selección compartida.");
+        var current = item with { SkillPaths = [selected.FilePath, selected.FilePath.ToUpperInvariant()] };
+        Require(current.ResolveSkills(catalog, ["other"]).Single() == selected, "La selección de la corrida tiene prioridad.");
+        Require((current with { WithSkills = false }).ResolveSkills(catalog, []).Length == 0,
+            "La corrida de control debe quedar sin skills.");
+        var staged = BenchmarkStore.StageQueueSkills(
+            [item, current with { ItemId = "repeat" }, current with { ItemId = "control", WithSkills = false }],
+            [selected.FilePath], catalog, Path.GetDirectoryName(selected.FilePath)!, CancellationToken.None);
+        Require(staged.Count == 2 && ReferenceEquals(staged[item.ItemId], staged["repeat"]) && !staged.ContainsKey("control"),
+            "Las rondas que usan las mismas skills deben compartir el paquete preparado.");
+        try
+        {
+            BenchmarkStore.StageQueueSkills([current with { ItemId = "uno" }, current with { ItemId = "dos", SkillsDigest = "anterior" }],
+                [], catalog, Path.GetDirectoryName(selected.FilePath)!, CancellationToken.None);
+            throw new InvalidOperationException("Si cambió el contenido de una skill no se debe reanudar en silencio.");
+        }
+        catch (InvalidDataException) { }
+        foreach (string[] paths in new string[][] { [], [selected.FilePath, "missing"] })
+        {
+            try
+            {
+                (item with { SkillPaths = paths }).ResolveSkills(catalog, []);
+                throw new InvalidOperationException("Se iba a ejecutar una comparación con skills faltantes.");
+            }
+            catch (InvalidDataException) { }
+        }
+    }
+
     private static void CheckBudgets(string root)
     {
         var native = new TaskTemplate("native/t", "label", "", "", NativeTask: "t");
+        var prereqs = new BenchmarkPrereqs(new Dictionary<ProviderKind, BenchmarkAgentCli>
+        {
+            [ProviderKind.Codex] = new("codex.exe", "codex-1", "auth.json", "host-cache.json"),
+            [ProviderKind.Antigravity] = new("agy.exe", "agy-2"),
+            [ProviderKind.ClaudeCode] = new("claude.cmd", "claude-3"),
+        }, "python.exe", "node.exe");
         var ctx = new BenchmarkAttemptContext(ProviderKind.Codex, "pool", "label", "high", "High", "model-id",
-            "Suite", native, null, null, "Sin skills", null, "nonce", "step", root,
-            null, null, null, null, null, null, null, null, "batch", "", new(0, 1, 1, false), 0);
-        var initial = BenchmarkExecutionService.CreateProtocol(ctx);
+            "Suite", native, prereqs, "nonce", "step", root, "batch", "", new(0, 1, 1, false), 0);
+        CheckNativeCommands(ctx);
+        var initial = ctx.CreateProtocol();
         Require(initial is { Variant: "model-id", TimeoutSeconds: 0, SkillsDigest: null, AuditClean: false },
             "Configuración nativa sin límite.");
-        var other = BenchmarkExecutionService.CreateProtocol(ctx with
-            { VariantId = "other", AgentTimeoutSeconds = 5, NodeBinary = "private", CacheNonce = "other" });
+        var other = (ctx with { VariantId = "other", AgentTimeoutSeconds = 5,
+            Prereqs = prereqs with { NodeBinary = "private" }, CacheNonce = "other" }).CreateProtocol();
         Require(other?.Version == initial!.Version && other?.TimeoutSeconds == 30, "Mínimo del ejecutor sin identidad local.");
-        BenchmarkProtocol? Agy(int seconds) => BenchmarkExecutionService.CreateProtocol(ctx with
-            { Provider = ProviderKind.Antigravity, AgentTimeoutSeconds = seconds });
+        BenchmarkProtocol? Agy(int seconds) =>
+            (ctx with { Provider = ProviderKind.Antigravity, AgentTimeoutSeconds = seconds }).CreateProtocol();
         var uncapped = Agy(0);
         var minute = Agy(60);
         Require(uncapped?.TimeoutSeconds == 60 && Agy(600)?.TimeoutSeconds == 570 &&
             Agy(5)?.TimeoutSeconds == 30 && minute?.TimeoutSeconds == 60 && uncapped.Version != minute.Version,
             "Antigravity debe respetar ambos límites y distinguir presupuestos externos con igual límite efectivo.");
-        Require(BenchmarkExecutionService.CreateProtocol(ctx with { Template = native with { IsCustom = true } }) is null,
+        Require((ctx with { Template = native with { IsCustom = true } }).CreateProtocol() is null,
             "Sin protocolo para tareas propias.");
         var docker = ctx with { Template = new("terminal-bench@4.1.0/t", "label", "", "", HarborTask: "t"),
-            HarborTaskRef = "sha256:" + new string('c', 64) };
-        Require(BenchmarkExecutionService.CreateProtocol(docker) is null, "Sin manifiesto no se atribuye un presupuesto.");
+            Prereqs = prereqs with { Harbor = new("uvx", root, "sha256:" + new string('c', 64)) } };
+        CheckHarborCommands(docker);
+        Require(docker.CreateProtocol() is null, "Sin manifiesto no se atribuye un presupuesto.");
         File.WriteAllText(Path.Combine(root, "agent-limits.json"), """{"agent":200,"one_shot":100}""");
-        var agent = BenchmarkExecutionService.CreateProtocol(docker);
-        var delivery = BenchmarkExecutionService.CreateProtocol(docker with { Provider = ProviderKind.Antigravity });
+        var agent = docker.CreateProtocol();
+        var delivery = (docker with { Provider = ProviderKind.Antigravity }).CreateProtocol();
         Require(agent?.TimeoutSeconds == 200 && delivery?.TimeoutSeconds == 100 && agent.Version == delivery.Version,
             "El presupuesto depende del adaptador y la rúbrica de la tarea fijada.");
+    }
+
+    private static void CheckNativeCommands(BenchmarkAttemptContext ctx)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var attempt = new BenchmarkCandidate(now, now, "Codex", null, "pool", "label", "high", 0, null,
+            BenchmarkReading.Unavailable, BenchmarkReading.Unavailable, "Suite");
+        var pending = new BenchmarkRun("native/t", null, attempt, RunId: "quotalab-" + Guid.NewGuid().ToString("N"));
+        BenchmarkCommand Run(BenchmarkAttemptContext context) => context.PrepareNative(pending, "result.json", "log.txt");
+        foreach (var (provider, tag, binary, version) in new[]
+        {
+            (ProviderKind.Codex, "codex", "codex.exe", "codex-1"),
+            (ProviderKind.Antigravity, "antigravity", "agy.exe", "agy-2"),
+            (ProviderKind.ClaudeCode, "claude", "claude.cmd", "claude-3"),
+        })
+        {
+            var command = Run(ctx with { Provider = provider });
+            var args = command.Arguments;
+            string? Value(string key)
+            {
+                var index = Array.IndexOf(args, key);
+                return index < 0 ? null : args[index + 1];
+            }
+            Require(command.Executable == "python.exe" && command.Timeout is null && Value("--timeout") == "0"
+                && Value("--provider") == tag && Value("--binary") == binary && Value("--cli-version") == version
+                && Value("--task") == "t" && Value("--nonce") == "nonce" && Value("--skills-bundle") is null,
+                $"Se mezclaron los datos de ejecución de {tag}.");
+            var codex = provider == ProviderKind.Codex;
+            Require(Value("--auth-json") == (codex ? "auth.json" : null)
+                && Value("--codex-host-skills-cache") == (codex ? "host-cache.json" : null),
+                "La autenticación y la caché de skills de Codex solo corresponden a su ejecutor.");
+        }
+
+        var delivery = ctx with { Template = ctx.Template with { NativeTask = "hard51-local" }, AgentTimeoutSeconds = 4200,
+            Skills = new("Con skills", "hash", "bundle path", "digest", ["test-skill"]) };
+        var hard = Run(delivery);
+        Require(hard.Timeout == TimeSpan.FromMinutes(80) && hard.Arguments.Contains("--hard51-dir")
+            && hard.Arguments.Contains("bundle path") && delivery.CreateProtocol() is { TimeoutSeconds: 3000, SkillsDigest: "digest" },
+            "El verificador de HARD-51 tiene un presupuesto propio.");
+        var custom = ctx with { Template = ctx.Template with { NativeTask = null, IsCustom = true },
+            CustomSpec = new("t", "Mensaje privado", "auto", "proyecto local", "node test.js"),
+            AgentTimeoutSeconds = 60, PauseFlagPath = "pause.flag" };
+        var paused = Run(custom);
+        var path = Path.Combine(ctx.StagedRoot, $"prompt-{pending.RunId}.txt");
+        Require(paused.Timeout is null && paused.Arguments.Contains("pause.flag") && paused.Arguments.Contains(path)
+            && !paused.Arguments.Contains("Mensaje privado") && File.ReadAllText(path) == "Mensaje privado"
+            && paused.Arguments.Contains("node test.js") && !paused.Arguments.Contains("--task"),
+            "Una tarea propia debe conservar pausas y enviar el mensaje por archivo.");
+    }
+
+    private static void CheckHarborCommands(BenchmarkAttemptContext docker)
+    {
+        var agy = (docker with { Provider = ProviderKind.Antigravity }).HarborCommand("job", "isolation.py");
+        Require(agy.Arguments.Contains("benchmark_antigravity:IsolatedAntigravity")
+            && agy.Arguments.Contains("agy_binary=agy.exe") && agy.Arguments.Contains("cache_nonce=nonce")
+            && agy.Arguments.Contains(Path.Combine(docker.StagedRoot, "offline-compose.json"))
+            && !agy.Arguments.Any(a => a.Contains("CODEX_AUTH_JSON_PATH")),
+            "Antigravity requiere el adaptador sin conexión y su propia CLI.");
+        foreach (var effort in new[] { "default", "unspecified", "high", "ultra", "none" })
+        {
+            var cmd = (docker with { EffortRaw = effort }).HarborCommand("job", "isolation.py");
+            Require(cmd.Arguments.Contains("benchmark_isolation:IsolatedCodex")
+                && cmd.Arguments.Contains("CODEX_AUTH_JSON_PATH=auth.json")
+                && cmd.Arguments.Contains(Path.Combine(docker.StagedRoot, "sandbox-compose.json")),
+                "El adaptador de Codex requiere el entorno aislado y su autenticación.");
+            var payload = cmd.Arguments.Single(a => a.StartsWith("config=", StringComparison.Ordinal));
+            using var config = JsonDocument.Parse(payload["config=".Length..]);
+            var root = config.RootElement;
+            var specified = root.TryGetProperty("model_reasoning_effort", out var value);
+            Require(effort is "default" or "unspecified" ? !specified : specified && value.GetString() == effort,
+                "La ejecución en Docker debe respetar el esfuerzo que informa el modelo.");
+            Require(!root.GetProperty("sandbox_workspace_write").GetProperty("network_access").GetBoolean()
+                && root.GetProperty("web_search").GetString() == "disabled"
+                && !root.GetProperty("features").GetProperty("plugins").GetBoolean(),
+                "El aislamiento de la prueba no depende del esfuerzo elegido.");
+        }
     }
 
     private static void Require(bool ok, string message)

@@ -34,9 +34,7 @@ public partial class MainWindow
     private void StartAppUpdateChecks()
     {
         if (!PortableRuntime.IsPortable || appUpdateTimer.IsEnabled) return;
-        SettingsUi.AppUpdateButton.Visibility = Visibility.Visible;
-        SettingsUi.AppUpdateStatusText.Visibility = Visibility.Visible;
-        appUpdateStatus = $"v{AppUpdates.CurrentVersion}";
+        appUpdateStatus = "Actualizaciones automáticas";
         appUpdateTimer.Tick += CheckUpdateTick;
         updateFeedbackTimer.Tick += ClearTransientUpdateFeedback;
         Activated += CheckUpdateOnWindowActivated;
@@ -66,8 +64,8 @@ public partial class MainWindow
         if (readyUpdate is null && !checkingUpdate && !downloadingUpdate && !applyingUpdate)
         {
             appUpdateStatus = lastUpdateCheckAt != DateTimeOffset.MinValue
-                ? $"v{AppUpdates.CurrentVersion} · Al día ({lastUpdateCheckAt.ToLocalTime().ToString("HH:mm", Core.Formatting.Formatters.Locale)})"
-                : $"v{AppUpdates.CurrentVersion} · Auto";
+                ? $"Al día ({lastUpdateCheckAt.ToLocalTime().ToString("HH:mm", Core.Formatting.Formatters.Locale)})"
+                : "Actualizaciones automáticas";
             appUpdateStatusBrush = "TextMuted";
             UpdateAppUpdateButton();
         }
@@ -189,67 +187,52 @@ public partial class MainWindow
         dialog.ShowDialog();
     }
 
+    private void RenderUpdatePreferences(bool canUpdate, bool busyWithOtherOp)
+    {
+        var button = SettingsUi.AppUpdateButton;
+        var status = SettingsUi.AppUpdateStatusText;
+        button.Content = applyingUpdate ? "Reiniciando…"
+            : downloadingUpdate ? downloadProgressPercent > 0 ? $"Descargando {downloadProgressPercent} %" : "Descargando…"
+            : manualCheckInProgress ? "Buscando…"
+            : readyUpdate is { } ready ? $"Instalar v{ready.Asset.Version}"
+            : recentManualUpToDate ? "Al día" : "Buscar actualización";
+        button.IsEnabled = canUpdate;
+        button.ToolTip = readyUpdate is { } readyInfo
+            ? busyWithOtherOp
+                ? $"v{readyInfo.Asset.Version} lista. Podés aplicarla cuando termine la tarea en curso."
+                : $"v{readyInfo.Asset.Version} lista para instalar y reiniciar."
+            : appUpdateHint ?? $"Comprobación automática cada {AutoUpdatePollInterval.TotalMinutes:0} min";
+        button.Visibility = status.Visibility = VisibleWhen(PortableRuntime.IsPortable);
+        status.Text = appUpdateStatus ?? "";
+        status.SetResourceReference(ForegroundProperty, appUpdateStatusBrush);
+        if (TryFindResource(readyUpdate is not null ? "IconDownloadGeo" : "IconRefreshGeo") is System.Windows.Media.Geometry iconGeo)
+            Presentation.Shared.Ui.SetHeaderIcon(button, iconGeo);
+    }
+
     private void UpdateAppUpdateButton()
     {
         var busyWithOtherOp = benchmarkSuiteRunning || installingAntigravityReader;
         var activeVersion = readyUpdate?.Asset.Version ?? downloadingVersion;
-        var updateBtn = SettingsUi.AppUpdateButton;
-        var statusText = SettingsUi.AppUpdateStatusText;
-
         if (applyingUpdate)
         {
-            updateBtn.Content = "Reiniciando…";
             appUpdateStatus = activeVersion is not null ? $"Aplicando v{activeVersion}…" : "Aplicando actualización…";
             appUpdateStatusBrush = "AccentPrimary";
         }
-        else if (downloadingUpdate)
-        {
-            updateBtn.Content = downloadProgressPercent > 0 ? $"Descargando {downloadProgressPercent}%" : "Descargando…";
-        }
-        else if (manualCheckInProgress)
-        {
-            updateBtn.Content = "Buscando…";
-        }
-        else if (readyUpdate is { } ready)
-        {
-            updateBtn.Content = $"Instalar v{ready.Asset.Version}";
-        }
-        else if (recentManualUpToDate)
-        {
-            updateBtn.Content = "Al día";
-        }
-        else
-        {
-            updateBtn.Content = "Buscar actualización";
-        }
-
-        updateBtn.IsEnabled = !manualCheckInProgress && !downloadingUpdate && !applyingUpdate && !closing &&
+        var canUpdate = !manualCheckInProgress && !downloadingUpdate && !applyingUpdate && !closing &&
             (readyUpdate is null || !busyWithOtherOp);
-        statusText.Text = appUpdateStatus ?? $"v{AppUpdates.CurrentVersion}";
-        statusText.SetResourceReference(ForegroundProperty, appUpdateStatusBrush);
-        updateBtn.ToolTip = readyUpdate is { } readyInfo
-            ? busyWithOtherOp
-                ? $"v{readyInfo.Asset.Version} lista. Podés aplicarla cuando termine la tarea en curso."
-                : $"v{readyInfo.Asset.Version} lista para instalar y reiniciar."
-            : appUpdateHint ?? $"v{AppUpdates.CurrentVersion} · Comprobación automática cada 30 min";
+        if (SettingsOpen) RenderUpdatePreferences(canUpdate, busyWithOtherOp);
 
-        // Keep Settings update button always accessible in portable builds (whether checking, downloading, or ready).
         var pending = PortableRuntime.IsPortable && (downloadingUpdate || readyUpdate is not null || applyingUpdate);
         var showBanner = pending && activeVersion is not null && dismissedBannerVersion != activeVersion;
         var showSidebarShortcut = pending && !showBanner;
         SidebarUpdateButton.Visibility = VisibleWhen(showSidebarShortcut);
-        updateBtn.Visibility = VisibleWhen(PortableRuntime.IsPortable);
-        statusText.Visibility = VisibleWhen(PortableRuntime.IsPortable);
-        SettingsUi.VersionText.Visibility = Visibility.Visible;
-        if (TryFindResource(readyUpdate is not null ? "IconDownloadGeo" : "IconRefreshGeo") is System.Windows.Media.Geometry iconGeo)
-            Presentation.Shared.Ui.SetHeaderIcon(updateBtn, iconGeo);
         if (showSidebarShortcut)
         {
             SidebarUpdateButton.Content = applyingUpdate ? "Reiniciando…"
-                : downloadingUpdate ? $"Bajando {downloadProgressPercent}%"
+                : downloadingUpdate ? $"Bajando {downloadProgressPercent} %"
                 : $"Actualizar v{readyUpdate!.Asset.Version}";
             SidebarUpdateButton.SetResourceReference(ForegroundProperty, "AccentPrimary");
-            SidebarUpdateButton.IsEnabled = updateBtn.IsEnabled;
+            SidebarUpdateButton.IsEnabled = canUpdate;
         }
 
         var wasHidden = UpdateBanner.Visibility != Visibility.Visible;
@@ -273,7 +256,7 @@ public partial class MainWindow
         else if (downloadingUpdate)
         {
             UpdateBanner.StatusDot.SetResourceReference(System.Windows.Shapes.Shape.FillProperty, "AccentPrimary");
-            UpdateBanner.TitleText.Text = $"Descargando v{activeVersion} ({downloadProgressPercent}%)";
+            UpdateBanner.TitleText.Text = $"Descargando v{activeVersion} ({downloadProgressPercent} %)";
             UpdateBanner.DetailText.Text = $"Versión actual v{AppUpdates.CurrentVersion}.";
             UpdateBanner.ActionButton.IsEnabled = false;
             UpdateBanner.DismissButton.Visibility = Visibility.Visible;
@@ -332,13 +315,13 @@ public partial class MainWindow
                 if (manual)
                 {
                     recentManualUpToDate = true;
-                    appUpdateStatus = $"Ya tenés la última (v{AppUpdates.CurrentVersion})";
+                    appUpdateStatus = "Ya tenés la última versión";
                     appUpdateStatusBrush = "AccentSuccess";
                     updateFeedbackTimer.Start();
                 }
                 else
                 {
-                    appUpdateStatus = $"v{AppUpdates.CurrentVersion} · Al día ({hhmm})";
+                    appUpdateStatus = $"Al día ({hhmm})";
                     appUpdateStatusBrush = "TextMuted";
                 }
                 return;
@@ -365,7 +348,7 @@ public partial class MainWindow
             {
                 if (!downloadingUpdate || pct == downloadProgressPercent) return;
                 downloadProgressPercent = pct;
-                appUpdateStatus = $"Descargando v{release.Version} ({pct}%)";
+                appUpdateStatus = $"Descargando v{release.Version} ({pct} %)";
                 UpdateAppUpdateButton();
             });
             readyUpdate = await AppUpdates.PrepareAsync(release, token, progress);

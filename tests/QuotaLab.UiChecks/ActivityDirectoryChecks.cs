@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
@@ -14,6 +15,8 @@ internal static class ActivityDirectoryChecks
     internal static void Run()
     {
         CheckSkillTotals();
+        CheckUsageCoverage();
+        CheckCollapsedProjects();
         var start = new DateTimeOffset(2026, 2, 1, 21, 0, 0, TimeSpan.Zero);
         var projects = Enumerable.Range(1, 6).Select(i =>
         {
@@ -49,7 +52,7 @@ internal static class ActivityDirectoryChecks
         var width = 770d;
         void Draw()
         {
-            HierarchyRenderer.Render(host, new(), [older, week], state, ProviderKind.Codex, false, true, Draw, weekly, project,
+            HierarchyRenderer.Render(host, new(), [older, week], state, ProviderKind.Codex, false, true, weekly, project,
                 id => chat = id,
                 new WindowBenchmarkLookup([], null),
                 onOpenProject: key => { project = key; state.ChangeWindow(false); Draw(); });
@@ -59,7 +62,7 @@ internal static class ActivityDirectoryChecks
         }
         Button[] Find(string prefix) => Children<Button>(host)
             .Where(b => AutomationProperties.GetName(b).StartsWith(prefix, StringComparison.Ordinal)).ToArray();
-        void Click(string prefix) => Find(prefix).Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        void Click(string prefix) => Program.ClickAndLayout(host, Find(prefix).Single());
         bool Contains(DependencyObject root, string label) => Children<TextBlock>(root).Any(t => t.Text == label);
 
         foreach (var size in new[] { 390, 770, 1370 })
@@ -69,13 +72,19 @@ internal static class ActivityDirectoryChecks
             if (Find("Abrir proyecto ").Length != 5 || Find("Abrir prompt ").Length != 0 ||
                 Find("Chats").Length + Find("Prompts").Length + Find("Volver al directorio").Length != 0 ||
                 Contains(host, "Prompts de mayor consumo") ||
-                !Contains(Find("Abrir proyecto ").First(), "Proyecto 6") ||
-                !Contains(Find("Abrir proyecto ").First(), "Compartida") ||
+                !Contains(Find("Abrir proyecto ").First(), "Proyecto 1") ||
+                !Contains(Find("Ver chat reciente").Single(), "Hilo 6") ||
                 !Contains(Find("Abrir proyecto Proyecto 5").Single(), "0 %"))
                 throw new Exception($"El directorio debe priorizar solo los proyectos y conservar el orden y la paginación a {size}px.");
         }
+        var summary = Find("Ver mediciones de la cuenta").Single();
+        Click("Ordenar por mayor uso");
+        if (!Contains(Find("Abrir proyecto ").First(), "Proyecto 5"))
+            throw new Exception("Cambiar el sentido del orden debe conservar el cero y dejar al final lo no medido.");
         Click("Ordenar por mayor uso");
         Click("Siguiente página de proyectos");
+        if (summary != Find("Ver mediciones de la cuenta").Single())
+            throw new Exception("Ordenar o paginar reconstruyó el total y el historial de períodos.");
         if (!Contains(Find("Abrir proyecto ").Single(), "Compartida"))
             throw new Exception("La lectura compartida se mostró como cero.");
         Click("Ordenar por actividad más reciente");
@@ -122,12 +131,65 @@ internal static class ActivityDirectoryChecks
         var chats = project.Rows("chats").Select(c => ActivityDirectoryEntry.From(c, true, true)).ToArray();
         if (SkillUsage.RankDirectory(chats).Single(s => s.Name == "revisión").Reach != 2)
             throw new Exception("El alcance en un proyecto debe contar chats distintos.");
-        var filtered = ActivityDirectoryEntry.From(project, false, false, "tests");
-        if (filtered is not { Prompts: 2, Chats: 1, Measured: 0, Estimated: 1.5, Cost: 1.2, PartialCost: true,
-            Tokens: 30, SkillOrigin: "Por vos · Agente", Models: ["M", "N"] } || filtered.Last != time.AddMinutes(1))
+        var filtered = entries[0].ForSkill("TESTS");
+        if (filtered is not { Prompts: 2, Chats: 1, Measured: 0, Estimated: 1.5,
+            Usage: { Cost: 1.2, PartialCost: true, Tokens: 30 }, SkillOrigin: "Por vos · Agente", Models: ["M", "N"] } ||
+            filtered.Last != time.AddMinutes(1))
             throw new Exception("El filtro debe conservar ceros y estimaciones, excluyendo costos y actividad ajenos.");
-        if (ActivityDirectoryEntry.From(project, false, true, "tests") is not { Measured: 2, Estimated: 0, Reading: ActivityReading.Partial })
+        if (ActivityDirectoryEntry.From(project, false, true).ForSkill("tests") is not { Measured: 2, Estimated: 0, Reading: ActivityReading.Partial })
             throw new Exception("La cuota semanal filtrada se mezcló con la de 5 h.");
+        var reviews = entries[0].ForSkill("revisión");
+        if (reviews is not { Prompts: 2, Chats: 2 } ||
+            entries[1].ForSkill("tests") is not null || entries[0].Prompts != 4)
+            throw new Exception("Cada filtro debe partir del período completo y respetar los chats sin coincidencias.");
+        if (reviews.ChatFor(reviews.Latest!) is not { Id: "2", Prompts: 1, Measured: null, SkillOrigin: "Sin definir" } ||
+            reviews.ChatFor(reviews.Moments[0]) is not { Id: "1", Prompts: 1, Measured: 0, SkillOrigin: "Agente" } ||
+            entries[0].ChatFor(entries[0].Latest!) is not { Id: "1", Prompts: 3 })
+            throw new Exception("El chat reciente debe mostrar cada subtotal filtrado y recuperar sus prompts al quitar el filtro.");
+    }
+
+    private static void CheckUsageCoverage()
+    {
+        var chat = JsonSerializer.Deserialize<JsonElement>("""
+            {"session":"s","prompts":5,"items":[
+              {"reference":"a","model":"A","apiCost":{"usd":0},"steps":1,"tokens":0,"tokenSamples":1},
+              {"reference":"b","model":"B","apiCost":{"usd":2,"pricedRequests":1,"totalRequests":2},
+                "steps":2,"tokens":80,"tokenSamples":1},
+              {"reference":"c","model":"C","tokens":600,"tokenSamples":0},
+              {"reference":"d","model":"D","tokens":5,"apiCost":{"usd":3}}
+            ]}
+            """);
+        var entry = ActivityDirectoryEntry.From(chat, true, true);
+        if (entry is not { Prompts: 5, Usage: { Cost: 5, PartialCost: true, Tokens: 85, PartialTokens: true } })
+            throw new Exception("Los totales deben mantener las ausencias sin descartar ceros ni registros anteriores.");
+        var rows = entry.Moments.Select(m => m.ToRow(weekly: true)).ToArray();
+        if (rows[0] is not { CostUsd: 0, PartialCost: false, TotalTokens: 0, TokensShort: "0", PartialTokens: false } ||
+            rows[1] is not { CostUsd: 2, PartialCost: true, TotalTokens: 80, PartialTokens: true } ||
+            rows[2] is not { CostUsd: null, TotalTokens: null, TokensShort: "—" } ||
+            rows[3] is not { CostUsd: 3, TotalTokens: 5, PartialTokens: false })
+            throw new Exception("La cobertura de precios y tokens debe conservarse en el detalle de cada prompt.");
+    }
+
+    private static void CheckCollapsedProjects()
+    {
+        var rows = new ObservableCollection<ExplorerRow>();
+        var time = DateTimeOffset.UnixEpoch;
+        ProjectOption[] projects = [new("p", "Proyecto"), new("q", "Anterior", "Anterior", true)];
+        SessionOption[] sessions = [new("a", "Otro", time, false, "p", false),
+            new("b", "Objetivo", time.AddHours(2), false, "p", false),
+            new("c", "Objetivo", time.AddHours(3), false, "q", false)];
+        void Render(string query) => ActivityScopeTreeRenderer.Render(rows, projects, sessions,
+            "p", "a", [], query, ["s/a"], "s/");
+        Render("");
+        if (!rows.Select(r => r.Reference).SequenceEqual(["*", "p", ActivityScopeTreeRenderer.HistoryKey]) ||
+            rows[1] is not { Active: true, Hint: "Proyecto · 2 chats" })
+            throw new Exception("Una carpeta cerrada debe conservar su contador y el proyecto activo.");
+        Render("objetivo");
+        if (!rows.Where(r => r.IsChat).Select(r => r.Reference).SequenceEqual(["b", "c"]))
+            throw new Exception("Buscar un chat debe abrir también las carpetas anteriores que coincidan.");
+        Render("proyecto");
+        if (!rows.Where(r => r.IsChat).Select(r => r.Reference).SequenceEqual(["a", "b"]) || !rows[2].Pinned)
+            throw new Exception("Buscar un proyecto debe revelar todos sus chats con los fijados primero.");
     }
 
     private static IEnumerable<T> Children<T>(DependencyObject node) where T : DependencyObject

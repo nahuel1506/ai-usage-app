@@ -139,9 +139,12 @@ function quotaProjects(window, records, prompts, shortByTurn) {
           model: prompt.model, effort: prompt.effort, steps: usage?.observedRequests ?? prompt.steps,
           tokens: usage ? usage.tokenSamples ? usage.tokensObserved : null : prompt.tokens,
           tokenSamples: usage?.tokenSamples,
-          apiCost: price && { usd: price.usd, pricedRequests: price.pricedRequests, totalRequests: price.totalRequests },
+          apiCost: price && { usd: price.usd, pricedRequests: price.pricedRequests, totalRequests: price.totalRequests,
+            ...(price.breakdown && { breakdown: price.breakdown }),
+            ...(price.missingReasons && { missingReasons: price.missingReasons }) },
           durationMs: prompt.durationMs ?? null,
           estimated5hPp: block?.estimate?.pp, estimatedWeekPp: week?.estimate?.pp,
+          estimate5h: block?.estimate, estimateWeek: week?.estimate,
           drop5h: block?.deltaPp ?? null,
           dropWeek: week?.deltaPp ?? null,
           status5h: block?.status ?? 'unavailable', statusWeek: week?.status ?? 'unavailable',
@@ -201,6 +204,7 @@ export function quotaExplorer(windows, prompts, since, until, { includeBlocks = 
   const report = (w, records) => {
     const total = summarizeQuotaWindow(w.usedPct, records);
     return { ...quotaWindowDates(w), ...total, attributedDropPp: total.deltaPp, prompts: records.length,
+      ...(until < w.end && { through: new Date(until).toISOString() }),
       ...(w.plan ? { plan: w.plan } : {}),
       ...(total.unassignedPp > 0 ? { unassignedReasons: unassignedReasons(w, records, total.unassignedPp) } : {}) };
   };
@@ -328,7 +332,7 @@ export function rankQuotaWindows(windows, labels, since, until) {
   });
 }
 
-export function promptQuotaProfile(series, groups, impacts, until, provider) {
+export function promptQuotaProfile(series, groups, impacts, until, provider, onIsolated) {
   const cutoff = until - 30 * 86_400_000;
   const pools = new Map();
   const latestPlan = new Map();
@@ -355,6 +359,7 @@ export function promptQuotaProfile(series, groups, impacts, until, provider) {
       const before = Date.parse(impact.before.at);
       const after = Date.parse(impact.after.at);
       if (!(before >= samples.lastEnd && after > before && after <= until)) continue;
+      onIsolated?.(turn, impact);
       samples.drops.push(impact.deltaPp);
       samples.lastEnd = after;
       // Retain at most 60 targets and their 60 predecessors. A later turn can never

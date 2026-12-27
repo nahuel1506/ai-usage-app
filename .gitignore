@@ -4,6 +4,7 @@ desktop/obj/
 bin/
 obj/
 *.exe
+*.exe~RF*.TMP
 QuotaLab-*.exe.bak
 *.dll
 *.pdb

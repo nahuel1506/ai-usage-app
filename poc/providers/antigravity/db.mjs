@@ -2,14 +2,14 @@
 // Reads ~/.gemini/antigravity/conversations/*.db with mtime+size+WAL caching.
 
 import { createHmac } from 'node:crypto';
-import { readFileSync, statSync } from 'node:fs';
+import { promptMessage } from '../../shared/prompt-text.mjs';
+import { readModelTranscript, transcriptUnchanged } from './transcript.mjs';
 import { readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
   isKnownModelEnum,
   modelLabelFromEnum,
-  normalizeTranscriptModelName,
   parseStepMetadata,
   parseTrajectoryMeta,
   parseUserText,
@@ -18,11 +18,12 @@ import {
 } from './proto.mjs';
 import { mapConcurrent } from '../../shared/async.mjs';
 import { resolveAntigravityHome } from '../../shared/config.mjs';
-import { projectPath } from '../../shared/projects.mjs';
+import { projectPath, refreshProjectFolders, trackProjectRoot } from '../../shared/projects.mjs';
 import { addSkill, requestedSkills } from '../../shared/skill-usage.mjs';
 import { antigravityRequestPool } from '../../shared/quota-pool.mjs';
 
 const MAX_DBS = 256;
+const EMPTY_CATALOG = new Map();
 const STAT_CONCURRENCY = 16;
 const STEP_USER_INPUT = 14;
 const STEP_PLANNER_RESPONSE = 15;
@@ -32,10 +33,6 @@ const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi
 
 function reference(salt, value) {
   return createHmac('sha256', salt).update(value).digest('hex').slice(0, 16);
-}
-
-function addLabels(previous, next) {
-  return [...new Set([...(previous ?? []), ...(next ?? [])].filter(Boolean))];
 }
 
 function defaultAntigravityHome() {
@@ -68,7 +65,7 @@ async function readConversationCatalogCached(home, salt, includePreviews, worksp
   try {
     fp = await dbFingerprint(dbPath);
   } catch {
-    return new Map();
+    return EMPTY_CATALOG;
   }
   const cached = workspace?.catalogCache;
   if (cached && cached.mainMtime === fp.mainMtime && cached.size === fp.size && cached.ino === fp.ino &&
@@ -94,8 +91,10 @@ function readConversationCatalog(home, salt, includePreviews) {
       last_modified_time, last_user_input_time, ${title}, ${parentCol}, ${depthCol} FROM conversation_summaries`).iterate()) {
       if (!row.conversation_id) continue;
       let workspaceUris = [];
+      let detached = false;
       try {
         const uris = JSON.parse(row.workspace_uris);
+        detached = !row.project_id && Array.isArray(uris) && uris.length === 0;
         if (Array.isArray(uris)) workspaceUris = uris.filter(uri => typeof uri === 'string' && uri.trim());
       } catch { /* Use the conversation's workspace when available. */ }
       const parentRawId = typeof row.parent_conversation_id === 'string' && row.parent_conversation_id.trim()
@@ -106,6 +105,7 @@ function readConversationCatalog(home, salt, includePreviews) {
         parentRawId,
         isSubagent: Boolean(parentRawId) || nestingDepth > 0,
         projectReference: row.project_id ? reference(salt, 'ag-native-project/' + row.project_id) : null,
+        detached,
         workspaceUri: workspaceUris[0],
         workspaceUris,
         updatedAt: catalogTime(row.last_modified_time) ?? catalogTime(row.last_user_input_time),
@@ -137,46 +137,29 @@ async function dbFingerprint(dbPath) {
   };
 }
 
-const transcriptModelCache = new Map();
-
-function resolveUnknownModelsFromTranscript(home, cascadeId, stepModels) {
-  const discovered = new Map();
-  if (!home || !cascadeId || stepModels.size === 0) return discovered;
-  const transcriptPath = join(home, 'brain', cascadeId, '.system_generated', 'logs', 'transcript.jsonl');
-  try {
-    const info = statSync(transcriptPath);
-    const cacheKey = `${transcriptPath}\0${info.mtimeMs}\0${info.size}`;
-    let stepToName = transcriptModelCache.get(cacheKey);
-    if (!stepToName) {
-      stepToName = new Map();
-      const text = readFileSync(transcriptPath, 'utf8');
-      let currentName = null;
-      for (const line of text.split(/\r?\n/)) {
-        if (!line || (!line.includes('PLANNER_RESPONSE') && !line.includes('Model Selection'))) continue;
-        let obj;
-        try { obj = JSON.parse(line); } catch { continue; }
-        if (typeof obj.content === 'string') {
-          const match = /Model Selection` from .+? to (.+?)\.\s/.exec(obj.content);
-          if (match) currentName = match[1].trim();
-        }
-        if (obj.type === 'PLANNER_RESPONSE' && Number.isInteger(obj.step_index)) {
-          const directName = typeof obj.model === 'string' ? normalizeTranscriptModelName(obj.model) : null;
-          const resolved = directName || currentName;
-          if (resolved) stepToName.set(obj.step_index, resolved);
-        }
-      }
-      if (transcriptModelCache.size > 256) transcriptModelCache.clear();
-      transcriptModelCache.set(cacheKey, stepToName);
+function attachRequestModels(turns, steps, labels) {
+  // Reuse a label for an enum only when all observed responses agree.
+  const byCode = new Map();
+  if (labels) {
+    for (const { index, code } of steps) {
+      const name = labels.get(index);
+      if (!name || !code || isKnownModelEnum(code)) continue;
+      byCode.set(code, byCode.has(code) && byCode.get(code) !== name ? null : name);
     }
-    for (const [stepIndex, enumVal] of stepModels) {
-      const resolved = stepToName.get(stepIndex);
-      if (resolved) discovered.set(enumVal, resolved);
-    }
-  } catch { /* Transcript may not exist for older conversations */ }
-  return discovered;
+  }
+  for (const { index, code, request } of steps) {
+    const label = isKnownModelEnum(code) ? modelLabelFromEnum(code)
+      : labels?.get(index) ?? byCode.get(code) ?? modelLabelFromEnum(code);
+    const { model, effort } = splitModelAndEffort(label);
+    request.model = model;
+    request.effort = effort;
+    const turn = turns.get(request.turn);
+    if (model && !turn.models.includes(model)) turn.models.push(model);
+    if (effort && !turn.efforts.includes(effort)) turn.efforts.push(effort);
+  }
 }
 
-export function readConversationDb(dbPath, salt, includePreviews = false, home = null) {
+export function readConversationDb(dbPath, salt, includePreviews = false, home = null, previousTranscript = null) {
   const db = new DatabaseSync(dbPath, { readOnly: true });
   try {
     const fallbackId = basename(dbPath, '.db');
@@ -205,7 +188,7 @@ export function readConversationDb(dbPath, salt, includePreviews = false, home =
     const turns = new Map();
     const turnRawIds = new Map();
     const requests = new Map();
-    const unknownStepModels = new Map();
+    const modelSteps = [];
     const subagentLinks = new Map();
     const requestedByTurn = new Map();
     let malformed = 0;
@@ -310,7 +293,7 @@ export function readConversationDb(dbPath, salt, includePreviews = false, home =
         turn.composer = true;
         turn.messages ??= new Map();
         const msgKey = reference(salt, `ag-msg/${cascadeId}/${row.idx}`);
-        turn.messages.set(msgKey, { time: sentAt, preview, ...(fullText ? { fullText } : {}) });
+        turn.messages.set(msgKey, promptMessage(sentAt, preview, fullText));
         turns.set(turnKey, turn);
         turnRawIds.set(turnKey, rawTurnId);
         lastUserTurnKey = turnKey;
@@ -351,62 +334,24 @@ export function readConversationDb(dbPath, salt, includePreviews = false, home =
           turn.durationMs = turn.ended - turn.started;
         }
       }
-    const rawEnum = parsed.usage.modelEnum ?? parsed.modelEnum;
-      const fullModel = modelLabelFromEnum(rawEnum);
-      const { model, effort } = splitModelAndEffort(fullModel);
-      if (rawEnum && !isKnownModelEnum(rawEnum)) unknownStepModels.set(row.idx, rawEnum);
-      turn.models = addLabels(turn.models, [model]);
-      turn.efforts = addLabels(turn.efforts, [effort]);
-      if (rawEnum) {
-        turn._rawEnums ??= new Set();
-        turn._rawEnums.add(rawEnum);
-      }
       turns.set(turnKey, turn);
       if (rawTurnId && !turnRawIds.has(turnKey)) turnRawIds.set(turnKey, rawTurnId);
 
       const reqId = reference(salt, `${cascadeId}/${parsed.usage.messageId || 'step-' + row.idx}`);
       if (!requests.has(reqId)) {
-        requests.set(reqId, {
-          turn: turnKey,
-          time: reqTime,
-          usage: parsed.usage.counts,
-          scope: 'same',
-          model,
-          effort,
-          _rawEnum: rawEnum,
-        });
+        const request = { turn: turnKey, time: reqTime, usage: parsed.usage.counts, scope: 'same' };
+        requests.set(reqId, request);
+        modelSteps.push({ index: row.idx, code: parsed.usage.modelEnum ?? parsed.modelEnum, request });
       }
     }
 
-    if (unknownStepModels.size > 0 && home) {
-      const dynamicMap = resolveUnknownModelsFromTranscript(home, cascadeId, unknownStepModels);
-      if (dynamicMap.size > 0) {
-        for (const turn of turns.values()) {
-          if (!turn._rawEnums) continue;
-          const models = [];
-          const efforts = [];
-          for (const enumVal of turn._rawEnums) {
-            const { model, effort } = splitModelAndEffort(modelLabelFromEnum(enumVal, dynamicMap));
-            if (model) models.push(model);
-            if (effort) efforts.push(effort);
-          }
-          turn.models = addLabels([], models);
-          turn.efforts = addLabels(turn.efforts, efforts);
-        }
-        for (const req of requests.values()) {
-          if (req._rawEnum && dynamicMap.has(req._rawEnum)) {
-            const split = splitModelAndEffort(modelLabelFromEnum(req._rawEnum, dynamicMap));
-            if (split.model) req.model = split.model;
-            if (split.effort) req.effort = split.effort;
-          }
-        }
-      }
-    }
-    for (const turn of turns.values()) delete turn._rawEnums;
-    for (const req of requests.values()) delete req._rawEnum;
+    const transcript = modelSteps.some(step => !isKnownModelEnum(step.code))
+      ? readModelTranscript(home, cascadeId, previousTranscript) : null;
+    attachRequestModels(turns, modelSteps, transcript?.labels);
 
     return {
       rawId: cascadeId,
+      transcript,
       parentRawId,
       isSubagent,
       firstTs,
@@ -469,12 +414,13 @@ export async function recentAntigravityHistory(home = defaultAntigravityHome(), 
       + topFiles.map(f => `${f.path}:${f.mainMtime}:${f.size}:${f.ino}:${f.walMtime}:${f.walSize}`).join('\n')
     : null;
   if (workspace?.mergedCache && workspace.mergedCache.key === mergedKey
-      && workspace.mergedCache.catalog === catalog && workspace.mergedCache.salt === salt) {
+      && workspace.mergedCache.catalog === catalog && workspace.mergedCache.salt === salt
+      && workspace.mergedCache.transcripts.every(transcriptUnchanged)) {
     const cachedResult = workspace.mergedCache.result;
     const selectedSession = cachedResult.sessionCatalog.some(s => s.reference === selected)
       ? selected
       : cachedResult.sessionCatalog[0]?.reference ?? null;
-    return { ...cachedResult, selectedSession };
+    return refreshProjectFolders({ ...cachedResult, selectedSession }, workspace.mergedCache.projectRoots);
   }
 
   const cache = workspace?.dbCache;
@@ -508,11 +454,12 @@ export async function recentAntigravityHistory(home = defaultAntigravityHome(), 
     const cached = cache?.get(file.path);
     if (cached && cached.mainMtime === file.mainMtime && cached.size === file.size
         && cached.ino === file.ino && cached.walMtime === file.walMtime && cached.walSize === file.walSize
-        && cached.includePreviews === includePreviews && cached.salt === salt) {
+        && cached.includePreviews === includePreviews && cached.salt === salt
+        && transcriptUnchanged(cached.parsed.transcript)) {
       parsed = cached.parsed;
     } else {
       try {
-        parsed = readConversationDb(file.path, salt, includePreviews, home);
+        parsed = readConversationDb(file.path, salt, includePreviews, home, cached?.parsed.transcript);
         if (parsed) {
           cache?.set(file.path, { ...file, includePreviews, salt, parsed });
         }
@@ -677,6 +624,7 @@ export async function recentAntigravityHistory(home = defaultAntigravityHome(), 
     if (!sessions.has(ref)) sessions.set(ref, { reference: ref, partial: true });
   }
   const projectsMap = new Map();
+  const projectRoots = new Map();
   const nativeByFolder = new Map();
   const latestNames = new Map();
   for (const session of sessions.values()) {
@@ -696,11 +644,16 @@ export async function recentAntigravityHistory(home = defaultAntigravityHome(), 
   }
   const sessionCatalog = [...sessions.values()].map(({ workspaceUri, projectName, ...session }) => {
     const summary = catalog.get(session.reference);
-    const folder = summary?.workspaceUri ?? workspaceUri;
+    // A current empty assignment wins over the trajectory's original workspace.
+    const folder = summary?.detached ? null : summary?.workspaceUri ?? workspaceUri;
     const folderKey = workspaceKey(folder);
     const compatible = nativeByFolder.get(folderKey);
     const projectReference = summary?.projectReference ??
       (compatible?.size === 1 ? [...compatible][0] : folderKey ? reference(salt, 'ag-project/' + folderKey) : '');
+    if (projectReference && folder) {
+      for (const uri of summary?.workspaceUris.length ? summary.workspaceUris : [folder])
+        trackProjectRoot(projectRoots, projectReference, uri);
+    }
     return {
       ...session,
       nativeTitle: summary?.title ?? session.nativeTitle,
@@ -733,7 +686,8 @@ export async function recentAntigravityHistory(home = defaultAntigravityHome(), 
     projects,
   };
   if (workspace && mergedKey !== null) {
-    workspace.mergedCache = { key: mergedKey, catalog, salt, result };
+    const transcripts = parsedEntries.map(({ parsed }) => parsed.transcript).filter(Boolean);
+    workspace.mergedCache = { key: mergedKey, catalog, salt, result, transcripts, projectRoots };
   }
-  return result;
+  return refreshProjectFolders(result, projectRoots);
 }

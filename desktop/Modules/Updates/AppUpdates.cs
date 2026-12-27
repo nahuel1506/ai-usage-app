@@ -3,7 +3,6 @@ using System.Globalization;
 using System.IO;
 using System.Net;
 using System.Net.Http;
-using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
 using QuotaLab.Core.Config;
@@ -135,12 +134,7 @@ internal static class AppUpdates
         {
             pageUrl = parsedHtml;
         }
-        var preferArm64 = RuntimeInformation.OSArchitecture == Architecture.Arm64
-            || RuntimeInformation.ProcessArchitecture == Architecture.Arm64;
-        var rawCandidates = preferArm64
-            ? new[] { Config.Arm64PackageName, Config.PackageName, Config.LegacyPackageName }
-            : new[] { Config.PackageName, Config.LegacyPackageName };
-        var candidates = rawCandidates
+        var candidates = new[] { Config.PackageName, Config.LegacyPackageName }
             .Where(s => !string.IsNullOrWhiteSpace(s))
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToArray();

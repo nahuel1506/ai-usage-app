@@ -34,7 +34,10 @@ internal static class ActivityAccountChecks
         var state = new HierarchySelectionState();
         void Draw(JsonElement source, bool weekly, int width = 940)
         {
-            HierarchyRenderer.Render(host, new(), [source], state, ProviderKind.Codex, false, true, () => Draw(source, weekly, width), weekly,
+            // ReadDetail temporarily hosts the panel in an HwndSource. Its detached
+            // tree no longer instantiates button templates for subsequent samples.
+            host = new StackPanel();
+            HierarchyRenderer.Render(host, new(), [source], state, ProviderKind.Codex, false, true, weekly,
                 null, _ => {}, new WindowBenchmarkLookup([], null), onOpenProject: _ => {});
             host.Measure(new Size(width, 1400));
             host.Arrange(new Rect(0, 0, width, 1400));
@@ -57,20 +60,23 @@ internal static class ActivityAccountChecks
         {
             Draw(week, true, width);
             var budget = Row("Ver mediciones de la cuenta");
-            if (!Cell(budget, "Cuota usada") || !Cell(budget, "52 %") ||
-                Descendants<System.Windows.Shapes.Path>(budget).Count(p => p.Data is StreamGeometry) != 4 ||
-                !Cell(budget, "6 %") || !Cell(budget, "Disponible") || !Cell(budget, "48 %") ||
-                !Cell(budget, "44,75 %") || !Cell(budget, "1,25 %") || !Cell(budget, "Sin atribuir") ||
-                !Has("1 proyecto") || !Has("US$1,50 · parcial") || !Has("Modelos y esfuerzo") ||
-                !AutomationProperties.GetHelpText(Row("Abrir proyecto Rentora")).Contains("2 chats"))
-                throw new Exception("Bitácora debe mostrar el reparto y el alcance completo de la semana seleccionada.");
+            var projectRow = Row("Abrir proyecto Rentora");
+            if (!Cell(projectRow, "≈ 7,25 %") || Cell(projectRow, "6 %") || Cell(projectRow, "≈ 1,25 %"))
+                throw new Exception("La fila debe mostrar una sola cuota que combine la medición y la estimación.");
+            if (!Has("Cuota de la cuenta") || !Cell(budget, "52 %") || !AutomationProperties.GetHelpText(budget).Contains("≈ 7,25 %") ||
+                !AutomationProperties.GetHelpText(budget).Contains("52 %") ||
+                !AutomationProperties.GetHelpText(budget).Contains("48 %") ||
+                !Has("Reparto por proyecto") || !Has("US$1,50 · parcial") || !Has("Modelos y esfuerzo") ||
+                !AutomationProperties.GetHelpText(projectRow).Contains("2 chats"))
+                throw new Exception("El encabezado debe distinguir los proyectos de la cuenta y reservar los detalles para sus botones.");
             var high = Row("Gemini 4 Neon · Alto");
             var low = Row("Gemini 4 Neon · Bajo");
-            if (!Cell(high, "≈ 1,25 %") || !Cell(Row("Abrir proyecto Rentora"), "≈ 1,25 %"))
-                throw new Exception("Falta el desglose estimado en modelos o proyectos.");
+            if (!Cell(high, "≈ 7,25 %") || Cell(high, "6 %") || Cell(high, "≈ 1,25 %") ||
+                !AutomationProperties.GetName(high).Contains("1,25 %"))
+                throw new Exception("La cuota del modelo debe aparecer una vez y conservar su desglose en el detalle.");
             CheckMark(high, "GeminiModelMark");
             CheckMark(low, "GeminiModelMark");
-            if (!Cell(high, "6 %") || !Cell(high, "$1,50*") ||
+            if (!AutomationProperties.GetName(high).Contains("US$1,50 · parcial") ||
                 !AutomationProperties.GetName(high).Contains("2 de 4 con medición completa") ||
                 !AutomationProperties.GetName(high).Contains("Mediana por prompt · 1 %") ||
                 !AutomationProperties.GetName(high).Contains("1 min 30 s") ||
@@ -83,11 +89,11 @@ internal static class ActivityAccountChecks
         if (!AutomationProperties.GetName(shortRow).Contains("2 h 48 min 8 s"))
             throw new Exception("La duración media debe conservar las unidades al pasar de una hora.");
         CheckMark(shortRow, "OpenAiModelMark");
-        CheckMark(Row("gpt-6.2-astra · Alto"), "OpenAiModelMark");
-        CheckMark(Row("Claude Sonnet · Alto"), "ClaudeModelMark");
-        CheckMark(Row("Orchestrator Gemini · Alto"), null);
-        CheckMark(Row("Modelo local · Bajo"), null);
-        if (!Cell(shortRow, "7 %") || !AutomationProperties.GetName(shortRow).Contains("1 de 1") || !Has("59 %") || Has("Rentora") || Has("Gemini 4 Neon"))
+        var all = Program.ReadDialog(Row("Modelos y esfuerzo"));
+        if (!all.Contains("gpt-6.2-astra") || !all.Contains("Claude Sonnet") ||
+            !all.Contains("Orchestrator Gemini") || !all.Contains("Modelo local"))
+            throw new Exception("El detalle debe conservar también los modelos que no caben en el resumen.");
+        if (!Cell(shortRow, "7 %") || !AutomationProperties.GetName(shortRow).Contains("1 de 1") || !AutomationProperties.GetHelpText(Row("Ver mediciones de la cuenta")).Contains("59 %") || Has("Rentora") || Has("Gemini 4 Neon"))
             throw new Exception("El cambio a 5 h dejó proyectos o métricas de otra ventana.");
         Draw(JsonSerializer.Deserialize<JsonElement>("""{"hasOfficialWeek":false,"usedPct":0,"directProjects":[]}"""), true);
         if (Has("0 %") || Has("100 % disponible") || Has("Modelos y esfuerzo") || !Has("Sin lectura de la cuenta"))
@@ -103,21 +109,38 @@ internal static class ActivityAccountChecks
             })
         });
         Draw(many, true);
-        if (!Has("7 proyectos") || !Has("Carpeta 7") || Has("Carpeta 1") ||
-            !Row("Ver mediciones de la cuenta").Focusable || !Cell(Row("Ver mediciones de la cuenta"), "28 %"))
-            throw new Exception("El anillo debe incluir todas las páginas y poder abrirse con teclado.");
-        Row("Siguiente página de proyectos").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        if (Has("Carpeta 7") || !Has("Carpeta 1") || !Cell(Row("Ver mediciones de la cuenta"), "28 %") ||
-            !Cell(Row("Ver mediciones de la cuenta"), "2 %") || !Cell(Row("Ver mediciones de la cuenta"), "70 %"))
+        if (!Has("Reparto por proyecto") || !Has("Carpeta 7") || Has("Carpeta 1") ||
+            !Row("Ver mediciones de la cuenta").Focusable || !Cell(Row("Ver mediciones de la cuenta"), "30 %") || !AutomationProperties.GetHelpText(Row("Ver mediciones de la cuenta")).Contains("28 %"))
+            throw new Exception("El total debe incluir todas las páginas y poder abrirse con teclado.");
+        Program.ClickAndLayout(host, Row("Siguiente página de proyectos"));
+        if (Has("Carpeta 7") || !Has("Carpeta 1") || !Cell(Row("Ver mediciones de la cuenta"), "30 %") || !AutomationProperties.GetHelpText(Row("Ver mediciones de la cuenta")).Contains("28 %") ||
+            !AutomationProperties.GetHelpText(Row("Ver mediciones de la cuenta")).Contains("70 %") ||
+            !AutomationProperties.GetHelpText(Row("Ver mediciones de la cuenta")).Contains("30 %"))
             throw new Exception("Al paginar cambió el total de la cuenta.");
 
         foreach (var used in new[] { 0, 100 })
         {
             Draw(JsonSerializer.SerializeToElement(new { hasOfficialWeek = true, usedPct = used }), true);
-            var ring = Row("Ver mediciones de la cuenta");
-            if (!Cell(ring, $"{used} %") || !Descendants<System.Windows.Shapes.Path>(ring).Any(p => p.Data is EllipseGeometry))
-                throw new Exception("El anillo debe cerrar el círculo en ambos extremos de la cuota.");
+            var quotaTotal = Row("Ver mediciones de la cuenta");
+            if (!Cell(quotaTotal, $"{used} %") || !Has("Cuota de la cuenta"))
+                throw new Exception("Sin proyectos, la lectura debe identificar la cuenta incluso con 0 o 100 %.");
         }
+        Draw(JsonSerializer.Deserialize<JsonElement>("""
+            {"windowId":"estimate","usedPct":4,"active":true,"hasOfficialWeek":true,
+             "weeklyProjects":[{"project":"Ejemplo","dropWeek":0,"estimatedWeekPp":4,"chats":[]}]}
+            """), true);
+        var onlyEstimate = Program.ReadDetail(Row("Ver mediciones de la cuenta"));
+        if (!Has("96 % disponible") || !Has("4 %") || onlyEstimate.Any(t => t.Contains('%')) ||
+            !onlyEstimate.Any(t => t.Contains("se estimó")))
+            throw new Exception("El desglose debe explicar la atribución estimada sin repetir el saldo o el total de la cuenta.");
+
+        Draw(week, true);
+        var mixed = Program.ReadDetail(Row("Ver mediciones de la cuenta"));
+        if (!Has("52 %") || !Has("48 % disponible") || mixed.Contains("52 %") || mixed.Contains("48 %"))
+            throw new Exception("El uso y el saldo ya figuran en el gráfico de la cuenta.");
+        foreach (var value in new[] { "≈ 7,25 %", "6 %", "≈ 1,25 %", "44,75 %" })
+            if (!mixed.Contains(value)) throw new Exception("Falta un importe en el desglose mixto. " + value);
+
         CheckModelHistory();
         Console.WriteLine("OK · Bitácora de la cuenta, mediciones aisladas, duraciones y cambios de escala");
     }

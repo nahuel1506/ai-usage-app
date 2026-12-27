@@ -45,6 +45,7 @@
     <Geometry x:Key="IconModelGeo" po:Freeze="True">M4.5,4.5 H11.5 V11.5 H4.5 Z M6.5,1.5 V4.5 M9.5,1.5 V4.5 M6.5,11.5 V14.5 M9.5,11.5 V14.5 M1.5,6.5 H4.5 M1.5,9.5 H4.5 M11.5,6.5 H14.5 M11.5,9.5 H14.5</Geometry>
     <Geometry x:Key="IconEffortGeo" po:Freeze="True">M2,4 H14 M2,8 H14 M2,12 H14 M5.5,2.2 V5.8 M10.5,6.2 V9.8 M6.5,10.2 V13.8</Geometry>
     <Geometry x:Key="IconBoltGeo" po:Freeze="True">M9.2,1.5 L3.5,8.8 H8 L6.8,14.5 L12.5,7.2 H8 Z</Geometry>
+    <Geometry x:Key="IconFilterGeo" po:Freeze="True">M1.5,2.5 H14.5 L9.4,8.5 V12.8 L6.6,14 V8.5 Z</Geometry>
     <Geometry x:Key="IconTargetGeo" po:Freeze="True">M8,1.5 A6.5,6.5 0 1 0 8,14.5 A6.5,6.5 0 1 0 8,1.5 M8,4.5 A3.5,3.5 0 1 0 8,11.5 A3.5,3.5 0 1 0 8,4.5 M8,7 A1,1 0 1 0 8,9 A1,1 0 1 0 8,7</Geometry>
     <Geometry x:Key="IconTrophyGeo" po:Freeze="True">M4.5,2 H11.5 V6.2 A3.5,3.5 0 0 1 4.5,6.2 Z M4.5,3.5 H2.2 V5.5 A2.2,2.2 0 0 0 4.5,7.5 M11.5,3.5 H13.8 V5.5 A2.2,2.2 0 0 1 11.5,7.5 M8,9.7 V13 M5,13.5 H11</Geometry>
     <Geometry x:Key="IconTimerGeo" po:Freeze="True">M6,1.5 H10 M8,1.5 V3.5 M8,3.8 A5.2,5.2 0 1 0 8,14.2 A5.2,5.2 0 1 0 8,3.8 M8,9 L10.6,6.8</Geometry>
@@ -65,7 +66,6 @@
     <!-- Rentora-style Sun & Crescent Moon for Light / Dark theme toggle -->
     <Geometry x:Key="IconSunGeo" po:Freeze="True">M8,4.9 A3.1,3.1 0 1 0 8,11.1 A3.1,3.1 0 1 0 8,4.9 M8,1.5 V2.9 M8,13.1 V14.5 M1.5,8 H2.9 M13.1,8 H14.5 M3.4,3.4 L4.4,4.4 M11.6,11.6 L12.6,12.6 M12.6,3.4 L11.6,4.4 M4.4,11.6 L3.4,12.6</Geometry>
     <Geometry x:Key="IconMoonGeo" po:Freeze="True">M13.6,9.7 A5.6,5.6 0 1 1 6.3,2.4 A4.4,4.4 0 0 0 13.6,9.7 Z</Geometry>
-    <Geometry x:Key="IconPaletteGeo" po:Freeze="True">M8,1.8 A6.2,6.2 0 1 0 11.4,13.2 C12.4,12.5 11.8,11.1 10.8,11.1 H9.9 A1.4,1.4 0 0 1 9.9,8.3 H12.4 A1.8,1.8 0 0 0 14.2,6.5 A6.2,6.2 0 0 0 8,1.8 Z M5.2,6.4 A0.6,0.6 0 1 0 5.2,7.6 M7.4,4.3 A0.6,0.6 0 1 0 7.4,5.5 M10.6,5.1 A0.6,0.6 0 1 0 10.6,6.3 M4.7,9.6 A0.6,0.6 0 1 0 4.7,10.8</Geometry>
     <Geometry x:Key="IconCopyGeo" po:Freeze="True">M5.5,5.5 H13 A1,1 0 0 1 14,6.5 V13.5 A1,1 0 0 1 13,14.5 H5.5 A1,1 0 0 1 4.5,13.5 V6.5 A1,1 0 0 1 5.5,5.5 Z M3,10.5 H2.5 A1,1 0 0 1 1.5,9.5 V2.5 A1,1 0 0 1 2.5,1.5 H9.5 A1,1 0 0 1 10.5,2.5 V3</Geometry>
     <Geometry x:Key="IconOpenHistoryGeo" po:Freeze="True">M8,2 H14 V8 M14,2 L7,9 M6,3 H2 V14 H13 V10</Geometry>
     <Geometry x:Key="IconChevronRightGeo" po:Freeze="True">M6,3.5 L10.5,8 L6,12.5</Geometry>
@@ -78,7 +78,6 @@
     <Geometry x:Key="IconCommunityGeo" po:Freeze="True">M5.8,2.2 A2.6,2.6 0 1 1 5.8,7.4 A2.6,2.6 0 1 1 5.8,2.2 M1.4,13.7 V12.6 Q1.4,9.6 5.8,9.6 Q10.2,9.6 10.2,12.6 V13.7 M10.4,2.5 A2.45,2.45 0 0 1 10.4,7.2 M11.5,9.7 Q14.5,10.2 14.5,12.6 V13.7</Geometry>
     <Geometry x:Key="IconCompareGeo" po:Freeze="True">M2,5 H13.5 M10.5,2 L13.5,5 L10.5,8 M14,11 H2.5 M5.5,8 L2.5,11 L5.5,14</Geometry>
     <Geometry x:Key="IconStorageGeo" po:Freeze="True">M1.5,10 L3.5,3.5 H12.5 L14.5,10 V13.5 H1.5 Z M1.5,9 H14.5 M10,11.2 h.2 M12.2,11.2 h.2</Geometry>
-    <Geometry x:Key="IconBellGeo" po:Freeze="True">M2,11.5 H14 C12.5,10 12.5,9 12.5,6.3 A4.5,4.5 0 0 0 3.5,6.3 C3.5,9 3.5,10 2,11.5 Z M6.5,13.5 Q8,15.5 9.5,13.5</Geometry>
     <!-- Custom Window Caption Glyphs (10x10 space) -->
     <Geometry x:Key="IconWinMinGeo" po:Freeze="True">M1,5 H9</Geometry>
     <Geometry x:Key="IconWinMaxGeo" po:Freeze="True">M1.5,1.5 H8.5 V8.5 H1.5 Z</Geometry>

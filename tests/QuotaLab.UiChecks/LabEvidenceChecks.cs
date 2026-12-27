@@ -64,8 +64,9 @@ internal static class LabEvidenceChecks
             view.ChangesTab.Visibility != Visibility.Collapsed || view.TestsTab.Visibility != Visibility.Collapsed ||
             view.MetricsPanel.Visibility != Visibility.Collapsed || view.Grades.Children.Count > 0)
             throw new Exception("La comparación de informes debe permitir un voto ciego, sin archivos ni puntuaciones.");
-        var choose = (Button)((DataTemplate)view.Resources["QuickVote"]).LoadContent();
-        choose.DataContext = view.QuickChoices.Items[1];
+        var card = (Border)((DataTemplate)view.Resources["ProposalSummary"]).LoadContent();
+        card.DataContext = view.Proposals.Items[1];
+        var choose = (Button)LogicalTreeHelper.FindLogicalNode(card, "ChooseCopy");
         choose.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (view.Vote.SelectedValue as string != "B") throw new Exception("No se pudo elegir el informe de la derecha.");
         Show("""

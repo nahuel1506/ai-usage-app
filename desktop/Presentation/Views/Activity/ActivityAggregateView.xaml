@@ -5,6 +5,7 @@
     <Border Style="{StaticResource Section}">
         <StackPanel>
             <act:ActivityPeriodRibbon x:Name="AccountPeriods" Visibility="Collapsed"/>
+            <ContentControl x:Name="TimelineHost" HorizontalContentAlignment="Stretch" Visibility="Collapsed"/>
             <TextBlock x:Name="LatestReadingNote" Visibility="Collapsed" Style="{StaticResource Meta}" Margin="0,0,0,8"/>
             <StackPanel x:Name="UsageHierarchyPanel"/>
             <TextBlock x:Name="UsageHierarchyEmpty" Style="{StaticResource Meta}" FontSize="12" Margin="2,4" Visibility="Collapsed"/>

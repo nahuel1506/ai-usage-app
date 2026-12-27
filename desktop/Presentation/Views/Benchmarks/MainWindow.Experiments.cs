@@ -12,20 +12,19 @@ public partial class MainWindow
     private void WireExperimentJournal(BenchmarksView view)
     {
         var journal = view.Journal;
-        view.Library.TaskRequested += id => PrepareSingleTask(id, allowCustom: true);
-        view.Library.EntrySelected += id =>
+        WireBatchReport(view);
+        view.Library.Ranking.TaskRequested += id => PrepareTasks([id]);
+        view.Library.Ranking.CoreRequested += () => PrepareTasks(GeneralRanking.CoreTasks);
+        view.Library.Ranking.ConfigurationRequested += PrepareHistoricConfiguration;
+        view.Library.Ranking.BatchRequested += OpenBatchReport;
+        view.Library.Ranking.EntrySelected += id =>
         {
             journal.SelectEntry(id);
             view.BmDetailTab.IsSelected = true;
         };
-        view.Library.History.RunSelected += run =>
-        {
-            journal.RequestRun(new(run));
-            view.BmDetailTab.IsSelected = true;
-        };
+        view.Library.Ranking.History.RunSelected += ShowHistoricAttempt;
         view.Library.PendingButton.Click += (_, _) => OpenTracking();
-        view.Library.QueueRequested += PrepareLibraryQueue;
-        view.Library.ProjectRequested += BeginProjectBenchmark;
+        view.Library.ProjectRequested += OpenProjectWithSelection;
         view.TrackingRequested += OpenTracking;
         view.Library.FilesRequested += () =>
         {
@@ -33,8 +32,6 @@ public partial class MainWindow
             view.ResultsTab.OpenResultFiles();
             view.BmResultsTab.IsSelected = true;
         };
-        view.RunTab.CancelRequested += OpenBenchmarkLibrary;
-        view.LabTab.CancelRequested += OpenBenchmarkLibrary;
         journal.NewRequested += OpenBenchmarkLibrary;
         journal.TrackingRequested += OpenTracking;
         journal.ExperimentSelected += RenderExperiment;
@@ -45,36 +42,77 @@ public partial class MainWindow
 
     private void OpenBenchmarkLibrary() => BenchmarksUi.BmLibraryTab.IsSelected = true;
 
-    private bool PrepareSingleTask(string id, bool allowCustom)
+    internal void OpenBenchmarkResult(BenchmarkRun run)
     {
-        if (benchmarkSuiteRunning) { OpenTracking(); return false; }
-        var task = RunUi.BenchmarkTaskPicker.Items.OfType<TaskTemplate>().FirstOrDefault(item => item.Id == id);
-        if (task == null || task.IsCustom && !allowCustom)
+        if (activePage != "benchmarks") SelectPage("benchmarks");
+        if (run.RunStatus == BenchmarkRun.Running)
         {
-            OpenBenchmarkLibrary();
-            BenchmarksUi.Library.ShowNotice("La tarea ya no está disponible para los agentes detectados.");
-            return false;
+            OpenTracking();
+            return;
         }
-        RunUi.QueueSearch.Clear();
-        RunUi.TaskMode.SelectedIndex = 0;
-        RunUi.BenchmarkTaskPicker.SelectedItem = task;
-        OpenCatalogPreparation();
-        return true;
+        var view = BenchmarksUi;
+        view.Journal.RequestRun(new(run));
+        if (view.BmDetailTab.IsSelected) RefreshVisibleJournal();
+        else view.BmDetailTab.IsSelected = true;
     }
 
-    private void PrepareLibraryQueue()
+    private bool PrepareTasks(IReadOnlyCollection<string> ids)
     {
-        if (benchmarkSuiteRunning) { OpenTracking(); return; }
-        RunUi.TaskMode.SelectedIndex = 1;
+        if (benchmarkSuiteRunning) { OpenTracking(); return false; }
+        if (ids.Count == 0 || !RunUi.BenchmarkQueuePanel.SelectTasks(ids))
+        {
+            OpenBenchmarkLibrary();
+            BenchmarksUi.Library.ShowNotice("Alguna prueba ya no está disponible para los agentes detectados.");
+            return false;
+        }
         OpenCatalogPreparation();
+        return true;
     }
 
     private void OpenCatalogPreparation()
     {
         preparedExperiment = null;
-        BenchmarksUi.BmRunTab.IsSelected = true;
         RunUi.BenchmarkSetupError.Visibility = Visibility.Collapsed;
+        BenchmarksUi.BmRunTab.IsSelected = true;
         RunUi.ShowPreparation();
+    }
+
+    private bool keepProjectSelection;
+    private BenchmarkChoice[]? pendingProjectChoices;
+
+    private void OpenProjectWithSelection()
+    {
+        var choices = ConfiguredVersusSlotEntries().Select(e =>
+            new BenchmarkChoice(e.Option, e.Slot.SkillPaths.ToArray(), e.Slot.CompareAB)).ToArray();
+        BeginProjectBenchmark(keepProjectSelection || LoadingVersusCatalogs || choices.Length != versusSlots.Count ? null : choices);
+    }
+
+    private void ReturnFromProject()
+    {
+        if (benchmarkSuiteRunning) { OpenTracking(); return; }
+        var choices = labEditor.LibraryChoices();
+        keepProjectSelection = choices == null || choices.Length > VersusEngine.SlotLetters.Length;
+        pendingProjectChoices = keepProjectSelection ? null : choices;
+        OpenCatalogPreparation();
+        if (keepProjectSelection)
+            DraftNotice(choices == null
+                ? "Se conservó la selección anterior. Revisá los modelos disponibles en Mi proyecto."
+                : $"La biblioteca admite hasta {VersusEngine.SlotLetters.Length} configuraciones. Conservamos las copias en Mi proyecto.");
+    }
+
+    private void RestoreProjectChoices(VersusOption[] available)
+    {
+        if (pendingProjectChoices is not { } requested) return;
+        pendingProjectChoices = null;
+        var options = available.ToDictionary(o => o.Key, StringComparer.OrdinalIgnoreCase);
+        if (requested.Any(c => !options.ContainsKey(c.Option.Key) ||
+            c.Skills.Any(path => !AvailableBenchmarkSkills().ContainsKey(path))))
+        {
+            keepProjectSelection = true;
+            DraftNotice("Se conservó la selección anterior. Hay modelos o skills que solo están disponibles en Mi proyecto.");
+            return;
+        }
+        SetConfigurations(requested);
     }
 
     private void OpenTracking()
@@ -113,6 +151,7 @@ public partial class MainWindow
         ui.ExperimentName.Text = entry.Name;
         ui.Metadata.Text = entry.Metadata;
         ui.RepeatButton.Visibility = VisibleWhen(entry.Runs.Length > 0 && entry.Runs.All(r => r.Origin != BenchmarkRun.Capture)
+            && BenchmarkBatch.IncompleteReason(BenchmarkBatch.ForAttempt(entry.Runs[0], estimateHistory)) == null
             && BenchmarkCatalog.Tasks.Any(t => t.Id == entry.Runs[0].Task && t.CanRunIsolated && !t.IsCustom));
         var windows = RecordedBenchmarkWindows(entry.Runs);
         var requested = ui.TakeRequestedRun()?.Run;

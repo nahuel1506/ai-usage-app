@@ -5,7 +5,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync } from 'node:fs';
-import { dirname, join, relative } from 'node:path';
+import { dirname, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const POC_DIR = dirname(fileURLToPath(import.meta.url));
@@ -34,8 +34,17 @@ function modulePaths(source) {
   return [...source.matchAll(/\b(?:from\s+|import\s*(?:\(\s*)?)['"]([^'"]+)['"]/g)].map(m => m[1]);
 }
 
-function mjsImports(filePath) {
-  return modulePaths(readFileSync(filePath, 'utf8'));
+function checkImports(folder, forbidden) {
+  const violations = [];
+  for (const file of listFiles(join(POC_DIR, folder), '.mjs')) {
+    const source = relative(POC_DIR, file).split(sep).join('/');
+    for (const specifier of modulePaths(readFileSync(file, 'utf8'))) {
+      if (!specifier.startsWith('.')) continue;
+      const target = relative(POC_DIR, resolve(dirname(file), specifier)).split(sep).join('/');
+      if (forbidden(source, target)) violations.push(source + ' -> ' + target);
+    }
+  }
+  assert.deepEqual(violations, []);
 }
 
 function assertNoForbiddenReferences(folderRel, forbiddenPrefixes) {
@@ -193,31 +202,17 @@ test('todos los temas claro y oscuro comparten recursos y conservan el contraste
 });
 
 test('poc/analytics no depende de proveedores ni del arranque del colector', () => {
-  const violations = [];
-  for (const file of listFiles(join(POC_DIR, 'analytics'), '.mjs')) {
-    for (const imp of mjsImports(file)) {
-      if (imp.includes('/providers/') || imp.startsWith('../providers') || /\/(?:collector-runtime|monitor-stream)\.mjs$/.test(imp)) {
-        violations.push(`${relative(POC_DIR, file)} -> ${imp}`);
-      }
-    }
-  }
-  assert.deepEqual(violations, []);
+  checkImports('analytics', (_, target) => target.startsWith('providers/') ||
+    /^shared\/(?:collector(?:-runtime|-options)?|monitor-stream)\.mjs$/.test(target));
 });
 
-test('poc/providers/{codex,antigravity,claude} están estrictamente aislados entre sí y de analytics', () => {
-  const violations = [];
-  const vendors = ['codex', 'antigravity', 'claude'];
-  for (const vendor of vendors) {
-    const others = vendors.filter(v => v !== vendor);
-    for (const file of listFiles(join(POC_DIR, 'providers', vendor), '.mjs')) {
-      for (const imp of mjsImports(file)) {
-        if (others.some(other => imp.includes(`/${other}/`)) || imp.includes('/analytics/')) {
-          violations.push(`${relative(POC_DIR, file)} -> ${imp}`);
-        }
-      }
-    }
-  }
-  assert.deepEqual(violations, []);
+test('cada proveedor permanece aislado de los demás y de analytics', () => {
+  checkImports('providers', (source, target) => target.startsWith('analytics/') ||
+    (target.startsWith('providers/') && source.split('/')[1] !== target.split('/')[1]));
+});
+
+test('el ciclo común delega la lectura de cada proveedor en el adaptador', () => {
+  checkImports('shared', (_, target) => target.startsWith('providers/'));
 });
 
 test('MainWindow.xaml es una carcasa delgada que delega en UserControls modulares', () => {
@@ -254,7 +249,14 @@ test('config/app-config.json y config/pricing.json existen, son JSON válido y d
   assert.ok(parsed.benchmarks.harborTaskDigests && Object.keys(parsed.benchmarks.harborTaskDigests).length >= 7);
   assert.ok(parsed.tools.codexRpcTimeoutMs > 0);
   assert.ok(Array.isArray(parsed.updates.repositories) && parsed.updates.repositories.length >= 1);
-  assert.ok(typeof parsed.updates.arm64PackageName === 'string' && parsed.updates.arm64PackageName.endsWith('.exe'));
+  assert.equal(parsed.updates.packageName, 'QuotaLab-win-x64.exe');
+  assert.ok(!Object.hasOwn(parsed.updates, 'arm64PackageName'));
+
+  const build = readFileSync(join(REPO_ROOT, 'build.ps1'), 'utf8');
+  assert.ok(build.includes(parsed.updates.packageName), 'El portable debe coincidir con el actualizador');
+  assert.doesNotMatch(build, /win-arm64|\.exe\.bak|\$staged\.bak/i);
+  const dev = build.slice(build.indexOf('function Build-Dev'), build.indexOf('function Build-Release'));
+  assert.match(dev, /Invoke-SmokeTest -ExePath \$staged[\s\S]+Set-QuotaLabExecutable -Source \$staged/);
   assert.ok(typeof parsed.runtimes.pythonReleaseApi === 'string' && parsed.runtimes.pythonReleaseApi.startsWith('https://'));
 
   const pricingPath = join(REPO_ROOT, 'config', 'pricing.json');

@@ -110,7 +110,7 @@ public partial class MainWindow
         if (!resume) state.ManualRefreshPending = false;
         UpdateButtons();
         SetProviderStatus(state, resume ? "Conectando…" : "En pausa", ProviderStatusLevel.Neutral);
-        if (state.LatestSample is not null) RefreshOverview();
+        if (state.LatestSample is not null) RefreshLiveBalances();
         try { await SendMonitorCommandAsync(state, process, resume ? "resume" : "pause"); }
         catch (Exception error) when (error is IOException or InvalidOperationException)
         {
@@ -118,6 +118,7 @@ public partial class MainWindow
             state.Recording = !resume;
             UpdateButtons();
             SetProviderStatus(state, "Error al cambiar el monitoreo", ProviderStatusLevel.Warning);
+            RefreshLiveBalances();
         }
     }
 
@@ -227,44 +228,8 @@ public partial class MainWindow
             var previousGemini = state.QuotaFor("gemini");
             var previousOther = state.QuotaFor("claude_gpt");
             var sample = QuotaSample.From(body, watch, state.Kind);
-            if (state.Kind == ProviderKind.Codex)
-            {
-                codexQuotaFailure = sample is null ? body.Text("reason") : null;
-                if (codexQuotaFailure == "codex-missing")
-                {
-                    detectedCodexPath = null;
-                    Collector.InvalidateCodexPath();
-                }
-                if (sample is not null) codexSetupError = null;
-                UpdateCodexSetup();
-            }
-            else if (state.Kind == ProviderKind.Antigravity)
-            {
-                antigravityQuotaFailure = sample is null ? body.Text("reason") : null;
-                if (antigravityQuotaFailure == "agy-missing")
-                {
-                    detectedAgyPath = null;
-                    agyAvailable = false;
-                    Collector.InvalidateAgyPath();
-                }
-                if (sample is not null)
-                {
-                    agyAvailable = true;
-                    antigravitySetupError = null;
-                }
-                UpdateAntigravitySetup();
-            }
-            else if (state.Kind == ProviderKind.ClaudeCode)
-            {
-                claudeQuotaFailure = sample is null ? body.Text("reason") : null;
-                if (claudeQuotaFailure == "claude-missing")
-                {
-                    detectedClaudePath = null;
-                    Collector.InvalidateClaudePath();
-                }
-                if (sample is not null) claudeSetupError = null;
-                UpdateClaudeSetup();
-            }
+            state.RecordReaderResult(sample is not null, body.Text("reason"));
+            UpdateProviderSetup(state.Kind);
             var scope = body.Text("accountScope");
             var accountChanged = body.Get("accountScope").ValueKind != JsonValueKind.Undefined && scope != state.AccountScope;
             if (accountChanged)
@@ -359,14 +324,18 @@ public partial class MainWindow
         switch (message.Type)
         {
             case "interaction-index":
+                QueueMiniViewRefresh(state.Kind);
                 StoreInteractionIndex(state, body, message.Revision);
+                if (activePage == "overview" && !IsPlanVisible && selectedOverviewGroup?.Provider == state.Kind)
+                    RefreshRecentChats(SelectedOverviewBalance);
                 break;
             case "analytics":
+                QueueMiniViewRefresh(state.Kind);
                 state.CurrentAnalytics = body.Get("analytics");
                 if (ActivityPanel.IsVisible && state.Kind == activeProvider) RenderActivityScopeTree(state);
                 state.AnalyticsRevision = message.Revision;
                 state.SourceEvidence = body;
-                if (state.LatestSample is { } latest)
+                if (state.LatestSample is not null || (activePage == "overview" && state.Detected))
                 {
                     RefreshOverview();
                     if (activePage == "overview" && selectedOverviewGroup?.Provider == state.Kind)
@@ -374,8 +343,8 @@ public partial class MainWindow
                         shortHistoryController?.RefreshNavigation();
                         weekHistoryController?.RefreshNavigation();
                     }
-                    UpdateSourcesView(state, latest);
                 }
+                if (AgentsOpen) RefreshSourceCards();
                 if (state.Kind == activeProvider && ActivityPanel.IsVisible && AggregateUi.IsVisible)
                 {
                     RenderChatDirectoryPage();
@@ -400,6 +369,7 @@ public partial class MainWindow
         }
         var history = state.Balances = new();
         state.AccountScope = scope;
+        ForgetModelCatalog(state.Kind);
         state.LatestSample = null;
         state.LatestSucceeded = false;
         state.Samples.Clear();
@@ -436,7 +406,7 @@ public partial class MainWindow
         {
             try
             {
-                var saved = await Collector.LoadSavedAsync(state.Kind, scope);
+                var saved = await QuotaArchive.LoadSavedAsync(state.Kind, scope);
                 if (state.Balances != history) return;
                 state.Samples.AddRange(saved.Where(s => s.At < before).DistinctBy(s => s.At));
                 foreach (var prior in state.Samples.Where(s => s.AccountScope == scope)) history.Record(BalanceFrame.From(prior));
@@ -454,7 +424,7 @@ public partial class MainWindow
     {
         try
         {
-            var saved = await Collector.ReadBalanceWeekAsync(state.Kind, scope, before);
+            var saved = await QuotaArchive.ReadBalanceWeekAsync(state.Kind, scope, before);
             if (state.Balances != target || state.AccountScope != scope) return;
             target.Import(saved);
             if (activePage == "overview")
@@ -471,6 +441,7 @@ public partial class MainWindow
 
     private void UpdateProviderLiveBadges(ProviderState state, QuotaSample sample)
     {
+        QueueMiniViewRefresh(state.Kind);
         var button = AgentNavigation.For(state.Kind.Tag()).Button;
         var plan = state.Kind == ProviderKind.Antigravity ? AntigravityQuotaLabel(sample)
             : FormatPlanLabel(sample.Quota.Text("plan"), sample.IsWeeklyOnly, state.Kind);
@@ -596,6 +567,7 @@ public partial class MainWindow
 
     private void SetProviderStatus(ProviderState state, string message, ProviderStatusLevel level)
     {
+        QueueMiniViewRefresh(state.Kind);
         state.StatusMessage = message;
         state.StatusLevel = level;
         var (agentButton, agentDot) = AgentNavigation.For(state.Kind.Tag());
@@ -603,14 +575,7 @@ public partial class MainWindow
         agentDot.SetResourceReference(Shape.FillProperty, brushKey);
         agentDot.ToolTip = message;
         System.Windows.Automation.AutomationProperties.SetHelpText(agentButton, message);
-        var source = state.Kind switch
-        {
-            ProviderKind.Codex => SettingsUi.CodexSourceStatus,
-            ProviderKind.Antigravity => SettingsUi.AntigravitySourceStatus,
-            _ => SettingsUi.ClaudeSourceStatus,
-        };
-        source.Text = state.LatestSample is { } sample
-            ? $"Última lectura {LocalTime(sample.At)} · {message}" : message;
+        if (AgentsOpen) RefreshSourceCards();
         RefreshOverviewRows();
         RefreshTopStatus();
     }
@@ -628,7 +593,7 @@ public partial class MainWindow
         ProviderState[] states = activePage == "activity" ? [Current] : DetectedProviders();
         if (states.Length == 0)
         {
-            SetStatusDisplay(providersChecked ? "Sin agentes" : "Buscando agentes…", ProviderStatusLevel.Neutral);
+            SetStatusDisplay(providersChecked ? "Sin agentes" : "Buscando agentes…", ProviderStatusLevel.Neutral, "Buscando…");
             return;
         }
 
@@ -640,16 +605,17 @@ public partial class MainWindow
             : states.Length == 1 ? ProviderNotice(affected)
             : states.All(s => s.StatusMessage == "En pausa") ? "En pausa"
             : $"{affected.Kind.DisplayName()} · {ProviderNotice(affected)}";
-        SetStatusDisplay(headline, affected?.StatusLevel ?? ProviderStatusLevel.Live);
+        SetStatusDisplay(headline, affected?.StatusLevel ?? ProviderStatusLevel.Live, affected?.StatusMessage);
         var details = states.Select(s => $"{s.Kind.DisplayName()} · {s.StatusMessage}" +
             (s.LatestSample is { } last ? $" · Última lectura {LocalTime(last.At)}" : "")).ToList();
         if (states.Any(s => s.Recording)) details.Add($"Consulta automática cada {Collector.IntervalSeconds} s");
         TitleBarUi.MonitorStatus.ToolTip = string.Join(Environment.NewLine, details);
     }
 
-    private void SetStatusDisplay(string message, ProviderStatusLevel level)
+    private void SetStatusDisplay(string message, ProviderStatusLevel level, string? compact = null)
     {
-        TitleBarUi.Status.Text = message;
+        var shortStatus = compact is { Length: <= 16 } ? compact : level == ProviderStatusLevel.Warning ? "Atención" : "En espera";
+        TitleBarUi.ShowStatus(message, shortStatus);
         TitleBarUi.MonitorStatus.ToolTip = message;
         TitleBarUi.StatusDot.SetResourceReference(Shape.FillProperty, ThemeManager.StatusBrushKey(level));
     }

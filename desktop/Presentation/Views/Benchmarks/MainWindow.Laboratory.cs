@@ -1,6 +1,5 @@
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Modules.Benchmarks.Storage;
-using QuotaLab.Presentation.Shared;
 using QuotaLab.Presentation.Views.Benchmarks;
 
 namespace QuotaLab;
@@ -12,11 +11,11 @@ public partial class MainWindow
 
     internal IReadOnlyList<LabJournalItem> GetLabJournal() => labEditor?.Journal() ?? [];
 
-    internal void BeginProjectBenchmark()
+    private void BeginProjectBenchmark(BenchmarkChoice[]? choices)
     {
         if (benchmarkSuiteRunning) { OpenTracking(); return; }
         var workspace = BenchmarksUi;
-        labEditor.BeginEditor();
+        labEditor.BeginEditor(choices);
         workspace.BenchmarksTabControl.SelectedItem = workspace.BmLabTab;
     }
 
@@ -39,21 +38,22 @@ public partial class MainWindow
         labEditor.GetBlocker = () => benchmarkSuiteRunning ? "Terminá la serie de Pruebas antes de iniciar el experimento."
             : closing || applyingUpdate || installingRuntimeId is not null || installingAntigravityReader
                 ? "Esperá a que termine la operación en curso." : null;
+        Task<SkillOption[]> DiscoverSkills(string? projectFolder)
+        {
+            var folder = benchmarkSkillsFolder;
+            return Task.Run(() => DiscoverBenchmarkSkills(folder, projectFolder));
+        }
+        labEditor.DiscoverProjectSkills = DiscoverSkills;
         labEditor.LoadCatalog = async (reload, projectFolder) =>
         {
-            await EnsureVersusCatalogsAsync(reload);
+            var skills = DiscoverSkills(projectFolder);
+            await Task.WhenAll(EnsureVersusCatalogsAsync(reload), skills);
             var options = VersusEngine.CollectOptions(AnalyticsByProvider(), [], versusLiveCatalogs)
                 .Where(o => o.VariantId is not null && CanRunProvider(o.Provider))
                 .OrderByDescending(o => o.Provider == Current.Kind)
                 .ThenByDescending(o => o.EffortRaw == "medium")
                 .ToArray();
-            var folder = benchmarkSkillsFolder;
-            return (options, await Task.Run(() => BenchmarkStore.DiscoverSkills(folder, projectFolder)));
-        };
-        labEditor.DiscoverProjectSkills = projectFolder =>
-        {
-            var folder = benchmarkSkillsFolder;
-            return Task.Run(() => BenchmarkStore.DiscoverSkills(folder, projectFolder));
+            return (options, await skills, catalogNotice);
         };
         labEditor.RunningChanged += running =>
         {

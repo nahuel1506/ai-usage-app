@@ -26,7 +26,7 @@ internal sealed partial class LabEditorController
     private bool ready;
     private LabCandidate[]? pendingCandidates;
 
-    internal Func<bool, string?, Task<(VersusOption[] Options, SkillOption[] Skills)>> LoadCatalog { get; set; } = null!;
+    internal Func<bool, string?, Task<(VersusOption[] Options, SkillOption[] Skills, string Notice)>> LoadCatalog { get; set; } = null!;
     internal Func<string?, Task<SkillOption[]>>? DiscoverProjectSkills { get; set; }
     internal Func<string?> GetBlocker { get; set; } = null!;
     internal event Action<bool>? RunningChanged;
@@ -44,7 +44,9 @@ internal sealed partial class LabEditorController
         view.ProjectButton.Click += ChooseProject;
         view.CopiesDirButton.Click += ChooseCopiesDirectory;
         view.AddButton.Click += AddCandidate;
-        view.ReloadButton.Click += Reload;
+        view.Configurations.PickSkills = PickComparisonSkills;
+        view.Configurations.Changed += ApplyConfigurations;
+        view.ModelsHeading.RefreshButton.Click += Reload;
         view.RemoveRequested += RemoveCandidate;
         view.DuplicateRequested += DuplicateCandidate;
         view.CopyFromFirstRequested += CopySkillsFromFirst;
@@ -60,7 +62,12 @@ internal sealed partial class LabEditorController
         view.DockerImage.TextChanged += (_, _) => CheckEnvironment();
         view.DockerImage.LostKeyboardFocus += (_, _) => CheckEnvironment();
         view.UseDocker.Checked += (_, _) => { UpdateSummary(); CheckEnvironment(); };
-        view.UseDocker.Unchecked += (_, _) => { UpdateSummary(); CheckEnvironment(); };
+        view.UseDocker.Unchecked += (_, _) =>
+        {
+            view.ManualEvaluation.IsChecked = true;
+            UpdateSummary();
+            CheckEnvironment();
+        };
         view.StartButton.Click += Start;
         view.SaveButton.Click += SaveTemplate;
         view.CancelButton.Click += Stop;
@@ -72,6 +79,13 @@ internal sealed partial class LabEditorController
         view.CopiesDirBox.Text = !string.IsNullOrWhiteSpace(savedCopiesDir) ? savedCopiesDir : service.DefaultCopiesBaseDir;
         SetCriteria([]);
         InitializeForm();
+    }
+
+    internal void InvalidateCatalog()
+    {
+        catalogRevision++;
+        ready = false;
+        if (view.Editor.IsVisible && LoadCatalog is not null) _ = RefreshCatalog(false);
     }
 
     private async void OnEditorVisibilityChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -111,11 +125,12 @@ internal sealed partial class LabEditorController
         if (changed)
         {
             // Commands, private suites and downloads belong to the project that the user authorized.
-            view.Npm.IsChecked = view.ProjectTests.IsChecked = view.Hidden.IsChecked = view.Timed.IsChecked = view.Interactive.IsChecked = false;
+            view.Npm.IsChecked = view.Hidden.IsChecked = view.Timed.IsChecked = view.Interactive.IsChecked = false;
             foreach (var box in new[] { view.Tests, view.HiddenFolder, view.HiddenCommand, view.Performance, view.Setup, view.Preview })
                 box.Clear();
             view.Port.Text = "3000";
             view.Recipe.SelectedIndex = 0;
+            view.ManualEvaluation.IsChecked = true;
             view.AutomatedChecks.IsExpanded = false;
             view.DockerImage.Text = "node:22-bookworm";
         }
@@ -172,7 +187,7 @@ internal sealed partial class LabEditorController
         // Profiles suggest defaults only for an untouched, disabled command.
         var before = CommandsFor(e.RemovedItems.Count > 0 ? view.Recipe.Items.IndexOf(e.RemovedItems[0]) : 0);
         var after = CommandsFor(profile);
-        static void Update(CheckBox option, TextBox field, string previous, string next)
+        static void Update(System.Windows.Controls.Primitives.ToggleButton option, TextBox field, string previous, string next)
         {
             if (option.IsChecked != true && (field.Text.Length == 0 || field.Text == previous)) field.Text = next;
         }
@@ -307,6 +322,7 @@ internal sealed partial class LabEditorController
         suggestedName = "";
         view.ExperimentName.Text = spec.Name;
         var isDockerSpec = !string.Equals(spec.Mode, "native", StringComparison.OrdinalIgnoreCase);
+        dockerForTests = false;
         view.UseDocker.IsChecked = isDockerSpec;
         view.DockerSection.IsExpanded = isDockerSpec;
         view.CopiesDirBox.Text = !string.IsNullOrWhiteSpace(spec.CopiesDir)
@@ -326,7 +342,8 @@ internal sealed partial class LabEditorController
         view.DockerImage.Text = string.IsNullOrWhiteSpace(spec.Image) ? "node:22-bookworm" : spec.Image;
         view.Setup.Text = spec.Setup;
         view.Tests.Text = spec.Tests;
-        view.ProjectTests.IsChecked = spec.Tests.Length > 0;
+        if (isDockerSpec && !spec.ReviewOnly && spec.Tests.Length > 0) view.ProjectTests.IsChecked = true;
+        else view.ManualEvaluation.IsChecked = true;
         view.HiddenFolder.Text = spec.HiddenDir;
         view.HiddenCommand.Text = spec.HiddenTests;
         view.Hidden.IsChecked = spec.HiddenTests.Length > 0 || spec.HiddenDir.Length > 0;
@@ -429,7 +446,7 @@ internal sealed partial class LabEditorController
         catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
             ShowEditor();
-            ShowMessage("Experimento cancelado. Las propuestas guardadas aparecen en Experimentos.");
+            ShowMessage("Prueba cancelada. Las entregas guardadas aparecen en Resultados.");
         }
         catch (Exception ex)
         {

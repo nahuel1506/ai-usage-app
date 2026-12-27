@@ -18,8 +18,7 @@ internal static class BenchmarkChecksTests
 
     internal static void Run(string dataDir)
     {
-        if (Environment.GetEnvironmentVariable("QUOTALAB_TEST_PYTHON") is { Length: > 0 } python)
-            CheckRunnerManifest(python);
+        CheckRunnerManifest();
         CheckPersonalHistory();
         CheckPlanReadings(dataDir);
         CheckPlanApiCoverage();
@@ -31,7 +30,41 @@ internal static class BenchmarkChecksTests
         CheckStorage(dataDir);
     }
 
-    private static void CheckRunnerManifest(string python)
+    private static void CheckRunnerStreams(string python)
+    {
+        var echo = new BenchmarkCommand(python, ["-I", "-B", "-c",
+            "import sys; print('salida'); print('aviso', file=sys.stderr)"], TimeSpan.FromSeconds(10));
+        var captured = echo.CaptureAsync(CancellationToken.None).GetAwaiter().GetResult();
+        Require(captured.ExitCode == 0 && captured.Output.Trim() == "salida",
+            "Las advertencias no deben contaminar los datos de la sonda.");
+        var lines = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var code = echo.StreamAsync(CancellationToken.None, lines.Enqueue, _ => { }, null).GetAwaiter().GetResult();
+        Require(code == 0 && lines.Count == 2 && lines.Contains("salida") && lines.Contains("[stderr] aviso"),
+            "Los procesos largos deben entregar ambas salidas en vivo.");
+
+        var started = false;
+        try
+        {
+            echo.StreamAsync(new CancellationToken(canceled: true), lines.Enqueue, _ => started = true, null)
+                .GetAwaiter().GetResult();
+            throw new InvalidOperationException("Una ejecución cancelada no puede finalizar con éxito.");
+        }
+        catch (OperationCanceledException) { }
+        Require(!started, "No debe iniciarse un proceso cuando ya se canceló la tanda.");
+
+        // If the log sink fails, the child may block while writing more than a pipe buffer.
+        var large = new BenchmarkCommand(python, ["-I", "-B", "-c",
+            "print('primera', flush=True); print('x' * 2000000, flush=True)"], TimeSpan.FromSeconds(5));
+        var failure = new IOException("Error de escritura simulado.");
+        try
+        {
+            large.StreamAsync(CancellationToken.None, _ => throw failure, _ => { }, null).GetAwaiter().GetResult();
+            throw new InvalidOperationException("Faltó propagar el fallo del registro.");
+        }
+        catch (IOException error) when (ReferenceEquals(error, failure)) { }
+    }
+
+    private static void CheckRunnerManifest()
     {
         Require(BenchmarkExecutionService.ShouldRetryQuota(null, null, 53, 53)
             && BenchmarkExecutionService.ShouldRetryQuota(23, 23, null, null)
@@ -39,6 +72,8 @@ internal static class BenchmarkChecksTests
             && !BenchmarkExecutionService.ShouldRetryQuota(23, 24, 53, 53)
             && !BenchmarkExecutionService.ShouldRetryQuota(null, null, null, null),
             "El reintento de cuota debe funcionar con una sola ventana disponible.");
+        if (Environment.GetEnvironmentVariable("QUOTALAB_TEST_PYTHON") is not { Length: > 0 } python) return;
+        CheckRunnerStreams(python);
         var actual = BenchmarkExecutionService.ReadTaskDigestsAsync(python, CancellationToken.None).GetAwaiter().GetResult();
         var runnable = BenchmarkCatalog.Tasks.Where(t => t.DigestKey is not null && t.CanRunIsolated).ToArray();
         Require(runnable.Length > 0 && runnable.All(t => actual.TryGetValue(t.DigestKey!, out var digest) && BenchmarkRun.IsTaskDigest(digest)),
@@ -147,7 +182,7 @@ internal static class BenchmarkChecksTests
             "La valoración del plan contó una lectura incompleta o descartó una lectura sin fecha de reinicio.");
         var csv = Path.Combine(dataDir, "lecturas.csv");
         var partial = valid with { RunId = "mixed", Attempt = valid.Attempt with {
-            Short = BenchmarkExecutionService.CombineReadings([reading, BenchmarkReading.Unavailable], false) } };
+            Short = BenchmarkReading.Combine([reading, BenchmarkReading.Unavailable], false) } };
         BenchmarkStore.ExportCsv([valid, incomplete, partial], csv);
         var lines = File.ReadAllLines(csv);
         Require(lines[3].Contains(",partial,0,") && partial.Attempt.Measurement(false).ObservedDrop is null
@@ -227,12 +262,11 @@ internal static class BenchmarkChecksTests
         var incomplete = BenchmarkLeaderboardEngine.ComputeLeaderboard([early], "5h", 1).Single();
         Require(incomplete is { Median5h: null, MedianWeek: null, Obs5hCount: 0, ObsWeekCount: 0 },
             "Una lectura incompleta aportó cuota al ranking.");
-        var contender = VersusEngine.BuildSnapshot(0, trial.Option, [early], null, "Todas");
-        var matrix = VersusEngine.BuildBenchmarkMatrix([contender], true, _ => new(true, true));
-        Require(contender is { Observed5h: 0, ObservedWeek: 0 } &&
-            matrix.Single(row => row.Metric == "Cuota 5 h").Values[0] == "Parcial" &&
-            matrix.Single(row => row.Metric == "Cuota semanal").Values[0] == "Sin lectura",
-            "Versus perdió el estado de cada ventana al descartar lecturas incompletas.");
+        var partial = RankingAmounts.Mean([early], null);
+        Require(partial is { FiveHours: null, Weekly: null } &&
+            early.Attempt.Measurement(false).Status == "partial" &&
+            early.Attempt.Measurement(true).Status == "unavailable",
+            "El detalle de la corrida perdió el estado de cada ventana al descartar lecturas incompletas.");
         var codex = Measured(20, Current, "Codex");
         var missing = codex with { Attempt = codex.Attempt with { Week = codex.Attempt.Week with { Before = null } } };
         Require(BenchmarkWeeklyCalibration.BuildMap([codex, codex, codex, missing]).Count == 0 &&
@@ -277,6 +311,10 @@ internal static class BenchmarkChecksTests
             JsonSerializer.SerializeToElement(new { quota = new { windows } }), false, ProviderKind.Antigravity);
         BenchmarkQuotaGuard? Limit(QuotaSample sample) => BenchmarkQuotaGuard.Evaluate(sample, "gemini", 20, Now);
         var weekly = Sample(Window(10080, 50, Now.AddDays(2)));
+        var mixed = Sample(Window(300, 20, Now.AddMinutes(45)), Window(10080, 91, Now.AddDays(2), "claude_gpt"));
+        Require(Limit(mixed) is null && BenchmarkQuotaGuard.Evaluate(mixed, "unknown", 20, Now) is { Minutes: 10080 } &&
+            BenchmarkQuotaGuard.Evaluate(weekly, "unknown", 20, Now) is null && mixed.Left(10080, "unknown") is null,
+            "Al desconocer el grupo, la pausa debe cubrir los saldos informados sin asignar una medición al modelo.");
         Require(Limit(weekly) is null, "Se bloqueó un plan exclusivamente semanal con saldo.");
         Require(Limit(Sample(Window(300, 90, Now.AddMinutes(304)))) is { Reset: null },
             "Un reloj adelantado anuló la pausa de cuota.");
@@ -377,16 +415,22 @@ internal static class BenchmarkChecksTests
                 JsonSerializer.SerializeToElement(new { accountScope = "test", quota = new {
                     plan = "Pro", windows = new[] { new { minutes, usedPercent = used, pool = "claude", resetsAt = reset } }
                 } }), false, ProviderKind.ClaudeCode);
+            BenchmarkReading Read(QuotaSample a, QuotaSample b, bool concurrentLocal = false,
+                IReadOnlyList<QuotaSample>? samples = null, DateTimeOffset? sent = null, DateTimeOffset? ended = null)
+            {
+                var pair = BenchmarkQuota.Measure(a, b, "claude", concurrentLocal, samples, sent, ended);
+                return weekly ? pair.Week : pair.Short;
+            }
             var previous = Sample(-30, 70, Now);
             var next = Sample(30, 2, Now + duration);
             var peak = Sample(-5, 73, Now);
-            var midway = BenchmarkExecutionService.ComputeSuiteReading(previous, peak, minutes, "claude",
+            var midway = Read(previous, peak,
                 sent: Now.AddSeconds(-25), ended: Now.AddSeconds(-1));
             Require(midway.Status == "partial" && midway.ObservedDrop is null, "Se presentó una lectura intermedia como final.");
             BenchmarkRun WithReading(BenchmarkRun run, BenchmarkReading r) => run with {
                 Attempt = weekly ? run.Attempt with { Week = r } : run.Attempt with { Short = r }
             };
-            var isolated = BenchmarkExecutionService.ComputeSuiteReading(previous, peak, minutes, "claude");
+            var isolated = Read(previous, peak);
             var isolatedRun = WithReading(cross, isolated);
             isolatedRun = isolatedRun with { Attempt = isolatedRun.Attempt with { WeekReadings = [isolated], ShortReadings = [isolated] } };
             var loaded = JsonSerializer.Deserialize<BenchmarkRun>(JsonSerializer.Serialize(isolatedRun))!;
@@ -394,7 +438,7 @@ internal static class BenchmarkChecksTests
                 "Faltan los saldos observados en el historial local.");
             Require(!JsonSerializer.Serialize(BenchmarkStore.AnonymizeForSharing(loaded)).Contains("\"Available\":"),
                 "Los saldos privados no pueden salir en el archivo compartido.");
-            var concurrent = BenchmarkExecutionService.ComputeSuiteReading(previous, peak, minutes, "claude", concurrentLocal: true);
+            var concurrent = Read(previous, peak, concurrentLocal: true);
             Require(concurrent.Available is null, "No mostrar un saldo de la cuenta como propio de una corrida compartida.");
             var legacy = WithReading(cross, new("observed", 5, previous.At, next.At, Now + duration));
             Require(legacy.Attempt.Measurement(weekly) is { Status: "reset", Drop: null },
@@ -402,14 +446,17 @@ internal static class BenchmarkChecksTests
             Require(Window(legacy, Now).AttributedDropPp == 0, "El último reinicio absorbió el total histórico de dos ventanas.");
             var disjoint = WithReading(before, new("observed", 5, previous.At, Now.AddSeconds(-10), Now + duration));
             Require(Window(disjoint, Now).Runs.Length == 0, "Coincidir en la hora de reinicio no implica solapamiento.");
-            var reading = BenchmarkExecutionService.ComputeSuiteReading(previous, next, minutes, "claude", false, [peak]);
+            var reading = Read(previous, next, false, [peak]);
+            var unsorted = Read(previous, next, false, [Sample(-2, 72, Now), peak, Sample(-20, 71, Now)]);
+            Require(unsorted.Rollover is { PreviousDrop: 3, NewDrop: 2 } && unsorted.Rollover.LastPreviousSample == Now.AddSeconds(-2),
+                "El pico anterior y la última muestra antes del reinicio pueden llegar desordenados.");
             var split = JsonSerializer.Deserialize<BenchmarkRun>(JsonSerializer.Serialize(WithReading(cross, reading)))!;
             Require(Window(split, Now - duration).AttributedDropPp == 3 && Window(split, Now).AttributedDropPp == 2,
                 "La corrida tiene evidencia de 3 % antes y 2 % después del reinicio.");
-            var parallel = WithReading(cross, BenchmarkExecutionService.ComputeSuiteReading(previous, next, minutes, "claude", true, [peak]));
+            var parallel = WithReading(cross, Read(previous, next, true, [peak]));
             Require(Window(parallel, Now - duration).AttributedDropPp == 0 && Window(parallel, Now).AttributedDropPp == 0,
                 "Se atribuyó gasto compartido al benchmark.");
-            var fresh = WithReading(cross, BenchmarkExecutionService.ComputeSuiteReading(Sample(-30, 0, Now), next, minutes, "claude"));
+            var fresh = WithReading(cross, Read(Sample(-30, 0, Now), next));
             Require(fresh.Attempt.Measurement(weekly).ObservedDrop == 2,
                 "La primera activación con saldo intacto se clasificó como reinicio.");
             VerifyQuotaArtifacts(split, weekly);

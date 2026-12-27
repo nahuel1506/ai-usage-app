@@ -1,3 +1,5 @@
+using static QuotaLab.Core.Formatting.Formatters;
+
 namespace QuotaLab.Modules.Benchmarks.Domain;
 
 internal readonly record struct BenchmarkUsageEstimate(double? FiveHours, double? Week)
@@ -9,7 +11,7 @@ internal readonly record struct BenchmarkUsageEstimate(double? FiveHours, double
         if (BenchmarkRun.LocalKey(account) is null || !BenchmarkRun.IsTaskDigest(currentDigest) || string.IsNullOrWhiteSpace(plan)
             || plan.Equals("unknown", StringComparison.OrdinalIgnoreCase)
             || (trial.WithSkills && string.IsNullOrWhiteSpace(skillsHash))) return default;
-        var effort = VersusEngine.NormalizeEffortKey(option.EffortRaw);
+        var effort = NormalizeEffortKey(option.EffortRaw);
         var runs = history.Where(run =>
             run.BelongsTo(account) && run.MatchesPlan(plan) &&
             run.Attempt.Ended < asOf && run.Attempt.Ended >= run.Attempt.Sent &&
@@ -19,7 +21,7 @@ internal readonly record struct BenchmarkUsageEstimate(double? FiveHours, double
             run.Attempt.IsProvider(option.Provider) &&
             string.Equals(run.Attempt.Pool, option.QuotaPool, StringComparison.OrdinalIgnoreCase) &&
             string.Equals(run.Attempt.Model, option.Model, StringComparison.OrdinalIgnoreCase) &&
-            VersusEngine.NormalizeEffortKey(run.Attempt.Effort) == effort &&
+            NormalizeEffortKey(run.Attempt.Effort) == effort &&
             run.Attempt.HasSkills == trial.WithSkills &&
             (!trial.WithSkills || string.Equals(run.Attempt.SkillsHash, skillsHash, StringComparison.OrdinalIgnoreCase)) &&
             BenchmarkLeaderboardEngine.RunScorePct(run).HasValue).ToArray();
@@ -48,7 +50,7 @@ internal sealed record BenchmarkForecastBasis(IEnumerable<BenchmarkRun> History,
     {
         var opt = Trial.Option;
         if (!attempt.IsProvider(opt.Provider) || attempt.Pool != opt.QuotaPool || attempt.Model != opt.Model
-            || VersusEngine.NormalizeEffortKey(attempt.Effort) != VersusEngine.NormalizeEffortKey(opt.EffortRaw)
+            || NormalizeEffortKey(attempt.Effort) != NormalizeEffortKey(opt.EffortRaw)
             || Trial.WithSkills != attempt.HasSkills) return null;
         var estimate = BenchmarkUsageEstimate.ForTrial(History, task, Digest, Trial, attempt.ComparisonPlan,
             attempt.SkillsHash, account, attempt.Sent);

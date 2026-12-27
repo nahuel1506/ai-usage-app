@@ -359,6 +359,23 @@ class Broker(unittest.TestCase):
             self.assertTrue(rows[-1]["outputTruncated"])
             self.assertIn("line", rows[-1]["output"])
 
+    def test_project_billing_preserves_cache_conventions_and_skips_missing_metrics(self):
+        from benchmarks.lab_agent import _tokens, billing_tokens
+        billing = []
+        self.assertEqual(_tokens(dict(input_tokens=90, cached_input_tokens=60, output_tokens=10,
+                                      prompt="private"), billing=billing), 100)
+        self.assertEqual(_tokens(dict(input_tokens=30, cache_read_input_tokens=55,
+                                      cache_creation_input_tokens=5, output_tokens=10),
+                                 claude=True, billing=billing), 100)
+        self.assertEqual(_tokens(dict(input_tokens=90, output_tokens=10), billing=billing), 100)
+        self.assertEqual(_tokens(dict(input_tokens=90, cached_input_tokens=95, output_tokens=10), billing=billing), 100)
+        self.assertEqual(billing, [dict(input=90, cacheRead=60, cacheWrite=0, output=10),
+                                   dict(input=30, cacheRead=55, cacheWrite=5, output=10)])
+        self.assertIsNone(billing_tokens({"total_tokens": 10}, inclusive=False))
+        agy = dict(input_tokens=20, cached_input_tokens=10, output_tokens=5, total_tokens=35)
+        self.assertEqual(billing_tokens(agy, inclusive=False), dict(input=20, cacheRead=10, cacheWrite=0, output=5))
+        self.assertIsNone(billing_tokens({**agy, "total_tokens":36}, inclusive=False))
+
     def test_codex_requires_completed_message_and_audited_turn(self):
         finish = {"type":"turn.completed","usage":{"input_tokens":42,"output_tokens":6}}
         item = {"type":"agent_message","text":'{"command":"","done":true}'}
@@ -630,6 +647,22 @@ chmod +x run
                         first.get(root / "unsafe")
             self.assertEqual([p.name for p in original.iterdir()], ["source"])
 
+    def test_both_lab_modes_validate_model_and_effort_before_using_the_executable(self):
+        from benchmarks.lab_native import preflight_native
+
+        with tempfile.TemporaryDirectory() as tmp:
+            binary = Path(tmp, "fixture.exe")
+            binary.write_bytes(b"stub")
+            valid = dict(provider="Claude", model="claude-test", effort="high")
+            for change in [dict(model="--resume"), dict(effort="-other"), dict(provider="Other")]:
+                with self.subTest(change=change):
+                    with self.assertRaisesRegex(ValueError, "Modelo o esfuerzo"):
+                        preflight_native(valid | change, str(binary))
+                    with self.assertRaisesRegex(ValueError, "Modelo o esfuerzo"):
+                        preflight(valid | change, str(binary), probe=False)
+            self.assertEqual(preflight_native(valid, str(binary)), binary.resolve())
+            preflight(valid, str(binary), probe=False)
+
     def test_native_mode_runs_without_docker_isolates_copies_and_strips_staged_skills(self):
         from benchmarks.lab_run import export_copies
         with tempfile.TemporaryDirectory() as tmp:
@@ -669,18 +702,23 @@ chmod +x run
                 self.assertEqual(prep["original"]["checks"], [])
 
                 def fake_claude_run(**kwargs):
+                    self.assertTrue(kwargs["isolated_lab"])
                     work = kwargs["work_dir"]
                     if kwargs["model"] == "claude-opus-5-5":
                         self.assertTrue((work / ".claude" / "skills" / "ui-polish" / "SKILL.md").is_file())
                         self.assertTrue((work / ".claude" / "skills" / "revisar" / "SKILL.md").is_file())
+                        self.assertFalse((work / ".agents" / "skills" / "ui-polish" / "SKILL.md").exists())
                         (work / "index.html").write_text("<h1>Propuesta A</h1>", encoding="utf-8")
                     else:
                         self.assertEqual((work / "index.html").read_text(encoding="utf-8"), "<h1>Original</h1>")
                         (work / "index.html").write_text("<h1>Propuesta B</h1>", encoding="utf-8")
                     kwargs["final_text_out"].append("Cambios aplicados.")
-                    return 0, {"calls": 2, "total_tokens": 1200}, ""
+                    usage = {"calls": 2, "total_tokens": 1200}
+                    if kwargs["model"] == "claude-opus-5-5":
+                        usage.update(input_tokens=800, cached_input_tokens=200, cache_write_input_tokens=100, output_tokens=100)
+                    return 0, usage, ""
 
-                with patch("benchmarks.lab_native.run_claude_native", side_effect=fake_claude_run):
+                with patch("benchmarks.drivers_claude.run_claude_native", side_effect=fake_claude_run):
                     res_a = attempt(folder, "A", 0, str(fake_claude), lambda _: None)
                     res_b = attempt(folder, "B", 1, str(fake_claude), lambda _: None)
 
@@ -688,6 +726,8 @@ chmod +x run
             self.assertEqual([f["path"] for f in res_a["files"]], ["index.html"])
             self.assertEqual([f["path"] for f in res_b["files"]], ["index.html"])
             self.assertEqual(res_a["report"], "Cambios aplicados.")
+            self.assertEqual(res_a["billing"], [dict(input=800, cacheRead=200, cacheWrite=100, output=100)])
+            self.assertNotIn("billing", res_b)
             copies_out.mkdir(parents=True, exist_ok=True)
             dest = copies_out / "mi-app-run"
             export_copies(folder, ["A", "B"], dest)
@@ -729,7 +769,7 @@ chmod +x run
                 )
                 return 0, {"calls": 1, "total_tokens": 500}, ""
 
-            with patch("benchmarks.lab_native.run_claude_native", side_effect=cheating_run):
+            with patch("benchmarks.drivers_claude.run_claude_native", side_effect=cheating_run):
                 with self.assertRaisesRegex(RuntimeError, "fuera de su copia aislada"):
                     attempt(folder, "A", 0, str(fake_claude), lambda _: None)
 

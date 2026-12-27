@@ -1,11 +1,8 @@
 using System.Text.Json;
-using System.Windows;
 using System.Windows.Controls;
 using QuotaLab.Core.Json;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Collection;
-using QuotaLab.Presentation.Views.Activity;
-using QuotaLab.Presentation.Shared;
 
 namespace QuotaLab;
 
@@ -31,7 +28,7 @@ public partial class MainWindow
         var previous = AggregatePool;
         var previousChat = SelectedChatQuotaPool();
         if (activeProvider == ProviderKind.Antigravity) selectedAggregatePool = pool;
-        if (previous != AggregatePool) hierarchySelections[activeProvider].ResetAll();
+        if (previous != AggregatePool) hierarchySelections[activeProvider].ResetAll(keepTimeline: true);
         if (previousChat != SelectedChatQuotaPool())
         {
             Current.SelectLatestChatWindow = true;

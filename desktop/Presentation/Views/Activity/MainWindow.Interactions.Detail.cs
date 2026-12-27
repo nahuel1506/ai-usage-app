@@ -3,14 +3,11 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using System.Windows.Input;
 using QuotaLab.Core.Json;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Collection;
 using QuotaLab.Modules.Analytics;
-using QuotaLab.Modules.Pricing;
-using QuotaLab.Presentation.Charts;
 using QuotaLab.Presentation.Shared;
 using QuotaLab.Presentation.Views.Activity;
 using static QuotaLab.Core.Formatting.Formatters;
@@ -24,9 +21,28 @@ public partial class MainWindow
         string? SessionRef,
         string? ChatTitle,
         string? Pool,
-        InteractionRow ChatRow);
+        InteractionRow ChatRow,
+        ActivityPromptSelection? Directory = null);
 
     private ModalPromptContext? activeModalPrompt;
+    private long skillPromptRevision;
+
+    private PromptDetailModalView? MountedPrompt => PromptOverlay.Child as PromptDetailModalView;
+    internal PromptDetailModalView PromptDetailModal
+    {
+        get
+        {
+            if (MountedPrompt is { } mounted) return mounted;
+            var modal = new PromptDetailModalView { Visibility = Visibility.Collapsed };
+            modal.ModeChanged += UpdateSelectedInteractionDetail;
+            modal.CloseInteractionDetailRequested += CloseInteractionDetail;
+            modal.UseBenchmarkPromptRequested += UseBenchmarkPrompt;
+            modal.NavigatePrevPromptRequested += NavigatePrevPrompt;
+            modal.NavigateNextPromptRequested += NavigateNextPrompt;
+            PromptOverlay.Child = modal;
+            return modal;
+        }
+    }
 
     private bool HasCurrentSession => Current.PendingSession is null && ActiveSessionOption(Current) is { } session &&
         session.Reference == Current.CurrentInteractions.Text("selectedSession");
@@ -34,7 +50,24 @@ public partial class MainWindow
     private void OpenPromptModalFromChatRow(InteractionRow row, bool refreshPage = false)
     {
         var session = ActiveSessionOption(Current);
-        var prompt = new ModalPromptContext(row.Key, session?.Reference, session?.Label, SelectedChatQuotaPool(), row);
+        OpenPromptModal(new(row.Key, session?.Reference, session?.Label, SelectedChatQuotaPool(), row), refreshPage);
+    }
+
+    // A prompt opened from the distribution stays over that distribution. Loading the
+    // technical detail uses the same turn request as the chat, without switching sessions.
+    private void OpenDirectoryPrompt(ActivityPromptSelection selection)
+    {
+        if (IsSingleChatSelected() || activePage != "activity" || CurrentActivityWindow()?.Key != selection.Period.Key ||
+            hierarchySelections[activeProvider].Timeline) return;
+        var item = selection.Current;
+        var row = item.ToRow(selection.Period.Minutes == 10080);
+        OpenPromptModal(new(row.Key, item.Session, item.Title, AggregatePool, row, selection), false);
+    }
+
+    private void OpenPromptModal(ModalPromptContext prompt, bool refreshPage)
+    {
+        ActivityDialogs.Close();
+        if (!Current.PromptDetailOpen) PromptDetailModal.SetExpanded(false);
         if (activeModalPrompt?.Key != prompt.Key || activeModalPrompt.SessionRef != prompt.SessionRef)
         {
             PromptDetailModal.ResetDetail();
@@ -50,18 +83,24 @@ public partial class MainWindow
 
     private void CloseInteractionDetail(object sender, RoutedEventArgs e)
     {
-        var restoreRow = activeModalPrompt?.ChatRow;
+        ActivityDialogs.Close();
+        if (activityJourneys.TryGetValue(activeProvider, out var journey)) journey.OpenPrompt = null;
+        var restoreRow = activeModalPrompt is { Directory: null } chat ? chat.ChatRow : null;
         Current.PromptDetailOpen = false;
         Current.TurnDetailRequest = null;
         activeModalPrompt = null;
         var grid = ChatUi?.InteractionsGrid;
-        if (ChatUi?.InspectedKey is null) grid?.UnselectAll();
-        else if (restoreRow is not null && promptRows.Find(r => r.Key == restoreRow.Key) is { } current)
-            InspectPrompt(current);
-        PromptDetailModal?.Dismiss(() =>
+        grid?.UnselectAll();
+        MountedPrompt?.Dismiss(() =>
         {
-            if (restoreRow is null || grid?.IsVisible != true ||
+            if (restoreRow is null ||
                 Keyboard.FocusedElement is UIElement target && target.IsVisible && !PromptDetailModal.IsKeyboardFocusWithin) return;
+            if (ChatUi?.Latest?.Key == restoreRow.Key)
+            {
+                ChatUi.LastPromptButton.Focus();
+                return;
+            }
+            if (grid?.IsVisible != true) return;
             if (grid.ItemContainerGenerator.ContainerFromItem(restoreRow) is not DataGridRow row) return;
             row.Focus();
         });
@@ -72,91 +111,120 @@ public partial class MainWindow
 
     private void NavigateModalPrompt(int delta)
     {
+        if (activeModalPrompt?.Directory is { } directory)
+        {
+            int target = directory.Index + delta;
+            if (target >= 0 && target < directory.Prompts.Length)
+                OpenDirectoryPrompt(directory with { Index = target });
+            return;
+        }
         if (activeModalPrompt?.ChatRow is not { } current) return;
         var index = promptRows.FindIndex(row => row.Key == current.Key);
         var next = index + delta;
         if (index < 0 || next < 0 || next >= promptRows.Count) return;
 
-        var target = promptRows[next];
-        var page = next / Current.PromptsPager.PageSize;
-        if (page != Current.PromptsPager.Page)
-        {
-            Current.PromptsPager.Page = page;
-            OpenPromptModalFromChatRow(target, refreshPage: true);
-            if (ChatUi.InteractionsGrid.SelectedItem is InteractionRow selected)
-                ChatUi.InteractionsGrid.ScrollIntoView(selected);
-            return;
-        }
-        ChatUi.InteractionsGrid.SelectedItem = target;
-        ChatUi.InteractionsGrid.ScrollIntoView(target);
-        OpenPromptModalFromChatRow(target);
+        OpenPromptModalFromChatRow(promptRows[next], refreshPage: true);
+        if (ChatUi.InteractionsGrid.SelectedItem is InteractionRow selected)
+            ChatUi.InteractionsGrid.ScrollIntoView(selected);
     }
 
-    private JsonElement? ActiveModalTurnForBenchmark()
+    private JsonElement SelectedTurn(ModalPromptContext ctx, out bool matchesRow)
     {
-        if (activeModalPrompt is not { } ctx) return null;
-        if (Current.TurnDetail.ValueKind == JsonValueKind.Object && Current.TurnDetail.Text("reference") == ctx.Key)
-            return InteractionAnalyticsService.TurnForPool(Current.TurnDetail, ctx.Pool);
-        return ctx.ChatRow?.Raw;
+        var response = Current.TurnDetail;
+        var detail = InteractionAnalyticsService.TurnForPool(response, ctx.Pool);
+        matchesRow = detail.ValueKind == JsonValueKind.Object && detail.Text("reference") == ctx.Key &&
+            (response.Text("session") is not { } session || session == ctx.SessionRef) &&
+            (ctx.Directory is not null || detail.Text("lastRequestAt") == ctx.ChatRow.Raw.Text("lastRequestAt") &&
+                    detail.Text("endedAt") == ctx.ChatRow.Raw.Text("endedAt") &&
+                    detail.Count("observedRequests") == ctx.ChatRow.Count);
+        return matchesRow ? detail : ctx.ChatRow.Raw;
+    }
+
+    private void UpdateSkillPrompt(bool request)
+    {
+        if (ActivityDialogs.CurrentContent is not SkillCardView { Expanded: { } prompt } card) return;
+        var state = Current;
+        var detail = state.TurnDetail;
+        var samePrompt = detail.Text("reference") == prompt.Key && detail.Text("session") == prompt.Session;
+        // The collector can advance while a requested message is still in transit.
+        if (request) skillPromptRevision = state.ChatRevision;
+        var current = samePrompt && state.TurnDetailRevision >= skillPromptRevision;
+        if (!request && !current && state.TurnDetailError != prompt.Key) return;
+        var (text, partial) = prompt.ReadText(current ? detail : prompt.Source);
+        var canLoad = request && !current && partial && state.ChatRevision > 0 && state.Active != null &&
+            !state.Stopping && prompt.Session.Length != 0 && prompt.Key.Length != 0;
+        var clipped = current && detail.Rows("messages").Any(m => m.Get("truncated").ValueKind == JsonValueKind.True);
+        card.ShowText(text, canLoad ? "Cargando el mensaje…" : clipped ? "Texto recortado por su extensión" :
+            partial ? "Vista previa · Texto completo no disponible" : null);
+        if (canLoad) _ = RequestTurnDetailAsync(state, prompt.Key);
     }
 
     private void UpdateSelectedInteractionDetail()
     {
-        if (PromptDetailModal is null) return;
+        if (ActivityDialogs.CurrentContent is SkillCardView)
+        {
+            UpdateSkillPrompt(request: false);
+            return;
+        }
         if (!Current.PromptDetailOpen || activeModalPrompt is not { } ctx)
         {
-            PromptDetailModal.Dismiss(() => { });
+            MountedPrompt?.Dismiss(() => { });
             return;
         }
 
-        // Keep ChatRow synchronized if single-chat grid refreshed in place
-        if (ChatUi.InteractionsGrid.SelectedItem is InteractionRow gridRow && gridRow.Key == ctx.Key)
+        var state = Current;
+        var modal = PromptDetailModal;
+        var directory = ctx.Directory;
+        var idx = directory?.Index ?? promptRows.FindIndex(row => row.Key == ctx.Key);
+        var count = directory?.Prompts.Length ?? promptRows.Count;
+        if (idx < 0)
         {
-            ctx = ctx with { ChatRow = gridRow };
-            activeModalPrompt = ctx;
+            CloseInteractionDetail(this, new RoutedEventArgs());
+            return;
+        }
+        modal.PromptNavGroup.Visibility = VisibleWhen(count > 1);
+        modal.PromptPosition.Text = $"{Number(idx + 1)} de {Number(count)}";
+        modal.PrevPromptBtn.IsEnabled = idx > 0;
+        modal.NextPromptBtn.IsEnabled = idx < count - 1;
+
+        if (directory is null) ctx = ctx with { ChatRow = promptRows[idx] };
+        activeModalPrompt = ctx;
+        modal.Open();
+        if (!modal.Expanded)
+        {
+            modal.ShowSummary(new PromptInspection(ctx.ChatRow, ChatQuota(),
+                directory is null ? completePeriodCost : directory.PeriodCost));
+            return;
         }
 
-        var state = Current;
-        var detail = InteractionAnalyticsService.TurnForPool(state.TurnDetail, ctx.Pool);
-        var matchesRow = detail.ValueKind == JsonValueKind.Object && detail.Text("reference") == ctx.Key &&
-            detail.Text("lastRequestAt") == ctx.ChatRow.Raw.Text("lastRequestAt") &&
-                detail.Text("endedAt") == ctx.ChatRow.Raw.Text("endedAt") &&
-                detail.Count("observedRequests") == ctx.ChatRow.Count;
-
-        var turn = matchesRow ? detail : ctx.ChatRow.Raw;
+        var turn = SelectedTurn(ctx, out var matchesRow);
         var hasTurnObject = turn.ValueKind == JsonValueKind.Object;
         var hasDetails = hasTurnObject && turn.Get("requests").ValueKind == JsonValueKind.Array;
 
-        var modal = PromptDetailModal;
         var origin = state.AvailableSessions.FirstOrDefault(s => s.Reference == ctx.SessionRef);
         var project = origin is null ? null : state.AvailableProjects.FirstOrDefault(p => p.Reference == origin.ProjectReference);
         var title = origin?.Label ?? ctx.ChatTitle;
         modal.ModalChatEyebrowRow.Visibility = VisibleWhen(!string.IsNullOrWhiteSpace(title));
-        modal.ModalChatEyebrow.Text = project is null ? title ?? "" : $"{project.RawName ?? project.Label}  ›  {title}";
-        modal.ModalChatEyebrow.ToolTip = modal.ModalChatEyebrow.Text;
-
-        var idx = promptRows.FindIndex(row => row.Key == ctx.Key);
-        modal.PromptNavGroup.Visibility = VisibleWhen(idx >= 0 && promptRows.Count > 1);
-        modal.PromptPosition.Text = idx >= 0 ? $"{Number(idx + 1)} / {Number(promptRows.Count)}" : "";
-        modal.PrevPromptBtn.IsEnabled = idx > 0;
-        modal.NextPromptBtn.IsEnabled = idx >= 0 && idx < promptRows.Count - 1;
+        modal.ModalChatEyebrow.Text = project is null ? title ?? "" : $"{project.DisplayName}  ›  {title}";
 
         modal.TurnDetailStatus.Visibility = hasDetails ? Visibility.Collapsed : Visibility.Visible;
         if (!hasDetails)
         {
-            modal.TurnDetailStatus.Text = state.TurnDetailError == ctx.Key ? "No se pudo cargar el detalle de llamadas."
+            // A response without matching calls won't change until a new snapshot arrives.
+            var answered = state.TurnDetailError == ctx.Key ||
+                state.TurnDetailRevision == state.ChatRevision && state.TurnDetail.Text("reference") == ctx.Key;
+            modal.TurnDetailStatus.Text = answered ? "No se pudo cargar el detalle de llamadas."
                 : state.Active is null || state.Stopping ? "Reanudá el monitor para consultar las llamadas."
                 : "Cargando prompt completo, llamadas y herramientas…";
-            if (state.TurnDetailError != ctx.Key) _ = RequestTurnDetailAsync(state, ctx.Key);
+            if (!answered) _ = RequestTurnDetailAsync(state, ctx.Key);
         }
         else if (matchesRow && state.TurnDetailRevision != state.ChatRevision && state.TurnDetailError != ctx.Key)
             _ = RequestTurnDetailAsync(state, ctx.Key);
 
-        modal.Open();
-
-        var question = turn.Text("kind") == "question";
-        modal.BenchmarkUsePrompt.Visibility = VisibleWhen(hasTurnObject && question && turn.Date("sentAt").HasValue && turn.Date("endedAt").HasValue);
-        var sent = turn.Date("sentAt");
+        var kind = turn.Text("kind");
+        var question = kind == "question" || kind is null && directory is not null;
+        modal.BenchmarkUsePrompt.Visibility = VisibleWhen(kind == "question" && turn.Date("sentAt").HasValue && turn.Date("endedAt").HasValue);
+        var sent = turn.Date("sentAt") ?? ctx.ChatRow.At;
         var requests = turn.Rows("requests").ToArray();
         var observedCalls = turn.Count("observedRequests") ?? (hasDetails ? requests.LongLength : null);
         var steps = observedCalls ?? 0;
@@ -175,11 +243,14 @@ public partial class MainWindow
             modal.PromptFullTextBox.CaretIndex = 0;
             modal.CopyPromptLabel.Text = "Copiar";
         }
-        modal.CopyPromptBtn.ToolTip = messages.Length > 1 ? "Copiar el mensaje inicial" : "Copiar el prompt completo";
+        modal.CopyPromptBtn.ToolTip = messages.Length > 1 ? "Solo se copia el mensaje inicial." : null;
         modal.MessageHeading.Text = messages.Length > 1 ? $"Tus mensajes ({messages.Length})" : "Tu mensaje";
 
-        modal.InteractionChips.Children.Clear();
-        AddModelMeta(ctx.ChatRow.Model, ctx.ChatRow.Effort);
+        modal.TechnicalModel.Model = ctx.ChatRow.Model;
+        modal.TechnicalModel.Effort = ctx.ChatRow.Effort;
+        modal.TechnicalModel.Duration = PromptDuration(turn.Count("durationMs") ?? ctx.ChatRow.DurationMs);
+        modal.TechnicalModel.ToolTip = turn.Date("startedAt") is { } start && turn.Date("endedAt") is { } end
+            ? $"{LocalTime(start)} → {LocalTime(end)}" : null;
 
         modal.TurnMessagesPanel.Children.Clear();
         modal.TurnMessagesPanel.Visibility = VisibleWhen(messages.Length > 1);
@@ -221,7 +292,7 @@ public partial class MainWindow
 
         // When the selected period clips a turn, keep the same value as the row.
         // The full-turn reading remains available in the tooltip.
-        if (state.SelectedChatBlock is { CalendarWeek: false } block)
+        if ((directory?.Period ?? state.SelectedChatBlock) is { CalendarWeek: false } block)
         {
             var row = ctx.ChatRow;
             if (block.Minutes == 300 && quota.HasFiveHours)
@@ -235,7 +306,7 @@ public partial class MainWindow
         modal.ToolsTab.Visibility = VisibleWhen(tools.Length > 0);
         modal.ToolsTab.Header = $"Herramientas ({Number(Math.Max(toolCount, tools.Length))})";
         modal.ToolsCoverage.Visibility = VisibleWhen(toolCount > tools.Length);
-        modal.ToolsCoverage.Text = $"Se muestran las últimas {Number(tools.Length)} de {Number(toolCount)} invocaciones.";
+        modal.ToolsCoverage.Text = $"Invocaciones más recientes · {Number(tools.Length)} de {Number(toolCount)}";
 
         var (toolsPageRaw, _) = Current.ToolsPager.Slice(tools);
         modal.InteractionToolGrid.ItemsSource = toolsPageRaw.Select(tool => (object)new
@@ -247,13 +318,18 @@ public partial class MainWindow
         Paginator.RenderBar(modal.ToolsPagerBar, modal.ToolsPager, modal.ToolsPageInfo,
             tools.Length, Current.ToolsPager, Paginator.TableSizes, UpdateSelectedInteractionDetail);
 
+        var skills = SkillUsage.ForDetail(turn, ctx.ChatRow.Skills);
+        modal.TechnicalSkills.Render(skills);
+        modal.SkillsTab.Header = $"Skills ({Number(skills.Length)})";
+        modal.SkillsTab.Visibility = VisibleWhen(skills.Length > 0);
         RenderPromptAgents(turn, activePool, quota, steps, delegated);
-        RenderPromptTimeline(turn, hasDetails, activePool, quota);
+        RenderPromptTimeline(turn, hasDetails, activePool, quota, skills);
         modal.CallsTab.Header = "Llamadas";
         modal.CallsTab.Visibility = VisibleWhen(requests.Length > 0);
         modal.CallsCoverage.Visibility = VisibleWhen(steps > requests.Length);
-        modal.CallsCoverage.Text = $"Se muestran las últimas {Number(requests.Length)} de {Number(steps)} llamadas.";
-        modal.DetailTabs.Visibility = VisibleWhen(hasTurnObject);
+        modal.CallsCoverage.Text = $"Llamadas más recientes · {Number(requests.Length)} de {Number(steps)}";
+        modal.TokenTab.Visibility = VisibleWhen(hasTurnObject);
+        modal.DetailTabs.Visibility = VisibleWhen(hasTurnObject || skills.Length > 0);
         modal.UpdateExecutionViews();
         var (reqsPageRaw, _) = Current.RequestsPager.Slice(requests);
         modal.RequestsGrid.ItemsSource = reqsPageRaw.Select(request =>
@@ -265,7 +341,8 @@ public partial class MainWindow
             return (object)new
             {
                 Time = request.Date("at")?.ToLocalTime().ToString("HH:mm:ss", Locale) ?? "—",
-                Model = request.Text("model") ?? "—",
+                Model = ModelLabel(request.Text("model") ?? "Sin identificar"),
+                Effort = request.Text("effort"),
                 Kind = request.Text("actor") ?? (rawKind switch
                 {
                     "first" => "1.º paso",
@@ -336,10 +413,6 @@ public partial class MainWindow
     {
         var modal = PromptDetailModal;
         var steps = calls ?? 0;
-        modal.DurationValue.Text = PromptDuration(turn.Count("durationMs"));
-        modal.DurationValue.ToolTip = turn.Date("startedAt") is { } start && turn.Date("endedAt") is { } end
-            ? $"{LocalTime(start)} → {LocalTime(end)}"
-            : null;
         var delegation = delegated == 1 ? "1 delegada" : $"{Number(delegated)} delegadas";
         modal.CallsValue.Text = calls is { } count ? Number(count) + (delegated > 0 ? $" · {delegation}" : "") : "—";
         modal.CallsValue.ToolTip = "Total de llamadas al modelo, incluidas las delegadas.";
@@ -350,24 +423,26 @@ public partial class MainWindow
         if (turn.Get("maxContextTokens").ValueKind == JsonValueKind.Undefined &&
             apiCost.Count("maxContextTokens") is > 0 and var legacyContext)
             maxCtxTok = legacyContext;
+        modal.MaxContextMetric.Visibility = VisibleWhen(maxCtxTok.HasValue);
         modal.ContextValue.Text = maxCtxTok is { } maximum ? $"{ShortNumber(maximum)} tokens" : "—";
 
         var parts = TokenComposition.Read(turn);
+        modal.ReuseMetric.Visibility = VisibleWhen(parts.Context > 0);
         modal.CacheReuseValue.Text = parts.Context > 0 ? Percent(100.0 * parts.CacheRead / parts.Context) : "—";
         modal.CacheReuseValue.ToolTip = parts.Context > 0
             ? $"{Number(parts.CacheRead)} tokens leídos de caché sobre {Number(parts.Context)} tokens de entrada con desglose."
             : "Requiere un desglose de los tokens de entrada.";
 
         var counted = turn.Count("tokenSamples") ?? 0;
-        modal.InteractionTokens.Text = counted == 0 ? "Sin lectura de tokens" : $"{ShortNumber(turnTotalTokens)} tokens";
+        modal.InteractionTokens.Text = counted == 0 ? "Sin datos de tokens" : $"{ShortNumber(turnTotalTokens)} tokens";
         modal.TokenNote.Text = parts.Samples < counted
-            ? $"Desglose parcial · {Number(parts.Samples)} de {Number(steps)} llamadas con partes comparables."
+            ? $"Desglose parcial · {Number(parts.Samples)} de {CountLabel(steps, "llamada")} con datos comparables."
             : counted > 0 && counted < steps
-                ? $"Total parcial · {Number(counted)} de {Number(steps)} llamadas con datos de tokens."
+                ? $"Total parcial · {Number(counted)} de {CountLabel(steps, "llamada")} con datos de tokens."
                 : "";
         modal.TokenNote.Visibility = VisibleWhen(modal.TokenNote.Text.Length > 0);
         modal.InteractionTokens.ToolTip = calls.HasValue
-            ? $"{Number(counted)} de {Number(steps)} llamadas con lectura de tokens"
+            ? $"Llamadas con datos de tokens · {Number(counted)} de {Number(steps)}"
             : "";
         if (parts.Samples > 0)
             modal.InteractionTokens.ToolTip += $"\nEntrada {Number(parts.FreshInput)} · Lectura de caché {Number(parts.CacheRead)} · Escritura {Number(parts.CacheWrite)}"
@@ -399,12 +474,12 @@ public partial class MainWindow
         AddLegendDot("AccentPurple", "Razonamiento", parts.Reasoning);
 
         var coverage = ApiPriceCoverage.Read(turn);
-        modal.InteractionApiCost.Text = $"Equivalente API · {Money(coverage.Usd)}";
+        modal.InteractionApiCost.Text = $"Equivalente API · {UsdAmount(coverage.Usd, coverage.IsPartial)}";
         var costs = new List<string>();
-        if (coverage.IsPartial)
-            costs.Add($"Subtotal · {coverage.CoverageLabel}");
-        else if (coverage.Usd is null && coverage.CoverageLabel is { } available)
+        if ((coverage.IsPartial || coverage.Usd is null) && coverage.CoverageLabel is { } available)
             costs.Add(available);
+        if (ApiPriceCoverage.ExplainGap(apiCost, InteractionAnalyticsService.JoinLabels(turn, "configuredModels")) is { } note)
+            costs.Add(note);
         if (coverage.Usd.HasValue)
         {
             foreach (var part in PromptInspection.CostParts(apiCost))
@@ -415,7 +490,10 @@ public partial class MainWindow
         }
         modal.InteractionCostBreakdown.Text = string.Join(" · ", costs);
         modal.InteractionCostBreakdown.Visibility = VisibleWhen(costs.Count > 0);
-        modal.TokenBar.Visibility = VisibleWhen(modal.TokenBarLegend.Children.Count > 0);
+        modal.TokenBar.Visibility = modal.TokenBarLegend.Visibility = VisibleWhen(modal.TokenBarLegend.Children.Count > 0);
+        var noEvidence = counted == 0 && !coverage.Usd.HasValue && costs.Count == 0;
+        modal.CostDetails.Visibility = VisibleWhen(!noEvidence);
+        if (noEvidence) modal.InteractionTokens.Text = "Sin datos de tokens para calcular el equivalente API.";
     }
 
     private static void SetSliceImpact(PromptQuotaCell slice, Border card, TextBlock amount, TextBlock readings, TextBlock explanation)
@@ -432,14 +510,14 @@ public partial class MainWindow
         }
         SetImpactValue(amount, slice.AccountDelta ?? slice.Value, slice.IsShared);
         if (slice.CrossedReset) amount.Text = slice.Text;
-        if (fullAmount == amount.Text && slice.Status != "Parcial") return;
+        if (fullAmount == amount.Text && !slice.Partial) return;
         if (fullAmount == amount.Text && readings.Visibility == Visibility.Visible)
             readings.Text = $"Turno completo · {readings.Text}";
         else
             readings.Visibility = Visibility.Collapsed;
-        explanation.Visibility = Visibility.Visible;
         explanation.Text = slice.IsShared ? "Compartida · ventana elegida" :
-            slice.Status == "Parcial" ? "Parcial · ventana elegida" : "Ventana elegida";
+            slice.Partial ? "Medición parcial" : slice.Value.HasValue ? "Medida" : slice.Status;
+        explanation.Visibility = VisibleWhen(!string.IsNullOrWhiteSpace(explanation.Text) && explanation.Text != amount.Text);
         card.ToolTip = $"{slice.Hint}\n\nTurno completo · {fullAmount}\n{fullTip}";
     }
 
@@ -462,27 +540,12 @@ public partial class MainWindow
             (true, not null) => $"Cuenta {Percent(delta)}",
             (true, _) => "Compartida",
             (_, null) => "Sin lectura",
-            (_, 0) => "0 %",
-            _ => $"Bajó {Percent(delta)}",
+            _ => Percent(delta),
         };
         if (isShared || delta is null or 0)
             amount.SetResourceReference(TextBlock.ForegroundProperty, isShared ? "AccentAmber" : "TextMuted");
         else
             amount.SetResourceReference(TextBlock.ForegroundProperty, amount.Name == "WeekImpact" ? "AccentSecondary" : "AccentPrimary");
-    }
-
-    private void AddModelMeta(string model, string effort)
-    {
-        var sp = new StackPanel
-        {
-            Orientation = Orientation.Horizontal,
-            VerticalAlignment = VerticalAlignment.Center,
-            Margin = new Thickness(0, 0, 14, 2),
-        };
-        sp.Children.Add(new TextBlock { Text = model, FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Ui.Theme("TextPrimary"), VerticalAlignment = VerticalAlignment.Center });
-        if (!string.IsNullOrWhiteSpace(effort) && effort != "—")
-            sp.Children.Add(new TextBlock { Text = $" · {effort}", FontSize = 12, Foreground = Ui.Theme("TextMuted"), VerticalAlignment = VerticalAlignment.Center });
-        PromptDetailModal.InteractionChips.Children.Add(sp);
     }
 
     private async Task RequestTurnDetailAsync(ProviderState state, string key)

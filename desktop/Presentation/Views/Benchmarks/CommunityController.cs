@@ -4,6 +4,7 @@ using Microsoft.Win32;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Modules.Benchmarks.Storage;
+using static QuotaLab.Core.Formatting.Formatters;
 using static QuotaLab.Presentation.Views.Benchmarks.CommunityReport;
 
 namespace QuotaLab.Presentation.Views.Benchmarks;

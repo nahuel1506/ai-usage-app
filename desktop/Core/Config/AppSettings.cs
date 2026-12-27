@@ -20,6 +20,8 @@ internal static class AppSettings
     private static DateTime cachedWriteUtc;
     private static long cachedLength;
 
+    internal sealed record MiniViewSizes(int Width, int Height, int CompactWidth, int CompactHeight);
+
     internal sealed record SavedVersusSlot(
         string Provider,
         string ModelId,
@@ -31,9 +33,9 @@ internal static class AppSettings
     {
         public string? LastTaskId { get; set; }
         public string[]? QueuedTaskIds { get; set; }
+        public string? SkillsFolder { get; set; }
         public int? NativeTimeoutSeconds { get; set; }
         public int? Rounds { get; set; }
-        public int? SkillModeIndex { get; set; }
         public bool QuotaPauseEnabled { get; set; }
         public int QuotaPauseThresholdPct { get; set; } = 15;
         public SavedVersusSlot[]? VersusSlots { get; set; }
@@ -50,10 +52,10 @@ internal static class AppSettings
             QueuedTaskIds = QueuedTaskIds is null ? null : [.. QueuedTaskIds],
             NativeTimeoutSeconds = NativeTimeoutSeconds,
             Rounds = Rounds,
-            SkillModeIndex = SkillModeIndex,
             QuotaPauseEnabled = QuotaPauseEnabled,
             QuotaPauseThresholdPct = QuotaPauseThresholdPct,
-            VersusSlots = VersusSlots is null ? null : [.. VersusSlots],
+            SkillsFolder = SkillsFolder,
+            VersusSlots = VersusSlots?.Select(slot => slot with { SkillPaths = slot.SkillPaths?.ToArray() }).ToArray(),
             LeaderboardTask = LeaderboardTask,
             LeaderboardSkillIndex = LeaderboardSkillIndex,
             LeaderboardMinRunsIndex = LeaderboardMinRunsIndex,
@@ -68,6 +70,7 @@ internal static class AppSettings
         public bool? DarkTheme { get; set; }
         public string? ThemeId { get; set; }
         public bool SidebarCollapsed { get; set; }
+        public MiniViewSizes? MiniView { get; set; }
         public HashSet<string> ExplorerPins { get; private init; } = new(StringComparer.Ordinal);
         public HashSet<string> ExplorerFolders { get; private init; } = new(StringComparer.Ordinal);
         public string? CodexExecutablePath { get; set; }
@@ -97,6 +100,7 @@ internal static class AppSettings
                 DarkTheme = DarkTheme,
                 ThemeId = ThemeId,
                 SidebarCollapsed = SidebarCollapsed,
+                MiniView = MiniView,
                 ExplorerPins = new(ExplorerPins, StringComparer.Ordinal),
                 ExplorerFolders = new(ExplorerFolders, StringComparer.Ordinal),
                 CodexExecutablePath = CodexExecutablePath,
@@ -140,10 +144,9 @@ internal static class AppSettings
         return plans.CodexDefaultUsd;
     }
 
-    internal static void InvalidateCache()
-    {
-        lock (Sync) cachedState = null;
-    }
+    private static string[] ReadStrings(JsonElement array) => array.EnumerateArray()
+        .Where(item => item.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(item.GetString()))
+        .Select(item => item.GetString()!.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
 
     internal static State Load()
     {
@@ -177,6 +180,12 @@ internal static class AppSettings
                 {
                     if (TryBool(root, "DarkTheme", out var dark)) state.DarkTheme = dark;
                     if (TryBool(root, "SidebarCollapsed", out var collapsed)) state.SidebarCollapsed = collapsed;
+                    if (root.TryGetProperty("MiniView", out var mini) && mini.ValueKind == JsonValueKind.Object &&
+                        TryInt(mini, "Width", 1, int.MaxValue, out var width) &&
+                        TryInt(mini, "Height", 1, int.MaxValue, out var height) &&
+                        TryInt(mini, "CompactWidth", 1, int.MaxValue, out var compactWidth) &&
+                        TryInt(mini, "CompactHeight", 1, int.MaxValue, out var compactHeight))
+                        state.MiniView = new(width, height, compactWidth, compactHeight);
                     foreach (var (key, target) in new[] { ("ExplorerPins", state.ExplorerPins), ("ExplorerFolders", state.ExplorerFolders) })
                         if (root.TryGetProperty(key, out var list) && list.ValueKind == JsonValueKind.Array)
                             foreach (var entry in list.EnumerateArray())
@@ -220,18 +229,14 @@ internal static class AppSettings
                         if (TryString(bm, "LastTaskId", out var taskId)) state.Benchmarks.LastTaskId = taskId;
                         if (bm.TryGetProperty("QueuedTaskIds", out var qArr) && qArr.ValueKind == JsonValueKind.Array)
                         {
-                            var ids = qArr.EnumerateArray()
-                                .Where(e => e.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(e.GetString()))
-                                .Select(e => e.GetString()!.Trim())
-                                .Distinct(StringComparer.OrdinalIgnoreCase)
-                                .ToArray();
-                            if (ids.Length > 0) state.Benchmarks.QueuedTaskIds = ids;
+                            state.Benchmarks.QueuedTaskIds = ReadStrings(qArr);
                         }
                         if (TryInt(bm, "NativeTimeoutSeconds", 0, 21600, out var tSec) && (tSec == 0 || tSec >= 300)) state.Benchmarks.NativeTimeoutSeconds = tSec;
                         if (TryInt(bm, "Rounds", 1, 20, out var rounds)) state.Benchmarks.Rounds = rounds;
-                        if (TryInt(bm, "SkillModeIndex", 0, 2, out var sm)) state.Benchmarks.SkillModeIndex = sm;
                         if (TryBool(bm, "QuotaPauseEnabled", out var qp)) state.Benchmarks.QuotaPauseEnabled = qp;
                         if (TryInt(bm, "QuotaPauseThresholdPct", 5, 50, out var qpt)) state.Benchmarks.QuotaPauseThresholdPct = qpt;
+                        if (TryString(bm, "SkillsFolder", out var skillsRoot) && Path.IsPathFullyQualified(skillsRoot))
+                            state.Benchmarks.SkillsFolder = skillsRoot;
                         if (bm.TryGetProperty("VersusSlots", out var slots) && slots.ValueKind == JsonValueKind.Array)
                         {
                             var parsed = new List<SavedVersusSlot>();
@@ -242,10 +247,12 @@ internal static class AppSettings
                                 {
                                     TryString(item, "EffortRaw", out var eff);
                                     int? slotSkill = TryInt(item, "SkillMode", 0, 2, out var sk) ? sk : null;
-                                    parsed.Add(new SavedVersusSlot(sp, smId, eff ?? "default", slotSkill));
+                                    var paths = item.TryGetProperty("SkillPaths", out var selected) && selected.ValueKind == JsonValueKind.Array
+                                        ? ReadStrings(selected) : null;
+                                    parsed.Add(new SavedVersusSlot(sp, smId, eff ?? "default", slotSkill, paths));
                                 }
                             }
-                            if (parsed.Count > 0) state.Benchmarks.VersusSlots = [.. parsed.Take(6)];
+                            state.Benchmarks.VersusSlots = [.. parsed.Take(6)];
                         }
                         if (TryString(bm, "LeaderboardTask", out var lbTask)) state.Benchmarks.LeaderboardTask = lbTask;
                         if (TryInt(bm, "LeaderboardSkillIndex", 0, 2, out var lbSkill)) state.Benchmarks.LeaderboardSkillIndex = lbSkill;
@@ -365,6 +372,7 @@ internal static class AppSettings
             if (!string.IsNullOrWhiteSpace(state.ClaudeHomePath)) payload["ClaudeHomePath"] = state.ClaudeHomePath;
 
             payload["SidebarCollapsed"] = state.SidebarCollapsed;
+            if (state.MiniView != null) payload["MiniView"] = state.MiniView;
             payload["ExplorerPins"] = state.ExplorerPins;
             payload["ExplorerFolders"] = state.ExplorerFolders;
             payload["MinimizeToTray"] = state.MinimizeToTray;
@@ -386,13 +394,13 @@ internal static class AppSettings
             var bmPayload = new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
             var bm = state.Benchmarks;
             if (!string.IsNullOrWhiteSpace(bm.LastTaskId)) bmPayload["LastTaskId"] = bm.LastTaskId;
-            if (bm.QueuedTaskIds is { Length: > 0 }) bmPayload["QueuedTaskIds"] = bm.QueuedTaskIds;
+            if (bm.QueuedTaskIds is not null) bmPayload["QueuedTaskIds"] = bm.QueuedTaskIds;
             if (bm.NativeTimeoutSeconds is 0 or >= 300) bmPayload["NativeTimeoutSeconds"] = bm.NativeTimeoutSeconds.Value;
             if (bm.Rounds is >= 1) bmPayload["Rounds"] = bm.Rounds.Value;
-            if (bm.SkillModeIndex is >= 0) bmPayload["SkillModeIndex"] = bm.SkillModeIndex.Value;
             bmPayload["QuotaPauseEnabled"] = bm.QuotaPauseEnabled;
             bmPayload["QuotaPauseThresholdPct"] = Math.Clamp(bm.QuotaPauseThresholdPct, 5, 50);
-            if (bm.VersusSlots is { Length: > 0 }) bmPayload["VersusSlots"] = bm.VersusSlots;
+            if (!string.IsNullOrWhiteSpace(bm.SkillsFolder)) bmPayload["SkillsFolder"] = bm.SkillsFolder;
+            if (bm.VersusSlots is not null) bmPayload["VersusSlots"] = bm.VersusSlots;
             if (!string.IsNullOrWhiteSpace(bm.LeaderboardTask)) bmPayload["LeaderboardTask"] = bm.LeaderboardTask;
             if (bm.LeaderboardSkillIndex is >= 0) bmPayload["LeaderboardSkillIndex"] = bm.LeaderboardSkillIndex.Value;
             if (bm.LeaderboardMinRunsIndex is >= 0) bmPayload["LeaderboardMinRunsIndex"] = bm.LeaderboardMinRunsIndex.Value;

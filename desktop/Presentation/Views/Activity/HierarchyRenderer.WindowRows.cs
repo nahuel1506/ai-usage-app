@@ -14,16 +14,6 @@ internal static partial class HierarchyRenderer
         Text = text, Style = Ui.FindStyle("Meta"), VerticalAlignment = VerticalAlignment.Center,
     };
 
-    private static Button Command(string caption, Action action)
-    {
-        var button = new Button
-        {
-            Style = Ui.FindStyle("SegmentButton"), Content = caption, Padding = new Thickness(9, 4, 9, 4),
-        };
-        button.Click += (_, _) => action();
-        return button;
-    }
-
     private static Border WindowLine(UIElement child) => new()
     {
         BorderBrush = Ui.Theme("BorderSubtle"), BorderThickness = new Thickness(0, 1, 0, 0), Child = child,

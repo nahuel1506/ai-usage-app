@@ -7,8 +7,6 @@ namespace QuotaLab.Presentation.Shared;
 
 public partial class KpiStatCard : UserControl
 {
-    private bool showSubtitle = true;
-
     public KpiStatCard() => InitializeComponent();
 
     public string Title
@@ -27,16 +25,6 @@ public partial class KpiStatCard : UserControl
     {
         get => SubtitleText.Text;
         set => SubtitleText.Text = value;
-    }
-
-    public bool ShowSubtitle
-    {
-        get => showSubtitle;
-        set
-        {
-            showSubtitle = value;
-            SubtitleText.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
-        }
     }
 
     public Geometry? IconData
@@ -66,52 +54,4 @@ public partial class KpiStatCard : UserControl
                 ValueText.SetResourceReference(TextBlock.ForegroundProperty, value);
         }
     }
-
-    public bool ShowBar
-    {
-        get => BarHostGrid.Visibility == Visibility.Visible;
-        set => BarHostGrid.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    public bool ShowBadge
-    {
-        get => BadgeText.Visibility == Visibility.Visible;
-        set => BadgeText.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
-    }
-
-    public double BarHeight
-    {
-        get => BarControl.Height;
-        set
-        {
-            BarControl.Height = value;
-            BarHostGrid.Height = Math.Max(10, value + 4);
-        }
-    }
-
-    public string BarBrushKey
-    {
-        set
-        {
-            if (!string.IsNullOrWhiteSpace(value))
-                BarControl.SetResourceReference(ProgressBar.ForegroundProperty, value);
-        }
-    }
-
-    public string BadgeBrushKey
-    {
-        set
-        {
-            if (!string.IsNullOrWhiteSpace(value))
-                BadgeText.SetResourceReference(TextBlock.ForegroundProperty, value);
-        }
-    }
-
-    internal TextBlock TitleLabel => TitleText;
-    internal TextBlock ValueLabel => ValueText;
-    internal TextBlock SubtitleLabel => SubtitleText;
-    internal TextBlock BadgeLabel => BadgeText;
-    internal Grid BarHost => BarHostGrid;
-    internal ProgressBar Bar => BarControl;
-    internal Grid PaceTrack => PaceTrackGrid;
 }

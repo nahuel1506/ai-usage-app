@@ -7,7 +7,7 @@ namespace QuotaLab.Presentation.Views.Benchmarks;
 internal sealed record CommunityReport(string Source, CommunitySelection Mine, CommunityEntry[] Received,
     CommunityReport.TaskChoice[] Tasks, int Count, int Sources)
 {
-    internal sealed record Line(string Model, string Sample, string Score, string Mine, string Short, string ShortCount,
+    internal sealed record Line(string Model, string Effort, string Sample, string Score, string Mine, string Short, string ShortCount,
         string Week, string WeekCount, string Duration, string Note);
     internal sealed record TaskChoice(string Id, string Label, Conditions[] Groups);
     internal sealed record Conditions(CommunityContext Context, string Choice, string Label, CommunityEntry[] Entries, Line[] Lines,
@@ -35,7 +35,7 @@ internal sealed record CommunityReport(string Source, CommunitySelection Mine, C
                     if (r.Week.Count > 0) note += $"\nSemanal · {Sample(r.Week)}";
                     var mineLabel = compareMine && own.TryGetValue((c, r.Model, r.Effort, r.Variant), out var score)
                         ? $"Yo · {score}" : "";
-                    return new Line(model, $"{People(r.Sources)} · {Runs(r.Runs)}", Percent(r.Score), mineLabel,
+                    return new Line(r.Model, r.Effort, $"{People(r.Sources)} · {Runs(r.Runs)}", Percent(r.Score), mineLabel,
                         Percent(r.Short.Typical), Meter(r.Short), Percent(r.Week.Typical), Meter(r.Week), Duration(r.TimeMs), note);
                 }).ToArray();
                 var showShort = c.PlanKind != "unknown" && rows.Any(e => e.Short.Status != "unavailable");
@@ -60,7 +60,6 @@ internal sealed record CommunityReport(string Source, CommunitySelection Mine, C
     }
 
     internal static string Title(string task) => Labels.Value.GetValueOrDefault(task, task);
-    internal static string CountLabel(int n, string one, string many) => $"{Number(n)} {(n == 1 ? one : many)}";
     internal static string Runs(int n) => CountLabel(n, "corrida", "corridas");
     internal static string People(int n) => CountLabel(n, "instalación", "instalaciones");
     private static string Sample(CommunityMeter m) => $"{People(m.Sources)}, {CountLabel(m.Count, "lectura", "lecturas")}";

@@ -1,8 +1,10 @@
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
-using QuotaLab.Presentation.Shared;
+using QuotaLab.Presentation.Charts;
 
 namespace QuotaLab.Presentation.Views.Activity;
 
@@ -11,10 +13,19 @@ public partial class ActivitySingleChatView : UserControl
     public ActivitySingleChatView()
     {
         InitializeComponent();
-        Inspector.Close.Click += (_, _) => CloseInspector(restoreFocus: true);
+        ChatCurve.ReadoutChanged += value => CurveValue.Text = value ?? "";
+        LastPromptButton.MouseEnter += (_, _) => ChatRing.HighlightedIndex = 0;
+        LastPromptButton.MouseLeave += (_, _) => ChatRing.HighlightedIndex = null;
+        InteractionsGrid.MouseEnter += (_, _) =>
+        {
+            if (Latest != null) ChatRing.HighlightedIndex = 1;
+        };
+        InteractionsGrid.MouseLeave += (_, _) => ChatRing.HighlightedIndex = null;
     }
 
-    internal event Action? PromptRequested;
+    internal event Action<string>? PromptRequested;
+    internal PromptPreview? Latest { get; private set; }
+    private ActivityPeriod? summaryPeriod;
     private object? pressedPrompt;
 
     // Selection alone (arrows, sorting, refresh or page restoration) never opens a modal.
@@ -35,7 +46,7 @@ public partial class ActivitySingleChatView : UserControl
         e.Handled = true;
         InteractionsGrid.Focus();
         InteractionsGrid.SelectedItem = pressed;
-        PromptRequested?.Invoke();
+        if (InteractionsGrid.SelectedValue is string key) PromptRequested?.Invoke(key);
     }
 
     // The grid has no vertical viewport. Let the surrounding page handle the wheel.
@@ -47,9 +58,9 @@ public partial class ActivitySingleChatView : UserControl
 
     private void HandlePromptKey(object sender, KeyEventArgs e)
     {
-        if (Keyboard.Modifiers != ModifierKeys.None || InteractionsGrid.SelectedItem is null) return;
+        if (e.KeyboardDevice.Modifiers != ModifierKeys.None || InteractionsGrid.SelectedValue is not string key) return;
         if (e.Key == Key.Escape) InteractionsGrid.UnselectAll();
-        else if (e.Key is Key.Enter or Key.Space) PromptRequested?.Invoke();
+        else if (e.Key is Key.Enter or Key.Space) PromptRequested?.Invoke(key);
         else return;
         e.Handled = true;
     }
@@ -68,9 +79,9 @@ public partial class ActivitySingleChatView : UserControl
     internal void SetHistory(bool hasPeriods, bool history, string heading)
     {
         HistoryButton.Visibility = hasPeriods ? Visibility.Visible : Visibility.Collapsed;
-        HistoryButton.Content = history ? "Volver al período" : "Todo el historial";
-        HistoryButton.ToolTip = history ? "Volver al período seleccionado" : "Incluir todos los períodos del chat";
-        Ui.SetHeaderIcon(HistoryButton, (Geometry)FindResource(history ? "IconArrowLeftGeo" : "IconResetGeo"));
+        AutomationProperties.SetName(HistoryButton, history ? "Volver al período" : "Todo el historial");
+        HistoryButton.ToolTip = history ? "Volver al período seleccionado" : "Ver todo el historial del chat";
+        HistoryIcon.Data = (Geometry)FindResource(history ? "IconArrowLeftGeo" : "IconResetGeo");
         HistoryHeading.Text = heading;
         HistoryHeading.Visibility = history || !hasPeriods ? Visibility.Visible : Visibility.Collapsed;
     }
@@ -107,63 +118,154 @@ public partial class ActivitySingleChatView : UserControl
         PromptSearch.Visibility = Visibility.Collapsed;
     }
 
-    public static readonly DependencyProperty InlineDurationProperty = DependencyProperty.Register(
-        nameof(InlineDuration), typeof(Visibility), typeof(ActivitySingleChatView), new PropertyMetadata(Visibility.Collapsed));
-
-    public Visibility InlineDuration
+    private void InspectLatest(object sender, RoutedEventArgs e)
     {
-        get => (Visibility)GetValue(InlineDurationProperty);
-        private set => SetValue(InlineDurationProperty, value);
-    }
-
-    public static readonly DependencyProperty MaximumQuotaProperty = DependencyProperty.Register(
-        nameof(MaximumQuota), typeof(double), typeof(ActivitySingleChatView), new PropertyMetadata(1d));
-
-    public double MaximumQuota
-    {
-        get => (double)GetValue(MaximumQuotaProperty);
-        internal set => SetValue(MaximumQuotaProperty, value > 0 ? value : 1d);
-    }
-
-    internal string? InspectedKey { get; private set; }
-
-    internal void ShowInspector(PromptInspection prompt)
-    {
-        InspectedKey = prompt.Key;
-        Inspector.Render(prompt);
-        Inspector.Visibility = Visibility.Visible;
-        PlaceInspector();
-    }
-
-    internal void CloseInspector(bool restoreFocus = false)
-    {
-        if (InspectedKey is null) return;
-        InspectedKey = null;
-        Inspector.Visibility = Visibility.Collapsed;
-        Inspector.DataContext = null;
+        if (Latest is null) return;
         InteractionsGrid.UnselectAll();
-        if (restoreFocus) InteractionsGrid.Focus();
+        PromptRequested?.Invoke(Latest.Key);
     }
 
-    private void HandleInspectorKey(object sender, KeyEventArgs e)
+    private void ShowChatTotal(object sender, RoutedEventArgs e)
     {
-        if (e.Key != Key.Escape || InspectedKey is null || SearchBox.IsKeyboardFocusWithin) return;
-        CloseInspector(restoreFocus: true);
-        e.Handled = true;
+        if (summaryPeriod is not { } period) return;
+        var detail = new ActivityDetail();
+        detail.Attribution(period.Value, period.Estimated ?? 0);
+        detail.Note(period.Hint);
+        if (period.DisplayValue > period.Account + .005)
+            detail.Note("La cuota atribuida supera la lectura de la cuenta. No se puede separar el resto del consumo.");
+        detail.Show(ChatTotalButton, "Cómo se calculó", 306);
     }
 
-    private void FitInspector(object sender, SizeChangedEventArgs e)
+    private Action<int?>? selectInterval;
+
+    internal void SetChart(ChatQuotaSeries series, Action<int?>? select)
     {
-        if (e.WidthChanged && InspectedKey is not null) PlaceInspector();
+        selectInterval = select;
+        ChatCurve.SetSeries(series.Increments, series.Labels, series.FirstEstimatedIndex,
+            select is null ? null : index => select(index), series.PromptCounts);
+        ChatCurve.Visibility = series.Increments.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        CurveHint.Visibility = series.Increments.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
-    private void PlaceInspector()
+    private void RemoveInterval(object sender, RoutedEventArgs e) => selectInterval?.Invoke(null);
+
+    internal void ShowSummary(ActivityPeriod? period, PromptPreview? latest, bool incomplete, ChatQuotaSeries? series = null)
     {
-        var stack = ActualWidth < 805;
-        Grid.SetColumn(Inspector, stack ? 0 : 1);
-        Grid.SetRow(Inspector, stack ? 1 : 0);
-        Inspector.Width = stack ? double.NaN : Math.Clamp(ActualWidth * 0.31, 302, 380);
-        Inspector.Margin = stack ? new Thickness(0, 12, 0, 0) : new Thickness(18, 0, 0, 0);
+        Latest = latest;
+        LastPromptButton.Visibility = latest is null ? Visibility.Collapsed : Visibility.Visible;
+        ChatSummary.Visibility = period is null ? Visibility.Collapsed : Visibility.Visible;
+        summaryPeriod = period;
+        if (period is null)
+        {
+            ChatRing.SetSegments([]);
+            ChatCurve.SetSeries([], [], null);
+            selectInterval = null;
+            return;
+        }
+
+        var measured = period.DisplayValue.HasValue;
+        ChatTotalAmount.Text = period.ValueLabel;
+        ChatTotalAmount.FontSize = measured ? 20 : 15;
+        ChatTotalStatus.Text = !measured ? "" : incomplete ? "Cuota parcial" : period.Estimated > 0 && period.Value is not > 0 ? "Estimado" : "de la cuota";
+        ChatRing.Visibility = measured || period.HasBalance ? Visibility.Visible : Visibility.Collapsed;
+        CurveHint.Text = measured ? "Faltan datos para distribuir el total en el tiempo."
+            : "No hay lecturas que permitan atribuir el consumo a este chat.";
+        var explain = period.Estimated > 0 || period.DisplayValue > period.Account + .005 || incomplete && period.Hint.Length > 0;
+        ChatTotalButton.Visibility = explain ? Visibility.Visible : Visibility.Collapsed;
+        AutomationProperties.SetHelpText(ChatTotalButton, period.Description);
+        ShowBalance(period);
+        var slices = new List<ActivityRingSlice>();
+        if (series is not null && (series.Last.HasValue || series.Previous.HasValue))
+        {
+            // Search and interval filters never change the period split. Its targets
+            // are only active when the corresponding prompts are in the journal.
+            slices.Add(new(series.Last ?? 0, ActivityRing.ColorFor(0), series.LastLabel,
+                latest is null ? null : () => InspectLatest(this, new RoutedEventArgs())));
+            slices.Add(new(series.Previous ?? 0, ActivityRing.ColorFor(1), series.PreviousLabel,
+                latest is null ? null : () => ChatPromptsHeading.BringIntoView()));
+        }
+        else
+        {
+            slices.Add(new(period.DisplayValue ?? 0, ActivityRing.ColorFor(0), $"Total del chat · {period.ValueLabel}"));
+        }
+        ChatRing.SetSegments(slices, accountUsed: period.Account, showToolTips: false);
+
+        if (latest is null) return;
+        var onlyPrompt = !incomplete && series is { Last: not null, Previous: null };
+        LastPromptHeading.Text = onlyPrompt ? "Único prompt del período" : period.Current ? "Último prompt" : "Último del período";
+        LastPromptAmount.Visibility = onlyPrompt ? Visibility.Collapsed : Visibility.Visible;
+        LastPromptAmount.Text = latest.Amount;
+        LastPromptAmount.FontSize = latest.Numeric ? 27 : 17;
+        LastPromptStamp.Text = latest.Stamp;
+        LastPromptDuration.Text = latest.Duration;
+        LastDuration.Visibility = latest.Duration is not null ? Visibility.Visible : Visibility.Collapsed;
+        LastPromptLabel.Text = latest.Label;
+        LastPromptModel.Model = latest.Model;
+        LastPromptModel.Effort = latest.Effort;
+        LastPromptPrice.Text = latest.Price;
+        AutomationProperties.SetHelpText(LastPromptButton, latest.Hint);
+    }
+
+    private void ShowBalance(ActivityPeriod period)
+    {
+        // The rest of a chat's ring isn't the balance. Only an account reading establishes it.
+        var showUse = period.HasBalance && (period.DisplayValue is null || period.Account - period.DisplayValue >= .005);
+        AccountKey.Visibility = period.HasBalance ? Visibility.Visible : Visibility.Collapsed;
+        ChatUsed.Visibility = showUse ? Visibility.Visible : Visibility.Collapsed;
+        ChatUsed.Text = showUse ? $"Cuenta · {period.AccountLabel} {(period.Current ? "en uso" : "usado")}" : "";
+        ChatBalance.Text = period.HasBalance ? ActivityPeriod.BalanceLabel(period.Account, period.Current) : "";
+    }
+
+    internal void SetSummaries(FrameworkElement? summaries)
+    {
+        ChatDetails.Content = summaries;
+        ChatDetails.Visibility = summaries is null ? Visibility.Collapsed : Visibility.Visible;
+        ArrangeSections(ChatLayout.ActualWidth);
+    }
+
+    private void ToggleColumns(object sender, RoutedEventArgs e)
+    {
+        var expanded = !Selector.GetIsSelected(ExpandPrompts);
+        ShowTable(expanded);
+        if (!expanded && ResetInteractionSortButton.Visibility == Visibility.Visible)
+            ResetInteractionSortRequested?.Invoke(this, new RoutedEventArgs());
+    }
+
+    internal void ShowTable(bool expanded)
+    {
+        Selector.SetIsSelected(ExpandPrompts, expanded);
+        var label = expanded ? "Volver a la lista compacta" : "Ver columnas y ordenar los prompts";
+        ExpandPrompts.ToolTip = label;
+        AutomationProperties.SetName(ExpandPrompts, label);
+        ExpandPrompts.SetResourceReference(ForegroundProperty, expanded ? "AccentPrimary" : "TextMuted");
+        InteractionsGrid.HeadersVisibility = expanded ? DataGridHeadersVisibility.Column : DataGridHeadersVisibility.None;
+        var visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+        PromptCostColumn.Visibility = visibility;
+        PromptTokensColumn.Visibility = visibility;
+        PromptDurationColumn.Visibility = visibility;
+        PromptQuotaColumn.Width = new DataGridLength(expanded ? 108 : 92);
+        SetSkillVisibility(hasSkills);
+        ArrangeSections(ChatLayout.ActualWidth);
+    }
+
+    private void FitLayout(object sender, SizeChangedEventArgs e)
+    {
+        if (e.WidthChanged) ArrangeSections(e.NewSize.Width);
+    }
+
+    private void ArrangeSections(double width)
+    {
+        var beside = ChatDetails.Content != null && width >= (Selector.GetIsSelected(ExpandPrompts) ? 1220 : 880);
+        DetailsWidth.Width = new GridLength(beside ? Math.Clamp(Math.Round(width / 3), 310, 430) + 63 : 0);
+        Grid.SetColumn(SummaryDivider, beside ? 1 : 0);
+        Grid.SetRow(SummaryDivider, beside ? 0 : 1);
+        SummaryDivider.Margin = beside ? new Thickness(32, 0, 0, 0) : new Thickness(0, 18, 0, 0);
+        SummaryDivider.BorderThickness = beside ? new Thickness(1, 0, 0, 0) : new Thickness(0, 1, 0, 0);
+        SummaryDivider.Padding = beside ? new Thickness(30, 0, 0, 0) : new Thickness(0, 18, 0, 0);
+        var wrap = width < 560;
+        Grid.SetRow(ApiLegend, wrap ? 1 : 0);
+        Grid.SetColumn(ApiLegend, wrap ? 0 : 1);
+        ApiLegend.Margin = wrap ? new Thickness(0, 5, 0, 0) : new Thickness(0);
     }
 
     internal static void SetHeading(DataGridColumn column, string title)
@@ -181,33 +283,30 @@ public partial class ActivitySingleChatView : UserControl
     {
         if (!e.WidthChanged) return;
         var width = e.NewSize.Width;
-        var wrap = width < 610;
-        Grid.SetRow(ApiSummary, wrap ? 1 : 0);
-        Grid.SetColumn(ApiSummary, wrap ? 0 : 1);
-        Grid.SetColumnSpan(ApiSummary, wrap ? 3 : 1);
-        FitColumns(width);
+        var wrap = width < 535;
+        Grid.SetRow(ChatActions, wrap ? 1 : 0);
+        Grid.SetColumn(ChatActions, wrap ? 0 : 1);
+        Grid.SetColumnSpan(ChatActions, wrap ? 3 : 1);
+        Grid.SetColumn(LastPromptModel, wrap ? 0 : 2);
+        Grid.SetColumnSpan(LastPromptModel, wrap ? 3 : 1);
+        Grid.SetRow(LastPromptModel, wrap ? 1 : 0);
+        Grid.SetRow(LastPromptPrice, wrap ? 1 : 0);
+        LastPromptModel.Margin = wrap ? new Thickness(0, 5, 0, 0) : new Thickness(0);
+        var stack = width < 460;
+        Grid.SetColumnSpan(RingPanel, stack ? 2 : 1);
+        Grid.SetColumn(CurvePanel, stack ? 0 : 1);
+        Grid.SetColumnSpan(CurvePanel, stack ? 2 : 1);
+        Grid.SetRow(CurvePanel, stack ? 1 : 0);
+        CurvePanel.Margin = stack ? new Thickness(0, 18, 0, 0) : new Thickness(22, 0, 0, 0);
+        SetHeading(PromptTextColumn, width < 780 ? "Prompt" : "Prompt y modelo");
     }
+
+    private bool hasSkills;
 
     internal void SetSkillVisibility(bool available)
     {
-        var visibility = available ? Visibility.Visible : Visibility.Collapsed;
-        if (PromptSkillsColumn.Visibility == visibility) return;
-        PromptSkillsColumn.Visibility = visibility;
-        FitColumns(Journal.ActualWidth);
-    }
-
-    private void FitColumns(double width)
-    {
-        var room = width - (PromptSkillsColumn.Visibility == Visibility.Visible ? PromptSkillsColumn.Width.Value : 0);
-        var narrow = room < 690;
-        SetHeading(PromptTextColumn, narrow ? "Prompt" : "Prompt y modelo");
-        PromptQuotaColumn.Width = new DataGridLength(narrow ? 96 : 116);
-        PromptCostColumn.Width = new DataGridLength(narrow ? 85 : 100);
-        PromptDateColumn.Width = new DataGridLength(narrow ? 72 : 84);
-        InlineDuration = narrow ? Visibility.Visible : Visibility.Collapsed;
-        PromptDurationColumn.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
-        PromptTokensColumn.Visibility = room < 840 ? Visibility.Collapsed : Visibility.Visible;
-        PromptCostColumn.Visibility = room < 390 ? Visibility.Collapsed : Visibility.Visible;
+        hasSkills = available;
+        PromptSkillsColumn.Visibility = available && Selector.GetIsSelected(ExpandPrompts) ? Visibility.Visible : Visibility.Collapsed;
     }
 
     internal void SetQuotaVisibility(bool available)

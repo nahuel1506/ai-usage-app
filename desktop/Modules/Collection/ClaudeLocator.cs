@@ -11,14 +11,6 @@ namespace QuotaLab.Modules.Collection;
 /// </summary>
 internal static class ClaudeLocator
 {
-
-    internal static bool IsUsableClaudePath(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path)) return false;
-        var trimmed = path.Trim();
-        return Path.IsPathFullyQualified(trimmed) && File.Exists(trimmed);
-    }
-
     /// <summary>
     /// Resolves any user-selected or discovered candidate (<c>claude.exe</c>, <c>claude.cmd</c>,
     /// <c>claude.bat</c>, or folder containing the Claude Code CLI) to a runnable CLI path.
@@ -86,8 +78,6 @@ internal static class ClaudeLocator
 
         return null;
     }
-
-    internal static Task<string?> FindClaudeCliAsync() => Task.Run(FindClaudeCli);
 
     internal static string? FindClaudeCli()
     {

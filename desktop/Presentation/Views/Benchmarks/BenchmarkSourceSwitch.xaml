@@ -1,0 +1,15 @@
+<UserControl x:Class="QuotaLab.Presentation.Views.Benchmarks.BenchmarkSourceSwitch"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:QuotaLab.Presentation.Shared"
+             xmlns:bm="clr-namespace:QuotaLab.Presentation.Views.Benchmarks"
+             Foreground="{DynamicResource TextPrimary}">
+    <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,0,1">
+        <StackPanel Orientation="Horizontal">
+            <Button x:Name="LibraryButton" Style="{StaticResource WorkspaceLink}" Content="Biblioteca"
+                    local:Ui.HeaderIcon="{StaticResource IconLayersGeo}"/>
+            <Button x:Name="ProjectButton" Style="{StaticResource WorkspaceLink}" Content="Mi proyecto"
+                    local:Ui.HeaderIcon="{StaticResource IconFolderGeo}" Margin="0,0,0,-1"/>
+        </StackPanel>
+    </Border>
+</UserControl>

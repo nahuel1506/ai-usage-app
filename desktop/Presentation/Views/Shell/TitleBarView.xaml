@@ -56,7 +56,16 @@
 
                 <Border Width="1" Height="16" Background="{DynamicResource BorderSubtle}" Margin="5,0,5,0" VerticalAlignment="Center"/>
 
-                <!-- Rentora-style Sun / Moon Theme Toggle -->
+                <Button x:Name="MiniButton" Style="{StaticResource TitleUtilityButton}" Padding="7,3" MinWidth="28"
+                        Margin="0,0,2,0" ToolTip="Abrir minivista de cuota" AutomationProperties.Name="Abrir minivista">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Width="14" Height="14" Stretch="Uniform" Data="{StaticResource IconPinGeo}" VerticalAlignment="Center"
+                              Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.5"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                        <TextBlock x:Name="MiniLabel" Text="Minivista" Margin="6,0,0,0" FontSize="12" FontWeight="Medium"
+                                   Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" VerticalAlignment="Center"/>
+                    </StackPanel>
+                </Button>
                 <Button x:Name="ThemeButton" Style="{StaticResource TitleIconButton}" Click="ToggleThemeClick"
                         Margin="0,0,2,0" ToolTip="Cambiar entre tema claro y oscuro" AutomationProperties.Name="Cambiar tema">
                     <Path x:Name="ThemeIcon" Width="14.5" Height="14.5" Stretch="Uniform" Data="{StaticResource IconSunGeo}"

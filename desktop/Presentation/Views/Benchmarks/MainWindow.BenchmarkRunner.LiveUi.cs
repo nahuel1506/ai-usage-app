@@ -2,6 +2,7 @@ using System.IO;
 using System.Windows;
 using System.Windows.Controls;
 using QuotaLab.Presentation.Shared;
+using QuotaLab.Presentation.Views.Benchmarks;
 
 namespace QuotaLab;
 
@@ -53,91 +54,7 @@ public partial class MainWindow
                 : "Pausa las corridas en curso guardando el avance en disco, y detiene el inicio de las pendientes hasta reanudar.";
         }
 
-        RunUi.BenchmarkContenderProgress.Children.Clear();
-        RunUi.BenchmarkLiveTrialsPanel.Children.Clear();
-        if (!benchmarkSuiteRunning) return;
-        foreach (var group in liveTrialTrackers.GroupBy(t => t.Letter))
-        {
-            var contender = group.First();
-            var completed = group.Count(t => t.State is not ("running" or "paused" or "pending"));
-            var count = group.Count();
-            var panel = new StackPanel { Margin = new Thickness(0, 0, 18, 6), MinWidth = 172 };
-            var title = new TextBlock
-            {
-                Text = $"{group.Key} · {contender.Model} ({contender.Effort}) · {completed}/{count}",
-                FontSize = 11.5,
-                FontWeight = FontWeights.SemiBold,
-            };
-            title.SetResourceReference(TextBlock.ForegroundProperty, "TextPrimary");
-            panel.Children.Add(title);
-            panel.Children.Add(new ProgressBar
-            {
-                Height = 4, Margin = new Thickness(0, 5, 0, 0), Maximum = count, Value = completed,
-            });
-            RunUi.BenchmarkContenderProgress.Children.Add(panel);
-        }
-
-        foreach (var t in liveTrialTrackers)
-        {
-            var isPaused = t.State == "paused" || (t.State is "running" or "pending" && (benchmarkAllPaused || t.PausedByUser));
-            var effectiveState = isPaused && t.State is "running" or "pending" or "paused" ? "paused" : t.State;
-            var (icon, state, bgKey, fgKey) = effectiveState switch
-            {
-                "passed" => ("IconCheckGeo", "Aprobada", "BgSuccessTint", "AccentSuccess"),
-                "failed" => ("IconFailureGeo", "Fallida", "BgDangerTint", "AccentDanger"),
-                "timeout" => ("IconTimerGeo", "Tiempo agotado", "BgWarningTint", "AccentAmber"),
-                "paused" => ("IconPauseGeo", "En pausa", "BgWarningTint", "AccentAmber"),
-                "running" => ("IconPulseGeo", "En curso", "BgSurfaceTint", "AccentPrimary"),
-                "pending" => ("IconClockGeo", "Pendiente", "BgSurface", "TextMuted"),
-                _ => ("IconTaskGeo", "Sin evaluar", "BgSurface", "TextMuted"),
-            };
-            var trial = $"{t.Letter} · corrida {t.Index + 1} · {(t.WithSkills ? "con skills" : "sin skills")}";
-            var score = string.IsNullOrEmpty(t.ScoreText) ? "" : $" · {t.ScoreText}";
-            var row = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-            row.Children.Add(Ui.Icon(icon, Ui.Theme(fgKey), size: 13, thickness: 1.7));
-            var label = new TextBlock
-            {
-                Text = $"{trial} · {state}{score}",
-                FontSize = 11.5,
-                FontWeight = effectiveState is "running" or "paused" ? FontWeights.SemiBold : FontWeights.Normal,
-                VerticalAlignment = VerticalAlignment.Center,
-            };
-            label.SetResourceReference(TextBlock.ForegroundProperty, fgKey);
-            row.Children.Add(label);
-
-            if (benchmarkSuiteRunning && t.State is "running" or "pending" or "paused")
-            {
-                var captured = t;
-                var pauseBtn = new Button
-                {
-                    Content = Ui.Icon(isPaused ? "IconPlayGeo" : "IconPauseGeo", Ui.Theme(fgKey), size: 9, margin: new Thickness(0), thickness: 1.9),
-                    Padding = new Thickness(5, 2, 5, 2),
-                    MinHeight = 18,
-                    Margin = new Thickness(6, 0, 0, 0),
-                    VerticalAlignment = VerticalAlignment.Center,
-                    ToolTip = isPaused
-                        ? $"Reanudar {captured.Letter} · {captured.Model}"
-                        : captured.SupportsMidRunPause
-                            ? $"Pausar {captured.Letter} · {captured.Model} (guarda el avance en disco)"
-                            : $"Pausar {captured.Letter} antes de iniciarse",
-                };
-                System.Windows.Automation.AutomationProperties.SetName(pauseBtn,
-                    $"{(isPaused ? "Reanudar" : "Pausar")} {trial} · {captured.Model}");
-                pauseBtn.Click += (_, _) => ToggleSingleTrialPause(captured);
-                row.Children.Add(pauseBtn);
-            }
-
-            var pill = new Border
-            {
-                Style = Ui.FindStyle("Badge"),
-                Margin = new Thickness(0, 0, 6, 5),
-                ToolTip = $"{t.Letter} · {t.Model} ({t.Effort})" + (t.WithSkills ? " · Con skills" : " · Sin skills"),
-                Child = row,
-            };
-            pill.SetResourceReference(Border.BackgroundProperty, bgKey);
-            if (effectiveState is "pending" or "passed") pill.Background = System.Windows.Media.Brushes.Transparent;
-            RunUi.BenchmarkLiveTrialsPanel.Children.Add(pill);
-        }
+        if (benchmarkSuiteRunning) RunUi.RenderTracking(liveTrialTrackers, benchmarkAllPaused);
     }
 
     private static void SyncTrialPauseFlag(LiveTrialTracker tracker, bool shouldPause)

@@ -4,18 +4,13 @@ namespace QuotaLab.Modules.Benchmarks.Domain;
 
 internal sealed record LabCandidate(string Provider, string Model, string Effort, string Pool = "", string[]? Skills = null)
 {
-    internal string? QuotaPool()
+    internal (ProviderKind Provider, string Pool)? QuotaGroup()
     {
         if (!ProviderKindExtensions.TryParseName(Provider, out var kind)) return null;
-        if (kind != ProviderKind.Antigravity) return kind.DefaultPool();
-        if (!string.IsNullOrWhiteSpace(Pool)) return Pool.Trim().ToLowerInvariant();
-        // An old template may have no pool. Never charge an ambiguous variant to Gemini.
-        if (Model.Contains("gemini", StringComparison.OrdinalIgnoreCase)) return "gemini";
-        if (Model.Contains("claude", StringComparison.OrdinalIgnoreCase) ||
-            Model.Contains("gpt", StringComparison.OrdinalIgnoreCase)) return "claude_gpt";
-        return null;
+        return kind.ModelPool(Model, Pool) is { } pool ? (kind, pool) : null;
     }
 }
+
 internal sealed record LabCriterion(string Name, double Weight);
 internal sealed record LabRubric(string Name, LabCriterion[] Criteria);
 internal sealed record LabInspection(string[] Technologies, string[] Services, string[] Warnings, string[] Checks,
@@ -63,6 +58,7 @@ internal sealed record LabResult
     public string Error { get; init; } = "";
     public long DurationMs { get; init; }
     public long? Tokens { get; init; }
+    public BenchmarkTokenUsage[]? Billing { get; init; }
     public long? MeasuredTokens { get; init; }
     public long? MeasuredCalls { get; init; }
     public long? Calls { get; init; }

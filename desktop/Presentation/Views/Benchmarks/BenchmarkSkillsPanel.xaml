@@ -1,0 +1,28 @@
+<UserControl x:Class="QuotaLab.Presentation.Views.Benchmarks.BenchmarkSkillsPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Foreground="{DynamicResource TextPrimary}">
+    <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0"
+            Padding="0,12,0,6" Margin="0,12,0,0">
+        <DockPanel>
+            <Button x:Name="ChooseSkills" DockPanel.Dock="Right" Style="{StaticResource TextAction}"
+                    Margin="12,0,0,0" VerticalAlignment="Center" Padding="3,6,0,6"
+                    AutomationProperties.Name="Elegir skills">
+                <StackPanel Orientation="Horizontal">
+                    <Path x:Name="Plus" Data="M 1,6 H11 M6,1 V11" StrokeThickness="1.25"
+                          Stroke="{DynamicResource AccentPrimary}" Margin="0,0,7,0" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="ActionLabel" Text="Elegir"/>
+                </StackPanel>
+            </Button>
+            <StackPanel>
+                <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconBoltGeo}"
+                          Stroke="{DynamicResource TextMuted}" Margin="0,0,8,0"/>
+                    <TextBlock Text="Skills" FontSize="14" FontWeight="SemiBold"/>
+                </StackPanel>
+                <TextBlock x:Name="Summary" Text="Sin skills" Style="{StaticResource Meta}" Margin="0,4,0,0"
+                           AutomationProperties.LiveSetting="Polite"/>
+            </StackPanel>
+        </DockPanel>
+    </Border>
+</UserControl>

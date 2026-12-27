@@ -34,11 +34,6 @@ public partial class MainWindow
         windows.Aggregate(default(QuotaAvailability), (combined, quota) =>
             new QuotaAvailability(combined.HasFiveHours || quota.HasFiveHours, combined.HasWeekly || quota.HasWeekly));
 
-    private QuotaAvailability VersusWindows(VersusContenderSnapshot snapshot) =>
-        snapshot.LatestRun is { } run
-            ? BenchmarkWindows(run.Attempt)
-            : providers[snapshot.Option.Provider].QuotaFor(snapshot.Option.QuotaPool);
-
     private string FormatBenchmarkQuota(BenchmarkCandidate attempt)
     {
         var windows = BenchmarkWindows(attempt);

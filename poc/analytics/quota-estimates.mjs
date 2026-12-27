@@ -1,7 +1,6 @@
 // Account readings are the budget. API prices are relative weights, never quota.
 // Rebuild from the account-scoped history so old sessions use the same rules.
-import { priceRequest } from './pricing.mjs';
-import { resolveReqEffort, resolveReqModel } from './cost-analytics.mjs';
+import { getPricedRequest, resolveReqEffort, resolveReqModel } from './request-usage.mjs';
 import { coversSharedInterval, isIsolatedObservation } from './interaction-quota.mjs';
 
 const round = n => Number(n.toFixed(6));
@@ -39,26 +38,29 @@ class Calibration {
   }
 }
 
-function priceCalls(groups, history, provider) {
-  const calls = new Map();
-  for (const { quotaTurn, requests, requestsByPool } of groups) {
-    const pools = new Map();
-    for (const pool of quotaTurn.pools) {
-      const rows = requestsByPool?.get(pool) ?? requests;
-      pools.set(pool, rows.map(req => {
+// Only prompts that can calibrate or share a measured interval need weights.
+// The two window sizes reuse the same calls, but different pools never mix.
+function createCallLookup(history, provider, pricedCache) {
+  const byRequests = new WeakMap();
+  return (group, pool) => {
+    if (!group?.quotaTurn.pools.includes(pool)) return [];
+    const requests = group.requestsByPool?.get(pool) ?? group.requests;
+    let calls = byRequests.get(requests);
+    if (!calls) {
+      calls = requests.map(req => {
         const turn = history.turns.get(req.turn);
         const model = resolveReqModel(req, turn);
-        const effort = resolveReqEffort(req, turn);
-        const price = priceRequest(req.usage, model, { provider, at: req.time });
-        return { time: req.time, usd: price.available ? price.usd : null, key: JSON.stringify([model, effort]) };
-      }));
+        const price = getPricedRequest(req, model, provider, pricedCache);
+        const key = JSON.stringify([model, resolveReqEffort(req, turn)]);
+        return { time: req.time, usd: price.available ? price.usd : null, key };
+      });
+      byRequests.set(requests, calls);
     }
-    calls.set(quotaTurn.reference, { pools, members: quotaTurn.members });
-  }
-  return calls;
+    return calls;
+  };
 }
 
-function estimateWindow(window, calls, profiles, history) {
+function estimateWindow(window, { groups, callsFor, profiles, history }) {
   const { records, pool, minutes, plan } = window;
   const events = new Map();
   const event = time => {
@@ -76,12 +78,13 @@ function estimateWindow(window, calls, profiles, history) {
     const { impact } = row;
     const left = Date.parse(impact.before?.at), right = Date.parse(impact.after?.at);
     if (!(right > left)) continue;
-    const group = calls.get(row.reference);
-    const list = group?.pools.get(pool) ?? [];
+    const group = groups.get(row.reference);
     if (Number.isFinite(row.deltaPp)) {
       budget -= row.deltaPp;
       if (row.deltaPp > 0) reserved.push([impact.before.usedPercent, impact.after.usedPercent]);
-      if (row.question && plan && !row.spansWindowReset && isIsolatedObservation(impact) && list.length
+      if (!row.question || !plan || row.spansWindowReset || !isIsolatedObservation(impact)) continue;
+      const list = callsFor(group, pool);
+      if (list.length
           && list.every(c => c.key === list[0].key && c.usd > 0 && c.time >= left && c.time <= right)) {
         event(right).train.push({ key: list[0].key, usd: list.reduce((s, c) => s + c.usd, 0), pp: row.deltaPp });
       }
@@ -89,7 +92,9 @@ function estimateWindow(window, calls, profiles, history) {
     }
     if (row.status !== 'shared' || row.spansWindowReset || impact.crossedReset || !impact.otherTurns
         || !Number.isFinite(row.accountDeltaPp)) continue;
-    const span = { row, list, members: group?.members ?? [row.reference], cursor: 0 };
+    const span = {
+      row, list: callsFor(group, pool), members: group?.quotaTurn.members ?? [row.reference], cursor: 0,
+    };
     event(left).start.push(span);
     event(right).end.push(span);
   }
@@ -165,13 +170,12 @@ function summarize(parts) {
     maePp: validation ? round(Math.max(...parts.map(p => p.mae))) : null };
 }
 
-export function estimateSharedQuota(windows, groups, history, provider, impacts) {
+export function estimateSharedQuota(windows, { groups, history, provider, impacts, pricedCache }) {
   if (!windows.some(w => w.records.some(r => r.accountDeltaPp > 0))) return;
-  const calls = priceCalls(groups, history, provider);
-  const profiles = new Map();
+  const context = { groups, history, callsFor: createCallLookup(history, provider, pricedCache), profiles: new Map() };
   const slices = new Map();
   for (const window of [...windows].sort((a, b) => a.start - b.start)) {
-    estimateWindow(window, calls, profiles, history);
+    estimateWindow(window, context);
     for (const row of window.records) {
       if (!row.parts) continue;
       row.estimate = summarize(row.parts);

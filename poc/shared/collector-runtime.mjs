@@ -1,27 +1,12 @@
-// Shared CLI validation, pricing sync lifecycle, and watch/stdin runtime
-// used by both Codex and Antigravity passive collectors.
-
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
-import { loadAppConfig, resolveDataFolder } from './config.mjs';
+import { loadAppConfig } from './config.mjs';
 import { applyExternalPricing } from '../analytics/pricing.mjs';
 import { readPricingCache, syncPricingCache } from '../analytics/pricing-sync.mjs';
 import { MonitorCadence } from './monitor-stream.mjs';
-import { interactionSummary, prepareQuotaReport } from '../analytics/report.mjs';
 
 const PRICING_REFRESH_MS = loadAppConfig().pricing.syncIntervalHours * 60 * 60 * 1000;
 const SESSION_CMD_RE = /^session ([a-f0-9]{16})(?: ([0-9]+))?$/;
-
-export function numberInRange(value, name, min, max) {
-  if (!/^\d+$/.test(value ?? '')) throw new Error(name + ' requiere un número entero.');
-  const number = Number(value);
-  if (number < min || number > max) throw new Error(name + ' admite de ' + min + ' a ' + max + '.');
-  return number;
-}
-
-export function defaultDataFolder() {
-  return resolveDataFolder();
-}
 
 export async function createPricingSyncController(dataFolder) {
   const pricingCachePath = join(dataFolder, 'pricing-cache.json');
@@ -35,9 +20,20 @@ export async function createPricingSyncController(dataFolder) {
   };
   triggerSync();
   let nextSyncAt = Date.now() + PRICING_REFRESH_MS;
-
+  let reloadRequested = false;
   return {
-    maybeRefresh() {
+    requestReload() { reloadRequested = true; },
+    async maybeRefresh() {
+      // A manual update is shared by all agents. Reload at a cycle boundary,
+      // never halfway through pricing a report or by waking a paused collector.
+      if (reloadRequested) {
+        reloadRequested = false;
+        const latest = await readPricingCache(pricingCachePath);
+        if (latest) {
+          applyExternalPricing(latest);
+          nextSyncAt = Date.now() + PRICING_REFRESH_MS;
+        }
+      }
       const now = Date.now();
       if (now >= nextSyncAt) {
         nextSyncAt = now + PRICING_REFRESH_MS;
@@ -48,7 +44,7 @@ export async function createPricingSyncController(dataFolder) {
 }
 
 export function createMonitorLifecycle({
-  watch, stopOnStdinClose, stream, onSession, onSample, intervalMs,
+  watch, stopOnStdinClose, stream, pricingSync, onSession, onSample, intervalMs,
   commands = stopOnStdinClose ? process.stdin : null,
 }) {
   const shutdown = new AbortController();
@@ -67,6 +63,10 @@ export function createMonitorLifecycle({
   input?.on('line', line => {
     if (!watch) return;
     if (stream?.handle(line)) return;
+    if (line === 'reload-pricing') {
+      pricingSync?.requestReload();
+      return;
+    }
     if (stream && (line === 'pause' || line === 'resume')) {
       if (line === 'resume') forceFull = true;
       cadence.pause(line === 'pause');
@@ -106,34 +106,4 @@ export function createMonitorLifecycle({
       input?.close();
     },
   };
-}
-
-export function prepareMonitorReports(history, { hours, provider, quotaPoints, quotaOptions, selection, includeDetails, summariesOnly }) {
-  const until = Date.now();
-  const since = until - hours * 3_600_000;
-  const prepared = prepareQuotaReport(history, until, provider, quotaPoints, quotaOptions);
-  const details = includeDetails
-    ? interactionSummary(history, since, until, quotaPoints, Boolean(selection), quotaOptions, prepared, { summariesOnly })
-    : undefined;
-  if (details && selection) Object.assign(details, selection);
-  return { until, since, prepared, details };
-}
-
-export function buildCachedSessionDetails(snapshot, requestedSession, selection, { quotaOptions, summariesOnly }) {
-  if (!snapshot?.history || !snapshot.prepared || !requestedSession) return null;
-  const entry = snapshot.history.sessionCatalog?.find(s => s.reference === requestedSession);
-  if (!entry || entry.partial) return null;
-  const selectedHistory = { ...snapshot.history, selectedSession: requestedSession };
-  const details = interactionSummary(
-    selectedHistory,
-    snapshot.since,
-    snapshot.until,
-    snapshot.quotaPoints,
-    true,
-    quotaOptions,
-    snapshot.prepared,
-    { summariesOnly },
-  );
-  if (details && selection) Object.assign(details, selection);
-  return { history: selectedHistory, prepared: snapshot.prepared, details };
 }

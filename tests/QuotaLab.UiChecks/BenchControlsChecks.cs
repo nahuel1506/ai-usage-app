@@ -8,14 +8,16 @@ internal static class BenchControlsChecks
 {
     internal static void Run()
     {
-        var run = new BenchmarkRunTabView();
-        if (run.FindName("TaskMode") is not ListBox { SelectedIndex: 0 } ||
-            run.BenchmarkQueuePanel.Visibility != Visibility.Collapsed)
-            throw new InvalidOperationException("Pruebas debe iniciar con una única tarea visible.");
+        var workspace = new BenchmarksView();
+        var run = workspace.RunTab;
+        if (!workspace.BmRunTab.IsSelected || workspace.FindName("EditorBackdrop") != null ||
+            run.FindName("TaskMode") != null || run.BenchmarkQueuePanel.Visibility != Visibility.Visible ||
+            run.FindName("SourceSwitch") == null || run.FindName("Configurations") == null)
+            throw new InvalidOperationException("Benchmarks debe abrir directamente el selector de modelos y la biblioteca en la misma pantalla.");
         CheckOptions(run, "BenchmarkTimeoutPreset", "3600", ["1500", "2700", "3600", "5400", "7200", "0", "custom"]);
         CheckOptions(run, "BenchmarkQuotaPausePct", "15", ["10", "15", "20", "25"]);
 
-        CheckTaskMode();
+        CheckLibraryAndCustomTask();
         var view = new BenchmarkResultsTabView();
         if (view.FindName("BmModelsFilter") is not Expander { IsExpanded: false } models ||
             view.FindName("BmEffortsFilter") is not Expander { IsExpanded: false } efforts)
@@ -39,7 +41,7 @@ internal static class BenchControlsChecks
             throw new InvalidOperationException("El filtro perdió la selección al plegarse.");
     }
 
-    private static void CheckTaskMode()
+    private static void CheckLibraryAndCustomTask()
     {
         var window = new MainWindow();
         try
@@ -50,34 +52,33 @@ internal static class BenchControlsChecks
                 new("container", "Repositorio", "", "", HarborTask: "repo"),
                 new("custom", "Propia", "", "", IsCustom: true)
             ];
-            run.BenchmarkTaskPicker.ItemsSource = tasks;
-            run.BenchmarkTaskPicker.SelectedIndex = 2;
+            window.SyncBenchmarkQueueList(tasks);
+            var library = run.BenchmarkQueuePanel;
+            library.SelectTasks(["custom"]);
             run.CustomTaskIdBox.Text = "busqueda-v2";
             run.CustomPromptBox.Text = "Encontrá los clientes de la lista.";
             run.CustomEvalModePicker.SelectedIndex = 1;
             if (run.BenchmarkCustomPanel.Visibility != Visibility.Visible || run.CustomEvalAutoPanel.Visibility != Visibility.Collapsed ||
-                run.GuideTaskTitle.Text != "busqueda-v2" || run.GuideTaskDetail.Text != "Evaluación visual")
-                throw new InvalidOperationException("La tarea personalizada debe reflejar el ID y su evaluación elegida.");
-            window.SyncBenchmarkQueueList(tasks);
-            run.TaskMode.SelectedIndex = 1;
-            run.ShowPreparation();
-            if (!run.BenchmarkQueuePanel.IsExpanded || window.SelectedExecutionTasks().Length != 0 || run.BenchmarkRunButton.IsEnabled ||
-                run.BenchmarkQueuePanel.Visibility != Visibility.Visible || run.SingleTaskPanel.Visibility != Visibility.Collapsed)
-                throw new InvalidOperationException("Una lista vacía intentó ejecutar la tarea individual.");
-            run.QueueNativeButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            run.QueueSearch.Text = "Repositorio";
-            if (run.BenchmarkQueueGroupsPanel.Items.Count != 1 || !run.BenchmarkQueueSummary.Text.Contains("fuera") ||
+                library.Visibility != Visibility.Collapsed || window.SelectedExecutionTasks() is not [{ IsCustom: true }])
+                throw new InvalidOperationException("El modo personalizado debe reservar la preparación para su propia tarea.");
+            run.BackToTasks.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (window.SelectedExecutionTasks().Length != 0 || run.BenchmarkRunButton.IsEnabled ||
+                library.Visibility != Visibility.Visible || run.BenchmarkCustomPanel.Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("Una lista vacía intentó ejecutar la tarea personalizada.");
+            library.SelectTasks(["native"]);
+            library.Search.Text = "Repositorio";
+            if (library.Groups.Items.Count != 1 || !library.Summary.Text.Contains("fuera") ||
                 !window.SelectedExecutionTasks().SequenceEqual([tasks[0]]))
-                throw new InvalidOperationException("Buscar en la lista cambió las tareas elegidas.");
-            run.TaskMode.SelectedIndex = 0;
+                throw new InvalidOperationException("Buscar en la biblioteca cambió las tareas elegidas.");
+            library.CustomButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             window.SyncBenchmarkQueueList([tasks[0] with { EmpiricalSummary = "Actualizado" }, tasks[1], tasks[2]]);
-            if (run.SingleTaskPanel.Visibility != Visibility.Visible || !window.SelectedExecutionTasks().SequenceEqual([tasks[2]]) ||
-                run.CustomPromptBox.Text != "Encontrá los clientes de la lista." || run.GuideTaskTitle.Text != "busqueda-v2")
-                throw new InvalidOperationException("Una cola oculta tiene prioridad sobre la tarea individual.");
-            run.TaskMode.SelectedIndex = 1;
+            if (library.Visibility != Visibility.Collapsed || !window.SelectedExecutionTasks().SequenceEqual([tasks[2]]) ||
+                run.CustomPromptBox.Text != "Encontrá los clientes de la lista." || run.CustomTaskIdBox.Text != "busqueda-v2")
+                throw new InvalidOperationException("Cambiar de origen borró la consigna personalizada.");
+            library.SetCustom(false);
             if (window.SelectedExecutionTasks() is not [{ Id: "native", EmpiricalSummary: "Actualizado" }])
-                throw new InvalidOperationException("Cambiar de modo perdió la cola o dejó su catálogo desactualizado.");
-            run.ClearQueueButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                throw new InvalidOperationException("Cambiar de origen perdió la selección o dejó datos antiguos.");
+            library.ClearButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             if (window.SelectedExecutionTasks().Length != 0 || run.BenchmarkRunButton.IsEnabled)
                 throw new InvalidOperationException("Desmarcar todas dejó una tarea activa.");
         }

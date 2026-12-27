@@ -1,10 +1,10 @@
 using QuotaLab.Core.Formatting;
+using QuotaLab.Core.Models;
 
 namespace QuotaLab.Modules.Analytics;
 
 internal sealed record LivePoolSnapshot(
-    string ProviderKey,
-    string ProviderLabel,
+    ProviderKind Provider,
     string PoolKey,
     string PoolLabel,
     double? Left5h,
@@ -12,7 +12,7 @@ internal sealed record LivePoolSnapshot(
     bool IsStale);
 
 internal sealed record BenchmarkModelHint(
-    string ProviderKey,
+    ProviderKind Provider,
     string PoolKey,
     string Model,
     string Effort,
@@ -20,11 +20,12 @@ internal sealed record BenchmarkModelHint(
     int EvaluatedCount);
 
 internal sealed record BestModelRecommendation(
-    string Headline,
+    string ProviderLabel,
     string Detail,
-    string TargetProviderTag,
+    ProviderKind TargetProvider,
     string TargetPool,
-    string SeverityKey); // "AccentSuccess" | "AccentPrimary" | "AccentAmber" | "AccentDanger"
+    string SeverityKey,
+    BenchmarkModelHint? ModelHint = null);
 
 /// <summary>
 /// Pure recommendation engine combining live multi-provider quota headroom and optional local benchmark scores
@@ -51,32 +52,28 @@ internal static class BestAvailableAdvisor
                 ? Math.Min(p.Left5h.Value, p.LeftWeek.Value)
                 : (p.Left5h ?? p.LeftWeek ?? 0);
 
-        var scored = usable.Select(p =>
+        var best = usable.Select(p =>
         {
             var headroom = EffectiveHeadroom(p);
             var minLeft = Bottleneck(p);
             var topHint = benchmarkHints
                 .Where(h => h.EvaluatedCount > 0 &&
-                    string.Equals(h.ProviderKey, p.ProviderKey, StringComparison.OrdinalIgnoreCase) &&
+                    h.Provider == p.Provider &&
                     (string.IsNullOrEmpty(h.PoolKey) || string.Equals(h.PoolKey, p.PoolKey, StringComparison.OrdinalIgnoreCase)))
-                .OrderByDescending(h => h.ScorePct)
-                .ThenByDescending(h => h.EvaluatedCount)
-                .FirstOrDefault();
+                .MaxBy(h => (h.ScorePct, h.EvaluatedCount));
 
             // Balance quality + availability: never recommend a pool below 15 % if a healthier pool exists
             var qualityBonus = minLeft >= 20 && topHint is not null ? topHint.ScorePct * 0.35 : 0;
             var rankScore = headroom + qualityBonus;
-            return (Pool: p, Headroom: headroom, MinLeft: minLeft, TopHint: topHint, RankScore: rankScore);
+            return (Pool: p, MinLeft: minLeft, TopHint: topHint, RankScore: rankScore);
         })
-        .OrderByDescending(x => x.MinLeft >= 15)
-        .ThenByDescending(x => x.RankScore)
-        .ToArray();
+        .MaxBy(x => (x.MinLeft >= 15, x.RankScore));
 
-        var best = scored[0];
         var p = best.Pool;
-        var label = string.Equals(p.PoolLabel, p.ProviderLabel, StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(p.PoolLabel)
-            ? p.ProviderLabel
-            : $"{p.ProviderLabel} · {p.PoolLabel}";
+        var providerLabel = p.Provider.DisplayName();
+        var label = string.Equals(p.PoolLabel, providerLabel, StringComparison.OrdinalIgnoreCase) || string.IsNullOrEmpty(p.PoolLabel)
+            ? providerLabel
+            : $"{providerLabel} · {p.PoolLabel}";
 
         var severity = best.MinLeft < 15 ? "AccentDanger"
             : best.MinLeft < 30 ? "AccentAmber"
@@ -85,19 +82,19 @@ internal static class BestAvailableAdvisor
         if (best.TopHint is { } hint && best.MinLeft >= 15)
         {
             return new BestModelRecommendation(
-                Headline: $"{hint.Model} ({Formatters.EffortLabel(hint.Effort)}) en {label}",
+                ProviderLabel: label,
                 Detail: $"{Formatters.Percent(hint.ScorePct)} de éxito en {hint.EvaluatedCount} {(hint.EvaluatedCount == 1 ? "corrida" : "corridas")}",
-                TargetProviderTag: p.ProviderKey, TargetPool: p.PoolKey,
-                SeverityKey: severity);
+                TargetProvider: p.Provider, TargetPool: p.PoolKey,
+                SeverityKey: severity, ModelHint: hint);
         }
 
         if (usable.Length == 1 && best.MinLeft >= 15) return null;
         return new BestModelRecommendation(
-            Headline: label,
+            ProviderLabel: label,
             Detail: best.MinLeft < 15
                 ? "Queda poca cuota en los grupos disponibles."
                 : "El grupo con más margen para seguir trabajando.",
-            TargetProviderTag: p.ProviderKey, TargetPool: p.PoolKey,
+            TargetProvider: p.Provider, TargetPool: p.PoolKey,
             SeverityKey: severity);
     }
 }

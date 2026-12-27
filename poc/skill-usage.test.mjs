@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { recentHistory, summarizeRollout } from './providers/codex/rollouts.mjs';
 import { mergeSkills, requestedSkills, skillFromPath } from './shared/skill-usage.mjs';
+import { prepareQuotaReport, interactionSummary, interactionDetail } from './analytics/report.mjs';
 
 const head = [JSON.stringify({ type: 'session_meta', payload: { id: 'thread', creator_account_id: 'mine' } })];
 const event = (type, payload, ms = 10) => JSON.stringify({ type, payload, timestamp: new Date(ms).toISOString() });
@@ -28,6 +29,29 @@ test('una skill leída se cuenta una vez por turno y no expone textos ni rutas',
   assert.doesNotMatch(JSON.stringify(turn), /private|Local Test|Usá/);
   assert.equal(parse([prompt('Implementá los cambios'), read, ok])[0].skills[0].origin, 'agent');
   assert.equal(parse([read, ok])[0].skills[0].origin, 'unknown');
+});
+
+test('el detalle de una skill conserva el prompt largo sin mandarlo en el índice ni a otra cuenta', () => {
+  function readTurn(text, account = 'mine', include = true) {
+    const data = summarizeRollout(head, [started, prompt(text), read, ok].map(row => Buffer.from(row)),
+      account, Buffer.alloc(32), include);
+    const [key, turn] = data.turns.entries().next().value;
+    const history = { ...data, sessionCatalog: [], selectedSession: turn.session };
+    const prepared = prepareQuotaReport(history, 1000, 'codex', []);
+    const index = interactionSummary(history, 0, 1000, [], true, undefined, prepared, { summariesOnly: true });
+    assert.doesNotMatch(JSON.stringify(index), /final reservado|fullText|promptFullText/);
+    return interactionDetail(history, prepared, 'codex', key);
+  }
+  const text = 'Usá $pruebas-primero\n' + 'ñ🔎 '.repeat(4100) + 'final reservado…';
+  const turn = readTurn(text);
+  assert.equal(turn.promptFullText.length, text.length);
+  assert.equal(turn.messages[0].fullText, text);
+  assert.ok(!turn.messages[0].truncated);
+  assert.equal(readTurn(text, 'mine', false)?.promptFullText, undefined);
+  assert.equal(readTurn(text, 'another')?.promptFullText, undefined);
+  const huge = readTurn('a'.repeat(300000) + 'final reservado');
+  assert.equal(huge.messages[0].truncated, true);
+  assert.doesNotMatch(huge.promptFullText, /final reservado/);
 });
 
 test('ni menciones, ni listados, ni errores, ni archivos de otra cuenta cuentan como uso', () => {

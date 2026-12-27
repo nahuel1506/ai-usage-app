@@ -3,15 +3,13 @@ using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 using QuotaLab.Core.Config;
 using QuotaLab.Core.Json;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Modules.Benchmarks.Execution;
 using QuotaLab.Modules.Benchmarks.Storage;
-using QuotaLab.Presentation.Shared;
-using static QuotaLab.Core.Formatting.Formatters;
+using QuotaLab.Presentation.Views.Benchmarks;
 
 namespace QuotaLab;
 
@@ -31,7 +29,11 @@ public partial class MainWindow
         string Week,
         string ApiCost,
         string Duration,
-        BenchmarkRun Raw);
+        BenchmarkRun Raw)
+    {
+        public string Model => Raw.Attempt.Model;
+        public string Effort => Raw.Attempt.Effort;
+    }
 
     private BenchmarkCandidate? benchmarkCandidate;
     private (string? Account, string? Plan) captureScope;
@@ -66,42 +68,6 @@ public partial class MainWindow
     private string recentRunsScope = "all"; // "all" | "task"
     private readonly PaginatorState bmRunsPager = new(15);
 
-    private void SelectBenchmarkTask(object sender, SelectionChangedEventArgs e)
-    {
-        if (updatingBenchmarkFilters) return;
-        UpdateBenchmarkTaskDetails();
-        SaveBenchmarkPreferences();
-        if (IsLoaded && recentRunsScope == "task")
-            RenderBenchmarks();
-    }
-
-    private void UpdateBenchmarkTaskDetails()
-    {
-        if (RunUi.BenchmarkTaskHint is null || RunUi.BenchmarkSourceButton is null || RunUi.BenchmarkCustomPanel is null) return;
-        var task = RunUi.BenchmarkTaskPicker.SelectedItem as TaskTemplate;
-        RunUi.BenchmarkTaskHint.Text = task?.Checks ?? "";
-        RunUi.BenchmarkTaskHistory.Text = task?.EmpiricalSummary ?? "";
-        RunUi.BenchmarkTaskHistory.Visibility = VisibleWhen(!string.IsNullOrWhiteSpace(task?.EmpiricalSummary));
-        RunUi.BenchmarkCustomPanel.Visibility = task?.IsCustom == true ? Visibility.Visible : Visibility.Collapsed;
-        RunUi.BenchmarkSourceButton.Visibility = !string.IsNullOrWhiteSpace(task?.Source) ? Visibility.Visible : Visibility.Collapsed;
-        UpdateBenchmarkControls();
-    }
-
-    private void OpenBenchmarkTaskSource(object sender, RoutedEventArgs e)
-    {
-        if (RunUi.BenchmarkTaskPicker.SelectedItem is not TaskTemplate task
-            || !Uri.TryCreate(task.Source, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps) return;
-        try
-        {
-            using var browser = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri) { UseShellExecute = true });
-        }
-        catch (System.ComponentModel.Win32Exception)
-        {
-            RunUi.BenchmarkSetupError.Visibility = Visibility.Visible;
-            RunUi.BenchmarkSetupError.Text = "No se pudo abrir la fuente en el navegador.";
-        }
-    }
-
     private void SelectCustomEvalMode(object sender, SelectionChangedEventArgs e)
     {
         if (RunUi.CustomEvalAutoPanel is null) return;
@@ -126,7 +92,7 @@ public partial class MainWindow
             HiddenDir = hidden,
             HiddenTests = hidden.Length > 0 ? command : "",
             Candidates = schedule.Select(t => new LabCandidate(
-                t.Option.Provider == ProviderKind.ClaudeCode ? "Claude" : t.Option.Provider.ToString(),
+                t.Option.Provider.CliName(),
                 t.Option.VariantId!, t.Option.EffortRaw, t.Option.QuotaPool,
                 t.WithSkills && t.Slot >= 0 && t.Slot < slotEntries.Length ? slotEntries[t.Slot].Slot.SkillPaths.ToArray() : [])).ToArray(),
         };
@@ -266,9 +232,11 @@ public partial class MainWindow
 
     private void UseBenchmarkPrompt(object sender, RoutedEventArgs e)
     {
-        if (ActiveModalTurnForBenchmark() is { } turn && turn.Text("kind") == "question")
+        if (activeModalPrompt is not { } prompt) return;
+        var turn = SelectedTurn(prompt, out _);
+        if (turn.Text("kind") == "question")
         {
-            var pool = activeModalPrompt?.Pool ?? SelectedChatQuotaPool();
+            var pool = prompt.Pool ?? SelectedChatQuotaPool();
             CloseInteractionDetail(sender, e);
             CaptureBenchmark([turn], "Prompt", pool);
         }

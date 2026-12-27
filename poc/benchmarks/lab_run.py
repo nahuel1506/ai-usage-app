@@ -458,8 +458,10 @@ def attempt(folder, slot, index, binary, progress, quota=lambda _:None, *, usage
             with _profile() as profile:
                 quota("before")
                 try:
+                    billing = []
+
                     def answer(text, seconds):
-                        return provider_answer(candidate, binary, text, seconds, profile=profile, protected=protected)
+                        return provider_answer(candidate, binary, text, seconds, profile=profile, protected=protected, billing=billing)
 
                     options = dict(usage=usage, context=info.get("context",""), review=review,
                                    max_steps=spec.get("maxSteps",60))
@@ -469,6 +471,8 @@ def attempt(folder, slot, index, binary, progress, quota=lambda _:None, *, usage
                                               profile=profile, protected=protected, scratch=Path(tmp), **options)
                     else:
                         metrics = solve(box, prompt, spec["timeout"], answer, progress, **options)
+                        if metrics["tokens"] is not None and len(billing) == metrics["calls"]:
+                            metrics["billing"] = billing
                 finally:
                     quota("after")
             modes = box.get(result)

@@ -5,32 +5,31 @@ namespace QuotaLab.Modules.Benchmarks.Domain;
 /// <summary>One vote per task; costs and scores always describe exactly the same attempts.</summary>
 internal sealed record GeneralRanking(string[] Tasks, GeneralRanking.Row[] Ranked, GeneralRanking.Row[] Pending)
 {
-    internal sealed record Row(LeaderboardEntry Entry, string QuotaScope, string[] MissingTasks,
-        double? MeanDurationMs, double? TotalApiLow, double? TotalApiHigh, double? Total5h, double? TotalWeek)
+    // Fixed membership keeps a newly added challenge from invalidating every existing ranking.
+    internal static IReadOnlyList<string> CoreTasks { get; } =
+        ["native/sql-engine-forensics", "native/paged-btree-aries", "native/fulfillment-replay-v1"];
+
+    internal sealed record Row(string Id, BenchmarkRun[] Runs, string[] MissingTasks, RankingAmounts Amounts)
     {
-        internal string Id => Entry.Key;
-        internal string Label => $"{Entry.Model} · {Entry.Effort}" + (Entry.HasSkills ? $" · {Entry.SkillsLabel}" : "");
-        internal double ScorePct => Entry.ScorePct;
+        internal int Rank { get; init; }
+        internal double ScorePct { get; } = Runs.Average(r => BenchmarkLeaderboardEngine.RunScorePct(r)!.Value);
+        internal string QuotaScope { get; } = Scope(Runs[0]);
     }
 
-    internal static double? Metric(Row row, string axis) => axis switch
-    {
-        "time" => row.MeanDurationMs / 60_000d,
-        "week" => row.TotalWeek,
-        "5h" => row.Total5h,
-        "api" => row.TotalApiLow,
-        _ => null,
-    };
+    private static string Scope(BenchmarkRun run) => BenchmarkProtocol.Fingerprint(run.Attempt.Provider,
+        run.Attempt.ComparisonPlan.ToUpperInvariant(), run.Attempt.Pool, run.AccountKey?.ToLowerInvariant() ?? "");
 
     internal static string ConfigurationId(BenchmarkRun run)
     {
         var a = run.Attempt;
-        return BenchmarkProtocol.Fingerprint(a.Provider, a.ComparisonPlan, a.Pool, run.AccountKey ?? "",
-            run.Origin ?? "", a.Model, run.Protocol?.Variant ?? "", EffortLabel(a.Effort),
-            a.NormalizedSkills, a.SkillsHash ?? "", run.Protocol?.SkillsDigest ?? "");
+        // The same skill bundle may be labelled as an entire group on one machine and a subset on another.
+        var bundle = run.Protocol?.SkillsDigest is { Length: > 0 } digest ? "digest:" + digest
+            : a.SkillsHash is { Length: > 0 } hash ? "hash:" + hash : "label:" + a.NormalizedSkills;
+        return BenchmarkProtocol.Fingerprint(Scope(run), run.Origin ?? "", a.Model, run.Protocol?.Variant ?? "",
+            NormalizeEffortKey(a.Effort), bundle);
     }
 
-    private static (string? Version, int? Tests, string? Method) Revision(BenchmarkRun run) =>
+    internal static (string? Version, int? Tests, string? Method) Revision(BenchmarkRun run) =>
         (run.TaskVersion, run.Evaluation?.Total, run.Evaluation?.Method switch
         {
             "Nativo · tiempo agotado" => "Nativo · tests ocultos",
@@ -41,6 +40,7 @@ internal sealed record GeneralRanking(string[] Tasks, GeneralRanking.Row[] Ranke
     {
         var attempts = runs.Where(r => r.Origin is not (BenchmarkRun.Capture or BenchmarkRun.Imported)
                 && r.TaskVersion != null && r.Protocol?.AuditClean != false
+                && r.RunStatus is null or "" or "Tiempo agotado"
                 && BenchmarkLeaderboardEngine.RunScorePct(r).HasValue)
             .OrderByDescending(r => r.Attempt.Sent).ThenBy(r => r.RunId, StringComparer.Ordinal);
         foreach (var task in attempts.GroupBy(r => r.Task, StringComparer.OrdinalIgnoreCase))
@@ -58,72 +58,63 @@ internal sealed record GeneralRanking(string[] Tasks, GeneralRanking.Row[] Ranke
         }
     }
 
-    internal static GeneralRanking Build(IEnumerable<BenchmarkRun> runs,
-        IReadOnlyDictionary<string, BenchmarkApiCost>? costs = null)
+    // This check needs the whole local journal, before filtering a particular account or task.
+    // A retry replaces the earlier cancellation for that task, slot, round and skill condition.
+    internal static Dictionary<BenchmarkRun, string> Unfinished(IEnumerable<BenchmarkRun> history)
     {
-        var tasks = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var bySetup = new Dictionary<string, List<BenchmarkRun>>();
-        foreach (var run in ComparableRuns(runs))
+        var excluded = new Dictionary<BenchmarkRun, string>(ReferenceEqualityComparer.Instance);
+        var suites = history.Where(r => r.Origin == BenchmarkRun.Suite)
+            .GroupBy(r => r.Trial?.SuiteId is { Length: > 0 } id ? id : r.BatchId);
+        foreach (var suite in suites)
         {
-            tasks.Add(run.Task);
-            var id = ConfigurationId(run);
-            if (!bySetup.TryGetValue(id, out var list)) bySetup[id] = list = [];
-            // ComparableRuns emits one contiguous group per task, newest attempt first per provider.
-            if (list.Count == 0 || !StringComparer.OrdinalIgnoreCase.Equals(list[^1].Task, run.Task))
-                list.Add(run);
+            if (string.IsNullOrWhiteSpace(suite.Key)) continue;
+            var latest = BenchmarkBatch.Latest(suite);
+            if (BenchmarkBatch.IncompleteReason(latest) is { } reason)
+                foreach (var run in suite) excluded[run] = reason;
+            else if (latest.Length != suite.Count())
+                foreach (var prior in suite.Except<BenchmarkRun>(latest, ReferenceEqualityComparer.Instance))
+                    excluded[prior] = "Reemplazada al reanudar";
         }
-        var rows = bySetup.Select(pair => Aggregate(pair.Key, pair.Value, tasks, costs)).ToArray();
-        var ranked = rows.Where(r => r.MissingTasks.Length == 0)
-            .OrderByDescending(r => r.ScorePct).ThenBy(r => r.TotalApiLow ?? double.MaxValue)
-            .ThenBy(r => r.MeanDurationMs ?? double.MaxValue).ThenBy(r => r.Id, StringComparer.Ordinal)
-            .Select((r, i) => r with { Entry = r.Entry with { Rank = i + 1 } }).ToArray();
-        var pending = rows.Where(r => r.MissingTasks.Length > 0)
-            .OrderBy(r => r.MissingTasks.Length).ThenBy(r => r.Label, StringComparer.Ordinal).ToArray();
-        return new([.. tasks], ranked, pending);
+        return excluded;
     }
 
-    private static Row Aggregate(string id, List<BenchmarkRun> runs, HashSet<string> tasks,
-        IReadOnlyDictionary<string, BenchmarkApiCost>? costs)
+    // Both boards use exactly one result per test, with its own measurements. Only the required tests change.
+    internal static GeneralRanking Build(IEnumerable<BenchmarkRun> runs,
+        IReadOnlyDictionary<string, BenchmarkApiCost>? costs = null, string? taskId = null)
     {
-        var entry = BenchmarkLeaderboardEngine.ComputeLeaderboard(runs, "api", 1, costs,
-            new Dictionary<string, WeeklyCalibrationPool>()).Single() with { Key = id, Rank = 0 };
-        var sample = runs[0];
-        var a = sample.Attempt;
-        var scope = BenchmarkProtocol.Fingerprint(a.Provider, a.ComparisonPlan, a.Pool, sample.AccountKey ?? "");
-        var missing = tasks.Except(runs.Select(r => r.Task), StringComparer.OrdinalIgnoreCase).ToArray();
-        if (missing.Length > 0) return new(entry, scope, missing, null, null, null, null, null);
-
-        double? TotalDrop(bool weekly)
+        string[] tasks = string.IsNullOrEmpty(taskId) ? [.. CoreTasks] : [taskId];
+        var comparer = StringComparer.OrdinalIgnoreCase;
+        var bySetup = ComparableRuns(runs.Where(r => tasks.Contains(r.Task, comparer))).GroupBy(ConfigurationId);
+        var ranked = new List<Row>();
+        var pending = new List<Row>();
+        foreach (var group in bySetup)
         {
-            if (!sample.MatchesPlan(a.ComparisonPlan)) return null;
-            double total = 0;
-            foreach (var run in runs)
-            {
-                if (run.Attempt.Measurement(weekly).ObservedDrop is not { } drop) return null;
-                total += drop;
-            }
-            return total;
+            // ComparableRuns is newest-first within a given task and provider.
+            var latest = group.DistinctBy(r => r.Task, comparer).OrderByDescending(r => r.Attempt.Sent).ToArray();
+            var missing = tasks.Except(latest.Select(r => r.Task), comparer).ToArray();
+            if (missing.Length == 0)
+                ranked.Add(new(group.Key, latest, missing, RankingAmounts.Mean(latest, costs)));
+            else
+                pending.Add(new(group.Key, latest, missing, RankingAmounts.Unavailable));
         }
 
-        double? low = null, high = null;
-        if (costs != null && entry.ApiPricedCount == runs.Count)
+        var sorted = ranked.OrderByDescending(r => r.ScorePct)
+            .ThenBy(r => r.Amounts.ApiLow ?? double.MaxValue).ThenBy(r => r.Amounts.DurationMs ?? double.MaxValue)
+            .ThenBy(r => r.Id, StringComparer.Ordinal).ToArray();
+        int rank = 0;
+        for (int i = 0; i < sorted.Length; i++)
         {
-            var prices = runs.Select(r => costs[r.RunId!]).ToArray();
-            if (prices.All(p => p.Low >= 0 && p.High >= p.Low && double.IsFinite(p.High)))
-            {
-                low = prices.Sum(p => p.Low);
-                high = prices.Sum(p => p.High);
-            }
+            if (i == 0 || Math.Abs(sorted[i].ScorePct - sorted[i - 1].ScorePct) > 1e-8) rank = i + 1;
+            sorted[i] = sorted[i] with { Rank = rank };
         }
-        return new(entry, scope, missing,
-            runs.All(r => r.Attempt.DurationMs > 0) ? runs.Average(r => r.Attempt.DurationMs) : null,
-            low, high, TotalDrop(false), TotalDrop(true));
+        return new(tasks, sorted, pending.OrderBy(r => r.MissingTasks.Length)
+            .ThenByDescending(r => r.Runs[0].Attempt.Sent).ThenBy(r => r.Id, StringComparer.Ordinal).ToArray());
     }
 
     internal static (string Id, string Label, double Cost, double Score)[] Frontier(
-        IEnumerable<(string Id, string Label, double Cost, double Score)> points)
+        IEnumerable<(string Id, string Label, double Cost, double Score)> points, int maximum = 100)
     {
-        var ordered = points.Where(p => p.Cost >= 0 && double.IsFinite(p.Cost) && p.Score is >= 0 and <= 100)
+        var ordered = points.Where(p => p.Cost >= 0 && double.IsFinite(p.Cost) && p.Score >= 0 && p.Score <= maximum)
             .OrderBy(p => p.Cost).ThenByDescending(p => p.Score);
         var result = new List<(string Id, string Label, double Cost, double Score)>();
         foreach (var point in ordered)

@@ -1,8 +1,11 @@
 using System.IO;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using QuotaLab.Core.Models;
+using QuotaLab.Presentation.Shared;
+using QuotaLab.Presentation.Views.Activity;
 using QuotaLab.Presentation.Views.Benchmarks;
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Modules.Benchmarks.Storage;
@@ -11,53 +14,107 @@ internal static class GeneralRankingChecks
 {
     internal static void Run()
     {
+        CheckCore();
         CheckOptimization();
-        var first = Trial("SQL", "sol", 1, 1, 10, 2);
-        var latest = Trial("SQL", "sol", 2, 9, 10, 0);
-        var other = Trial("B", "sol", 3, 1, 2, 1);
-        var interrupted = Trial("SQL", "sol", 4, 0, 10, 10) with { RunStatus = BenchmarkRun.Interrupted };
-        var incomplete = Trial("SQL", "astra", 5, 10, 10, 2);
-        var shared = Trial("B", "astra", 6, 2, 2, null);
-        var duplicatePlan = latest with { Attempt = latest.Attempt with { Plan = "Pro" } };
+        CheckComparisonRules();
+        CheckNavigation();
+        CheckLabelsAndMethod();
+        CheckScopeChanges();
+        CheckPending();
+        CheckCompletion();
+        CheckSuite();
+    }
+
+    private const string Sql = "native/sql-engine-forensics";
+    private const string Tree = "native/paged-btree-aries";
+    private const string Reservations = "native/fulfillment-replay-v1";
+
+    private static void CheckCore()
+    {
+        var latest = Trial(Sql, "sol", 3, 9, 10, 0);
+        var previous = Trial(Sql, "sol", 1, 1, 10, 12);
+        var tree = Trial(Tree, "sol", 2, 1, 2, 2);
+        var reservations = Trial(Reservations, "sol", 4, 18, 20, 1);
+        var unrelated = Trial("native/other", "other", 5, 10, 10, 3);
         var prices = new Dictionary<string, BenchmarkApiCost>
         {
-            [latest.RunId!] = new(0.1, 0.2),
-            [other.RunId!] = new(0.3, 0.5),
+            [latest.RunId!] = new(.1, .2), [tree.RunId!] = new(.4, .5), [reservations.RunId!] = new(.4, .5)
         };
-        var board = GeneralRanking.Build([first, latest, interrupted, other, incomplete, duplicatePlan], prices);
-        var sol = board.Ranked.Single();
-        if (sol.ScorePct != 70 || sol.TotalWeek != 1 || sol.Total5h != 1
-            || sol.TotalApiLow != 0.4 || sol.TotalApiHigh != 0.7 || sol.MeanDurationMs != 150000
-            || GeneralRanking.Metric(sol, "time") != 2.5
-            || board.Pending.Length != 2 || board.Pending.Any(p => p.MissingTasks is not ["B"])
-            || board.Pending.Single(p => p.Entry.Model == "sol").QuotaScope == sol.QuotaScope)
-            throw new InvalidOperationException("El ranking mezcló planes, repeticiones o ponderó por cantidad de tests.");
+        var partial = GeneralRanking.Build([previous, latest, tree]);
+        if (partial.Ranked.Length != 0 || partial.Pending.Single().MissingTasks is not [Reservations])
+            throw new InvalidOperationException("Falta Reservas. El ranking general no debe reducir la lista de pruebas al historial disponible.");
+        var result = GeneralRanking.Build([latest, previous, reservations, tree, unrelated], prices);
+        var row = result.Ranked.Single();
+        if (result.Pending.Length != 0 || result.Tasks is not [Sql, Tree, Reservations] ||
+            Math.Abs(row.ScorePct - 230d / 3) > 1e-8 || row.Amounts is not { FiveHours: 1, Weekly: 1, DurationMs: 180000 } ||
+            row.Amounts.ApiLow is not double low || Math.Abs(low - .3) > 1e-8 ||
+            row.Amounts.ApiHigh is not double high || Math.Abs(high - .4) > 1e-8)
+            throw new InvalidOperationException("Cada una de las tres pruebas debe aportar solo su última corrida válida a todos los promedios.");
+    }
 
-        var current = GeneralRanking.Build([incomplete, shared, latest, other], prices);
-        if (current.Ranked[0] is not { ScorePct: 100, Total5h: null, TotalWeek: null, TotalApiLow: null }
-            || current.Ranked[1].Id != sol.Id)
-            throw new InvalidOperationException("Una cuota compartida o tarifa ausente alteró el ranking.");
-
-        var changed = latest with { Evaluation = latest.Evaluation! with { TaskRef = "v2" } };
-        var rejected = Trial("C", "astra", 9, 8, 10, 1) with { Protocol = new("p", "astra", 30, null, false) };
-        var legacy = Trial("D", "astra", 8, 5, 10, 1) with { Evaluation = null };
-        var revised = GeneralRanking.Build([first, changed, other, rejected, legacy], prices);
-        if (revised.Ranked.Single().ScorePct != 70 || revised.Tasks.Length != 2
-            || !GeneralRanking.ComparableRuns([first, changed]).SequenceEqual([changed])
-            || GeneralRanking.Build([]).Ranked.Length != 0)
-            throw new InvalidOperationException("El ranking mezcló revisiones o aceptó una auditoría inválida.");
-
-        var codex = latest with { Protocol = new("codex-v2", "sol", 600, null, true) };
-        var old = first with { Protocol = new("codex-v1", "sol", 600, null, true) };
-        var gemini = incomplete with
+    private static void CheckComparisonRules()
+    {
+        var a = Trial(Sql, "sol", 1, 14, 20, 0);
+        var b = Trial(Sql, "sol", 2, 20, 20, 2);
+        var latest = Trial(Sql, "sol", 3, 18, 20, 1);
+        var other = Trial(Sql, "astra", 4, 19, 20, 4);
+        var invalid = Trial(Sql, "sol", 5, 11, 20, 9);
+        BenchmarkRun[] excluded =
+        [
+            invalid with { RunStatus = BenchmarkRun.Interrupted },
+            invalid with { RunStatus = BenchmarkRun.Running },
+            invalid with { RunStatus = "Error de ejecución" },
+            invalid with { Protocol = new("v1", "model", 30, null, false) },
+            invalid with { Origin = BenchmarkRun.Imported },
+            invalid with { Origin = BenchmarkRun.Capture },
+            invalid with { Evaluation = null },
+        ];
+        var costs = new Dictionary<string, BenchmarkApiCost>
         {
-            Attempt = incomplete.Attempt with { Provider = "Antigravity", Model = "gemini", Pool = "gemini" },
+            [a.RunId!] = new(.8, .9), [b.RunId!] = new(1, 5), [latest.RunId!] = new(.4, 2),
+            [other.RunId!] = new(.4, .1)
+        };
+        var board = GeneralRanking.Build([a, b, latest, other, .. excluded], costs, Sql);
+        if (board.Ranked.Length != 2 || board.Ranked[0].Amounts.ApiLow != null
+            || board.Ranked[1].Runs.Single() != latest || board.Ranked[1].ScorePct != 90
+            || board.Ranked[1].Amounts is not { FiveHours: 1, Weekly: 1, ApiLow: .4, ApiHigh: 2, DurationMs: 180000 })
+            throw new InvalidOperationException("El ranking por prueba debe usar la última corrida válida y su consumo exacto.");
+
+        var secondPlan = latest with { Attempt = latest.Attempt with { Plan = "Pro" } };
+        var secondAccount = latest with { AccountKey = new string('b', 64) };
+        var skills = latest with { Attempt = latest.Attempt with { SkillsHash = "x" } };
+        var effort = latest with { Attempt = latest.Attempt with { Effort = "high" } };
+        var tied = GeneralRanking.Build([a, latest, secondPlan, secondAccount, skills, effort], costs, Sql);
+        if (tied.Ranked.Length != 5 || tied.Ranked.Any(r => r.Rank != 1)
+            || tied.Ranked.Select(r => r.QuotaScope).Distinct().Count() != 3)
+            throw new InvalidOperationException("Los empates comparten puesto sin mezclar cuentas, planes, skills ni esfuerzos.");
+        var renamed = skills with { Attempt = skills.Attempt with { SkillsLabel = "Todas las skills (4)" } };
+        var revised = renamed with { Attempt = renamed.Attempt with { SkillsHash = "version-2" } };
+        if (GeneralRanking.ConfigurationId(skills) != GeneralRanking.ConfigurationId(renamed)
+            || GeneralRanking.ConfigurationId(renamed) == GeneralRanking.ConfigurationId(revised))
+            throw new InvalidOperationException("La identidad de las skills debe seguir su contenido si cambia el nombre del grupo.");
+
+        var changed = b with { Evaluation = b.Evaluation! with { TaskRef = "v2" } };
+        var codex = latest with { Protocol = new("codex-v2", "sol", 600, null, true) };
+        var variant = b with { Protocol = new("codex-v2", "sol-fast", 600, null, true) };
+        var old = a with { Protocol = new("codex-v1", "sol", 600, null, true) };
+        var gemini = other with
+        {
+            Attempt = other.Attempt with { Provider = "Antigravity", Model = "gemini", Pool = "gemini" },
             Protocol = new("agy-v1", "neon", 570, null, true)
         };
-        var crossProvider = GeneralRanking.Build([old, codex, gemini]);
-        if (crossProvider.Ranked.Length != 2 || crossProvider.Ranked.Any(r => r.Entry.Runs.Contains(old))
-            || crossProvider.Ranked[0].QuotaScope == crossProvider.Ranked[1].QuotaScope)
-            throw new InvalidOperationException("Los proveedores deben compartir la prueba y mantener sus cuotas separadas.");
+        var crossProvider = GeneralRanking.Build([old, codex, variant, gemini], taskId: Sql);
+        if (!GeneralRanking.ComparableRuns([a, changed]).SequenceEqual([changed])
+            || crossProvider.Ranked.Length != 3 || crossProvider.Ranked.Any(r => r.Runs.Contains(old))
+            || crossProvider.Ranked.Select(r => r.QuotaScope).Distinct().Count() != 2)
+            throw new InvalidOperationException("Se mezclaron versiones, protocolos, variantes o proveedores.");
+
+        var unknown = latest with { Attempt = latest.Attempt with { Week = BenchmarkReading.Unavailable, DurationMs = 0 } };
+        var shared = Trial(Tree, "sol", 7, 2, 2, null);
+        var mixed = GeneralRanking.Build([latest, shared, Trial(Reservations, "sol", 8, 20, 20, 2)], costs);
+        if (RankingAmounts.From(unknown, costs) is not { FiveHours: 1, Weekly: null, DurationMs: null }
+            || mixed.Ranked.Single().Amounts is not { Weekly: null, FiveHours: null, ApiLow: null, ApiHigh: null, DurationMs: 360000 })
+            throw new InvalidOperationException("Una medición ausente debe invalidar su métrica, sin alterar el resto.");
 
         var frontier = GeneralRanking.Frontier([
             ("a", "", 2, 60), ("b", "", 1, 60), ("c", "", 3, 75),
@@ -65,9 +122,6 @@ internal static class GeneralRankingChecks
         ]);
         if (!frontier.Select(p => p.Id).SequenceEqual(["f", "b", "c", "e"]))
             throw new InvalidOperationException("La frontera omitió un empate eficiente o incluyó un punto dominado.");
-
-        prices[incomplete.RunId!] = new(0.3, 0.4);
-        CheckNavigation([first, latest, incomplete], prices);
     }
 
     private static void CheckOptimization()
@@ -113,29 +167,25 @@ internal static class GeneralRankingChecks
                     || BenchmarkLeaderboardEngine.RunScorePct(partial with { Task = name }) != 8.333333
                     || BenchmarkLeaderboardEngine.RunScorePct(unscored with { Task = name }) != null)
                     throw new InvalidOperationException("Se perdió la precisión de los retos de optimización.");
-            var board = GeneralRanking.Build([saved, sql, unscored, Trial("SQL", "astra", 5, 10, 10, 1)]);
-            if (board.Ranked.Single().ScorePct != 76.625 || board.Pending.Single().MissingTasks is not [id]
+            var board = GeneralRanking.Build([saved, sql, unscored, Trial("SQL", "astra", 5, 10, 10, 1)], taskId: id);
+            if (board.Ranked.Single().ScorePct != 63.25 || board.Pending.Length != 0
                 || BenchmarkLeaderboardEngine.ComputeLeaderboard([saved], "api", 1).Single().ScorePct != 63.25)
                 throw new InvalidOperationException("El ranking ponderó dos veces la calidad o premió una medición ausente.");
 
-            var library = new BenchmarkLibraryView();
-            library.SetTasks([new LibraryTask(new TaskTemplate("SQL", "SQL", "", "", Category: "Datos")),
-                new LibraryTask(new TaskTemplate(id, "Piezas", "", "", Category: "Optimización avanzada"))]);
-            library.History.Update([saved, sql], [saved, sql], [], new Dictionary<string, BenchmarkApiCost>(), 1);
-            library.RankingButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            var library = View([saved, sql]);
+            library.Ranking.Open(id);
             Program.Layout(library, 1024, 660);
-            var filter = Program.Descendants<Button>(library.Results).Single(b => Equals(b.Content, "Optimización avanzada"));
-            filter.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Program.Layout(library, 1024, 660);
-            if (!Program.Descendants<TextBlock>(library.Results).Any(t => t.Text == "63,25 / 100"))
+            var row = library.RankingRows.Children.OfType<Button>().Single();
+            if (!Program.Descendants<TextBlock>(row).Any(t => t.Text == "63,25 / 100")
+                || !Program.Descendants<TextBlock>(library.Results).Any(t => t.Text == "Calidad")
+                || !AutomationProperties.GetName(row).Contains("63,25 / 100"))
                 throw new InvalidOperationException("El ranking de optimización debe excluir la prueba de SQL.");
 
-            var option = new VersusOption("sol", ProviderKind.Codex, "gpt", "GPT", "sol", "low", "Bajo");
-            var snap = VersusEngine.BuildSnapshot(0, option, [saved], id, "Todas");
-            var matrix = VersusEngine.BuildBenchmarkMatrix([snap], true, _ => default);
-            if (matrix[0].Metric != "Calidad" || !matrix[0].Values[0].Contains("63")
-                || matrix[1].Values[0] != "9/12")
-                throw new InvalidOperationException("La comparación confundió calidad y validez.");
+            var historyItem = library.HistoryList.Children.OfType<Button>().Single();
+            if (BenchmarkBatch.Score([saved]) != 63.25 ||
+                !Program.Descendants<TextBlock>(historyItem).Any(t => t.Text.Contains("9/12 válidos")) ||
+                !Program.Descendants<TextBlock>(historyItem).Any(t => t.Text == "63,25 / 100"))
+                throw new InvalidOperationException("El informe y la evidencia deben distinguir calidad de validez.");
 
             BenchmarkStore.ExportCsv([saved], path);
             if (!File.ReadAllLines(path)[1].EndsWith(",63.25", StringComparison.Ordinal)
@@ -145,39 +195,226 @@ internal static class GeneralRankingChecks
         finally { File.Delete(path); }
     }
 
-    private static void CheckNavigation(BenchmarkRun[] runs, Dictionary<string, BenchmarkApiCost> prices)
+    private static BenchmarkLibraryView View(BenchmarkRun[] runs, JournalEntry[]? projects = null)
     {
         var library = new BenchmarkLibraryView();
-        library.SetTasks([new LibraryTask(new TaskTemplate("SQL", "Depuración de SQL", "", ""))]);
-        library.History.Update(runs, runs, [], prices, 1);
-        void Layout() => Program.Layout(library, 1100, 680);
-        IEnumerable<Button> Buttons() => Program.Descendants<Button>(library.Results);
-        void Click(Button button)
+        library.Ranking.SetTasks([new(Sql, "Depuración de SQL", "", ""), new(Tree, "Recuperación de B+Tree", "", ""),
+            new(Reservations, "Reservas y despachos", "", "")]);
+        library.Ranking.History.Update(runs, runs, projects ?? [], new Dictionary<string, BenchmarkApiCost>(), 1);
+        Program.Layout(new ActivityDialogLayer { Children = { library } }, 880, 680);
+        return library;
+    }
+
+    private static void CheckNavigation()
+    {
+        var first = Trial(Sql, "sol", 1, 20, 20, 1);
+        var latest = Trial(Sql, "sol", 2, 19, 20, 0);
+        var outside = Trial("retirada", "sol", 8, 2, 2, 2);
+        var project = new JournalEntry("lab:1", "Proyecto", "Dos copias", DateTimeOffset.UnixEpoch.AddDays(1),
+            "Por revisar · 2 propuestas", [], "IconFolderGeo", "AccentSecondary", "1");
+        var runs = new[] { first, latest, Trial(Tree, "sol", 3, 14, 14, 1), Trial(Reservations, "sol", 4, 31, 32, 2), outside };
+        var view = View(runs, [project]);
+        void Click(Button b) => Program.ClickAndLayout(view, b);
+        Button[] Entries() => view.HistoryList.Children.OfType<Button>().ToArray();
+        if (Entries().Length != 4 || !ReferenceEquals(Entries()[0].Tag, project) || view.ScopePicker.SelectedValue as string != "")
+            throw new InvalidOperationException("El historial general debe mezclar proyectos y corridas por fecha, con paginación.");
+        Click(view.RankingRows.Children.OfType<Button>().Single());
+        var details = Entries();
+        if (!details.Take(3).Select(b => b.Tag).SequenceEqual([runs[3], runs[2], latest])
+            || !AutomationProperties.GetName(details[2]).Contains("5 h 0 %")
+            || !AutomationProperties.GetName(details[0]).Contains("Semanal 2 %"))
+            throw new InvalidOperationException("La selección debe priorizar las tres corridas del ranking y exponer ambas cuotas.");
+        BenchmarkRun? opened = null;
+        view.Ranking.History.RunSelected += run => opened = run;
+        Click(details[2]);
+        if (opened != latest) throw new InvalidOperationException("Debe abrirse la corrida exacta.");
+        Click(view.ClearFilterButton);
+        if (!ReferenceEquals(Entries()[0].Tag, project)) throw new InvalidOperationException("No volvió el historial completo.");
+        view.ScopePicker.SelectedValue = Sql;
+        Program.Layout(view, 480, 740);
+        if (Entries().Length != 2 || !AutomationProperties.GetName(Entries()[1]).Contains("Anterior")
+            || !AutomationProperties.GetName(view.RankingRows.Children.OfType<Button>().Single()).Contains("19 / 20"))
+            throw new InvalidOperationException("El ranking de una prueba debe incluir su historial anterior sin cambiar los aciertos.");
+        view.Ranking.Open("retirada");
+        if (!ReferenceEquals(Entries().Single().Tag, outside) || view.TaskButton.Visibility == Visibility.Visible)
+            throw new InvalidOperationException("Una prueba retirada conserva su historial, sin ofrecer ejecución.");
+        view.Ranking.OpenProjects();
+        string? entry = null;
+        view.Ranking.EntrySelected += id => entry = id;
+        Click(Entries().Single());
+        if (entry != project.Id || view.RankingRows.Children.Count > 0)
+            throw new InvalidOperationException("El proyecto debe abrir sus copias sin sumarse al ranking.");
+    }
+
+    private static void CheckLabelsAndMethod()
+    {
+        var trial = Trial(Sql, "sol", 1, 18, 20, 2);
+        var skills = trial with
         {
-            button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Layout();
+            Trial = new(0, 1, 1, false, SkillNames: ["implementar", "revisar-codigo"]),
+            Attempt = trial.Attempt with { Short = BenchmarkReading.Unavailable, SkillsLabel = "implementar + revisar-codigo" }
+        };
+        var view = View([skills]);
+        var layer = ActivityDialogLayer.For(view);
+        Program.ClickAndLayout(layer, view.MethodButton);
+        var core = Program.Descendants<Button>(layer.CurrentContent!).Where(b => b.Tag is string).ToArray();
+        if (!core.Select(b => b.Tag).SequenceEqual([Sql, Tree, Reservations]))
+            throw new InvalidOperationException("Los criterios deben permitir abrir el ranking de las tres pruebas comunes.");
+        Program.ClickAndLayout(layer, core[0]);
+        var entry = view.HistoryList.Children.OfType<Button>().Single();
+        if (layer.IsOpen || view.ScopePicker.SelectedValue as string != Sql
+            || AutomationProperties.GetName(entry).Contains("5 h")
+            || !Program.Descendants<TextBlock>(view.RankingRows).Any(t => t.Text == "2 skills"))
+            throw new InvalidOperationException("Deben resumirse las skills sin mostrar una ventana de cuota ausente.");
+        var other = skills with
+        {
+            RunId = "other", Trial = skills.Trial! with { SkillNames = ["implementar", "prototipar"] },
+            Attempt = skills.Attempt with { SkillsLabel = "implementar + prototipar" }
+        };
+        var labels = RankingTable.Descriptions(GeneralRanking.Build([skills, other], taskId: Sql).Ranked);
+        if (labels.Values.Distinct().Count() != 2)
+            throw new InvalidOperationException("Dos configuraciones con igual cantidad de skills deben distinguirse por nombre.");
+        var candidate = new LabCandidate("Codex", "sol", "low", "codex", ["revisar-codigo", "implementar"]);
+        var lab = new LabJournalItem("x", "Proyecto", "Tarea", DateTimeOffset.UnixEpoch, "Finalizado", 1, false, false);
+        var blind = new JournalEntry("lab:x", "Proyecto", "", lab.Created, "", [], "IconFolderGeo", "AccentSecondary", "x")
+            { ProjectInfo = lab with { AwaitingReview = true, Blind = true } };
+        var match = blind with { Id = "lab:y", ProjectInfo = lab with { Candidates = [candidate] } };
+        view.Ranking.History.Update([skills, other], [skills, other], [match, blind], new Dictionary<string, BenchmarkApiCost>(), 2);
+        var rows = view.Ranking.History.Rank("").Pending;
+        var filtered = view.Ranking.History.For("", rows.Single(r => r.Runs[0] == skills));
+        if (filtered.Single(e => e.Project != null).Project != match
+            || view.Ranking.History.For("", rows.Single(r => r.Runs[0] == other)).Any(e => e.Project != null))
+            throw new InvalidOperationException("Las pruebas manuales solo corresponden si coinciden modelo, esfuerzo y skills sin romper una evaluación ciega.");
+    }
+
+    private static void CheckScopeChanges()
+    {
+        var a = Trial(Sql, "sol", 1, 18, 20, 0) with { AccountKey = new string('a', 64) };
+        var b = Trial(Sql, "neon", 2, 20, 20, 1) with { AccountKey = new string('b', 64) };
+        var c = Trial(Sql, "astra", 3, 19, 20, 2) with { AccountKey = a.AccountKey };
+        var view = View([a, b, c]);
+        var layer = ActivityDialogLayer.For(view);
+        view.Ranking.Open(Sql);
+        Program.ClickAndLayout(layer, view.ParetoButton);
+        var comparison = Program.Descendants<RankingComparison>(layer.CurrentContent!).Single();
+        comparison.AxisPicker.SelectedValue = "week";
+        Program.Layout(layer, 880, 680);
+        var chart = (GeneralParetoChart)comparison.ChartHost.Child;
+        if (Program.Descendants<Button>(chart).Count() != 1)
+            throw new InvalidOperationException("El gráfico de cuota mezcló dos cuentas del mismo proveedor.");
+        comparison.ModelPicker.SelectedIndex = 1;
+        Program.Layout(layer, 880, 680);
+        chart = (GeneralParetoChart)comparison.ChartHost.Child;
+        if (Program.Descendants<Button>(chart).Count() != 2 || chart.Frontier.Length != 2)
+            throw new InvalidOperationException("No se actualizó la frontera al cambiar de cuenta o se excluyó el consumo cero.");
+        Program.ClickAndLayout(layer, Program.Descendants<Button>(chart).Single(b => Equals(b.Tag, GeneralRanking.ConfigurationId(a))));
+        Program.ClickAndLayout(layer, comparison.HistoryButton);
+        if (layer.IsOpen || !ReferenceEquals(view.HistoryList.Children.OfType<Button>().Single().Tag, a))
+            throw new InvalidOperationException("Ver corridas debe volver al historial de la configuración elegida en Pareto.");
+        view.Ranking.History.Update([a, b, c], [c], [], new Dictionary<string, BenchmarkApiCost>(), 2);
+        if (view.RankingRows.Children.OfType<Button>().Count() != 1 || view.HistoryList.Children.OfType<Button>().Count() != 3)
+            throw new InvalidOperationException("El cambio de cuenta debe conservar el historial y quitar el filtro que ya no corresponde.");
+    }
+
+    private static void CheckPending()
+    {
+        var incomplete = Enumerable.Range(1, 18).Select(i => Trial(i % 2 == 0 ? Sql : Tree, $"modelo {i}", i, 1, 2, 0)).ToArray();
+        var view = View(incomplete);
+        var layer = ActivityDialogLayer.For(view);
+        if (view.RankingRows.Children.OfType<Button>().Any() || view.PendingRows.Children.Count != 1
+            || view.ParetoButton.Visibility != Visibility.Collapsed)
+            throw new InvalidOperationException("Un resultado incompleto no debe inventar un puesto ni ofrecer Pareto.");
+        BenchmarkRun? selected = null;
+        string[] tasks = [];
+        view.Ranking.ConfigurationRequested += (run, missing) => (selected, tasks) = (run, missing);
+        Button Find(string name) => Program.Descendants<Button>(view).Single(b => Equals(b.Content, name));
+        Program.ClickAndLayout(view, Find("Completar 2 pruebas"));
+        if (selected != incomplete[^1] || !tasks.SequenceEqual([Tree, Reservations]))
+            throw new InvalidOperationException("Completar debe conservar el modelo y solicitar solo las pruebas faltantes.");
+        Program.ClickAndLayout(layer, Find("Ver 18 pendientes"));
+        var before = Program.Descendants<Button>(layer.CurrentContent!).Where(b => b.Tag is string).Select(b => b.Tag).ToArray();
+        if (before.Length == 0 || before.Length >= incomplete.Length)
+            throw new InvalidOperationException("Solo deben cargarse los pendientes de la página actual.");
+        Program.ClickAndLayout(layer, Program.Descendants<Button>(layer.CurrentContent!).Single(b => AutomationProperties.GetName(b) == "Siguiente página de pendientes"));
+        var after = Program.Descendants<Button>(layer.CurrentContent!).Where(b => b.Tag is string).Select(b => b.Tag).ToArray();
+        if (after.Length == 0 || after.Intersect(before).Any())
+            throw new InvalidOperationException("Se repitieron las configuraciones pendientes.");
+    }
+
+    private static void CheckCompletion()
+    {
+        var old = Trial(Sql, "sol", 1, 15, 20, 2);
+        var other = Trial(Sql, "astra", 2, 18, 20, 1);
+        var newRun = Trial(Sql, "sol", 3, 19, 20, 0);
+        var view = View([old, other, newRun]);
+        view.Ranking.Open(Sql);
+        view.Ranking.ShowCompleted([newRun]);
+        if (!view.CompletionText.Text.Contains("del puesto 2 al 1"))
+            throw new InvalidOperationException("El cambio de puesto debe referirse a la situación anterior a la tanda.");
+        BenchmarkRun[] report = [];
+        view.Ranking.BatchRequested += batch => report = batch;
+        Program.ClickAndLayout(view, view.ViewBatchButton);
+        if (report.Single() != newRun)
+            throw new InvalidOperationException("El enlace del aviso debe abrir el informe de la tanda exacta.");
+    }
+
+    private static void CheckSuite()
+    {
+        var previous = Trial(Sql, "sol", 1, 15, 20, 1);
+        var first = Trial(Sql, "sol", 2, 19, 20, 2) with
+        {
+            BatchId = "a", Trial = new(0, 1, 1, false, "suite", SuiteSize: 2)
+        };
+        var stopped = Trial(Tree, "sol", 3, 0, 14, null) with
+        {
+            BatchId = "b", Trial = new(0, 1, 1, false, "suite", SuiteSize: 2), RunStatus = "Cancelado"
+        };
+        var resumed = stopped with { RunId = "retry", RunStatus = null, Attempt = stopped.Attempt with { Sent = stopped.Attempt.Sent.AddMinutes(1) } };
+        if (BenchmarkBatch.Score([first, first with { Evaluation = first.Evaluation! with { Total = 21 } }]) != null)
+            throw new InvalidOperationException("No se deben promediar dos revisiones incompatibles de la misma prueba.");
+        var view = View([first, previous]);
+        view.Ranking.Open(Sql);
+        void Verify(bool completed)
+        {
+            if ((view.Ranking.StatusFor(first) == "En el ranking") != completed || (view.Ranking.StatusFor(previous) == "En el ranking") == completed)
+                throw new InvalidOperationException("La tanda interrumpida o retomada alteró la corrida que determina el puesto.");
         }
-        Layout();
-        Click(library.RankingButton);
-        var initialChart = Program.Descendants<GeneralParetoChart>(library.Results).Single();
-        if (!System.Windows.Automation.AutomationProperties.GetName(initialChart).Contains("semanal"))
-            throw new InvalidOperationException("El gráfico debe priorizar la cuota si hay mediciones comparables.");
-        Click(Buttons().Single(b => Equals(b.Content, "Tiempo")));
-        var chart = Program.Descendants<GeneralParetoChart>(library.Results).Single();
-        Click(Program.Descendants<Button>(chart).First());
-        Click(Buttons().First(b => b.Content is Grid));
-        Click(Buttons().Single(b => b.Content is TextBlock t && t.Text.StartsWith("Depuración de SQL")));
-        if (!Buttons().Any(b => Equals(b.Content, "Nueva corrida")))
-            throw new InvalidOperationException("La fila del ranking no abrió el detalle de la prueba.");
-        var headings = Program.Descendants<TextBlock>(library.Results).Select(t => t.Text).ToArray();
-        if (!headings.Contains("Uso 5 h") || !headings.Contains("Uso semanal") || !headings.Contains("0 %"))
-            throw new InvalidOperationException("El historial debe mostrar ambas ventanas y conservar las mediciones de cero.");
-        Click(library.BackButton);
-        if (library.Results.Content is not GeneralRankingView)
-            throw new InvalidOperationException("Se perdió el ranking de origen.");
-        Click(library.BackButton);
-        if (library.CatalogScroll.Visibility != Visibility.Visible)
-            throw new InvalidOperationException("No se pudo volver a la biblioteca.");
+        Verify(false);
+        view.Ranking.History.Update([first, stopped, previous], [first, previous], [], new Dictionary<string, BenchmarkApiCost>(), 1);
+        Verify(false);
+        view.Ranking.History.Update([first, resumed, stopped, previous], [first, previous], [], new Dictionary<string, BenchmarkApiCost>(), 1);
+        Verify(true);
+        foreach (var selected in new[] { first, stopped, resumed })
+        {
+            var report = BenchmarkBatch.ForAttempt(selected, [first, stopped, resumed, previous]);
+            if (report.Length != 2 || !report.Contains(resumed) || report.Contains(stopped) || BenchmarkBatch.Score(report) == null)
+                throw new InvalidOperationException("Reanudar debe sustituir solo el intento cancelado en el informe.");
+        }
+        if (view.Ranking.History.For(Tree, null).Length != 2)
+            throw new InvalidOperationException("Los intentos reemplazados deben seguir en el historial.");
+        view.Ranking.ShowCompleted([first, resumed]);
+        view.Ranking.History.Update([], [], [], new Dictionary<string, BenchmarkApiCost>(), 2);
+        if (view.Completion.Visibility != Visibility.Collapsed)
+            throw new InvalidOperationException("Al borrar el historial quedó un enlace al resultado eliminado.");
+        var reportView = new BenchmarkBatchReport();
+        reportView.Show([first], new Dictionary<string, BenchmarkApiCost>());
+        if (!reportView.Metadata.Text.Contains("1 de 2") || reportView.RepeatButton.Visibility != Visibility.Collapsed)
+            throw new InvalidOperationException("El informe incompleto debe indicar lo pendiente sin repetir una tanda parcial.");
+        reportView.Clear();
+        if (reportView.Runs.Length != 0 || reportView.Models.Children.Count != 0 || reportView.AccountTotals.Children.Count != 0)
+            throw new InvalidOperationException("El informe conservó datos del historial eliminado.");
+        var legacy = first with { Trial = null };
+        var interrupted = stopped with { Trial = null, BatchId = "a", RunStatus = BenchmarkRun.Interrupted };
+        view.Ranking.History.Update([legacy, interrupted], [legacy, interrupted], [], new Dictionary<string, BenchmarkApiCost>(), 1);
+        if (view.Ranking.StatusFor(legacy) != "Tanda detenida")
+            throw new InvalidOperationException("Se puntuó una tanda histórica interrumpida de manera explícita.");
+        view.Ranking.History.Update([legacy], [legacy], [], new Dictionary<string, BenchmarkApiCost>(), 1);
+        if (view.Ranking.StatusFor(legacy with { }) != "En el ranking")
+            throw new InvalidOperationException("Una prueba histórica sin tamaño de tanda sigue siendo válida si no hay indicios de interrupción.");
+        var unknown = legacy with { RunId = null };
+        var oldStop = unknown with { RunStatus = BenchmarkRun.Interrupted, Attempt = previous.Attempt };
+        if (!GeneralRanking.Unfinished([unknown, oldStop]).ContainsKey(unknown))
+            throw new InvalidOperationException("Sin la identidad de ronda y modelo no se puede asumir que se reanudó una tanda detenida.");
     }
 
     private static BenchmarkRun Trial(string task, string model, int minute, int score, int total, double? drop)

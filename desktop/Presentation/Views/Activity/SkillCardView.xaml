@@ -1,0 +1,103 @@
+<UserControl x:Class="QuotaLab.Presentation.Views.Activity.SkillCardView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:act="clr-namespace:QuotaLab.Presentation.Views.Activity"
+             Foreground="{DynamicResource TextPrimary}" AutomationProperties.Name="Ficha de la skill">
+    <UserControl.Resources>
+        <Style x:Key="Mark" TargetType="Path">
+            <Setter Property="Width" Value="16"/>
+            <Setter Property="Height" Value="16"/>
+            <Setter Property="Stroke" Value="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"/>
+            <Setter Property="StrokeThickness" Value="1.45"/>
+            <Setter Property="StrokeLineJoin" Value="Round"/>
+            <Setter Property="StrokeStartLineCap" Value="Round"/>
+            <Setter Property="StrokeEndLineCap" Value="Round"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+        </Style>
+        <Style x:Key="TabLink" TargetType="Button" BasedOn="{StaticResource MutedReadingLink}">
+            <Setter Property="MinHeight" Value="38"/>
+            <Setter Property="Margin" Value="0,0,22,-1"/>
+            <Setter Property="BorderThickness" Value="0,0,0,2"/>
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Style.Triggers>
+                <Trigger Property="Tag" Value="selected">
+                    <Setter Property="Foreground" Value="{DynamicResource AccentPrimary}"/>
+                    <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimary}"/>
+                    <Setter Property="FontWeight" Value="SemiBold"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
+    </UserControl.Resources>
+    <DockPanel LastChildFill="True" Margin="-2,-3,-2,-13">
+        <DockPanel DockPanel.Dock="Top" LastChildFill="False" Margin="0,0,-6,10">
+            <Button x:Name="Back" Style="{StaticResource MutedReadingLink}" Height="32" AutomationProperties.Name="Volver a Skills usadas">
+                <StackPanel Orientation="Horizontal">
+                    <Path Style="{StaticResource Mark}" Data="{StaticResource IconArrowLeftGeo}"/>
+                    <TextBlock Text="Skills usadas"/>
+                </StackPanel>
+            </Button>
+            <Button x:Name="Close" Style="{StaticResource MutedReadingLink}" DockPanel.Dock="Right" HorizontalContentAlignment="Center"
+                    Width="32" Height="32" AutomationProperties.Name="Cerrar">
+                <Path Style="{StaticResource Mark}" Data="{StaticResource IconWinCloseGeo}" Margin="0"/>
+            </Button>
+        </DockPanel>
+        <Border DockPanel.Dock="Bottom" Padding="0,9,0,0" Margin="0,12,0,0"
+                BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0">
+            <DockPanel>
+                <Button x:Name="Filter" Style="{StaticResource ReadingLink}" DockPanel.Dock="Right"
+                        Foreground="{DynamicResource AccentPrimary}" FontWeight="SemiBold" Height="32" Margin="12,0,0,0">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Style="{StaticResource Mark}" Data="{StaticResource IconFilterGeo}"/>
+                        <TextBlock x:Name="FilterLabel" Text="Ver en Chats"/>
+                        <Path Style="{StaticResource Mark}" Data="{StaticResource IconArrowLeftGeo}" Margin="6,0,0,0"
+                              RenderTransformOrigin=".5,.5">
+                            <Path.RenderTransform><RotateTransform Angle="180"/></Path.RenderTransform>
+                        </Path>
+                    </StackPanel>
+                </Button>
+                <Path x:Name="ScopeIcon" Style="{StaticResource Mark}" Data="{StaticResource IconFolderGeo}"
+                      Stroke="{DynamicResource TextMuted}"/>
+                <DockPanel HorizontalAlignment="Left">
+                    <TextBlock x:Name="Period" DockPanel.Dock="Right" Style="{StaticResource Meta}" VerticalAlignment="Center"/>
+                    <TextBlock x:Name="Scope" Style="{StaticResource Meta}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                </DockPanel>
+            </DockPanel>
+        </Border>
+        <StackPanel DockPanel.Dock="Top">
+            <DockPanel>
+                <Path Style="{StaticResource Mark}" Data="{StaticResource IconBoltGeo}" Stroke="{DynamicResource AccentPrimary}"
+                      Stretch="Uniform" Width="18" Height="18" Margin="0,0,8,0"/>
+                <TextBlock x:Name="SkillName" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            </DockPanel>
+            <TextBlock x:Name="Description" Foreground="{DynamicResource TextMuted}" FontSize="13" TextWrapping="Wrap"
+                       Margin="0,5,0,0" LineHeight="18" Visibility="Collapsed"/>
+            <Border Margin="0,10,0,0" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,0,1">
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="ActivityTab" Style="{StaticResource TabLink}" AutomationProperties.Name="Actividad" Tag="selected">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource Mark}" Data="{StaticResource IconChatGeo}"/>
+                            <TextBlock Text="Actividad"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="DocumentTab" Style="{StaticResource TabLink}" AutomationProperties.Name="SKILL.md">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource Mark}" Data="{StaticResource IconTaskGeo}"/>
+                            <TextBlock Text="SKILL.md"/>
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+            </Border>
+        </StackPanel>
+        <Grid>
+            <ScrollViewer x:Name="ActivityBody" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel>
+                    <WrapPanel x:Name="Stats" Margin="0,13,0,7"/>
+                    <ContentControl x:Name="Distribution" HorizontalContentAlignment="Stretch" Margin="0,0,0,7"/>
+                    <StackPanel x:Name="Events"/>
+                    <StackPanel x:Name="Pager" Orientation="Horizontal" HorizontalAlignment="Right"/>
+                </StackPanel>
+            </ScrollViewer>
+            <act:SkillDocumentView x:Name="DocumentBody" Visibility="Collapsed" Margin="0,15,0,4"/>
+        </Grid>
+    </DockPanel>
+</UserControl>

@@ -20,63 +20,86 @@ Aplicación de escritorio **local-first** para Windows que monitorea en vivo el 
   - **Sincronización automática cada 24 h** del catálogo público de precios en segundo plano, con tarifas oficiales fechadas como base prioritaria.
 ## Vistas de la aplicación
 
-- **Resumen** reúne los saldos disponibles y sus reinicios por cuenta y grupo. Seleccioná una fila para ver las lecturas de las últimas 5 horas y de los últimos 7 días. En las cuentas «Solo semanal», la gráfica semanal ocupa todo el ancho. Las flechas recorren cada gráfica por separado. **Mayor caída** señala el mayor descenso medido y permite abrir el período en **Chats** cuando se conoce su origen. Al pasar por un saldo podés consultar la estimación de prompts restantes.
-- **Chats** abre la bitácora de la cuenta. El panel lateral reúne tus proyectos y chats. Desde **Todos los proyectos** podés ver el consumo de la cuenta y cómo se reparte entre proyectos, modelos y niveles de esfuerzo.
+- **Resumen** muestra los saldos y reinicios por cuenta y grupo. Elegí una fila para ver sus gráficas de las últimas 5 horas y los últimos 7 días. Si solo hay una cuota, su gráfica ocupa todo el ancho. Pasá el puntero por un saldo para ver cuántos prompts podrían quedar. Cuando hay una baja entre dos lecturas comparables, **Ver actividad** abre ese tramo en Chats. **Chats recientes** permite comparar el consumo del último prompt con el total de cada chat en el mismo período.
+- **Mi plan** se abre arriba a la derecha de **Resumen**. Podés editar el abono, comparar otro plan y revisar el equivalente API de los últimos 30 días. **Cobertura de precios** indica cuántas llamadas se pudieron calcular. Para simular una tarea, ingresá un costo en dólares o elegí **Usar el último prompt**. Se muestran el consumo estimado y, con una lectura vigente, el saldo que quedaría en cada cuota.
+- **Chats** abre la bitácora de la cuenta. En **Todos los proyectos** o en un proyecto, alterná entre **Vista rápida** y **Actividad por chat**. La segunda alinea el saldo con las barras de actividad. Elegí una caída, usá las flechas para recorrer los tramos o acercate a uno y abrí sus prompts. La coincidencia horaria por sí sola no permite atribuir una baja a un chat.
 - **Consumo estimado** se identifica con ≈. Cuando varios prompts comparten una baja de cuota, QuotaLab usa los tokens y el modelo de cada llamada para repartirla. El detalle del prompt muestra el método y la validación disponible. El historial se recalcula al cargarlo y la estimación queda separada de lo medido. [Cómo se calcula](MEASUREMENT_METHODOLOGY.md#reparto-estimado-de-cuota-compartida).
-- **Benchmarks** abre la **Biblioteca** por categorías. Elegí el nombre para preparar la prueba o la cantidad de corridas para ver sus resultados. **Crear prueba** permite escribir una consigna desde cero. **Usar mi proyecto** trabaja con copias independientes. **Ranking** compara las configuraciones evaluadas. En **Resumen → Mi plan** podés ver el equivalente API de los últimos 30 días y cuántas llamadas tienen precio.
+- **Benchmarks** tiene dos vistas. **Probar modelos** permite elegir los modelos, el esfuerzo, las skills y las pruebas del catálogo o de tu propio proyecto. **Resultados** reúne el ranking y el historial que explica cada puesto.
+- **Minivista** abre una ventana flotante con los saldos del grupo elegido y el consumo del último prompt, sin mostrar su texto ni el nombre del chat. Arrastrá cualquier borde o esquina para cambiar el tamaño. La vista completa y la compacta recuerdan sus tamaños por separado. Usá el nombre de la cuenta para cambiar de grupo. Podés fijarla sobre otras ventanas o compactarla para ver solo los saldos. Si hay datos de ambas cuotas, el último prompt prioriza la de 5 horas. Hacé clic en el prompt para abrirlo o pulsá Esc para volver a donde estabas.
 - Abrí **Configuración** desde la barra lateral o con **Ctrl + ,**. El diálogo se cierra con la X, con **Esc** o haciendo clic afuera. En **General** elegí la paleta, el modo oscuro y los avisos. **Agentes** reúne las instalaciones y herramientas. En **Datos** podés buscar versiones, exportar un respaldo y elegir qué historial limpiar.
 
-En **Todos los proyectos**, elegí una ventana de 5 h o una semana según tu plan. El período vigente lleva un punto y la leyenda **En curso**. El subrayado indica el período que estás consultando. Las flechas recorren el historial y podés invertir el orden de las fechas.
+En **Configuración → Agentes** se muestran la última lectura de cuota, la disponibilidad del historial y qué proporción de las llamadas de los últimos 30 días tiene equivalente API. Seleccioná un agente para ver los modelos, las razones de los datos faltantes y las opciones de conexión. **Actualizar tarifas** renueva el catálogo de precios. Cada agente incorpora el cambio en su próxima lectura, incluso si está en pausa y lo reanudás más tarde.
 
-El gráfico representa el 100 % de la cuota e incluye el saldo sin usar. La tabla muestra cinco proyectos por página, agrupa el consumo de las demás páginas y separa el uso sin atribuir. Hacé clic en una fila o en su segmento para abrir el proyecto. En **Modelos y esfuerzo**, la cuota por prompt es la mediana de las mediciones completas y la duración media se calcula solo cuando se registró el tiempo. Al abrir una fila podés comparar sus mediciones con los últimos 30 días del mismo modelo y esfuerzo en la cuenta, el proyecto o el chat que elegiste.
+En **Benchmarks**, usá **Actualizar modelos** para volver a consultar los proveedores. En **Mi proyecto** se llama **Actualizar modelos y skills**. La primera lectura sirve de referencia. Las siguientes indican qué modelos aparecieron y de dónde salió el dato. Si un nombre solo figura en una lista de precios, el acceso sigue sin confirmar.
 
-Al elegir un **proyecto**, la misma franja muestra cuánto consumió en cada período de la cuenta. El centro del gráfico indica la cuota del proyecto. Cada fila muestra el último prompt del chat en ese período, la hora o fecha, las mediciones completas y el consumo atribuido. Elegí la fila o su segmento para abrir el chat en ese mismo período. **Resto de la cuenta** reúne los otros proyectos, los benchmarks y el uso sin atribuir. Podés consultar el detalle desde el centro del gráfico.
+En **Todos los proyectos**, en un **proyecto** y dentro de un **chat** se muestra un período a la vez. Si el plan tiene ambos límites podés alternar entre **5 h** y **Semanal**. Hacé clic en la fecha para consultar períodos anteriores con su consumo. **Histórico** identifica una ventana cerrada. Usá **Volver al actual** para regresar al período en curso.
+
+En **Todos los proyectos**, el selector muestra el uso de la cuenta. Para el período actual usa la última lectura y para cada período cerrado, el mayor consumo registrado. Dentro de un proyecto o chat muestra la parte atribuida a ese proyecto o chat, con **≈** si incluye estimaciones. La suma de los proyectos puede ser menor que el consumo de la cuenta cuando falta información para repartirlo. **Reinicio anticipado** indica que se observó el paso a cero antes de lo previsto, con un nuevo vencimiento y lecturas cercanas a ambos lados del cambio. La hora es local.
+
+En **Todos los proyectos** y dentro de un **proyecto**, arriba ves el chat más reciente y su último prompt. El consumo del prompt ya está incluido en el total del chat. Usá las flechas para recorrer la actividad reciente o abrí el mensaje para ver su detalle. Ordenar la tabla de reparto conserva la cronología de este recorrido.
+
+El centro del círculo muestra el consumo de la cuenta, del proyecto o del chat que estás viendo. En el reparto por proyecto o chat, podés abrir un sector de color o la fila correspondiente. En un proyecto o chat, el gris intermedio representa el resto del uso de la cuenta. Cuando hay una lectura de la cuenta, el tramo más claro muestra lo disponible o lo que quedó sin usar al cierre. **≈** indica que el total incluye estimaciones. El ícono de información aclara cómo se calculó el consumo.
 
 En **Chats**, elegí el agente en la barra principal. A su derecha se abre **Proyectos**, con el buscador y las carpetas de ese agente. Usá la flecha de una carpeta para ver sus chats o hacé clic en un nombre para abrir su actividad. La cabecera indica tu ubicación.
 
+En cada lectura completa, QuotaLab verifica las carpetas locales de Codex, Antigravity y Claude Code. Si faltan todas las carpetas de un proyecto, sus chats pasan a **Proyectos anteriores** y siguen apareciendo en la búsqueda y en los períodos donde hubo consumo. Al restaurar la carpeta, el proyecto vuelve a la lista principal. Usá **Consultar** para actualizarla en el momento. Las rutas remotas, los discos desconectados y los errores de permisos quedan fuera de esta clasificación.
+
 Podés plegar la barra principal para ganar espacio. El directorio permanece abierto mientras estás en Chats. **Ctrl + K** te lleva al buscador de Chats desde cualquier sección. Podés fijar un chat con el pin y usar **Alt + ←**, **Alt + →** y **Alt + ↑** para volver, avanzar y subir un nivel.
 
-Dentro de un **chat**, elegí un período en la franja superior o usá **Todo el historial** para consultar todas las fechas. La lista muestra seis prompts por página, con el modelo, el esfuerzo, la duración y, cuando hay lecturas, el estado de medición y la cuota del período elegido. Usá la lupa para buscar por mensaje, modelo o esfuerzo. Hacé clic en una fila o presioná Enter para consultar las cuotas disponibles, la duración, las llamadas, el contexto máximo, la caché y el equivalente API del prompt. Podés recorrer los demás prompts sin cerrar el detalle.
+Dentro de un **chat**, el círculo separa el último prompt de los anteriores cuando hay datos suficientes. Si un único prompt explica todo el consumo del período, el porcentaje figura una sola vez en el círculo.
 
-**Modelos y esfuerzo** agrupa todos los prompts del período o del historial que elegiste, aunque busques un mensaje o cambies de página. La duración media usa los tiempos registrados. La mediana de cuota por prompt solo incluye mediciones completas.
+**Cuota acumulada** muestra el consumo por hora en las ventanas de 5 h y en el primer día de la semana de la cuenta. Después agrupa por día. Pasá el puntero o usá el teclado para consultar un punto. El símbolo **≈** aparece a partir de la primera estimación. Cuando el acumulado ya alcanzó el total del círculo, se muestra cuántos prompts hubo en ese tramo. Seleccioná un punto para ver esos mensajes. **Prompts anteriores** muestra el modelo, el esfuerzo, la duración y la cuota si está disponible. Los logos distinguen OpenAI, Gemini y Claude. Los controles violetas indican el esfuerzo y el cronómetro marca la duración. Podés ampliar la tabla, buscar por texto, modelo o esfuerzo y abrir **Todo el historial** para consultar otras fechas.
 
-Debajo de **Modelos y esfuerzo**, **Skills usadas** cuenta una vez cada skill por prompt, incluidas las de agentes vinculados. En **Todos los proyectos** muestra en cuántos proyectos se usó cada una. Dentro de un proyecto muestra en cuántos chats. Si el agente carece de lecturas de cuota se usa la actividad de calendario disponible de los últimos 30 días.
+Hacé clic en el último prompt o en una fila para consultar las cuotas disponibles, la duración, las llamadas, el contexto máximo, la caché y el equivalente API. Recorré los mensajes con ← y → o con las flechas al pie. En ese mismo pie, **Datos técnicos** amplía la ventana y **Ver resumen** la devuelve al tamaño compacto. Desde ambas vistas, Esc, la × o un clic afuera te devuelven a la pantalla de origen.
 
-Elegí una skill para seguirla desde un proyecto hasta los prompts donde se cargó. El listado y los modelos del directorio se recalculan con esos prompts. La cuota y el equivalente API corresponden a los prompts completos y pueden aparecer en varias skills. La cabecera y la tabla de skills conservan los totales del período. Al cambiar de ventana en el directorio, el filtro se conserva si hay coincidencias.
+En los tres niveles de Chats podés ver **Modelos y esfuerzo**, **Skills usadas** y **Tokens y API** al mismo tiempo. El título o su flecha abren el detalle en una ventana centrada. Usá **Esc**, la **×** o un clic fuera para cerrarla. Los resúmenes tienen en cuenta todo el período o el historial que elegiste, aunque busques un mensaje o cambies de página.
 
-Dentro del chat, el filtro afecta solo a la lista de prompts. También podés buscar por nombre de skill con la lupa. El inspector muestra hora, nombre y origen. Usá la × para quitar el filtro o cambiá de período.
+En **Modelos y esfuerzo** podés abrir una fila para comparar sus mediciones con los últimos 30 días. La duración media usa los tiempos registrados. La mediana de cuota por prompt solo incluye mediciones completas. **Tokens y API** desglosa el costo de referencia según los datos disponibles.
+
+Cuando Codex registra el modo **Persistente** de Astra, aparece junto al modelo, también en el historial. En **Datos técnicos → Llamadas** podés consultar el esfuerzo de cada llamada, incluso cuando un agente delegado usa uno distinto.
+
+**Skills usadas** cuenta una vez cada skill por prompt, incluidas las de agentes vinculados. En **Todos los proyectos** muestra en cuántos proyectos se usó cada una. Dentro de un proyecto muestra en cuántos chats. Si el agente carece de lecturas de cuota se usa la actividad de calendario disponible de los últimos 30 días.
+
+Tocá el nombre de una skill en el resumen o en la lista ampliada para abrir su ficha. **Actividad** muestra primero el uso más reciente. Podés desplegar cada prompt para leer los mensajes disponibles. **SKILL.md** muestra el archivo instalado actualmente, que puede haber cambiado desde el uso registrado. Si hay varias copias distintas, elegí la que querés leer. La actividad sigue disponible aunque el archivo ya no esté.
+
+Usá **Ver en Chats** para filtrar por esa skill. El listado y los modelos del directorio se recalculan con esos prompts. La cuota y el equivalente API corresponden a los prompts completos y pueden aparecer en varias skills. La cabecera y la tabla de skills conservan los totales del período. Al cambiar de ventana en el directorio, el filtro se conserva si hay coincidencias.
+
+Dentro del chat, el filtro afecta solo a la lista de prompts. También podés buscar por nombre de skill con la lupa. Usá la × para quitar el filtro o cambiá de período.
+
+En el detalle de un prompt, tocá una skill del resumen o de **Cronología** para abrirla en **Datos técnicos → Skills**. Cuando hay registros, esta pestaña muestra la hora, el origen y cómo se detectó cada skill del turno completo. Tocá su fila para leer o plegar la versión instalada de **SKILL.md** en la misma ventana.
 
 **Por vos** indica un pedido explícito asociado a una carga. **Agente** es una inferencia cuando el historial permite detectar la carga sin un pedido explícito. **Sin definir** indica que falta contexto. El lector busca invocaciones, instrucciones cargadas o lecturas de archivos de skills instaladas. Las menciones por sí solas quedan fuera. Puede faltar una skill reutilizada de un turno anterior o una carga sin evidencia en el registro. La detección tampoco demuestra que se haya seguido cada instrucción de la skill.
 
 ### Cómo interpretar el consumo
 
-En **Chats**, *Sin aislar* muestra cuánto consumo ya figuraba en la primera lectura y qué parte se midió entre varios turnos. Si faltan lecturas o un turno cruza un reinicio, QuotaLab lo señala sin repartir el consumo entre los chats.
+En **Chats**, abrí el total para ver cómo se calculó. Si todo el consumo es estimado, aparece un único porcentaje con ≈ y una explicación. Cuando hay lecturas directas y estimaciones, ambas partes figuran debajo del total. **Sin atribuir** es lo que queda del uso de la cuenta después de descontar proyectos y benchmarks. Puede incluir actividad anterior a la primera lectura o tramos compartidos sin datos suficientes. **Disponible en la cuenta** indica el saldo actual. En períodos cerrados se muestra **Sin usar al cierre**.
 
 En **Benchmarks → Importar y exportar**, los JSON detallados que recibiste se consultan en **Importados**. **Locales** conserva tus pruebas y capturas de chats o prompts. Solo las pruebas ejecutadas por QuotaLab con una cuenta identificable suman consumo de benchmarks en esa cuenta. Los registros anteriores sin origen verificable siguen disponibles para consultar.
 
 En **Resumen**, el error por prompt compara la baja típica que se habría estimado con lo que se midió después. [Cómo se calculan las mediciones](MEASUREMENT_METHODOLOGY.md)
 
-### Revisar y repetir una prueba
+### Probar modelos
 
-Cada tarea de la **Biblioteca** muestra su último resultado y el consumo registrado. El **Historial** reúne las corridas locales, capturas y proyectos. En ventanas anchas aparece a la derecha. En ventanas angostas, pulsá **Historial** o usá el buscador para verlo en la misma página. Buscá por tarea, modelo, proveedor o proyecto. Una sola corrida abre directamente la evidencia. Cuando hay varias, elegí la que quieras revisar en la comparación. Los saldos anterior y posterior se muestran cuando ambas lecturas son comparables y se excluyen de las exportaciones.
+1. En **Benchmarks → Probar modelos**, marcá los esfuerzos que querés probar en cada modelo. Los agentes muestran su saldo disponible de 5 horas y semanal cuando tienen esas ventanas.
+2. En **Biblioteca**, marcá las pruebas por categoría. Abrí la flecha de una prueba para consultar sus criterios. La búsqueda mantiene tu selección. **Elegidas** muestra también las pruebas que quedan fuera de la búsqueda al borrar el texto.
+3. En **Skills → Elegir**, podés armar un conjunto común y activar **Probar también sin skills**. Para usar conjuntos diferentes, elegí **Personalizar por modelo**. Para repetir una misma configuración, aumentá las rondas.
+4. Revisá la cantidad de corridas al pie. Dos modelos, tres pruebas y una ronda generan seis corridas. Con y sin skills se ejecutan doce. El botón junto a **Iniciar prueba** permite ajustar las rondas, los límites de tiempo y la pausa por cuota.
 
-**Repetir con cambios** recupera el modelo, las skills, las rondas y los límites de una prueba del catálogo en su pantalla de preparación. Se propone ejecutar en serie para aislar la cuota. Si cambió el catálogo o las skills difieren de las anteriores, aparece un aviso antes de ejecutar.
+El seguimiento muestra cada modelo con la prueba que está ejecutando. Al detener una tanda del catálogo podés reanudarla o descartar lo pendiente. Las corridas guardadas quedan en tu historial. Si cerraste la app durante la ejecución, QuotaLab revisa los resultados registrados antes de volver a gastar cuota.
 
-### Ranking y eficiencia
+### Resultados y ranking
 
-En **Benchmarks → Biblioteca**, elegí una tarea para preparar una corrida. **Preparar lote** permite marcar varias tareas y ejecuta todas las seleccionadas, incluso las que quedan fuera de una búsqueda. Podés revisar la selección borrando la búsqueda y activando **Solo marcadas**. Una lista vacía deja la ejecución deshabilitada.
+En **Benchmarks → Resultados**, elegí **General** o una prueba en el selector. El ranking general compara la última corrida válida de cada configuración en tres pruebas de igual peso. Son Depuración de SQL, Recuperación de B+Tree y Reservas y despachos. **Completar** prepara solo las que faltan para que esa configuración entre al ranking. El ranking individual usa la última corrida comparable de la prueba elegida.
 
-Elegí **Reservas y despachos** para probar asignación de inventario, eventos fuera de orden y recuperación tras una interrupción. Es un reto propio de Python con 32 pruebas ocultas de igual peso. Su etiqueta de dificultad es una hipótesis. El selector muestra cuántos criterios quedaron sin resolver en las últimas corridas comparables y avisa si todas pasaron.
-
-Para probar con y sin skills, elegí las skills del modelo y marcá **Probar también sin skills**. Con dos esfuerzos y una ronda se generan cuatro resultados. Para repetir la misma configuración, aumentá las rondas.
-
-**Ranking → Mis resultados** toma la última corrida evaluada de cada configuración para cada tarea comparable. Cada tarea pesa lo mismo. Las configuraciones incompletas aparecen debajo, con las pruebas que faltan. Podés limitar la comparación a una categoría. Las capturas, las importaciones y las elecciones manuales de proyectos quedan fuera del ranking personal.
-
-La tabla muestra el puntaje y el consumo de 5 horas y semanal. Seleccioná una fila para ver también el tiempo medio y el costo API estimado. El gráfico prioriza la cuota semanal y luego la de 5 horas cuando hay datos comparables. La frontera de Pareto relaciona el puntaje con el tiempo, el costo API estimado o las cuotas. Arriba a la izquierda se obtiene más puntaje con menos recursos. Las cuotas requieren mediciones completas del mismo grupo. El eje API usa el extremo inferior de cada rango estimado. La tabla conserva las configuraciones que carecen de datos para un eje.
+- Seleccioná un modelo para ver primero las corridas que justifican su puesto y luego sus intentos anteriores. **Usar configuración** recupera ese modelo, esfuerzo y conjunto de skills. **Todos los modelos** quita el filtro.
+- **Costo y aciertos** o **Costo y calidad** abre la frontera de Pareto cuando hay al menos dos configuraciones clasificadas. Podés comparar por equivalente API, tiempo o cuota. Las cuotas requieren lecturas comparables del mismo proveedor, cuenta, plan y grupo. Una raya indica que falta la medición.
+- Desde una corrida podés revisar la evidencia y abrir su tanda. El informe reúne las pruebas por modelo y muestra el consumo total. El ranking general muestra promedios por prueba. [Cómo se calcula](MEASUREMENT_METHODOLOGY.md#ranking-general-y-por-tarea).
+- **Repetir con cambios** prepara la selección, las rondas y el límite de una tanda terminada. Si falta un modelo o cambió el conjunto de skills, revisá la selección antes de ejecutar.
+- **Mis proyectos** reúne las copias, sus pruebas y tus evaluaciones. Los proyectos, las capturas y los resultados importados quedan fuera del ranking personal.
 
 ### HARD-51 en Docker local
 
-En **Benchmarks → Biblioteca → HARD-51**, buscá un repositorio y elegí un caso. Para empezar, probá **NodeBB · Limpieza de imágenes de portada y perfil** con un modelo y una ronda. Para combinar casos usá **Preparar lote**, buscá HARD-51 y marcá las tareas. «Todas las nativas» excluye estos casos. Cada modelo, variante y ronda consume cuota por separado.
+En **Benchmarks → Probar modelos → Biblioteca**, buscá HARD-51 o el nombre del repositorio y marcá uno o más casos. Para empezar, probá **NodeBB · Limpieza de imágenes de portada y perfil** con un modelo y una ronda. Cada combinación consume cuota por separado.
 
 Necesitás Python 3, Docker disponible en el PATH con motor local Linux x86-64, la CLI del proveedor con sesión iniciada y acceso a GitHub y GHCR. Cada contenedor tiene un límite de 4 GiB y una CPU. La primera descarga de NodeBB es de unos 828 MiB comprimidos. El tamaño de la imagen cambia según el caso y Docker reutiliza las capas que ya tiene. Reservá espacio adicional para descomprimirlas. Las descargas y la verificación de integridad se hacen antes de la medición inicial.
 
@@ -98,26 +121,29 @@ El puntaje de estas tareas representa calidad. En las demás pruebas automática
 
 ### Comparar con otras instalaciones
 
-1. Ejecutá una tarea en **Benchmarks → Biblioteca**. Para que los resultados se puedan comparar, usen la misma versión de QuotaLab, tarea, método, plan, grupo de cuota, versión de la herramienta, límite de tiempo y selección de skills. Pueden variar modelo y esfuerzo.
-2. Entrá en **Benchmarks → Ranking → Comunidad → Preparar mi aporte**. Revisá las corridas compatibles de tus perfiles activos y elegí **Guardar archivo**. Por defecto se prepara una tarea con todas sus corridas aptas, incluso las fallidas con puntaje. Podés elegir otra o incluir todas si caben en el archivo. Vos decidís a quién enviárselo.
-3. En la otra instalación, usá **Benchmarks → Ranking → Comunidad → Importar aporte**. Revisá cuántas corridas se agregarían y confirmá. En **Aportes recibidos** podés quitar las de una instalación. Reimportar el mismo archivo no suma repeticiones.
+1. Ejecutá una tarea en **Benchmarks → Probar modelos → Biblioteca**. Para que los resultados se puedan comparar, usen la misma versión de QuotaLab, tarea, método, plan, grupo de cuota, versión de la herramienta, límite de tiempo y selección de skills. Pueden variar modelo y esfuerzo.
+2. Entrá en **Benchmarks → Resultados → Comunidad → Preparar mi aporte**. Revisá las corridas compatibles de tus perfiles activos y elegí **Guardar archivo**. Por defecto se prepara una tarea con todas sus corridas aptas, incluso las fallidas con puntaje. Podés elegir otra o incluir todas si caben en el archivo. Vos decidís a quién enviárselo.
+3. En la otra instalación, usá **Benchmarks → Resultados → Comunidad → Importar aporte**. Revisá cuántas corridas se agregarían y confirmá. En **Aportes recibidos** podés quitar las de una instalación. Reimportar el mismo archivo no suma repeticiones.
 4. Elegí una tarea y, si hay varios grupos, las condiciones que querés comparar. **Incluir mis pruebas** incorpora tus resultados a la media. La línea **Yo** muestra tu puntaje para esa configuración. Desmarcá la opción para ver solo aportes recibidos.
 
 El intercambio es local y voluntario. Los archivos no están firmados. El identificador seudónimo distingue instalaciones, no acredita personas. Los resultados previos sin protocolo, el Laboratorio y los JSON detallados de **Importar y exportar** quedan fuera de Comunidad. Revisá [qué se comparte](SECURITY.md) y [cómo se calcula la clasificación](MEASUREMENT_METHODOLOGY.md#comparación-entre-instalaciones).
 
 ## Laboratorio de proyectos
 
-En **Benchmarks → Usar mi proyecto**, elegí la carpeta y escribí una consigna común. Cada fila tiene su modelo, esfuerzo y skills y trabaja en una copia independiente. Podés preparar hasta ocho propuestas, incluso con el mismo modelo. Por defecto se toma el último commit de Git. Elegí **Archivos actuales** para incluir trabajo sin confirmar o usar una carpeta sin Git. Podés guardar la configuración como plantilla. En **Reutilizar criterios** podés guardar solo los nombres y pesos de la evaluación o recuperar los de una plantilla sin cambiar el proyecto ni los modelos.
+En **Benchmarks → Probar modelos → Mi proyecto**, elegí la carpeta y escribí una consigna común. Usá el mismo selector de modelos, esfuerzos y skills que en la biblioteca. Podés preparar hasta ocho propuestas, incluso con el mismo modelo. Cada variante trabaja en una copia independiente. Por defecto se toma el último commit de Git. Elegí **Archivos actuales** para incluir trabajo sin confirmar o usar una carpeta sin Git. Podés guardar la configuración como plantilla. En **Reutilizar criterios** podés guardar solo los nombres y pesos de la evaluación o recuperar los de una plantilla sin cambiar el proyecto ni los modelos.
 
-1. Elegí **Modificar copia** o **Solo informe**. Para comparar cambios se usa una base común, con una copia aislada por propuesta. En **Aislamiento de los modelos** se comprueba la imagen Linux de Docker. Para editar archivos necesita Python 3 y tar. La aplicación del proyecto se puede levantar después en tu propio entorno.
-2. Al terminar, compará la respuesta, las mediciones y los archivos de cada propuesta. **Guardar y abrir copias** abre la carpeta común. **Abrir carpeta** lleva directo a la propuesta elegida y prepara las copias si todavía no existen. Quedan en subcarpetas A, B y las demás letras disponibles en el destino elegido para las copias. Para un proyecto completo, levantá cada copia con el procedimiento habitual del proyecto. Si una propuesta entrega un solo HTML, **Ver página** lo abre en Edge con un perfil temporal. Registrá qué probaste en **Mi evaluación**. El modo a ciegas muestra el uso por letra y revela los modelos al guardar el voto.
+1. Elegí **Probar yo** para evaluar el resultado manualmente o **Ejecutar tests** para indicar un comando en Docker. En los ajustes de la prueba podés seleccionar **Solo informe** si querés revisar el código sin pedir cambios.
+2. Al terminar, tocá **Probar** en la fila de un modelo o **Comparar copias** para revisar dos entregas juntas. **Abrir copias** lleva a la carpeta común. Si todavía no se crearon, usá **Guardar copias**. Cada propuesta queda en una subcarpeta con su letra. Podés levantarla con el procedimiento habitual del proyecto. Para una entrega de un único HTML, **Ver página** abre la copia en Edge con un perfil temporal.
+3. Si activaste **Ocultar modelos hasta votar**, los modelos y las mediciones se revelan cuando guardás tu evaluación. Las propuestas de proyecto quedan en el historial, fuera del ranking de pruebas automáticas.
 
-Si configurás **Verificación opcional en Docker**, el laboratorio ejecuta solo los comandos que indiques. La imagen tiene que incluir los runtimes y las dependencias de esos comandos.
+**Equiv. API** usa los detalles de entrada, caché y salida disponibles para cada propuesta. Si la ejecución solo guardó el total de tokens, se muestra ese dato. El equivalente usa precios de referencia en USD y puede aparecer como un rango.
+
+Si configurás **Ejecutar tests**, el laboratorio ejecuta solo los comandos que indiques. La imagen tiene que incluir los runtimes y las dependencias de esos comandos.
 
 - Si el proyecto usa npm, **Preparar paquetes de npm** admite un `package-lock.json` v2 o v3 en la raíz, con paquetes públicos fijados por SHA-512. Descarga esos archivos antes del intento y ejecuta la instalación sin red ni scripts de instalación. Para otras herramientas, prepará una imagen de confianza con sus dependencias. Usá el campo de preparación para datos descartables y servicios locales. Los servicios de una misma propuesta comparten contenedor y se comunican por loopback.
 - Activá solo las comprobaciones útiles. Los comandos parten de `/lab`. Para pruebas ocultas elegí una carpeta externa y apuntá a `_hidden_eval`, por ejemplo `python3 -m unittest discover -s _hidden_eval -v`. Antes de consumir cuota se prueban sobre la copia inicial las comprobaciones y la vista previa solicitadas. Un caso que falla sirve para comparar una reparación. Si faltan pruebas ejecutables, corregí el comando o desactivá esa verificación.
 - Con un comando de vista previa y puerto definidos, **Comparar capturas** toma la página inicial de cada copia en el mismo tamaño. Podés desplazarlas juntas o superponerlas con un deslizador. La imagen Linux debe incluir Firefox o Chromium capaz de ejecutarse sin privilegios. La imagen habitual de Node carece de navegador. **Comparar en Edge** abre ventanas independientes de escritorio, tablet o móvil. Los tamaños cambian el ancho de la ventana. La vista previa utiliza HTTP local, sin WebSockets, cookies de la aplicación, servicios externos ni credenciales de producción. Una nueva vista empieza con datos nuevos. Se cierra al salir o al cabo de una hora.
-Podés elegir una propuesta, declarar un empate o guardar observaciones en **Mi evaluación**. El total de archivos de cada propuesta abre sus cambios completos frente a la base. Los criterios con pesos se activan por separado. Después de votar a ciegas también podés continuar desde una entrega, exportar un parche o crear un repositorio independiente con ramas `base` y `proposal`.
+Podés elegir una propuesta, declarar un empate o guardar observaciones en **Tu evaluación**. El total de archivos de cada propuesta abre sus cambios completos frente a la base. Los criterios con pesos se activan por separado. Después de votar a ciegas también podés continuar desde una entrega, exportar un parche o crear un repositorio independiente con ramas `base` y `proposal`.
 
 El modo **Controlado** permite comparar proveedores con las mismas herramientas. Cada paso pide una respuesta y el modelo puede entregar junto con el último comando. Si todos los participantes son de Codex, **Sesión de Codex** conserva el contexto en una sesión efímera por propuesta y cuenta operaciones sobre la copia. El límite es de 1 a 240 pasos u operaciones, con 60 por defecto, además del tiempo elegido. No compares estos conteos entre modalidades.
 
@@ -125,7 +151,7 @@ Consultá [cómo interpretar pruebas y tiempos](MEASUREMENT_METHODOLOGY.md#verif
 
 ## Abrir en Windows
 
-Para Windows 10 u 11, descargá el portable para [Windows x64](https://github.com/nahuel1506/ai-usage-app/releases/latest/download/QuotaLab-win-x64.exe) o [Windows ARM64](https://github.com/nahuel1506/ai-usage-app/releases/latest/download/QuotaLab-win-arm64.exe). El ejecutable incluye .NET, Node.js y los colectores. Detecta los agentes instalados y muestra los que podés usar. Si instalás otro agente después, usá **Consultar uso** para detectarlo.
+Para Windows 10 u 11, descargá el portable para [Windows x64](https://github.com/nahuel1506/ai-usage-app/releases/latest/download/QuotaLab-win-x64.exe). El ejecutable incluye .NET, Node.js y los colectores. Detecta los agentes instalados y muestra los que podés usar. Si instalás otro agente después, usá **Consultar uso** para detectarlo.
 
 Si usás Antigravity y falta `agy`, en **Resumen** aparece **Instalar lector de cuota**. QuotaLab descarga el ejecutable oficial de Google y verifica su firma. Usá **Iniciar sesión** si la herramienta requiere acceso a tu cuenta. Las pruebas de benchmarks pueden requerir Python o Docker, según la tarea.
 
@@ -150,13 +176,13 @@ Ejecuta las pruebas unitarias, compila la app en Release y actualiza `Abrir Quot
 .\build.ps1 release 1.1.0    # o especificando la versión exacta
 ```
 
-Compila el portable de Windows x64 en una carpeta temporal, valida su tamaño (límite 512 MiB del actualizador / 2 GiB de GitHub Releases), publica la [release en GitHub](https://github.com/nahuel1506/ai-usage-app/releases) con su SHA-256 y limpia los temporales. Agregá `-Runtime all` para incluir también ARM64 o `-Local` para probar los ejecutables antes de publicarlos.
+Compila el portable de Windows x64 en una carpeta temporal, valida su tamaño (límite 512 MiB del actualizador / 2 GiB de GitHub Releases), publica la [release en GitHub](https://github.com/nahuel1506/ai-usage-app/releases) con su SHA-256 y limpia los temporales. Agregá `-Local` para probar el ejecutable antes de publicarlo.
 
 Las pruebas de interfaz requieren Windows y el SDK de .NET 10. Usan datos ficticios y no inician los agentes.
 
 ```powershell
-node --test poc/activity-windows.test.mjs poc/analysis-scopes.test.mjs poc/model-history.test.mjs poc/measurements.test.mjs poc/poc.test.mjs poc/antigravity.test.mjs poc/claude.test.mjs poc/pricing.test.mjs poc/architecture.test.mjs poc/skill-usage.test.mjs
-python -B -m unittest -v poc/test_benchmarks.py poc/test_optimization.py poc/test_lab_snapshot.py poc/test_laboratory.py poc/test_lab_preview.py
+node --test "poc/*.test.mjs"
+python -B -m unittest discover -s poc -p "test_*.py" -v
 dotnet run --project tests/QuotaLab.UiChecks -c Release
 ```
 
@@ -164,28 +190,19 @@ Para incluir las pruebas reales de contenedores, usá una imagen local de confia
 
 Para medir el rendimiento local, usá la misma máquina y la misma configuración Release en ambas versiones.
 
-- `dotnet run --project tests/QuotaLab.UiChecks -c Release -- --profile` informa duración, CPU, bytes asignados y memoria del proceso al construir la ventana, visitar Benchmarks y volver a entrar. Usa una carpeta temporal sin mostrar la ventana. El tiempo medido excluye la compilación, el dibujo inicial en pantalla y la conexión a cuentas. Compará las medianas de varias ejecuciones en procesos independientes.
+- `dotnet run --project tests/QuotaLab.UiChecks -c Release -- --profile` informa duración, CPU, bytes asignados y memoria del proceso al construir la ventana, visitar Benchmarks, volver a entrar y operar sobre períodos y prompts de Chats. Chats incluye 144 períodos y diez cambios de orden sobre 1.200 prompts. También mide la apertura del historial de una skill entre 6.000 prompts y la actualización del árbol de 12.000 chats con un proyecto abierto. Esas dos mediciones excluyen la preparación de los datos. Usa una carpeta temporal sin mostrar la ventana. El tiempo medido excluye la compilación, el dibujo inicial en pantalla y la conexión a cuentas. Compará las medianas de varias ejecuciones en procesos independientes.
 - Con `QUOTALAB_PROFILE_CHECKS=1` las pruebas habituales también miden los pedidos a la vista previa, las consultas sobre 1.200 corridas, la lectura de un índice de 16.000 sesiones y el redibujado de tres proveedores con 500 muestras cada uno. Los tiempos son diagnósticos y no condicionan el resultado de las pruebas.
 
 ## Estructura del proyecto
 
-```text
-├── build.ps1                    # Tests + compilación + publicación de Releases en GitHub
-├── config/                      # Configuración compartida y definiciones de benchmarks
-├── desktop/                     # App de escritorio WPF (.NET 10) con fronteras verificadas
-│   ├── Core/                    # Núcleo puro (configuración, modelos, formateo, JSON)
-│   ├── Modules/                 # Dominios aislados (Collection, Analytics, Pricing, Benchmarks, Updates)
-│   └── Presentation/            # Vistas modulares, gráficas vectoriales y 12 temas (6 paletas × claro/oscuro)
-└── poc/                         # Colectores pasivos, motor analítico (Node.js 24) y runner de benchmarks (Python)
-    ├── providers/               # Adaptadores aislados para Codex, Antigravity y Claude Code
-    ├── analytics/               # Tarifas oficiales, sincronización 24h, analítica y alertas de desperdicio
-    ├── benchmarks/              # Runner nativo, aislamiento anti-trampa, tareas Frontier/Extreme y evaluadores
-    └── *.test.mjs               # Suite de pruebas unitarias y de arquitectura
-```
+- Los [adaptadores de proveedores](poc/providers/) leen las fuentes de cada agente. El [colector común](poc/shared/) coordina las lecturas y el [motor de análisis](poc/analytics/) calcula consumos y costos.
+- La [aplicación de escritorio](desktop/) separa la lógica de negocio de las vistas WPF para poder probarla sin abrir la interfaz.
+- Los [ejecutores de benchmarks](poc/benchmarks/) corren las pruebas en procesos independientes. Las definiciones de pruebas y las tarifas están en [config](config/).
+
+Las [pruebas de arquitectura](poc/architecture.test.mjs) verifican qué módulos pueden depender entre sí. Para ejecutarlas por separado, usá `node --test poc/architecture.test.mjs`.
 
 ## Documentación técnica
 
-- [Arquitectura del sistema](ARCHITECTURE.md)
 - [Metodología de medición y precios API](MEASUREMENT_METHODOLOGY.md)
 - [Seguridad y privacidad](SECURITY.md)
 - [Guía CLI de colectores y pruebas](poc/README.md)

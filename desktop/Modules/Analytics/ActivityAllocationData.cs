@@ -1,9 +1,9 @@
 using System.Text.Json;
 using QuotaLab.Core.Json;
+using QuotaLab.Core.Models;
 
 namespace QuotaLab.Modules.Analytics;
 
-internal enum ActivityReading { Complete, Partial, Shared, Missing, Inactive }
 internal sealed record ActivityWeekShare(DateTimeOffset? Reset, double? Usage);
 
 /// <summary>The selected scope changes the figures, never the account total or its allocation.</summary>
@@ -14,7 +14,6 @@ internal sealed record ActivityAllocationData(
     internal double? Balance => Account is { } used ? Math.Clamp(100 - used, 0, 100) : null;
     // Unassigned already excludes benchmark usage. Estimates partition that remainder,
     // never increase the account reading or displace a measured turn.
-    internal double? MeasuredAccount => Account is { } used ? Math.Max(0, Math.Round(used - Unassigned - Benchmarks, 6)) : null;
     internal double EstimatedAccount => Math.Clamp(Estimated ?? 0, 0, Unassigned);
     internal double RemainingAfterEstimates => Math.Round(Unassigned - EstimatedAccount, 6);
 

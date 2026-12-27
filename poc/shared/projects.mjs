@@ -1,7 +1,60 @@
 
 import { createHmac } from 'node:crypto';
-import { readFile } from 'node:fs/promises';
-import { win32 } from 'node:path';
+import { readFile, stat } from 'node:fs/promises';
+import { normalize, parse, win32 } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { mapConcurrent } from './async.mjs';
+
+// A comparison key (projectPath) is not a filesystem path. Keep native paths
+// private to the collector and never probe UNC shares or foreign workspaces.
+function localFolder(value) {
+  if (typeof value !== 'string') return null;
+  if (/^file:/i.test(value)) {
+    try { value = fileURLToPath(value); } catch { return null; }
+  }
+  if (process.platform === 'win32') {
+    if (value.startsWith('\\\\?\\')) value = value.slice(4);
+    if (!/^[a-z]:[\\/]/i.test(value)) return null;
+  } else if (!value.startsWith('/') || /^\/(?:\/|[a-z]:\/)/i.test(value)) return null;
+  return normalize(value);
+}
+
+export function trackProjectRoot(roots, reference, value) {
+  if (!roots.has(reference)) roots.set(reference, new Set());
+  // An unknown root prevents declaring an entire multi-root project missing.
+  roots.get(reference).add(localFolder(value));
+}
+
+// Membership and usage survive a missing folder. Refresh even for a warm
+// session cache, without mutating the catalog or rereading conversation logs.
+export async function refreshProjectFolders(history, roots) {
+  if (!roots?.size) return history;
+  const paths = new Set();
+  for (const folders of roots.values()) {
+    if (!folders.has(null)) for (const path of folders) paths.add(path);
+  }
+  const missing = new Set();
+  const volumes = new Map();
+  await mapConcurrent([...paths], 8, async path => {
+    try {
+      if (!(await stat(path)).isDirectory()) missing.add(path);
+    } catch (error) {
+      if (error.code !== 'ENOENT' && error.code !== 'ENOTDIR') return;
+      const volume = parse(path).root;
+      if (!volumes.has(volume)) volumes.set(volume, stat(volume).then(s => s.isDirectory(), () => false));
+      if (await volumes.get(volume)) missing.add(path);
+    }
+  });
+  if (!missing.size) return history;
+  const occupied = new Set(history.sessionCatalog.map(s => s.projectReference));
+  const projects = [];
+  for (const project of history.projects) {
+    const folders = roots.get(project.reference);
+    if (!folders?.size || ![...folders].every(path => missing.has(path))) projects.push(project);
+    else if (occupied.has(project.reference)) projects.push({ ...project, folderMissing: true });
+  }
+  return { ...history, projects };
+}
 
 export function projectPath(value) {
   if (typeof value !== 'string') return null;
@@ -27,20 +80,24 @@ function entries(value) {
   return Array.isArray(value) ? value.slice(0, 100).filter(item => item && typeof item === 'object') : [];
 }
 
-export function prepareProjectIndex(raw, salt, folders = {}) {
+export function prepareProjectIndex(raw, salt, folders = {}, previous = null) {
   const projects = new Map();
   const roots = [];
+  const projectRoots = new Map();
   for (const item of raw.projects) {
     if (typeof item.id !== 'string' || typeof item.name !== 'string' || !item.name.trim()) continue;
     const reference = createHmac('sha256', salt).update('project/' + item.id).digest('hex').slice(0, 16);
     projects.set(item.id, { reference, name: item.name.trim().slice(0, 120) });
     for (const root of item.roots ?? []) {
+      trackProjectRoot(projectRoots, reference, root.path);
       const path = projectPath(root.path);
       if (path) roots.push({ path, reference });
     }
   }
-  const threads = new Map();
-  const files = new Set();
+  // A partial thread page must not freeze a complete project/list. Keep
+  // verified chats of this account, but resolve them against today's IDs.
+  const threads = new Map(raw.partial ? previous?.threads : undefined);
+  const files = new Set(raw.partial ? previous?.files : undefined);
   for (const item of raw.threads) {
     if (typeof item.id !== 'string') continue;
     const updatedAt = Number.isFinite(item.updatedAt) && item.updatedAt > 0 && item.updatedAt < 253402300800
@@ -63,9 +120,10 @@ export function prepareProjectIndex(raw, salt, folders = {}) {
     if (!path || groups.has(path) || typeof group.name !== 'string' || !group.name.trim()) continue;
     const reference = createHmac('sha256', salt).update('local-project/' + path).digest('hex').slice(0, 16);
     groups.set(path, { path, reference });
+    trackProjectRoot(projectRoots, reference, group.root);
     projectList.push({ reference, name: group.name.trim().slice(0, 120), local: true });
   }
-  return { projects, projectList, roots, aliases, groups: [...groups.values()], threads, files };
+  return { projects, projectList, projectRoots, roots, aliases, groups: [...groups.values()], threads, files };
 }
 
 export function sessionProject(index, thread, recordedCwd) {

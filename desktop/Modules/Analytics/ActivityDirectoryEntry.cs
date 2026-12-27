@@ -6,91 +6,83 @@ namespace QuotaLab.Modules.Analytics;
 
 // Totals are derived from the selected window before ordering or paging the directory.
 internal sealed record ActivityDirectoryEntry(
-    JsonElement Source, string? Id, string Title, string? LatestChat, int Chats, JsonElement[] Items,
-    int Prompts, int Complete, DateTimeOffset? Last, string? Preview, string[] Models,
-    double? Measured, double Estimated, ActivityReading Reading,
-    double? Cost, bool PartialCost, long? Tokens, bool PartialTokens)
+    JsonElement Source, string? Id, string Title, int Chats, ActivityMoment[] Moments,
+    int Prompts, double? Measured, double Estimated, ActivityReading Reading, string? SelectedSkill = null)
 {
     internal double? Total => Estimated > 0 ? Measured.GetValueOrDefault() + Estimated : Measured;
-    internal SkillUsage[] Skills { get; init; } = [];
+    internal bool IsOnlyPrompt(double? value) => Prompts == 1 && Total is { } total &&
+        value is { } amount && Math.Abs(total - amount) < .005;
+    internal ActivityMoment? Latest { get; } = Moments.Where(m => m.At.HasValue).MaxBy(m => m.At);
+    internal DateTimeOffset? Last => Latest?.At;
+    internal string? LatestChat => Latest?.Title;
+    internal string? Preview => Latest?.Preview;
+    internal UsageTotals Usage { get; } = UsageTotals.Sum(Moments.Select(m => m.Usage), Prompts > Moments.Length);
+    internal int Complete { get; } = Moments.Count(m => m.Quota.Reading == ActivityReading.Complete);
+    internal string[] Models { get; } = Moments.Select(m => m.Model).OfType<string>()
+        .Where(model => model is not ("" or "—")).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+    internal SkillUsage[] Skills { get; } = SkillUsage.Rank(Moments.SelectMany(m => m.Skills));
     internal int SkillCount => Skills.Length;
-    internal int WithSkills { get; init; }
-    internal string SkillOrigin { get; init; } = "";
+    internal int WithSkills { get; } = Moments.Count(m => m.Skills.Length > 0);
+    internal string SkillOrigin => Skills.FirstOrDefault(s =>
+        s.Name.Equals(SelectedSkill, StringComparison.OrdinalIgnoreCase))?.OriginLabel ?? "";
 
-    internal static ActivityDirectoryEntry From(JsonElement source, bool chat, bool weekly, string? selectedSkill = null)
+    internal static ActivityDirectoryEntry From(JsonElement source, bool chat, bool weekly)
     {
         var chats = chat ? [source] : source.Rows("chats").ToArray();
-        var items = new List<JsonElement>();
-        var models = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var metric = weekly ? "dropWeek" : "drop5h";
-        var status = weekly ? "statusWeek" : "status5h";
-        var estimate = weekly ? "estimatedWeekPp" : "estimated5hPp";
-        var measured = selectedSkill is null ? source.Number(metric) : null;
-        var estimated = selectedSkill is null ? source.Number(estimate) ?? 0 : 0;
-        var skills = new List<PromptSkill>();
-        int withSkills = 0, matchingChats = 0;
-        var shared = false;
-        string? latestChat = null, preview = null;
-        DateTimeOffset? last = null;
-        double? cost = null;
-        long? tokens = null;
-        var complete = 0;
-        bool partialCost = false, partialTokens = false;
-        foreach (var conversation in chats)
-        {
-            var before = items.Count;
-            foreach (var item in conversation.Rows("items"))
-            {
-                var used = SkillUsage.Read(item, null);
-                if (selectedSkill is not null && !used.Any(s => s.Name.Equals(selectedSkill, StringComparison.OrdinalIgnoreCase))) continue;
-                if (used.Length > 0) withSkills++;
-                skills.AddRange(used);
-                items.Add(item);
-                if (item.Text("model") is { Length: > 0 } model && model != "—") models.Add(model);
-                var reading = item.Text(status);
-                var delta = item.Number(metric);
-                if (reading == "observed" && delta.HasValue) complete++;
-                if (selectedSkill is not null)
-                {
-                    // A shared account delta cannot be attributed to an individual prompt.
-                    if (reading is "observed" or "partial" && delta is >= 0 and var value)
-                        measured = (measured ?? 0) + value;
-                    else if (item.Number(estimate) is > 0 and var share) estimated += share;
-                    shared |= reading == "shared";
-                }
-                var time = item.Date("at");
-                if (items.Count == 1 || time.HasValue && (last is null || time > last))
-                {
-                    last = time;
-                    latestChat = conversation.Text("title");
-                    preview = item.Text("preview");
-                }
-                var price = ApiPriceCoverage.Read(item);
-                if (price.Usd is >= 0 and var usd) cost = (cost ?? 0) + usd;
-                else partialCost = true;
-                partialCost |= price.IsPartial;
-                var samples = item.Count("tokenSamples");
-                if (item.Count("tokens") is >= 0 and var amount && samples != 0)
-                    tokens = (tokens ?? 0) + amount;
-                else partialTokens = true;
-                if (samples < item.Count("steps")) partialTokens = true;
-            }
-            if (items.Count > before) matchingChats++;
-        }
-        var count = selectedSkill is null ? (int)Math.Max(items.Count, source.Count("prompts") ?? 0) : items.Count;
-        var state = selectedSkill is null ? ActivityAllocationData.ScopeState(source, chat, weekly, measured)
-            : measured.HasValue ? (complete == count ? ActivityReading.Complete : ActivityReading.Partial)
-            : shared ? ActivityReading.Shared : ActivityReading.Missing;
-        var ranked = SkillUsage.Rank(skills);
+        var moments = chats.SelectMany((c, index) =>
+            c.Rows("items").Select(item => new ActivityMoment(item, c, index, weekly))).ToArray();
+        return FromReport(source, chat, weekly, chats.Length, moments);
+    }
+
+    // Reuse the same slices for the recent chat, including any active filter.
+    internal ActivityDirectoryEntry ChatFor(ActivityMoment prompt)
+    {
+        var moments = Chats == 1 ? Moments : Moments.Where(m => m.ChatIndex == prompt.ChatIndex).ToArray();
+        return SelectedSkill is null ? FromReport(prompt.Chat, true, prompt.Weekly, 1, moments)
+            : FromMatches(prompt.Chat, prompt.Session, prompt.Title, moments, SelectedSkill);
+    }
+
+    internal ActivityDirectoryEntry? ForSkill(string name)
+    {
+        if (!Skills.Any(s => s.Name.Equals(name, StringComparison.OrdinalIgnoreCase))) return null;
+        var matches = Moments.Where(m => SkillUsage.Find(m.Skills, name) is not null).ToArray();
+        return FromMatches(Source, Id, Title, matches, name);
+    }
+
+    // Full totals come from the report even when a legacy report omits some of its prompts.
+    private static ActivityDirectoryEntry FromReport(JsonElement source, bool chat, bool weekly,
+        int chatCount, ActivityMoment[] moments)
+    {
+        var measured = source.Number(weekly ? "dropWeek" : "drop5h");
+        var estimated = source.Number(weekly ? "estimatedWeekPp" : "estimated5hPp") ?? 0;
         return new(source, chat ? source.Text("session") : source.Text("projectReference") ?? source.Text("project"),
             (chat ? source.Text("title") ?? "Chat local" : source.Text("project") ?? "Sin proyecto").ReplaceLineEndings(" "),
-            latestChat, selectedSkill is null ? chats.Length : matchingChats, items.ToArray(), count, complete, last, preview, models.ToArray(),
-            measured, estimated, state,
-            cost, cost.HasValue && (partialCost || count > items.Count),
-            tokens, tokens.HasValue && (partialTokens || count > items.Count))
+            chatCount, moments, (int)Math.Max(moments.Length, source.Count("prompts") ?? 0),
+            measured, estimated, ActivityAllocationData.ScopeState(source, chat, weekly, measured));
+    }
+
+    // A filter can use only the selected prompts, never the source's aggregate.
+    private static ActivityDirectoryEntry FromMatches(JsonElement source, string? id, string title,
+        ActivityMoment[] moments, string skill)
+    {
+        double? measured = null;
+        double estimated = 0;
+        var complete = true;
+        var shared = false;
+        var chats = 0;
+        var previous = -1;
+        foreach (var moment in moments)
         {
-            Skills = ranked, WithSkills = withSkills,
-            SkillOrigin = ranked.FirstOrDefault(s => s.Name.Equals(selectedSkill, StringComparison.OrdinalIgnoreCase))?.OriginLabel ?? ""
-        };
+            // Moments are grouped by conversation before sorting the chronological strip.
+            if (previous != moment.ChatIndex) chats++;
+            previous = moment.ChatIndex;
+            if (moment.Quota.Measured is { } value) measured = (measured ?? 0) + value;
+            estimated += moment.Quota.Estimated;
+            complete &= moment.Quota.Reading == ActivityReading.Complete;
+            shared |= moment.Quota.Reading == ActivityReading.Shared;
+        }
+        var reading = measured.HasValue ? (complete ? ActivityReading.Complete : ActivityReading.Partial)
+            : shared ? ActivityReading.Shared : ActivityReading.Missing;
+        return new(source, id, title, chats, moments, moments.Length, measured, estimated, reading, skill);
     }
 }

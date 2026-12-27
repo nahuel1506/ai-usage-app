@@ -6,6 +6,31 @@ import { loadAppConfig } from '../../shared/config.mjs';
 
 const allowed = new Set(['initialize', 'initialized', 'account/read', 'account/rateLimits/read', 'account/usage/read', 'project/list', 'thread/list', 'model/list']);
 
+export function parseCodexModels(rows) {
+  const models = new Map();
+  const identifier = raw => typeof raw === 'string' && /^[a-z0-9][a-z0-9._-]{0,79}$/i.test(raw.trim()) ? raw.trim() : null;
+  for (const row of rows) {
+    if (!row || row.hidden) continue;
+    const id = identifier(row.model ?? row.id);
+    if (!id) continue;
+    const key = id.toLowerCase();
+    const label = typeof row.displayName === 'string' && row.displayName.trim() ? row.displayName.trim() : id;
+    const model = models.get(key) ?? { id, label, efforts: [], defaultEffort: identifier(row.defaultReasoningEffort) };
+    for (const entry of Array.isArray(row.supportedReasoningEfforts) ? row.supportedReasoningEfforts : []) {
+      const effort = identifier(typeof entry === 'string' ? entry : entry?.reasoningEffort)?.toLowerCase();
+      if (effort && !model.efforts.some(item => item.id === effort))
+        model.efforts.push({ id: effort, variant: model.id });
+    }
+    models.set(key, model);
+  }
+  if (!models.size && rows.some(row => !row?.hidden))
+    throw new Error('El catálogo de Codex no contiene identificadores válidos.');
+  for (const model of models.values()) {
+    if (!model.efforts.length) model.efforts.push({ id: model.defaultEffort ?? 'default', variant: model.id });
+  }
+  return [...models.values()];
+}
+
 function isoFromUnixSec(value) {
   return Number.isSafeInteger(value) && value > 0 && value < 253402300800
     ? new Date(value * 1000).toISOString() : null;
@@ -210,23 +235,20 @@ export async function openCodex(executable, cwd, projects = false) {
     return {
       close,
       async models() {
-        const { rows } = await list('model/list', { includeHidden: false });
-        return rows.filter(row => !row.hidden && typeof row.model === 'string').map(row => ({
-          id: row.model,
-          label: row.displayName || row.model,
-          efforts: (row.supportedReasoningEfforts ?? []).map(item => ({ id: item.reasoningEffort, variant: row.model })),
-          defaultEffort: row.defaultReasoningEffort,
-        }));
+        const { rows, partial } = await list('model/list', { includeHidden: false });
+        if (partial) throw new Error('Codex devolvió un catálogo incompleto.');
+        return parseCodexModels(rows);
       },
       async projectIndex() {
-        const threadParams = { currentAccountOnly: true, useStateDbOnly: true };
+        const listThreads = archived => list('thread/list', { currentAccountOnly: true, useStateDbOnly: true, archived })
+          .catch(() => ({ rows: [], partial: true }));
         const [projects, current, archived] = await Promise.all([
           list('project/list'),
-          list('thread/list', { ...threadParams, archived: false }),
-          list('thread/list', { ...threadParams, archived: true }).catch(() => ({ rows: [], partial: true })),
+          listThreads(false),
+          listThreads(true),
         ]);
         return { projects: projects.rows, threads: [...current.rows, ...archived.rows],
-          partial: projects.partial || current.partial || archived.partial };
+        projectsPartial: projects.partial, partial: projects.partial || current.partial || archived.partial };
       },
       async snapshot() {
         const started = Date.now();

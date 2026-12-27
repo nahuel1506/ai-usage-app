@@ -1,7 +1,8 @@
 <UserControl x:Class="QuotaLab.Presentation.Views.Settings.SettingsView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             xmlns:local="clr-namespace:QuotaLab.Presentation.Shared">
+             xmlns:local="clr-namespace:QuotaLab.Presentation.Shared"
+             xmlns:settings="clr-namespace:QuotaLab.Presentation.Views.Settings">
     <UserControl.Resources>
         <ResourceDictionary Source="SettingsStyles.xaml"/>
     </UserControl.Resources>
@@ -79,37 +80,27 @@
                                     Style="{StaticResource SettingsAction}" ContentTemplate="{StaticResource ActionCaption}"
                                     local:Ui.HeaderIcon="{StaticResource IconRefreshGeo}"
                                     AutomationProperties.Name="Reescanear agentes"/>
-                            <TextBlock Style="{StaticResource SettingsHeading}" Text="Detección de agentes" VerticalAlignment="Center" Margin="0"/>
+                            <TextBlock Text="Qué información recibe QuotaLab de cada agente." TextWrapping="Wrap"
+                                       Foreground="{DynamicResource TextMuted}" FontSize="14" VerticalAlignment="Center"/>
                         </DockPanel>
-                        <Border x:Name="CodexDiagnostics" Style="{StaticResource FlatGroup}" Padding="0,8"/>
-                        <StackPanel x:Name="CodexSourceCard" Visibility="Collapsed" Margin="0,0,0,8">
-                            <TextBlock x:Name="CodexSourceStatus" Style="{StaticResource Meta}"/>
-                            <TextBlock x:Name="CodexSourceDetail" Style="{StaticResource Meta}" Margin="0,3,0,0"/>
-                        </StackPanel>
-                        <Border x:Name="AntigravityDiagnostics" Style="{StaticResource FlatGroup}" Padding="0,8"/>
-                        <StackPanel x:Name="AntigravitySourceCard" Visibility="Collapsed" Margin="0,0,0,8">
-                            <TextBlock x:Name="AntigravitySourceStatus" Style="{StaticResource Meta}"/>
-                            <TextBlock x:Name="AgSourceDetail" Style="{StaticResource Meta}" Margin="0,3,0,0"/>
-                        </StackPanel>
-                        <Border x:Name="ClaudeDiagnostics" Style="{StaticResource FlatGroup}" Padding="0,8"/>
-                        <StackPanel x:Name="ClaudeSourceCard" Visibility="Collapsed" Margin="0,0,0,8">
-                            <TextBlock x:Name="ClaudeSourceStatus" Style="{StaticResource Meta}"/>
-                            <TextBlock x:Name="ClaudeSourceDetail" Style="{StaticResource Meta}" Margin="0,3,0,0"/>
-                        </StackPanel>
-                        <TextBlock x:Name="PricingSourceDetail" Text="Tarifas oficiales integradas · Sincronización cada 24 h." Style="{StaticResource Meta}" Margin="0,4,0,0"/>
-
-                        <DockPanel Margin="0,22,0,5">
-                            <Button x:Name="RescanRuntimesButton" DockPanel.Dock="Right" Content="Reescanear discos" Click="RescanRuntimes"
-                                    Style="{StaticResource SettingsAction}" ContentTemplate="{StaticResource ActionCaption}"
-                                    local:Ui.HeaderIcon="{StaticResource IconSearchGeo}"
-                                    ToolTip="Busca Python, Node.js, uv y Docker en todos los discos y fuentes del sistema."/>
-                            <TextBlock Style="{StaticResource SettingsHeading}" Text="Herramientas para ejecutar pruebas"
-                                       VerticalAlignment="Center" TextWrapping="Wrap" Margin="0"/>
-                        </DockPanel>
-                        <TextBlock Text="Las instalaciones portables se verifican con SHA-256 y se guardan por separado." Style="{StaticResource Meta}" Margin="0,0,0,8"/>
-                        <StackPanel x:Name="RuntimeDiagnosticsPanel"/>
-                        <TextBlock x:Name="RuntimeActionStatusText" Style="{StaticResource Meta}" Margin="0,6,0,0"
-                                   Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+                        <settings:AgentsView x:Name="AgentInfo"/>
+                        <Border Height="1" Background="{DynamicResource BorderSubtle}" Margin="0,18,0,12"/>
+                        <Expander x:Name="RuntimeTools" Header="Herramientas para ejecutar pruebas">
+                            <StackPanel>
+                                <DockPanel Margin="0,10,0,5">
+                                    <Button x:Name="RescanRuntimesButton" DockPanel.Dock="Right" Content="Reescanear discos" Click="RescanRuntimes"
+                                            Style="{StaticResource SettingsAction}" ContentTemplate="{StaticResource ActionCaption}"
+                                            local:Ui.HeaderIcon="{StaticResource IconSearchGeo}"
+                                            ToolTip="Busca Python, Node.js, uv y Docker en todos los discos y fuentes del sistema."/>
+                                    <TextBlock Style="{StaticResource SettingsHeading}" Text="Python, Node.js, uv y Docker"
+                                               VerticalAlignment="Center" TextWrapping="Wrap" Margin="0"/>
+                                </DockPanel>
+                                <TextBlock Text="Las instalaciones portables se verifican con SHA-256 y se guardan por separado." Style="{StaticResource Meta}" Margin="0,0,0,8"/>
+                                <StackPanel x:Name="RuntimeDiagnosticsPanel"/>
+                                <TextBlock x:Name="RuntimeActionStatusText" Style="{StaticResource Meta}" Margin="0,6,0,0"
+                                           Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+                            </StackPanel>
+                        </Expander>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

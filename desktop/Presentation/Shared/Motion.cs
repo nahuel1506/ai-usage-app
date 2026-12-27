@@ -109,16 +109,6 @@ internal static class Motion
             { EasingFunction = EaseOut, FillBehavior = FillBehavior.Stop });
     }
 
-    internal static void AnimateColumn(FrameworkElement bar, double from, double to)
-    {
-        if (!Enabled || Math.Abs(to - from) < 1 || to < 1) return;
-        var scale = new ScaleTransform();
-        bar.RenderTransformOrigin = new Point(0.5, 1);
-        bar.RenderTransform = scale;
-        scale.BeginAnimation(ScaleTransform.ScaleYProperty, new DoubleAnimation(Math.Clamp(from / to, 0, 3), 1,
-            TimeSpan.FromMilliseconds(170)) { EasingFunction = EaseOut, FillBehavior = FillBehavior.Stop });
-    }
-
     internal static void AnimateProgress(ProgressBar bar, double targetValue)
     {
         var clamped = Math.Clamp(targetValue, bar.Minimum, bar.Maximum);

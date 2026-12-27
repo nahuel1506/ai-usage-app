@@ -18,9 +18,11 @@ internal static class CollectorRefreshChecks
 
     internal static void Run()
     {
+        ProviderDiscoveryChecks.Run();
         CheckReports();
         CheckSimpleReading();
         CheckLineLimit();
+        CheckRecentArchive();
         CheckOrderedDelivery();
         CheckCharts();
         if (Environment.GetEnvironmentVariable("QUOTALAB_PROFILE_CHECKS") == "1")
@@ -87,13 +89,44 @@ internal static class CollectorRefreshChecks
         try
         {
             settings.MaxJsonLineBytes = Sample.Length;
-            if (Collector.Decode(Sample) is null || inbox.Read(Sample) is null)
+            using var complete = Collector.OpenFrame(Sample);
+            if (complete is null || inbox.Read(Sample) is null)
                 throw new InvalidOperationException("Se rechazó la línea que coincide con el límite de tamaño.");
             foreach (var invalid in new[] { Sample + " ", "[]", "null", "", "{" })
-                if (Collector.Decode(invalid) is not null || inbox.Read(invalid) is not null)
+            {
+                using var rejected = Collector.OpenFrame(invalid);
+                if (rejected is not null || inbox.Read(invalid) is not null)
                     throw new InvalidOperationException("El historial o el monitor aceptó una línea inválida o demasiado larga.");
+            }
         }
         finally { settings.MaxJsonLineBytes = limit; }
+    }
+
+    private static void CheckRecentArchive()
+    {
+        var folder = Directory.CreateTempSubdirectory("quotalab-samples-");
+        try
+        {
+            var epoch = DateTimeOffset.UnixEpoch;
+            var rows = Enumerable.Range(0, 900).Select(i => new
+            {
+                id = i, type = "sample", accountScope = i % 8 == 0 ? null : i % 8 == 1 ? "other" : "mine",
+                quota = new { observedAt = epoch.AddMinutes((i * 37) % 30), windows = new[] { new { minutes = 300 } } },
+            }).ToArray();
+            foreach (var kind in Enum.GetValues<ProviderKind>())
+            {
+                var lines = rows.Select(row => JsonSerializer.Serialize(row)).Append("{");
+                File.WriteAllLines(Path.Combine(folder.FullName, kind.Tag() + "-2026-01.jsonl"), lines);
+                var expected = rows.Where(row => row.accountScope == "mine" ||
+                        (row.accountScope is null && kind != ProviderKind.Codex))
+                    .OrderBy(row => row.quota.observedAt).TakeLast(500).Select(row => row.id);
+                var saved = QuotaArchive.LoadSavedAsync(kind, "mine", folder.FullName).GetAwaiter().GetResult();
+                if (!saved.Select(row => row.Root.GetProperty("id").GetInt32()).SequenceEqual(expected)
+                    || saved.Any(row => !row.Saved || row.Provider != kind))
+                    throw new InvalidOperationException($"Cambió el orden, el alcance o la retención del historial de {kind}.");
+            }
+        }
+        finally { folder.Delete(recursive: true); }
     }
 
     private static void CheckSimpleReading()

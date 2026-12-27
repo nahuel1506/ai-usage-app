@@ -2,10 +2,14 @@ using System.IO;
 using System.Reflection;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Collection;
+using QuotaLab.Presentation.Shared;
 using QuotaLab.Presentation.Views.Benchmarks;
+using QuotaLab.Presentation.Views.Activity;
 using System.Text.Json;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Input;
 using QuotaLab;
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Modules.Benchmarks.Execution;
@@ -31,7 +35,7 @@ internal static class ExperimentChecks
             var end = DateTimeOffset.UtcNow.AddDays(-1);
             var reading = new BenchmarkReading("observed", 0, end.AddSeconds(-30), end, null);
             var attempt = new BenchmarkCandidate(end.AddSeconds(-30), end, "Codex", "Pro", "codex",
-                "modelo", "Alto", 30000, 1, BenchmarkReading.Unavailable, reading, Scope: "Suite");
+                "gpt-demo", "Alto", 30000, 1, BenchmarkReading.Unavailable, reading, Scope: "Suite");
             var local = new BenchmarkRun("ejemplo", true, attempt, BatchId: "lote", Origin: BenchmarkRun.Suite);
             var second = local with { RunId = "second", Attempt = attempt with { Week = reading with { Status = "shared", Drop = null }, SkillsHash = "1234567890", SkillsLabel = "ejemplo" } };
             var captured = local with { Task = "manual", BatchId = null, Origin = BenchmarkRun.Capture, Attempt = attempt with { Scope = "Chat", Sent = end.AddHours(-5) } };
@@ -39,25 +43,43 @@ internal static class ExperimentChecks
             File.WriteAllText(file, JsonSerializer.Serialize(new[] { local, second, captured, imported }));
             ShellChecks.Navigate(window, "BenchmarksNav");
             var view = window.BenchmarksPanel.Open();
-            if (view.BenchmarksTabControl.SelectedItem is not TabItem { Name: "BmLibraryTab" })
-                throw new InvalidOperationException("Al entrar a Benchmarks debe verse la Biblioteca.");
+            if (!view.BmRunTab.IsSelected || view.RunTab.BenchmarkQueuePanel.Catalog.Length == 0)
+                throw new InvalidOperationException("Al entrar a Benchmarks deben verse Modelos y las pruebas disponibles.");
             CheckQuality(local);
-            CheckLibrary(view);
-            view.BmDetailTab.IsSelected = true;
+            CheckComparison();
+            CheckEditorDismissal();
+            CheckLibrary(window, view);
+            view.ResultsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            ShellChecks.Navigate(window, "BenchmarksNav");
+            Program.Layout(window.WindowChromeBorder, 1160, 790);
+            var entries = view.Library.HistoryList.Children.OfType<Button>().ToArray();
+            if (entries.Length != 3 || entries.Any(b => b.Tag is not BenchmarkRun or BenchmarkRun { Origin: BenchmarkRun.Imported }))
+                throw new InvalidOperationException("Hay que conservar cada corrida local en el historial.");
+            Click(entries.First(b => b.Tag is BenchmarkRun { Task: "ejemplo" }));
+            Program.Layout(window.WindowChromeBorder, 1160, 790);
+            if (window.ActivityDialogs.CurrentContent is not { } evidence)
+                throw new InvalidOperationException("Al elegir una corrida debe abrirse su ficha.");
+            Click(Program.Descendants<Button>(evidence).Single(b => Equals(b.Content, "Ver evidencia")));
             ShellChecks.Navigate(window, "BenchmarksNav");
             var journal = view.Journal;
-            var entries = view.Library.HistoryList;
             var runs = journal.Attempts;
-            if (entries.Items.Count != 2 || runs.Items.Count != 2)
+            if (!view.BmDetailTab.IsSelected || runs.Items.Count != 2)
                 throw new InvalidOperationException("Se perdió la captura, se mezcló una importación o se agrupó el A/B.");
             if (!runs.Items.Cast<JournalAttempt>().Any(row => row.Weekly == "0 %")
                 || !runs.Items.Cast<JournalAttempt>().Any(row => row.Weekly.StartsWith("Compartid")))
                 throw new InvalidOperationException("Hay que distinguir una baja real de cero de una lectura compartida.");
+            Program.Layout(journal, 1180, 660);
+            if (journal.Review.Visibility == Visibility.Visible)
+                Click(Program.Descendants<Button>(journal.Review).Single(b => Equals(b.Content, "←  Comparación")));
             if (journal.Comparison.Children.Count == 0 || runs.Items.Cast<JournalAttempt>().Any(r => r.Windows.HasFiveHours || !r.Windows.HasWeekly))
                 throw new InvalidOperationException("Se ofreció la ventana de 5 h en un historial solo semanal.");
             foreach (var width in new[] { 600, 1180 })
             {
                 Program.Layout(journal, width, 660);
+                if (Program.Descendants<ModelMetadata>(journal.Comparison).Count(m => m.Model == "gpt-demo" && m.Effort == "Alto") != 2 ||
+                    !Program.Descendants<System.Windows.Shapes.Path>(journal.Comparison).Any(p =>
+                        p.Data == journal.FindResource("IconTimerGeo") && p.Stroke == journal.FindResource("AccentSecondary")))
+                    throw new InvalidOperationException("La comparación debe identificar los dos modelos, su esfuerzo y la duración.");
                 var open = Program.Descendants<Button>(journal.Comparison).Last(b => Equals(b.Content, "Ver detalle"));
                 Click(open);
                 Program.Layout(journal, width, 660);
@@ -71,18 +93,21 @@ internal static class ExperimentChecks
                 if (journal.Comparison.Visibility != Visibility.Visible || runs.SelectedIndex != 0)
                     throw new InvalidOperationException("La comparación perdió la selección.");
             }
-            Click(view.LibraryButton);
-            view.Library.Search.Text = "manual";
-            journal.SelectEntry(((JournalEntry)entries.Items[0]).Id);
-            view.BmDetailTab.IsSelected = true;
+            Click(view.ResultsButton);
+            view.Library.Ranking.Open("manual");
+            var current = view.Library.HistoryList.Children.OfType<Button>().Single();
+            Click(current);
+            Program.Layout(window.WindowChromeBorder, 1120, 770);
+            Click(Program.Descendants<Button>(window.ActivityDialogs.CurrentContent!).Single(b => Equals(b.Content, "Ver evidencia")));
             ShellChecks.Navigate(window, "BenchmarksNav");
-            if (entries.Items.Count != 1 || journal.RepeatButton.Visibility != Visibility.Collapsed)
-                throw new InvalidOperationException("El filtro de la Bitácora no respeta las capturas.");
+            if (current.Tag is not BenchmarkRun { Origin: BenchmarkRun.Capture } || journal.RepeatButton.Visibility != Visibility.Collapsed)
+                throw new InvalidOperationException("El filtro del historial no respeta las capturas.");
             if (journal.Review.Visibility != Visibility.Visible || journal.ReviewRail.Visibility != Visibility.Collapsed)
                 throw new InvalidOperationException("Una sola corrida debe abrir directamente su evidencia.");
             journal.RequestRun(new(second));
             journal.Populate(ExperimentJournal.History([local, second, captured], []), null);
-            if (runs.SelectedItem is not JournalAttempt { Run.RunId: "second" } || view.Library.Search.Text != "manual")
+            if (runs.SelectedItem is not JournalAttempt { Run.RunId: "second" } || !Equals(view.Library.ScopePicker.SelectedValue, "manual") ||
+                journal.Review.Visibility != Visibility.Visible || journal.Comparison.Visibility != Visibility.Collapsed)
                 throw new InvalidOperationException("No se abrió la corrida solicitada después de filtrar el historial.");
             journal.RequestRun(new(second));
             journal.Populate(ExperimentJournal.History([local, captured], []), null);
@@ -91,27 +116,35 @@ internal static class ExperimentChecks
             journal.Populate(ExperimentJournal.History([local, second, captured], []), null);
             journal.RequestRun(new(captured));
             journal.Populate(ExperimentJournal.History([local, second, captured], []), null);
-            view.Library.Search.Clear();
             if (runs.Items.Count != 1) throw new InvalidOperationException("La captura heredó las corridas del lote.");
             static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            Click(view.LibraryButton);
-            if (view.Navigation.Visibility != Visibility.Collapsed)
-                throw new InvalidOperationException("La biblioteca duplicó la navegación de resultados.");
+            Click(view.ResultsButton);
+            if (!view.BmLibraryTab.IsSelected || !Equals(view.Library.ScopePicker.SelectedValue, "manual"))
+                throw new InvalidOperationException("La ficha perdió el filtro del historial.");
             Click(view.Library.FilesButton);
             if (!view.BmResultsTab.IsSelected || !view.ResultsTab.BenchmarkRunsTab.IsSelected)
                 throw new InvalidOperationException("No se puede acceder a los archivos.");
-            Click(view.LibraryButton);
-            Click(view.Library.RankingButton);
+            Click(view.ResultsButton);
+            view.Library.Ranking.Open();
+            if (!Equals(view.Library.ScopePicker.SelectedValue, "") || !view.BmLibraryTab.IsSelected)
+                throw new InvalidOperationException("El acceso principal no abrió el ranking.");
+            if (view.Library.Community.Child is not null)
+                throw new InvalidOperationException("La Biblioteca y el ranking personal no necesitan crear la vista de Comunidad.");
             Click(view.Library.CommunityButton);
-            if (view.Library.Community.Visibility != Visibility.Visible || view.Library.ContentScroll.Visibility == Visibility.Visible)
+            if (view.Library.Community is not { Visibility: Visibility.Visible, Child: CommunityView shared } ||
+                view.Library.ContentScroll.Visibility == Visibility.Visible)
                 throw new InvalidOperationException("Falta Comunidad como fuente del ranking.");
             Click(view.Library.PersonalButton);
-            Click(view.Library.BackButton);
-            if (!view.BmLibraryTab.IsSelected) throw new InvalidOperationException("No se puede volver a la Biblioteca.");
+            Click(view.Library.CommunityButton);
+            if (view.Library.Community.Child != shared)
+                throw new InvalidOperationException("El cambio de fuente reconstruyó Comunidad y descartó su estado.");
+            Click(view.Library.PersonalButton);
+            Click(view.ModelsButton);
+            if (!view.BmRunTab.IsSelected) throw new InvalidOperationException("No se puede volver a preparar una prueba.");
             view.BmDetailTab.IsSelected = true;
             if (!view.BmDetailTab.IsSelected) throw new InvalidOperationException("No se puede volver a la Bitácora.");
-            typeof(MainWindow).GetMethod("PrepareMatrixRun", BindingFlags.NonPublic | BindingFlags.Instance)!
-                .Invoke(window, ["tarea-retirada", "Codex", "modelo", "Alto", null]);
+            typeof(MainWindow).GetMethod("PrepareHistoricConfiguration", BindingFlags.NonPublic | BindingFlags.Instance)!
+                .Invoke(window, [local, new[] { "tarea-retirada" }]);
             if (!view.BmLibraryTab.IsSelected || view.Library.Notice.Visibility != Visibility.Visible)
                 throw new InvalidOperationException("Una tarea histórica ausente no debe preparar otra tarea por defecto.");
             view.BmDetailTab.IsSelected = true;
@@ -138,86 +171,175 @@ internal static class ExperimentChecks
         if (item.Score != "61,25 / 100" || item.Rate != "12/12 válidos")
             throw new InvalidOperationException("Doce salidas válidas no implican calidad perfecta.");
         var library = new BenchmarkLibraryView();
-        library.SetTasks([new LibraryTask(new TaskTemplate(task, "Ferrocarril", "", ""))]);
-        library.History.Update([run], [run], [], new Dictionary<string, BenchmarkApiCost>(), 0);
+        library.Ranking.SetTasks([new TaskTemplate(task, "Ferrocarril", "", "")]);
+        library.Ranking.History.Update([run], [run], [], new Dictionary<string, BenchmarkApiCost>(), 0);
         BenchmarkRun? opened = null;
-        library.History.RunSelected += clicked => opened = clicked;
+        library.Ranking.History.RunSelected += clicked => opened = clicked;
         Program.Layout(library, 1180, 720);
-        var history = Program.Descendants<Button>(library.OtherGroups).Single(b => Equals(b.Content, "1 corrida"));
-        history.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Program.Layout(library, 1180, 720);
-        var entry = Program.Descendants<Button>(library.Results).Single(b => b.Content is Grid);
+        if (!Program.Descendants<TextBlock>(library.Results).Any(t => t.Text == "61,25 / 100"))
+            throw new InvalidOperationException("La Biblioteca debe mostrar la calidad de la corrida.");
+        var entry = library.HistoryList.Children.OfType<Button>().Single(b => ReferenceEquals(b.Tag, run));
         entry.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (opened != run) throw new InvalidOperationException("Una corrida única no necesita otro nivel de historial.");
     }
 
-    private static void CheckLibrary(BenchmarksView view)
+    private static void CheckComparison()
     {
-        var library = view.Library;
+        var library = new BenchmarkLibraryView();
+        library.Ranking.SetTasks([new TaskTemplate("otra", "Otra", "", "", Category: "Datos"),
+            new TaskTemplate("sql", "Consultas", "", "20 pruebas ocultas", Category: "Datos")]);
+        static BenchmarkRun Run(string model, int round, int hits, double shortUse, double weekly, int duration)
+        {
+            var start = DateTimeOffset.UnixEpoch.AddMinutes(10 * round + (model == "Sol" ? 0 : 5));
+            var end = start.AddSeconds(duration);
+            var five = new BenchmarkReading("observed", shortUse, start, end, null);
+            var attempt = new BenchmarkCandidate(start, end, "Codex", "Plus", "codex", model, "high", duration * 1000,
+                1, five, five with { Drop = weekly }, "Suite");
+            return new("sql", hits == 20, attempt, new("Pruebas", hits, 20, "v1", null),
+                RunId: $"{model}-{round}", BatchId: "reciente", Origin: BenchmarkRun.Suite,
+                Trial: new(model == "Sol" ? 0 : 1, round, 3, false, SuiteSize: 6));
+        }
+        var previous = Run("Anterior", 0, 20, 0, 0, 1) with { BatchId = "anterior", Trial = null };
+        var runs = new[] { Run("Sol", 1, 12, 3.4, .82, 198), Run("Sol", 2, 18, 7, .9, 80),
+            Run("Sol", 3, 19, 0, .6, 210), previous, Run("Astra", 1, 18, 2, .71, 166),
+            Run("Astra", 2, 18, 4.6, 1, 180), Run("Astra", 3, 17, 5, .5, 160) };
+        void Read(BenchmarkRun[] all, BenchmarkRun[] current)
+        {
+            library.Ranking.History.Update(all, current, [], new Dictionary<string, BenchmarkApiCost>(), 1);
+            library.Ranking.Open("sql");
+            Program.Layout(library, 1150, 760);
+        }
+        Read(runs, runs);
+        var board = library.Ranking.History.Rank("sql");
+        var sol = board.Ranked.Single(r => r.Runs[0].Attempt.Model == "Sol");
+        if (board.Ranked.Length != 3 || sol.Runs.Single().RunId != "Sol-3" || sol.ScorePct != 95 ||
+            sol.Amounts.FiveHours != 0 || sol.Amounts.Weekly != .6 || sol.Amounts.DurationMs != 210000)
+            throw new InvalidOperationException("Se mezclaron mediciones de rondas anteriores en el ranking por prueba.");
+        foreach (var width in new[] { 575, 835, 1100 })
+        {
+            Program.Layout(library, width, 660);
+            var row = library.RankingRows.Children.OfType<Button>().Single(b => Equals(b.Tag, sol.Id));
+            Program.ClickAndLayout(library, row);
+            var items = library.HistoryList.Children.OfType<Button>().Select(b => (BenchmarkRun)b.Tag).ToArray();
+            if (items.Length != 3 || items[0].RunId != "Sol-3" || items.Any(a => a.Attempt.Model != "Sol"))
+                throw new InvalidOperationException("El ranking debe identificar la corrida vigente y conservar las rondas anteriores.");
+            Program.ClickAndLayout(library, library.ClearFilterButton);
+            if (!library.Ranking.History.For("sql", null).Any(i => i.Run == previous))
+                throw new InvalidOperationException("Se perdió una configuración de otra tanda.");
+        }
+        var shared = runs.ToArray();
+        var attempt = shared[2].Attempt;
+        shared[2] = shared[2] with { Attempt = attempt with { Short = attempt.Short with { Status = "shared" } } };
+        Read(shared, shared);
+        var amounts = library.Ranking.History.Rank("sql").Ranked.Single(r => r.Id == sol.Id).Amounts;
+        if (amounts.FiveHours != null || amounts.Weekly != .6 || amounts.DurationMs != 210000)
+            throw new InvalidOperationException("La cuota compartida debe afectar solo a esa ventana.");
+        Read(runs, runs.Where(r => r.Attempt.Model != "Sol").ToArray());
+        if (library.Ranking.History.Rank("sql").Ranked.Any(r => r.Id == sol.Id) ||
+            library.Ranking.StatusFor(runs[2]) != "Otra cuenta o plan")
+            throw new InvalidOperationException("El ranking debe estar limitado a la cuenta actual.");
+        Read(runs[..^1], runs[..^1]);
+        if (library.Ranking.History.Rank("sql").Ranked is not [{ Runs: [{ Attempt.Model: "Anterior" }] }] ||
+            library.Ranking.StatusFor(runs[0]) != "Tanda incompleta")
+            throw new InvalidOperationException("Una tanda incompleta alteró el ranking.");
+    }
+
+    private static void CheckEditorDismissal()
+    {
+        using var surface = new System.Windows.Interop.HwndSource(new("Preparación", 1000, 660) { WindowStyle = 0 });
+        var view = new BenchmarksView();
+        surface.RootVisual = view;
+        void Layout() => view.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        void Escape(UIElement source) => source.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, surface, 0, Key.Escape)
+            { RoutedEvent = Keyboard.KeyDownEvent });
+        Layout();
+        view.BmLabTab.IsSelected = true;
+        var lab = view.LabTab;
+        lab.Prompt.Text = "Borrador sin guardar";
+        Layout();
+        lab.SettingsToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (!lab.SettingsPopup.IsOpen || lab.SettingsPopup.StaysOpen)
+            throw new Exception("Los ajustes del proyecto deben cerrarse al hacer clic afuera.");
+        Escape(lab.SettingsPopup.Child);
+        if (lab.SettingsPopup.IsOpen || !view.BmLabTab.IsSelected || lab.Prompt.Text != "Borrador sin guardar")
+            throw new Exception("Escape en los ajustes debe volver al borrador.");
+        Layout();
+        if (view.TryDismissEditor() || !view.BmLabTab.IsSelected || lab.Prompt.Text != "Borrador sin guardar")
+            throw new Exception("La preparación en pantalla completa no debe cerrarse al salir de los ajustes.");
+        view.BmRunTab.IsSelected = true;
+        Layout();
+        view.RunTab.BenchmarkRoundsInput.Text = "3";
+        view.RunTab.SettingsToggle.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Escape(view.RunTab.SettingsPopup.Child);
+        if (view.RunTab.SettingsPopup.IsOpen || !view.BmRunTab.IsSelected || view.RunTab.BenchmarkRoundsInput.Text != "3")
+            throw new Exception("Cerrar los ajustes de una corrida no debe cerrar la preparación.");
+        Layout();
+        Escape(view.RunTab.BenchmarkRoundsInput);
+        if (!view.BmRunTab.IsSelected || view.RunTab.BenchmarkRoundsInput.Text != "3")
+            throw new Exception("Escape debe conservar las rondas del borrador y la preparación.");
+        view.BmRunTab.IsSelected = true;
+        view.SetRunning(true, false);
+        Layout();
+        Escape(view.RunTab.BenchmarkRoundsInput);
+        if (!view.BmRunTab.IsSelected || view.TryDismissEditor())
+            throw new Exception("Escape no debe cerrar el seguimiento activo.");
+        surface.RootVisual = null;
+    }
+
+    private static void CheckLibrary(MainWindow window, BenchmarksView view)
+    {
+        var editor = view.RunTab;
+        var library = editor.BenchmarkQueuePanel;
         static void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Click(library.Hard51Button);
-        Program.Layout(library, 1200, 760);
-        if (library.NativeGroups.Items.Count != 11 || !library.TaskCount.Text.Contains("51 de 51"))
-            throw new InvalidOperationException("HARD-51 debe agrupar 51 casos por repositorio.");
+        void Layout() => Program.Layout(window.WindowChromeBorder, 1200, 760);
+        library.Search.Text = "hard51";
+        Layout();
+        if (Program.Descendants<Button>(library.Groups).Count(b => b.Tag is TaskTemplate { IsHard51: true }) != 51)
+            throw new InvalidOperationException("La biblioteca debe incluir los 51 casos de HARD-51.");
         library.Search.Text = "NodeBB";
-        Program.Layout(library, 1200, 760);
-        Click(Program.Descendants<Button>(library.NativeGroups).Single(b => Program.Descendants<TextBlock>(b)
-            .Any(t => t.Text.Contains("portada"))));
-        if (view.RunTab.BenchmarkTaskPicker.SelectedItem is not TaskTemplate { NativeTask: "hard51-01" } ||
-            !view.RunTab.BenchmarkTaskHint.Text.Contains("828 MiB"))
-            throw new InvalidOperationException("Falta el requisito de descarga o no se seleccionó el caso.");
-        Click(view.RunTab.BackToLibrary);
-        Click(library.Hard51Button);
+        Layout();
+        var first = Program.Descendants<Button>(library.Groups).Single(b => b.Tag is TaskTemplate { NativeTask: "hard51-01" });
+        Click(first);
+        Layout();
+        if (window.ActivityDialogs.CurrentContent is not { } criteria ||
+            !Program.Descendants<TextBlock>(criteria).Any(t => t.Text.Contains("828 MiB")))
+            throw new InvalidOperationException("Falta el requisito de descarga del caso.");
+        window.ActivityDialogs.Close();
+        library.ClearButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         library.Search.Text = "depuracion";
-        Program.Layout(library, 900, 620);
-        var buttons = Program.Descendants<Button>(library.NativeGroups).ToArray();
-        var sql = buttons.Single(b => b.DataContext != null && Program.Descendants<TextBlock>(b).Any(t => t.Text == "Depuración de SQL"));
-        if (library.GroupColumns != 2 || !Program.Descendants<TextBlock>(library.NativeGroups).Any(t => t.Text == "Bases de datos"))
-            throw new InvalidOperationException("La Biblioteca debe encontrar la tarea por nombre, incluso sin tilde.");
-        Click(sql);
-        if (!view.BmRunTab.IsSelected || view.RunTab.MultipleTasks ||
-            view.RunTab.BenchmarkTaskPicker.SelectedItem is not TaskTemplate { NativeTask: "sql-engine-forensics" })
-            throw new InvalidOperationException("Una tarea de la Biblioteca debe abrir su propia configuración.");
-        Click(view.RunTab.BackToLibrary);
-        if (!view.BmLibraryTab.IsSelected || library.Search.Text != "depuracion")
-            throw new InvalidOperationException("Volver desde la preparación debe conservar la búsqueda.");
+        Layout();
+        var sql = Program.Descendants<Button>(library.Groups).Single(b => b.Tag is TaskTemplate { NativeTask: "sql-engine-forensics" });
+        if (!Program.Descendants<TextBlock>(library.Groups).Any(t => t.Text == "Bases de datos"))
+            throw new InvalidOperationException("La biblioteca debe agrupar por categoría y buscar sin tilde.");
+        var check = Program.Descendants<CheckBox>(library.Groups).Single(b => b.DataContext == sql.DataContext);
+        check.IsChecked = true;
+        if (library.SelectedTasks() is not [{ NativeTask: "sql-engine-forensics" }])
+            throw new InvalidOperationException("Marcar SQL no agregó exactamente una prueba.");
+        Click(view.ResultsButton);
+        Click(view.ModelsButton);
+        if (!view.BmRunTab.IsSelected || library.Search.Text != "depuracion" || library.SelectedTasks().Length != 1)
+            throw new InvalidOperationException("Volver a Modelos debe conservar la búsqueda y las pruebas elegidas.");
         if (library.CustomButton.Visibility != Visibility.Visible)
             throw new InvalidOperationException("La tarea personalizada debe tener acceso directo.");
         Click(library.CustomButton);
-        if (!view.BmRunTab.IsSelected || view.RunTab.BenchmarkTaskPicker.SelectedItem is not TaskTemplate { IsCustom: true })
-            throw new InvalidOperationException("Crear prueba debe abrir la consigna personalizada.");
-        Click(view.RunTab.BackToLibrary);
-        library.Search.Text = "nada que coincida";
-        if (library.Notice.Visibility != Visibility.Visible || library.NativeGroups.Items.Count != 0 || library.OtherGroups.Items.Count != 0)
-            throw new InvalidOperationException("Una búsqueda sin resultados dejó tareas de la consulta anterior.");
-        library.Search.Clear();
-        Program.Layout(library, 560, 600);
-        if (library.GroupColumns != 1 || library.NativeGroups.Items.Count < 2)
-            throw new InvalidOperationException("La Biblioteca angosta debe mostrar los temas en una columna.");
-        if (library.HistoryList.Items.Count != 2)
-            throw new InvalidOperationException("El historial debe agrupar el lote sin perder la captura.");
-        if (library.HistoryButton.Visibility != Visibility.Visible)
-            throw new InvalidOperationException("La biblioteca angosta necesita acceso directo al historial.");
-        Click(library.HistoryButton);
-        if (!view.BmLibraryTab.IsSelected || library.HistoryPane.Visibility != Visibility.Visible)
-            throw new InvalidOperationException("El acceso angosto no abrió el historial.");
-        Click(view.LibraryButton);
-        Click(library.RankingButton);
-        if (library.Results.Content is not GeneralRankingView) throw new InvalidOperationException("No volvió al ranking.");
-        Click(library.BackButton);
-        Click(library.QueueButton);
-        if (!view.BmRunTab.IsSelected || !view.RunTab.MultipleTasks)
-            throw new InvalidOperationException("Preparar lote debe abrir la selección de varias tareas.");
-        Click(view.RunTab.BackToLibrary);
-        Click(library.ProjectButton);
-        if (!view.BmLabTab.IsSelected) throw new InvalidOperationException("Usar mi proyecto no abrió el formulario.");
+        if (!library.CustomSelected || editor.BenchmarkCustomPanel.Visibility != Visibility.Visible)
+            throw new InvalidOperationException("No se pudo escribir una prueba propia.");
+        Click(editor.BackToTasks);
+        Click(library.CoreButton);
+        if (!library.SelectedTasks().Select(t => t.Id).ToHashSet().SetEquals(GeneralRanking.CoreTasks))
+            throw new InvalidOperationException("La selección general debe coincidir con las pruebas que respaldan el ranking.");
+        Click(editor.SourceSwitch.ProjectButton);
+        if (!view.BmLabTab.IsSelected) throw new InvalidOperationException("Mi proyecto no abrió el editor.");
+        Layout();
         view.LabTab.Prompt.Text = "Consigna en edición";
-        Click(view.LabTab.ExitButton);
-        if (!view.BmLibraryTab.IsSelected) throw new InvalidOperationException("Falta la vuelta desde el proyecto a la biblioteca.");
-        Click(library.ProjectButton);
+        Click(view.ResultsButton);
+        if (!view.BmLibraryTab.IsSelected) throw new InvalidOperationException("Falta Resultados desde el proyecto.");
+        Click(view.ModelsButton);
         if (!view.BmLabTab.IsSelected || view.LabTab.Prompt.Text != "Consigna en edición")
-            throw new InvalidOperationException("Se perdió la consigna del proyecto al volver a la Biblioteca.");
-        Click(view.LabTab.ExitButton);
+            throw new InvalidOperationException("Se perdió la consigna del proyecto al volver a Modelos.");
+        Click(view.LabTab.SourceSwitch.LibraryButton);
+        if (!view.BmRunTab.IsSelected || !library.SelectedTasks().Select(t => t.Id).ToHashSet().SetEquals(GeneralRanking.CoreTasks))
+            throw new InvalidOperationException("Al cambiar de origen se perdieron las pruebas marcadas.");
     }
 
     private static void CheckDraft(MainWindow window, BenchmarksView view, BenchmarkRun sample, string file)
@@ -225,9 +347,9 @@ internal static class ExperimentChecks
         // Supply an offline catalog before enabling the provider. No process or account is used.
         FieldInfo Field(string name) => typeof(MainWindow).GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!;
         Field("requestedVersusCatalogs").SetValue(window, true);
-        Field("detectedCodexPath").SetValue(window, "offline");
         var providers = (Dictionary<ProviderKind, ProviderState>)Field("providers").GetValue(window)!;
         providers[ProviderKind.Codex].Detected = true;
+        providers[ProviderKind.Codex].SetCliPath("offline");
         var catalogs = (Dictionary<ProviderKind, BenchmarkModelOption[]>)Field("versusLiveCatalogs").GetValue(window)!;
         catalogs[ProviderKind.Codex] = [new("sample", "Modelo de prueba", "codex", [new("low", "low-id"), new("high", "high-id")])];
         var testSkills = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(file)!, "skills-de-prueba"));
@@ -240,21 +362,47 @@ internal static class ExperimentChecks
             Attempt = sample.Attempt with { Model = "Nombre anterior", Effort = "Alto" } };
         File.WriteAllText(file, JsonSerializer.Serialize(new[] { run }));
         ShellChecks.Navigate(window, "OverviewNav");
-        view.Journal.RequestRun(new(run));
-        ShellChecks.Navigate(window, "BenchmarksNav");
+        var list = new StackPanel();
+        var pager = new PaginatorState(4);
+        var summary = new WindowBenchmarkSummary(Enumerable.Repeat(new WindowBenchmarkEntry(run, 1, "observed", false), 5).ToArray(), 5, 0);
+        void Draw()
+        {
+            list.Children.Clear();
+            HierarchyRenderer.RenderWindowBenchmarks(list, summary, pager, Draw, window.OpenBenchmarkResult);
+            Program.Layout(list, 480, 540);
+        }
+        Draw();
+        Button[] Actions() => Program.Descendants<Button>(list).Where(b => b.Content is DockPanel).ToArray();
+        if (Actions().Length != 4 || Actions().Any(b => !b.Focusable))
+            throw new InvalidOperationException("Cada corrida debe poder abrirse desde el teclado.");
+        Program.Descendants<Button>(list).Single(b => AutomationProperties.GetName(b) == "Siguiente página de corridas")
+            .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Actions().Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (!view.BmDetailTab.IsSelected || view.Journal.SelectedEntry is not { } opened || !new JournalRequest(run).Matches(opened))
+            throw new InvalidOperationException("El acceso de Chats no abrió la corrida elegida.");
         var editor = view.RunTab;
-        editor.QueueSearch.Text = "no coincide";
+        editor.BenchmarkQueuePanel.Search.Text = "no coincide";
         view.Journal.RepeatButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Program.Layout(editor, 1040, 740);
-        var effort = Program.Descendants<ListBox>(editor.VersusPickersGrid)
-            .FirstOrDefault(list => System.Windows.Automation.AutomationProperties.GetName(list) == "Esfuerzo de A")?.SelectedItem as VersusOption;
+        var effort = Program.Descendants<CheckBox>(editor.Configurations)
+            .SingleOrDefault(level => level.Tag is VersusOption && level.IsChecked == true)?.Tag as VersusOption;
         if (!view.BmRunTab.IsSelected || editor.BenchmarkSetup.Visibility != Visibility.Visible
-            || editor.GuideTotal.Text != "2" || editor.QueueSearch.Text != ""
-            || editor.BenchmarkTaskPicker.SelectedItem is not TaskTemplate selected || selected.Id != task.Id
+            || editor.GuideTotal.Text != "2" || editor.BenchmarkRoundsInput.Text != "2" || editor.BenchmarkQueuePanel.Search.Text != ""
+            || !window.SelectedExecutionTasks().Select(t => t.Id).SequenceEqual([task.Id])
             || effort?.VariantId != "high-id" || editor.TrackingPanel.Visibility != Visibility.Collapsed
             || BenchmarkStore.ReadResultScopes().Local.Length != 1)
             throw new InvalidOperationException($"Repetir debe recuperar el modelo por variante, las rondas y la tarea sin ejecutar. {effort?.VariantId} · {editor.BenchmarkSetupError.Text}");
         BenchmarkGuideChecks.CheckModelEditing(editor);
+        var oldCatalog = catalogs[ProviderKind.Codex];
+        catalogs[ProviderKind.Codex] = [new("nuevo", "Otro modelo", "codex", [new("high", "other-id")])];
+        typeof(MainWindow).GetMethod("RenderVersus", BindingFlags.NonPublic | BindingFlags.Instance)!.Invoke(window, null);
+        if (editor.BenchmarkRunButton.IsEnabled)
+            throw new InvalidOperationException("Actualizar el catálogo no debe sustituir modelos que ya no están disponibles.");
+        catalogs[ProviderKind.Codex] = oldCatalog;
+        typeof(MainWindow).GetMethod("PrepareHistoricConfiguration", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(window, [run with { Protocol = run.Protocol! with { Variant = "faltante" } }, new[] { task.Id }]);
+        if (editor.BenchmarkRunButton.IsEnabled || editor.BenchmarkSetupError.Visibility != Visibility.Visible)
+            throw new InvalidOperationException("Si no se puede recuperar la variante, Repetir no debe usar una anterior.");
     }
     private static void CheckProjectResult(MainWindow window, BenchmarksView view)
     {
@@ -283,7 +431,7 @@ internal static class ExperimentChecks
             if (!view.BmDetailTab.IsSelected || journal.FindName("ProjectResult") is not LabResultsView { Visibility: Visibility.Visible } result ||
                 !result.Title.Text.Contains("Landing") || journal.FindName("ReviewButton") != null)
                 throw new Exception("La selección debe abrir los resultados del proyecto en la misma pantalla.");
-            journal.SelectEntry(view.Library.History.Entries.First(x => x.LabId == null).Id);
+            journal.SelectEntry(ExperimentJournal.History(BenchmarkStore.ReadResultScopes().Local, []).First().Id);
             ShellChecks.Navigate(window, "BenchmarksNav");
             if (result.Visibility == Visibility.Visible || journal.Attempts.Items.Count == 0)
                 throw new Exception("Al elegir un lote deben volver sus corridas.");

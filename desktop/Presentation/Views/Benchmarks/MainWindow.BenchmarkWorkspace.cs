@@ -17,17 +17,30 @@ public partial class MainWindow
 
     private void SyncBenchmarkProviders(BenchmarksView? view)
     {
-        SyncPlanProviders();
         if (view is null) return;
+        foreach (var (kind, state) in providers)
+            SetBenchmarkQuota(view, kind, state.LatestSample);
         view.ShowProviders(providers[ProviderKind.Codex].Detected,
             providers[ProviderKind.Antigravity].Detected, providers[ProviderKind.ClaudeCode].Detected);
+    }
+
+    private static void SetBenchmarkQuota(BenchmarksView view, ProviderKind kind, QuotaSample? sample)
+    {
+        view.RunTab.Configurations.SetQuota(sample, kind);
+        view.LabTab.Configurations.SetQuota(sample, kind);
     }
 
     private enum BenchmarkChange { Reading, Scope, Analytics }
 
     private void RefreshBenchmarkData(ProviderKind provider, BenchmarkChange change)
     {
-        if (IsValueTabVisible && provider == valueProvider) RenderBenchmarkValueTab();
+        if (IsPlanVisible && provider == planProvider)
+        {
+            if (change == BenchmarkChange.Reading) RenderSimulation();
+            else RefreshPlan();
+        }
+        if (change != BenchmarkChange.Analytics && MountedBenchmarks is { } view)
+            SetBenchmarkQuota(view, provider, providers[provider].LatestSample);
         if (activePage != "benchmarks") return;
         if (change == BenchmarkChange.Scope)
         {
@@ -46,8 +59,11 @@ public partial class MainWindow
 
     private void UpdateBenchmarkBadge()
     {
+        QueueMiniViewRefresh();
         shortHistoryController?.SetLinksEnabled(!benchmarkSuiteRunning);
         weekHistoryController?.SetLinksEnabled(!benchmarkSuiteRunning);
+        OverviewUi.OpenProjectUsage.IsEnabled = SelectedOverviewBalance is not null && !benchmarkSuiteRunning;
+        OverviewUi.RecentChatsHost.IsEnabled = !benchmarkSuiteRunning;
         var viewingRun = activePage == "benchmarks" && (labEditor?.IsRunning == true
             ? BenchmarksUi.BmLabTab.IsSelected : BenchmarksUi.BmRunTab.IsSelected);
         MountedBenchmarks?.SetRunning(benchmarkSuiteRunning, labEditor?.IsRunning == true);
@@ -62,11 +78,19 @@ public partial class MainWindow
     {
         SyncBenchmarkProviders(view);
         InitializeLaboratory(view);
-        community = new CommunityController(view.Library.Community, new CommunityStore(AppConfig.Current.DataDir),
-            () => providers.ToDictionary(p => p.Key, p => p.Value.AccountScope), view.Library.ReturnToCatalog);
+        view.Library.CommunityCreated += panel =>
+            community = new CommunityController(panel, new CommunityStore(AppConfig.Current.DataDir),
+                () => providers.ToDictionary(p => p.Key, p => p.Value.AccountScope), view.Library.ReturnToCatalog);
         WireExperimentJournal(view);
         view.SelectBenchmarkTabRequested += SelectBenchmarkTab;
 
+        view.RunTab.Configurations.Changed += ApplyConfigurations;
+        view.RunTab.Configurations.PickSkills = (paths, compare, canCompare) =>
+        {
+            var runs = versusSlots.Count * SelectedExecutionTasks().Length * SelectedRounds();
+            var selection = PickBenchmarkSkills("Skills", paths, false, compare, canCompare, runs);
+            return selection is { } chosen ? (chosen.Paths, chosen.Compare) : null;
+        };
         view.RunTab.AddVersusContenderRequested += AddVersusContender;
         view.RunTab.SweepBaseModelEffortsRequested += SweepBaseModelEfforts;
         view.RunTab.ResetVersusSlotsRequested += ResetVersusSlots;
@@ -80,39 +104,29 @@ public partial class MainWindow
         view.RunTab.BrowseCustomBaseDirRequested += BrowseCustomBaseDir;
         view.RunTab.BrowseCustomEvalDirRequested += BrowseCustomEvalDir;
         view.RunTab.CancelBenchmarkAttemptRequested += CancelBenchmarkAttempt;
-        view.RunTab.ClearTaskQueueRequested += ClearTaskQueue;
         view.RunTab.CopyBenchmarkTaskRequested += CopyBenchmarkTask;
         view.RunTab.ImportBenchmarkResultRequested += ImportBenchmarkResult;
-        view.RunTab.OpenBenchmarkTaskSourceRequested += OpenBenchmarkTaskSource;
-        view.RunTab.QueueAllNativeTasksRequested += QueueAllNativeTasks;
-        view.RunTab.QueueFrontierTasksRequested += QueueFrontierTasks;
         view.RunTab.ReloadBenchmarkModelsRequested += ReloadBenchmarkModels;
-        view.RunTab.ReloadBenchmarkSkillsRequested += ReloadBenchmarkSkills;
         view.RunTab.ResumeBenchmarkQuotaWaitRequested += ResumeBenchmarkQuotaWait;
         view.RunTab.RunBenchmarkSuiteRequested += RunBenchmarkSuite;
+        view.RunTab.AdvancedConfigurations.Expanded += (_, _) => RenderVersusContenderPickers(RunnableOptions());
         view.RunTab.ResumePendingQueueRequested += ResumePendingQueue;
         view.RunTab.DiscardPendingQueueRequested += DiscardPendingQueue;
         view.RunTab.InstallMissingDepRequested += OnInstallMissingBenchmarkDepClicked;
         view.RunTab.LocateMissingDepRequested += OnLocateMissingBenchmarkDepClicked;
         view.RunTab.SaveBenchmarkRequested += SaveBenchmark;
-        view.RunTab.SelectBenchmarkSkillsFolderRequested += SelectBenchmarkSkillsFolder;
         view.RunTab.JumpToBenchmarkResultsTabRequested += JumpToBenchmarkResultsTab;
         view.RunTab.TogglePauseAllBenchmarksRequested += TogglePauseAllBenchmarks;
         view.RunTab.StopBenchmarkSuiteRequested += StopBenchmarkSuite;
         view.RunTab.ToggleBenchmarkQuotaPauseRequested += ToggleBenchmarkQuotaPause;
         view.RunTab.SelectBenchmarkQuotaPausePctRequested += SelectBenchmarkQuotaPausePct;
-        view.RunTab.SelectBenchmarkTaskRequested += SelectBenchmarkTask;
-        view.RunTab.TaskMode.SelectionChanged += (_, args) =>
-        {
-            if (Ui.RestoreRequiredChoice(view.RunTab.TaskMode, args) || updatingBenchmarkFilters) return;
-            OnQueueSelectionChanged();
-        };
-        view.RunTab.QueueSearch.TextChanged += (_, _) => FilterTaskQueue();
-        view.RunTab.QueueOnlySelected.Click += (_, _) => FilterTaskQueue();
-        view.RunTab.ClearQueueSearch.Click += (_, _) => view.RunTab.QueueSearch.Clear();
+        view.RunTab.BenchmarkQueuePanel.Changed += OnQueueSelectionChanged;
+        view.RunTab.BenchmarkQueuePanel.CriteriaRequested += (button, task) => ShowBenchmarkCriteria(button, [task]);
+        view.RunTab.SourceSwitch.ProjectButton.Click += (_, _) => OpenProjectWithSelection();
+        view.RunTab.SourceSwitch.LibraryButton.Click += (_, _) => view.RunTab.BenchmarkQueuePanel.SetCustom(false);
+        view.LabTab.SourceSwitch.LibraryButton.Click += (_, _) => ReturnFromProject();
         view.RunTab.SelectCustomEvalModeRequested += SelectCustomEvalMode;
         view.RunTab.SelectManualBenchmarkTaskRequested += SelectManualBenchmarkTask;
-        view.RunTab.SelectVersusRaceRequested += SelectVersusRace;
 
         view.ResultsTab.ToggleBenchmarkParetoRequested += ToggleBenchmarkPareto;
         view.ResultsTab.ComparisonRequested += UpdateBenchmarkComparison;

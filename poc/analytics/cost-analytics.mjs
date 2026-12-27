@@ -1,16 +1,13 @@
-// Pure period cost, context-bucket, reasoning-effort, and model×effort analytics calculations.
-// Isolated from providers and I/O; operates strictly on normalized history and quota maps.
-
-import { aggregateCosts, normalizeTokens, priceRequest } from './pricing.mjs';
+// A single pass supplies all three time ranges, for either the account or a selected session.
+import { aggregateCosts, normalizeTokens } from './pricing.mjs';
 import {
-  localDayKey,
-  localDayLabel,
-  localHourKey,
-  localHourLabel,
-  antigravityPool, pickQuotaDelta, pickQuotaObservation,
-  quotaExplorer,
-  rankQuotaWindows,
+  localDayKey, localDayLabel, localHourKey, localHourLabel, antigravityPool,
+  pickQuotaObservation, quotaExplorer, rankQuotaWindows,
 } from './quota-explorer.mjs';
+import {
+  addComposition, emptyComposition, getPricedRequest, isQuestion, resolveReqEffort, resolveReqModel,
+} from './request-usage.mjs';
+import { averageDrop, createComparisonState, modelEffortLabels } from './model-comparison.mjs';
 
 const CONTEXT_BUCKET_DEFS = [
   { key: 'lt50k', label: '< 50 k', subtitle: 'Chat nuevo' },
@@ -20,294 +17,8 @@ const CONTEXT_BUCKET_DEFS = [
 ];
 
 const EFFORT_SORT_ORDER = {
-  none: 0, minimal: 1, low: 2, medium: 3, high: 4, xhigh: 5, max: 6, ultra: 7, unspecified: 99,
+  none: 0, minimal: 1, low: 2, medium: 3, high: 4, xhigh: 5, max: 6, ultra: 7, persistent: 8, unspecified: 99,
 };
-
-export function requestTokens(usage, provider) {
-  return normalizeTokens(usage, provider).total;
-}
-
-function emptyComposition() {
-  return { freshInput: 0, cacheRead: 0, cacheWrite: 0, output: 0, reasoning: 0, samples: 0 };
-}
-
-function addComposition(target, composition) {
-  if (!composition) return;
-  target.freshInput += composition.freshInput;
-  target.cacheRead += composition.cacheRead;
-  target.cacheWrite += composition.cacheWrite;
-  target.output += composition.output;
-  target.reasoning += composition.reasoning;
-  target.samples++;
-}
-
-export function summarizeRequests(requests, provider = 'codex') {
-  const observedCounts = {};
-  const tokenComposition = emptyComposition();
-  const fieldCoverage = {};
-  let tokensObserved = 0;
-  let tokenSamples = 0;
-  let maxContextTokens = null;
-  for (const { usage } of requests) {
-    const { total, composition, observedContext } = normalizeTokens(usage, provider);
-    addComposition(tokenComposition, composition);
-    if (observedContext !== null) maxContextTokens = Math.max(maxContextTokens ?? 0, observedContext);
-    if (total !== null) {
-      tokensObserved += total;
-      tokenSamples++;
-    }
-    for (const [field, value] of Object.entries(usage)) {
-      if (!Number.isFinite(value)) continue;
-      observedCounts[field] = (observedCounts[field] ?? 0) + value;
-      fieldCoverage[field] = (fieldCoverage[field] ?? 0) + 1;
-    }
-  }
-  return { observedRequests: requests.length, observedCounts, fieldCoverage, tokensObserved, tokenSamples,
-    tokenComposition, maxContextTokens };
-}
-
-export function resolveReqEffort(req, turn) {
-  return req.effort ?? (turn?.efforts?.length === 1 ? turn.efforts[0] : null) ?? 'unspecified';
-}
-
-export function resolveReqModel(req, turn) {
-  return req.model ?? (turn?.models?.length === 1 ? turn.models[0] : null) ?? 'Sin identificar';
-}
-
-export function isQuestion(turn) {
-  return turn.scope === 'same' && !turn.child && !turn.familyConflict && (turn.composer || turn.messages?.size);
-}
-
-export function getPricedRequest(req, model, provider, pricedCache) {
-  let priced = pricedCache?.get(req);
-  if (priced === undefined) {
-    priced = priceRequest(req.usage, model === 'Sin identificar' ? null : model, { provider, at: req.time });
-    pricedCache?.set(req, priced);
-  }
-  return priced;
-}
-
-export function modelEffortLabels(requests, history, resolveRoot) {
-  const labels = new Map();
-  for (const req of requests) {
-    const turn = history.turns.get(req.turn);
-    const model = resolveReqModel(req, turn);
-    const effort = resolveReqEffort(req, turn);
-    const root = resolveRoot(req.turn);
-    const entry = labels.get(root) ?? { model, effort, firstMain: null };
-    if (entry.model !== model) entry.model = null;
-    if (entry.effort !== effort) entry.effort = null;
-    if (req.turn === root && (entry.firstMain === null || req.time < entry.firstMain.time)) {
-      entry.firstMain = { model, effort, time: req.time };
-    }
-    labels.set(root, entry);
-  }
-  return labels;
-}
-
-function medianDrop(values) {
-  if (values.length === 0) return null;
-  const sorted = values.toSorted((a, b) => a - b);
-  const mid = Math.floor(sorted.length / 2);
-  return Number(((sorted[mid] + sorted[Math.floor((sorted.length - 1) / 2)]) / 2).toFixed(3));
-}
-
-function createComparisonState() {
-  const groups = new Map();
-  const byModel = new Map();
-  const prompts = new Map();
-
-  function group(map, key, model, effort) {
-    let item = map.get(key);
-    if (!item) {
-      item = {
-        model, effort, requests: 0, turns: 0, durationMs: 0, durationSamples: 0, tokens: 0, tokenSamples: 0, context: 0, cacheRead: 0,
-        outTok: 0, reasonTok: 0, usd: 0, saved: 0, pricedRequests: 0,
-        promptSteps: 0, promptUsd: 0, pricedPrompts: 0,
-        drops5h: [], dropsWeek: [],
-      };
-      map.set(key, item);
-    }
-    return item;
-  }
-  const modelGroup = model => group(byModel, model, model);
-  const effortGroup = (model, effort) => group(groups, `${model}||${effort}`, model, effort);
-
-  function addItem(item, { priced, tokens }) {
-    item.requests++;
-    if (tokens.total !== null) {
-      item.tokens += tokens.total;
-      item.tokenSamples++;
-    }
-    if (tokens.composition) {
-      item.context += tokens.context;
-      item.cacheRead += tokens.cacheRead;
-      item.outTok += tokens.output;
-      item.reasonTok += tokens.reasoning;
-    }
-    if (priced.available) {
-      item.usd += priced.usd;
-      item.saved += priced.cacheSavingsUsd ?? 0;
-      item.pricedRequests++;
-    }
-  }
-
-  return {
-    addEnriched(e) {
-      addItem(modelGroup(e.model), e);
-      addItem(effortGroup(e.model, e.effort), e);
-      if (!e.isStrictRootQuestion) return;
-      const key = e.pool === undefined ? e.rootTurnKey : `${e.rootTurnKey}\0${e.pool}`;
-      let prompt = prompts.get(key);
-      if (!prompt) {
-        prompt = { root: e.rootTurnKey, pool: e.pool, first: e, steps: 0, usd: 0, priced: false, session: e.sessionRef };
-        prompts.set(key, prompt);
-      }
-      if (e.req.time < prompt.first.req.time) prompt.first = e;
-      prompt.steps++;
-      if (e.priced.available) {
-        prompt.usd += e.usd;
-        prompt.priced = true;
-      }
-    },
-    finalize(history, provider, turnQuotaMap, labels, fullDetails = true) {
-      function addPrompt(item, prompt, quota) {
-        item.turns++;
-        if (prompt.durationMs != null) {
-          item.durationMs += prompt.durationMs;
-          item.durationSamples++;
-        }
-        item.promptSteps += prompt.steps;
-        if (prompt.priced) {
-          item.promptUsd += prompt.usd;
-          item.pricedPrompts++;
-        }
-        const drop5h = pickQuotaDelta(quota, 300, provider, item.model);
-        const dropWeek = pickQuotaDelta(quota, 10080, provider, item.model);
-        if (drop5h !== null) item.drops5h.push(drop5h);
-        if (dropWeek !== null) item.dropsWeek.push(dropWeek);
-      }
-
-      const sessionsByPool = new Map();
-      for (const prompt of prompts.values()) {
-        const { root } = prompt;
-        const turn = history.turns.get(root);
-        const config = labels.get(root);
-        const main = provider === 'antigravity' && (!config.firstMain || antigravityPool(config.firstMain.model) !== prompt.pool)
-          ? prompt.first : config.firstMain;
-        const model = main?.model ?? resolveReqModel({}, turn);
-        const effort = main?.effort ?? resolveReqEffort({}, turn);
-        const quota = config.model === model && model !== 'Sin identificar' ? turnQuotaMap.get(root) : null;
-        if (Number.isFinite(turn?.started) && Number.isFinite(turn?.ended) && turn.ended >= turn.started)
-          prompt.durationMs = turn.ended - turn.started;
-        if (fullDetails && provider === 'antigravity' && prompt.session) {
-          const pool = antigravityPool(model);
-          if (!sessionsByPool.has(pool)) sessionsByPool.set(pool, new Set());
-          sessionsByPool.get(pool).add(prompt.session);
-        }
-        addPrompt(modelGroup(model), prompt, quota);
-        addPrompt(effortGroup(model, effort), prompt, config.effort === effort ? quota : null);
-      }
-
-      const totalUsd = [...byModel.values()].reduce((sum, item) => sum + item.usd, 0);
-
-      function finalizeRow(item, parentUsd) {
-        const usdVal = item.pricedRequests > 0 ? Number(item.usd.toFixed(4)) : null;
-        return {
-          model: item.model,
-          ...(provider === 'antigravity' ? { pool: antigravityPool(item.model) } : {}),
-          ...(item.effort !== undefined ? { effort: item.effort } : {}),
-          requests: item.requests,
-          turns: item.turns,
-          avgStepsPerTurn: item.turns > 0 ? Number((item.promptSteps / item.turns).toFixed(1)) : null,
-          tokens: item.tokenSamples ? item.tokens : null,
-          tokenSamples: item.tokenSamples,
-          avgDurationMs: item.durationSamples ? Math.round(item.durationMs / item.durationSamples) : null,
-          durationSamples: item.durationSamples,
-          usd: usdVal,
-          cacheSavingsUsd: item.pricedRequests > 0 ? Number(item.saved.toFixed(4)) : null,
-          sharePct: parentUsd > 0 && usdVal !== null ? Number(((item.usd / parentUsd) * 100).toFixed(1)) : null,
-          avgCostPerTurnUsd: item.pricedPrompts > 0 ? Number((item.promptUsd / item.pricedPrompts).toFixed(4)) : null,
-          cacheHitRatePct: item.context > 0 ? Number(((item.cacheRead / item.context) * 100).toFixed(1)) : null,
-          reasoningPct: item.outTok > 0 ? Number(((item.reasonTok / item.outTok) * 100).toFixed(1)) : null,
-          avg5hDropPp: averageDrop(item.drops5h),
-          median5hDropPp: medianDrop(item.drops5h),
-          measured5hTurns: item.drops5h.length,
-          avgWeekDropPp: averageDrop(item.dropsWeek),
-          medianWeekDropPp: medianDrop(item.dropsWeek),
-          measuredWeekTurns: item.dropsWeek.length,
-        };
-      }
-
-      const sortByCost = (a, b) => b.usd - a.usd || b.requests - a.requests;
-      const sortedGroups = [...groups.values()].sort(sortByCost);
-      const byModelEffort = sortedGroups.map(item => finalizeRow(item, totalUsd));
-      if (!fullDetails) {
-        const observedQuestions = provider === 'antigravity'
-          ? new Set([...prompts.values()].map(prompt => prompt.root)).size : prompts.size;
-        return { byModelEffort, observedQuestions };
-      }
-      const models = [...byModel.values()].sort(sortByCost).slice(0, 10).map(item => ({
-        ...finalizeRow(item, totalUsd),
-        efforts: sortedGroups.filter(row => row.model === item.model).map(row => finalizeRow(row, item.usd)),
-      }));
-      const byPool = provider === 'antigravity' ? Object.fromEntries(['gemini', 'claude_gpt'].map(pool => {
-        const rows = byModelEffort.filter(row => row.pool === pool);
-        return [pool, { byModelEffort: rows, observedSessions: sessionsByPool.get(pool)?.size ?? 0,
-          ...summarizeComparedPrompts(sortedGroups.filter(item => antigravityPool(item.model) === pool)) }];
-      })) : undefined;
-      const compared = summarizeComparedPrompts(sortedGroups);
-      if (byPool) {
-        compared.observedQuestions = new Set([...prompts.values()].map(prompt => prompt.root)).size;
-        if (Object.values(byPool).filter(data => data.byModelEffort.length).length > 1)
-          compared.quotaAverages = summarizeComparedPrompts([]).quotaAverages;
-      }
-      return { models, byModelEffort, byPool, compared };
-    },
-  };
-}
-
-export function buildModelEffortComparison(requests, history, provider, turnQuotaMap, resolveRoot, labels, pricedCache) {
-  const state = createComparisonState();
-  for (const req of requests) {
-    const turn = history.turns.get(req.turn);
-    const model = resolveReqModel(req, turn);
-    const effort = resolveReqEffort(req, turn);
-    const priced = getPricedRequest(req, model, provider, pricedCache);
-    const tokens = normalizeTokens(req.usage, provider);
-    const rootTurnKey = resolveRoot(req.turn);
-    state.addEnriched({
-      req,
-      model,
-      pool: provider === 'antigravity' ? antigravityPool(model) : undefined,
-      effort,
-      priced,
-      usd: priced.available ? priced.usd : 0,
-      tokens,
-      rootTurnKey,
-      isStrictRootQuestion: isQuestion(history.turns.get(rootTurnKey) ?? {}),
-    });
-  }
-  return state.finalize(history, provider, turnQuotaMap, labels);
-}
-
-function averageDrop(values) {
-  return values.length ? Number((values.reduce((sum, x) => sum + x, 0) / values.length).toFixed(3)) : null;
-}
-
-// Pool the underlying isolated turns. Medians of group medians would give
-// equal weight to a rare configuration and the most frequently used model.
-function summarizeComparedPrompts(rows) {
-  const short = rows.flatMap(row => row.drops5h);
-  const weekly = rows.flatMap(row => row.dropsWeek);
-  return {
-    observedQuestions: rows.reduce((sum, row) => sum + row.turns, 0),
-    quotaAverages: {
-      avg5hPerTurnPp: averageDrop(short), median5hPerTurnPp: medianDrop(short), measured5hTurns: short.length,
-      avgWeekPerTurnPp: averageDrop(weekly), medianWeekPerTurnPp: medianDrop(weekly), measuredWeekTurns: weekly.length,
-    },
-  };
-}
 
 function contextBucketIndex(maxCtx) {
   if (maxCtx < 50_000) return 0;
@@ -379,10 +90,8 @@ function resolveFirstMessageMeta(rootTurnKey, rootTurn, firstMsgCache) {
   return meta;
 }
 
-function enrichRequestForAnalytics(
-  req, history, provider, projectNames, sessionProjects,
-  turnQuotaMap, resolveTurnRoot, pricedCache, firstMsgCache,
-) {
+function enrichRequestForAnalytics(req, context) {
+  const { history, provider, projectNames, sessionProjects, turnQuotaMap, resolveTurnRoot, pricedCache, firstMsgCache } = context;
   const rootTurnKey = resolveTurnRoot(req.turn);
   const turn = history.turns.get(req.turn);
   const exactRootTurn = history.turns.get(rootTurnKey);
@@ -396,8 +105,7 @@ function enrichRequestForAnalytics(
   const knownProject = sessionProjects.get(sessionRef);
   const projRef = projectNames.has(knownProject) ? knownProject : '';
   const projName = projectNames.get(projRef) ?? 'Sin proyecto';
-  const isRootQ = isQuestion(rootTurn ?? {});
-  const isStrictRootQuestion = exactRootTurn === rootTurn ? isRootQ : isQuestion(exactRootTurn ?? {});
+  const pool = provider === 'antigravity' ? antigravityPool(model) : undefined;
   const firstMsgMeta = firstMsgCache && resolveFirstMessageMeta(rootTurnKey, rootTurn, firstMsgCache);
 
   return {
@@ -406,7 +114,8 @@ function enrichRequestForAnalytics(
     rootTurn,
     sessionRef,
     model,
-    pool: provider === 'antigravity' ? antigravityPool(model) : undefined,
+    pool,
+    turnKey: pool === undefined ? rootTurnKey : `${rootTurnKey}\0${pool}`,
     effort,
     priced,
     usd,
@@ -415,9 +124,8 @@ function enrichRequestForAnalytics(
     totalTok: tokens.total ?? 0,
     projRef,
     projName,
-    isRootQ,
-    isStrictRootQuestion,
-    quotaForTurn: isRootQ ? turnQuotaMap.get(rootTurnKey) : null,
+    isStrictRootQuestion: isQuestion(exactRootTurn ?? {}),
+    quotaForTurn: isQuestion(rootTurn ?? {}) ? turnQuotaMap.get(rootTurnKey) : null,
     firstMsgTime: firstMsgMeta?.time,
     firstMsgPreview: firstMsgMeta?.preview,
   };
@@ -494,7 +202,7 @@ function ingestIntoPeriod(state, e, seriesKey, provider, sessionTitles) {
     ingestScope(project, e, seriesKey);
   }
 
-  const turnKey = e.pool === undefined ? e.rootTurnKey : `${e.rootTurnKey}\0${e.pool}`;
+  const { turnKey } = e;
   let tAgg = state.turnAggs.get(turnKey);
   if (!tAgg) {
     const rootModel = provider !== 'antigravity' && e.rootTurn?.models?.length === 1 ? e.rootTurn.models[0] : e.model;
@@ -747,9 +455,8 @@ function finalizePools(byPool, state, turns, provider, sessionTitles) {
   return byPool;
 }
 
-function finalizePeriodState(
-  state, history, provider, sessionTitles, turnQuotaMap, measuredWindows, windowPrompts, labels, sessionOnly,
-) {
+function finalizePeriodState(state, context) {
+  const { provider, sessionTitles, measuredWindows, windowPrompts, sessionOnly } = context;
   const { since, until, observedRequests, observedCounts, tokensObserved, tokenSamples } = state;
   const turns = [...state.turnAggs.values()];
   const multiplePools = provider === 'antigravity' && new Set(turns.map(t => t.pool).filter(Boolean)).size > 1;
@@ -757,7 +464,7 @@ function finalizePeriodState(
   if (state.desktopLean) {
     const quotaAverages = calibratePeriodTurns(mixedAccount ? [] : turns, provider);
     if (!state.overallCompare) return { quotaAverages };
-    const { byModelEffort, observedQuestions } = state.overallCompare.finalize(history, provider, turnQuotaMap, labels, false);
+    const { byModelEffort, observedQuestions } = state.overallCompare.finalize(context, false);
     const { quotaHierarchy } = quotaExplorer(measuredWindows, windowPrompts, since, until, { includeBlocks: false });
     return {
       quotaAverages, quotaHierarchy, byModelEffort, observedQuestions, observedRequests,
@@ -774,10 +481,10 @@ function finalizePeriodState(
   const avgCostPerTurnUsd = turnCount > 0 && apiCost.usd !== null
     ? Number((apiCost.usd / turnCount).toFixed(4)) : null;
 
-  const { models, byModelEffort, byPool, compared } = state.overallCompare.finalize(history, provider, turnQuotaMap, labels);
+  const { models, byModelEffort, byPool, compared } = state.overallCompare.finalize(context);
   const projectTurns = state.projectStates && Map.groupBy(turns, t => t.projectReference);
   const byProjectModelEffort = !state.projectStates ? undefined : Object.fromEntries([...state.projectStates].map(([reference, project]) => {
-    const { byModelEffort: projRows, byPool: projectPools, compared: projectTotals } = project.overallCompare.finalize(history, provider, turnQuotaMap, labels);
+    const { byModelEffort: projRows, byPool: projectPools, compared: projectTotals } = project.overallCompare.finalize(context);
     const subset = projectTurns.get(reference) ?? [];
     const unique = projectPools && new Set(subset.map(t => t.pool)).size > 1 ? combinePoolTurns(subset) : subset;
     return [reference, {
@@ -878,60 +585,36 @@ function finalizePeriodState(
   };
 }
 
-export function buildPeriodAnalytics(
-  sameRequests, history, since, until, provider, bucketMode, projectNames,
-  sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot,
-  measuredWindows, windowPrompts, labels, pricedCache, { desktopLean = false } = {},
-) {
-  const firstMsgCache = desktopLean ? null : new Map();
-  const state = createPeriodState(since, until, bucketMode, { desktopLean });
-  for (const req of sameRequests) {
-    if (req.time <= since || req.time > until) continue;
-    const e = enrichRequestForAnalytics(
-      req, history, provider, projectNames, sessionProjects,
-      turnQuotaMap, resolveTurnRoot, pricedCache, firstMsgCache,
-    );
-    const seriesKey = desktopLean ? null : bucketMode === 'hour' ? localHourKey(req.time) : localDayKey(req.time);
-    ingestIntoPeriod(state, e, seriesKey, provider, sessionTitles);
-  }
-  return finalizePeriodState(
-    state, history, provider, sessionTitles, turnQuotaMap, measuredWindows, windowPrompts, labels, false,
-  );
-}
-
-/**
- * Single-pass rollup for 24h, 7d, and 30d analytics periods.
- * Enriches each request within the 30-day window once and feeds all matching period accumulators simultaneously.
- */
-export function buildPeriodRollups(
-  sameRequests, history, until, provider, projectNames,
-  sessionProjects, sessionTitles, turnQuotaMap, resolveTurnRoot,
-  measuredWindows, windowPrompts, labels, pricedCache, { desktopLean = false, sessionOnly = false } = {},
-) {
-  const since24h = until - 24 * 3_600_000;
-  const since7d = until - 7 * 86_400_000;
-  const since30d = until - 30 * 86_400_000;
-  const firstMsgCache = desktopLean ? null : new Map();
-  const options = { desktopLean, sessionOnly };
-  const state24h = createPeriodState(since24h, until, 'hour', options);
-  const state7d = createPeriodState(since7d, until, '7d', options);
-  const state30d = createPeriodState(since30d, until, '30d', options);
-
-  for (const req of sameRequests) {
-    if (req.time <= since30d || req.time > until) continue;
-    const e = enrichRequestForAnalytics(
-      req, history, provider, projectNames, sessionProjects,
-      turnQuotaMap, resolveTurnRoot, pricedCache, firstMsgCache,
-    );
+export function buildPeriodRollups(requests, options) {
+  const { history, until, provider, sessionTitles, resolveTurnRoot, desktopLean, sessionOnly } = options;
+  const context = {
+    ...options,
+    labels: modelEffortLabels(requests, history, resolveTurnRoot),
+    pricedCache: options.pricedCache ?? new WeakMap(),
+    firstMsgCache: desktopLean ? null : new Map(),
+  };
+  const day = createPeriodState(until - 86_400_000, until, 'hour', options);
+  const week = createPeriodState(until - 7 * 86_400_000, until, '7d', options);
+  const month = createPeriodState(until - 30 * 86_400_000, until, '30d', options);
+  // A chat's comparison includes its entire history, even beyond the rolling month.
+  const session = sessionOnly ? createComparisonState() : null;
+  for (const req of requests) {
+    if (req.time > until || (!session && req.time <= month.since)) continue;
+    const entry = enrichRequestForAnalytics(req, context);
+    session?.addEnriched(entry);
+    if (req.time <= month.since) continue;
     const dayKey = desktopLean ? null : localDayKey(req.time);
-    ingestIntoPeriod(state30d, e, dayKey, provider, sessionTitles);
-    if (req.time > since7d) ingestIntoPeriod(state7d, e, dayKey, provider, sessionTitles);
-    if (req.time > since24h) ingestIntoPeriod(state24h, e, desktopLean ? null : localHourKey(req.time), provider, sessionTitles);
+    ingestIntoPeriod(month, entry, dayKey, provider, sessionTitles);
+    if (req.time > week.since) ingestIntoPeriod(week, entry, dayKey, provider, sessionTitles);
+    if (req.time > day.since) ingestIntoPeriod(day, entry, desktopLean ? null : localHourKey(req.time), provider, sessionTitles);
   }
 
   return {
-    '24h': finalizePeriodState(state24h, history, provider, sessionTitles, turnQuotaMap, measuredWindows, windowPrompts, labels, sessionOnly),
-    '7d': finalizePeriodState(state7d, history, provider, sessionTitles, turnQuotaMap, measuredWindows, windowPrompts, labels, sessionOnly),
-    '30d': finalizePeriodState(state30d, history, provider, sessionTitles, turnQuotaMap, measuredWindows, windowPrompts, labels, sessionOnly),
+    periods: {
+      '24h': finalizePeriodState(day, context),
+      '7d': finalizePeriodState(week, context),
+      '30d': finalizePeriodState(month, context),
+    },
+    sessionModelComparison: session?.finalize(context, false).byModelEffort,
   };
 }

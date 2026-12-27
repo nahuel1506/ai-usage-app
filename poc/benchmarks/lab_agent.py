@@ -12,9 +12,9 @@ import tempfile
 import time
 
 from .antigravity_adapter import AGENT_NAME, audit_trace, is_supported_cli_version
-from .env_setup import detect_codex_windows_sandbox
-from .isolation import normalize_usage_summary
+from .env_setup import detect_codex_windows_sandbox, explicit_effort, lab_executable
 from .lab_box import capture_process
+from .usage import billing_tokens, extract_antigravity_usage_dict, normalize_usage_summary
 
 # Strict JSON providers require every property in "required". An empty report is valid for edits.
 SCHEMA = {"type":"object", "additionalProperties": False,
@@ -79,14 +79,7 @@ def _command(candidate, binary, protected):
         return resolved
 
     provider = candidate["provider"]
-    if (provider not in ("Codex", "Claude", "Antigravity") or
-            not re.fullmatch(r"[\w][\w./:+ -]{0,160}", candidate["model"]) or
-            not re.fullmatch(r"[a-zA-Z0-9_]{0,30}", candidate.get("effort", ""))):
-        raise ValueError("Modelo o esfuerzo inválido.")
-    executable = Path(binary or "")
-    if not executable.is_absolute() or not executable.is_file():
-        raise ValueError(f"Revisá la instalación de {provider} y la ruta de su ejecutable.")
-    executable = trusted(executable)
+    executable = trusted(lab_executable(provider, candidate["model"], candidate.get("effort", ""), binary))
     if os.name != "nt" or executable.suffix.lower() == ".exe":
         return [str(executable)]
     # An npm shim is a location hint only. Never parse it or pass arguments to cmd.exe.
@@ -133,7 +126,7 @@ def preflight(candidate, binary, *, protected=(), probe=True):
                 raise ValueError("Esta versión de Claude no permite desactivar las herramientas locales.")
 
 
-def _tokens(usage, *, claude=False):
+def _tokens(usage, *, claude=False, billing=None):
     if not isinstance(usage, dict):
         return None
     counts = dict(input_tokens=usage.get("input_tokens"), output_tokens=usage.get("output_tokens"))
@@ -142,7 +135,15 @@ def _tokens(usage, *, claude=False):
                       cache_write_input_tokens=usage.get("cache_creation_input_tokens", 0))
     if any(type(value) is not int or value < 0 for value in counts.values()):
         return None
-    return normalize_usage_summary(**counts, inclusive_input=not claude)["total_tokens"]
+    total = normalize_usage_summary(**counts, inclusive_input=not claude)["total_tokens"]
+    if billing is not None:
+        if not claude:
+            counts["cached_input_tokens"] = usage.get("cached_input_tokens")
+        counts["total_tokens"] = usage.get("total_tokens", total)
+        item = billing_tokens(counts, inclusive=not claude)
+        if item is not None:
+            billing.append(item)
+    return total
 
 
 def _structured(response, provider):
@@ -151,7 +152,7 @@ def _structured(response, provider):
     return response["structured_output"]
 
 
-def parse_codex(events):
+def parse_codex(events, *, billing=None):
     text, tokens = None, None
     for event in events:
         if not isinstance(event, dict) or tokens is not None:
@@ -172,7 +173,7 @@ def parse_codex(events):
             if kind == "item.completed" and item.get("type") == "agent_message":
                 text = item.get("text")
         elif kind == "turn.completed":
-            tokens = _tokens(event.get("usage"))
+            tokens = _tokens(event.get("usage"), billing=billing)
             if tokens is None:
                 raise RuntimeError("Codex no confirmó el consumo del turno.")
         elif kind not in ("thread.started", "turn.started", "token_usage_record"):
@@ -214,14 +215,13 @@ def codex_args(command, model, effort, schema, env):
             "--enable", "skip_host_skill_discovery"]
     for flag in DISABLED:
         args += ["--disable", flag]
-    if effort not in ("default","unspecified",""):
+    if explicit_effort(effort):
         args += ["-c", "model_reasoning_effort=" + effort]
     return args
 
 
-def provider_answer(candidate, binary, prompt, remaining, *, profile=None, protected=()):
+def provider_answer(candidate, binary, prompt, remaining, *, profile=None, protected=(), billing=None):
     provider, model, effort = candidate["provider"], candidate["model"], candidate.get("effort", "")
-    effort = "" if effort in ("unspecified", "default") else effort
     deadline = time.monotonic() + remaining
     command = _command(candidate, binary, protected)
     env = _environment()
@@ -235,7 +235,7 @@ def provider_answer(candidate, binary, prompt, remaining, *, profile=None, prote
             args = codex_args(command, model, effort, schema, env)
             lines = _call([*args, "-"], work, env, prompt, remaining)
             try:
-                return parse_codex(json.loads(line) for line in lines if line.strip())
+                return parse_codex((json.loads(line) for line in lines if line.strip()), billing=billing)
             except ValueError:
                 raise RuntimeError("Codex devolvió una traza incompleta.") from None
 
@@ -267,14 +267,23 @@ def provider_answer(candidate, binary, prompt, remaining, *, profile=None, prote
                 result = audit_trace(_call(args, work, env, data, remaining), work, model, expected_schema=SCHEMA)
             except (KeyError, TypeError, ValueError, AttributeError):
                 raise RuntimeError("Antigravity devolvió una traza incompleta.") from None
-            return _structured(result, provider), result["usage"]["total_tokens"]
+            action, tokens = _structured(result, provider), result["usage"]["total_tokens"]
+            if billing is not None:
+                try:
+                    counts = extract_antigravity_usage_dict(result)
+                    item = billing_tokens(counts, inclusive=False)
+                    if item is not None and counts["total_tokens"] == tokens:
+                        billing.append(item)
+                except (TypeError, ValueError, OverflowError):
+                    pass  # A missing breakdown must not invalidate an audited delivery.
+            return action, tokens
 
         if provider != "Claude":
             raise ValueError("Proveedor sin perfil seguro.")
         args = [*command, "-p", "--model", model, "--tools", "", "--strict-mcp-config", "--mcp-config",
                 '{"mcpServers":{}}', "--setting-sources", "", "--disable-slash-commands",
                 "--no-session-persistence", "--output-format", "json", "--json-schema", json.dumps(SCHEMA)]
-        if effort:
+        if explicit_effort(effort):
             args += ["--effort", effort]
         try:
             result = json.loads("\n".join(_call(args, work, env, prompt, remaining)))
@@ -283,7 +292,7 @@ def provider_answer(candidate, binary, prompt, remaining, *, profile=None, prote
         if (not isinstance(result, dict) or result.get("is_error") or result.get("permission_denials")
                 or result.get("subtype", "success") != "success"):
             raise RuntimeError("Claude no completó la propuesta sin herramientas locales.")
-        return _structured(result, provider), _tokens(result.get("usage"), claude=True)
+        return _structured(result, provider), _tokens(result.get("usage"), claude=True, billing=billing)
 
 
 def _history_event(step, command, code, output):

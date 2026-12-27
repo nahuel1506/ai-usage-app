@@ -8,18 +8,13 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Interop;
-using System.Windows.Media;
 using System.Windows.Threading;
 using QuotaLab.Core.Config;
-using QuotaLab.Core.Json;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Collection;
-using QuotaLab.Modules.Updates;
-using QuotaLab.Presentation.Charts;
 using QuotaLab.Presentation.Shared;
 using QuotaLab.Presentation.Views.Activity;
 using QuotaLab.Presentation.Views.Overview;
-using QuotaLab.Presentation.Views.Settings;
 using QuotaLab.Presentation.Views.Shell;
 
 namespace QuotaLab;
@@ -31,10 +26,6 @@ public partial class MainWindow : Window
     private ActivityView ActivityUi => ActivityPanel;
     private ActivityAggregateView AggregateUi => ActivityPanel.AggregateView;
     private ActivitySingleChatView ChatUi => ActivityPanel.SingleChatView;
-    private SettingsView SettingsUi => SettingsPanel;
-    private bool SettingsOpen => SettingsUi.Visibility == Visibility.Visible;
-    private IInputElement? settingsReturnFocus;
-
     public static readonly DependencyProperty IsSidebarCompactProperty =
         DependencyProperty.Register(nameof(IsSidebarCompact), typeof(bool), typeof(MainWindow), new PropertyMetadata(false));
 
@@ -44,24 +35,16 @@ public partial class MainWindow : Window
         private set => SetValue(IsSidebarCompactProperty, value);
     }
 
-    private readonly Dictionary<ProviderKind, ProviderState> providers = new()
-    {
-        [ProviderKind.Codex] = new ProviderState(ProviderKind.Codex),
-        [ProviderKind.Antigravity] = new ProviderState(ProviderKind.Antigravity),
-        [ProviderKind.ClaudeCode] = new ProviderState(ProviderKind.ClaudeCode),
-    };
+    private readonly Dictionary<ProviderKind, ProviderState> providers =
+        Enum.GetValues<ProviderKind>().ToDictionary(kind => kind, kind => new ProviderState(kind));
 
     private IReadOnlyDictionary<ProviderKind, JsonElement> AnalyticsByProvider() =>
         providers.ToDictionary(kv => kv.Key, kv => kv.Value.CurrentAnalytics);
 
     private readonly DispatcherTimer resizeDebounce;
     private readonly DispatcherTimer searchDebounce;
-    private readonly Dictionary<ProviderKind, HierarchySelectionState> hierarchySelections = new()
-    {
-        [ProviderKind.Codex] = new(),
-        [ProviderKind.Antigravity] = new(),
-        [ProviderKind.ClaudeCode] = new(),
-    };
+    private readonly Dictionary<ProviderKind, HierarchySelectionState> hierarchySelections =
+        Enum.GetValues<ProviderKind>().ToDictionary(kind => kind, kind => new HierarchySelectionState());
 
     private ProviderKind activeProvider = ProviderKind.Codex;
     private string activePage = "overview";
@@ -85,10 +68,10 @@ public partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        ActivityDialogs.AddHandler(SkillCardView.PromptRequested, new RoutedEventHandler((_, _) => UpdateSkillPrompt(request: true)));
         ClampWindowToWorkArea();
         WireChildViews();
 
-        SettingsUi.VersionText.Text = $"v{AppUpdates.CurrentVersion}" + (System.IO.File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, "build.ps1")) ? " · Local" : "");
         SourceInitialized += (_, _) => TryEnableNativeRoundedCorners();
         StateChanged += (_, _) => SyncWindowChromeState();
         SyncWindowChromeState();
@@ -106,7 +89,7 @@ public partial class MainWindow : Window
             if (IsSingleChatSelected() && Current.PendingSession is null)
             {
                 Current.PromptsPager.Reset();
-                RenderInteractions();
+                refreshPromptList?.Invoke();
             }
         };
 
@@ -123,13 +106,14 @@ public partial class MainWindow : Window
         ApplyProviderAvailability();
         Loaded += LoadDashboard;
         Closing += CloseDashboard;
-        Closed += (_, _) => lifetime.Cancel();
+        Closed += (_, _) => { DismissMiniView(); lifetime.Cancel(); };
         PreviewKeyDown += HandleWindowKeyDown;
         PreviewMouseDown += HandleWindowMouseDown;
     }
 
     private void HandleWindowKeyDown(object sender, KeyEventArgs e)
     {
+        if (ActivityDialogs.IsOpen) return;
         if (SettingsOpen)
         {
             if (e.Key == Key.Escape && Keyboard.FocusedElement is not ComboBox { IsDropDownOpen: true })
@@ -139,13 +123,13 @@ public partial class MainWindow : Window
             }
             return;
         }
-        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.OemComma)
+        if (e.KeyboardDevice.Modifiers == ModifierKeys.Control && e.Key == Key.OemComma)
         {
             OpenSettings();
             e.Handled = true;
             return;
         }
-        if (Keyboard.Modifiers == ModifierKeys.Control && e.Key is Key.K or Key.D1 or Key.D2 or Key.D3)
+        if (e.KeyboardDevice.Modifiers == ModifierKeys.Control && e.Key is Key.K or Key.D1 or Key.D2 or Key.D3)
         {
             if (e.Key == Key.K)
             {
@@ -155,12 +139,12 @@ public partial class MainWindow : Window
             else
             {
                 var target = e.Key switch { Key.D1 => "overview", Key.D3 => "benchmarks", _ => "activity" };
-                if (activePage != target || PromptDetailModal.IsVisible) SelectPage(target);
+                if (activePage != target || MountedPrompt?.IsVisible == true) SelectPage(target);
             }
             e.Handled = true;
             return;
         }
-        if (PromptDetailModal?.Visibility == Visibility.Visible)
+        if (MountedPrompt?.Visibility == Visibility.Visible)
         {
             if (e.Key == Key.Escape)
             {
@@ -184,6 +168,12 @@ public partial class MainWindow : Window
                 }
             }
         }
+        else if (activePage == "benchmarks" && e.Key == Key.Escape &&
+                 Keyboard.FocusedElement is not ComboBox { IsDropDownOpen: true } &&
+                 MountedBenchmarks?.TryDismissEditor() == true)
+        {
+            e.Handled = true;
+        }
         else if (ProjectExplorer.HasQuery && e.Key == Key.Escape)
         {
             CloseExplorerSearch();
@@ -192,7 +182,7 @@ public partial class MainWindow : Window
         else if (activePage == "activity")
         {
             var key = e.Key == Key.System ? e.SystemKey : e.Key;
-            if (Keyboard.Modifiers != ModifierKeys.Alt || key is not (Key.Left or Key.Right or Key.Up)) return;
+            if (e.KeyboardDevice.Modifiers != ModifierKeys.Alt || key is not (Key.Left or Key.Right or Key.Up)) return;
             CloseExplorerSearch();
             if (key == Key.Up) NavigateUp();
             else NavigateHistory(key == Key.Right);
@@ -203,16 +193,26 @@ public partial class MainWindow : Window
     private void HandleWindowMouseDown(object sender, MouseButtonEventArgs e)
     {
         if (e.ChangedButton is not (MouseButton.XButton1 or MouseButton.XButton2)) return;
+        if (ActivityDialogs.IsOpen)
+        {
+            if (e.ChangedButton == MouseButton.XButton1) ActivityDialogs.Close();
+            e.Handled = true;
+            return;
+        }
         if (SettingsOpen)
         {
             if (e.ChangedButton == MouseButton.XButton1) CloseSettings();
             e.Handled = true;
             return;
         }
-        if (PromptDetailModal?.Visibility == Visibility.Visible)
+        if (MountedPrompt?.Visibility == Visibility.Visible)
         {
             if (e.ChangedButton == MouseButton.XButton1) CloseInteractionDetail(sender, new RoutedEventArgs());
             e.Handled = true;
+        }
+        else if (activePage == "benchmarks" && e.ChangedButton == MouseButton.XButton1)
+        {
+            e.Handled = MountedBenchmarks?.TryDismissEditor() == true;
         }
         else if (activePage == "activity")
         {
@@ -225,6 +225,7 @@ public partial class MainWindow : Window
     private void WireChildViews()
     {
         BenchmarksPanel.Preparing += WireBenchmarkViews;
+        TitleBarUi.MiniButton.Click += (_, _) => OpenMiniView();
         TitleBarUi.RefreshRequested += Refresh;
         TitleBarUi.ToggleRecordingRequested += ToggleRecording;
         TitleBarUi.ToggleThemeRequested += ToggleTheme;
@@ -233,34 +234,17 @@ public partial class MainWindow : Window
             WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
         TitleBarUi.CloseRequested += (_, _) => Close();
 
-        SettingsUi.CloseRequested += (_, _) => CloseSettings();
-        SettingsUi.SettingsTabs.SelectionChanged += (_, args) =>
-        {
-            if (SettingsOpen && args.OriginalSource == SettingsUi.SettingsTabs) RefreshSettingsSection();
-        };
-        SettingsUi.PaletteChosen += SelectThemePreset;
-        SettingsUi.SelectColorModeRequested += SelectSettingsColorMode;
-        SettingsUi.PreferenceChangedRequested += OnSettingsPreferenceChanged;
-        SettingsUi.TestNotificationRequested += OnTestNotificationClicked;
-        SettingsUi.RescanProvidersRequested += OnRescanProvidersClicked;
-        SettingsUi.RescanRuntimesRequested += OnRescanRuntimesClicked;
-        SettingsUi.OpenRecordingsRequested += OpenRecordings;
-        SettingsUi.UpdateApplicationRequested += UpdateApplication;
-        SettingsUi.ExportDataBackupRequested += OnExportDataBackupClicked;
-        SettingsUi.ChangeDataDirectoryRequested += OnChangeDataDirectoryClicked;
-        SettingsUi.ResetDataDirectoryRequested += OnResetDataDirectoryClicked;
-        SettingsUi.ClearQuotaRecordingsRequested += OnClearQuotaRecordingsClicked;
-        SettingsUi.ClearBenchmarkArtifactsRequested += OnClearBenchmarkArtifactsClicked;
-        SettingsUi.ClearBenchmarkHistoryRequested += OnClearBenchmarkHistoryClicked;
-        SettingsUi.RestartApplicationRequested += OnRestartApplicationClicked;
-
         UpdateBanner.ActionRequested += UpdateApplication;
         UpdateBanner.NotesRequested += ShowUpdateNotes;
         UpdateBanner.DismissRequested += DismissUpdateBanner;
 
         OverviewUi.OpenPlanValue.Click += (_, _) =>
         {
-            if (selectedOverviewGroup is { } group) valueProvider = group.Provider;
+            if (selectedOverviewGroup is { } group)
+            {
+                planProvider = group.Provider;
+                planPool = group.Pool;
+            }
             ShowOverviewPlan(true);
         };
         BackToOverview.Click += (_, _) => ShowOverviewPlan(false);
@@ -283,24 +267,11 @@ public partial class MainWindow : Window
         ChatUi.ChatPeriods.ParentProject.Click += (_, _) => NavigateUp();
         ChatUi.ResetInteractionSortRequested += ResetInteractionSort;
         ChatUi.UseBenchmarkChatRequested += UseBenchmarkChat;
-        ChatUi.PromptRequested += () =>
-        {
-            if (ChatUi.InteractionsGrid.SelectedItem is InteractionRow row) InspectPrompt(row);
-        };
-        ChatUi.Inspector.Previous.Click += (_, _) => MoveInspector(-1);
-        ChatUi.Inspector.Next.Click += (_, _) => MoveInspector(1);
-        ChatUi.Inspector.FullDetail.Click += (_, _) =>
-        {
-            if (promptRows.Find(r => r.Key == ChatUi.InspectedKey) is { } prompt) OpenPromptModalFromChatRow(prompt);
-        };
+        ChatUi.PromptRequested += InspectPrompt;
         ChatUi.SortInteractionsRequested += SortInteractions;
         ChatUi.SearchInteractionsRequested += SearchInteractions;
         ChatUi.ClearSkill.Click += (_, _) => FilterBySkill(null);
 
-        PromptDetailModal.CloseInteractionDetailRequested += CloseInteractionDetail;
-        PromptDetailModal.UseBenchmarkPromptRequested += UseBenchmarkPrompt;
-        PromptDetailModal.NavigatePrevPromptRequested += NavigatePrevPrompt;
-        PromptDetailModal.NavigateNextPromptRequested += NavigateNextPrompt;
     }
 
     private void ClampWindowToWorkArea()
@@ -415,7 +386,7 @@ public partial class MainWindow : Window
 
     private void SwitchProvider(string tag)
     {
-        var next = ProviderKindExtensions.FromTag(tag);
+        if (!ProviderKindExtensions.TryParseName(tag, out var next)) return;
         if (benchmarkSuiteRunning || next == activeProvider || !providers[next].Detected) return;
         SelectProvider(next, refreshView: true);
     }
@@ -423,7 +394,7 @@ public partial class MainWindow : Window
     private void JumpToProviderActivity(object sender, RoutedEventArgs e)
     {
         if (benchmarkSuiteRunning || sender is not Button button) return;
-        var provider = ProviderKindExtensions.FromTag(button.Tag as string);
+        if (!ProviderKindExtensions.TryParseName(button.Tag as string, out var provider)) return;
         if (!providers[provider].Detected) return;
         var pool = button.CommandParameter as string ?? provider.DefaultPool();
         var limits = providers[provider].QuotaFor(pool);
@@ -445,15 +416,8 @@ public partial class MainWindow : Window
 
         var state = Current;
         RefreshTopStatus();
-        if (state.LatestSample is { } latest)
-        {
-            RefreshOverview();
-            UpdateSourcesView(state, latest);
-        }
-        else
-        {
-            ClearProviderView();
-        }
+        if (state.LatestSample is not null) RefreshOverview();
+        else ClearProviderView();
         RenderInteractionIndex(state, renderContent: false);
         if (activePage == "activity")
         {
@@ -470,29 +434,6 @@ public partial class MainWindow : Window
     private void UpdateProviderLabels()
     {
         SyncWindowMode(Current);
-    }
-
-    private void OpenSettingsClicked(object sender, RoutedEventArgs e) => OpenSettings();
-
-    private void OpenSettings()
-    {
-        if (SettingsOpen) return;
-        settingsReturnFocus = Keyboard.FocusedElement;
-        SettingsUi.Visibility = Visibility.Visible;
-        RenderSettingsPreferences();
-        SettingsUi.CloseDialogButton.Focus();
-        Motion.RevealView(SettingsUi.DialogSurface, offsetY: 3, durationMs: 120);
-    }
-
-    private void CloseSettings()
-    {
-        if (!SettingsOpen) return;
-        SettingsUi.Visibility = Visibility.Collapsed;
-        if (settingsReturnFocus is UIElement { IsVisible: true, IsEnabled: true, Focusable: true } previous)
-            Keyboard.Focus(previous);
-        else if (SettingsNav.IsVisible) SettingsNav.Focus();
-        else SidebarToggle.Focus();
-        settingsReturnFocus = null;
     }
 
     private void SetSidebarCompact(bool compact, bool remember = true)
@@ -526,7 +467,9 @@ public partial class MainWindow : Window
         CloseInteractionDetail(this, new RoutedEventArgs());
         var changed = !string.Equals(activePage, mode, StringComparison.Ordinal);
         if (mode == "benchmarks") BenchmarksPanel.Open();
+        if (IsPlanVisible) ClosePriceEditor();
         activePage = mode;
+        if (mode != "overview") balanceExpiry.Stop();
         UpdateBenchmarkBadge();
         PlanPanel.Visibility = Visibility.Collapsed;
         OverviewPanel.Visibility = mode == "overview" ? Visibility.Visible : Visibility.Collapsed;

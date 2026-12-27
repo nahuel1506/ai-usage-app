@@ -15,11 +15,12 @@ import tempfile
 import time
 
 from .config import resolve_codex_home
-from .drivers_antigravity import run_antigravity_native
-from .drivers_claude import run_claude_native
-from .drivers_codex import run_codex_native
+from .env_setup import lab_executable
 from .lab_snapshot import _copy_files, _manifest, _path
+from .native_drivers import run_native_driver
 from .process_io import capture_log_lines, extra_integrity_roots, inherited_run_dir
+from .skill_bundle import skill_directories
+from .usage import billing_tokens
 
 MAX_REPORT = 32_000
 TRANSIENT_NOISE_DIRS = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
@@ -39,13 +40,7 @@ Reglas obligatorias:
 
 def preflight_native(candidate: dict, binary: str | None, *, protected: tuple[Path, ...] = ()) -> Path:
     provider = candidate.get("provider")
-    if (provider not in ("Codex", "Claude", "Antigravity")
-            or not re.fullmatch(r"[\w][\w./:+ -]{0,160}", candidate.get("model", ""))
-            or not re.fullmatch(r"[a-zA-Z0-9_]{0,30}", candidate.get("effort", ""))):
-        raise ValueError("Modelo o esfuerzo inválido.")
-    executable = Path(binary or "")
-    if not executable.is_absolute() or not executable.is_file():
-        raise ValueError(f"Revisá la instalación de {provider} y la ruta de su ejecutable.")
+    executable = lab_executable(provider, candidate.get("model", ""), candidate.get("effort", ""), binary)
     resolved = executable.resolve(strict=True)
     if any(resolved.is_relative_to(root) for root in protected):
         raise ValueError("El proveedor debe estar instalado fuera del proyecto, las copias y los datos del Laboratorio.")
@@ -72,13 +67,7 @@ def _stage_selected_skills(
     if not skill_paths:
         return [], [], {}
 
-    if provider == "Codex":
-        targets = [work_dir / ".agents" / "skills"]
-    elif provider == "Claude":
-        targets = [work_dir / ".claude" / "skills"]
-    else:
-        targets = [profile_dir / ".agents" / "skills", work_dir / ".agents" / "skills"]
-
+    targets = skill_directories(provider.lower(), work_dir, profile_dir, isolated_lab=True)
     loaded: list[str] = []
     created_files: list[Path] = []
     overwritten_backups: dict[Path, bytes] = {}
@@ -197,58 +186,25 @@ def run_native_attempt(
             work_dir, profile_dir, provider, list(candidate.get("skills") or []),
         )
 
-        rc = 1
-        driver_usage: dict = {}
-        err_text = ""
-
         quota("before")
         try:
             with capture_log_lines(progress), extra_integrity_roots(forbidden_roots):
-                if provider == "Codex":
-                    auth_json = resolve_codex_home(None) / "auth.json"
-                    rc, driver_usage, err_text = run_codex_native(
-                        binary=binary,
-                        model=model,
-                        effort=effort,
-                        prompt=full_prompt,
-                        work_dir=work_dir,
-                        auth_json=auth_json,
-                        skills_loaded=loaded_skills,
-                        timeout_sec=timeout_sec,
-                        cache_dir=cache_dir,
-                        integrity_violations=integrity_violations,
-                        audit_warnings=audit_warnings,
-                        final_text_out=final_texts,
-                    )
-                elif provider == "Claude":
-                    rc, driver_usage, err_text = run_claude_native(
-                        binary=binary,
-                        model=model,
-                        effort=effort,
-                        prompt=full_prompt,
-                        work_dir=work_dir,
-                        skills_loaded=loaded_skills,
-                        timeout_sec=timeout_sec,
-                        cache_dir=cache_dir,
-                        integrity_violations=integrity_violations,
-                        audit_warnings=audit_warnings,
-                        isolated_lab=True,
-                        final_text_out=final_texts,
-                    )
-                else:
-                    rc, driver_usage, err_text = run_antigravity_native(
-                        binary=binary,
-                        model=model,
-                        prompt=full_prompt,
-                        work_dir=work_dir,
-                        profile_dir=profile_dir,
-                        skills_loaded=loaded_skills,
-                        timeout_sec=timeout_sec,
-                        cache_dir=cache_dir,
-                        integrity_violations=integrity_violations,
-                        audit_warnings=audit_warnings,
-                        final_text_out=final_texts,
-                    )
+                rc, driver_usage, err_text = run_native_driver(
+                    provider.lower(),
+                    binary=binary,
+                    model=model,
+                    effort=effort,
+                    prompt=full_prompt,
+                    work_dir=work_dir,
+                    profile_dir=profile_dir,
+                    skills_loaded=loaded_skills,
+                    timeout_sec=timeout_sec,
+                    cache_dir=cache_dir,
+                    integrity_violations=integrity_violations,
+                    audit_warnings=audit_warnings,
+                    isolated_lab=True,
+                    final_text_out=final_texts,
+                )
         finally:
             quota("after")
 
@@ -298,4 +254,7 @@ def run_native_attempt(
             "operations": calls,
             "report": report_body[:MAX_REPORT],
         }
+        breakdown = billing_tokens(driver_usage, inclusive=provider == "Codex")
+        if calls > 0 and breakdown is not None:
+            metrics["billing"] = [breakdown]
         return metrics, base_modes

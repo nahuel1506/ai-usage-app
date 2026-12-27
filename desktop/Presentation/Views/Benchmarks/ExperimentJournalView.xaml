@@ -62,9 +62,9 @@
         <DataTemplate x:Key="CompactAttempt">
             <StackPanel ToolTip="{Binding Description}">
                 <DockPanel>
-                    <TextBlock DockPanel.Dock="Right" Text="{Binding Duration}" Style="{StaticResource Note}"/>
                     <TextBlock Text="{Binding Letter}" Foreground="{DynamicResource AccentSecondary}" FontWeight="Bold" Width="24"/>
-                    <TextBlock Text="{Binding Model}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+                    <local:ModelMetadata Model="{Binding Run.Attempt.Model}" Effort="{Binding Run.Attempt.Effort}"
+                                         Duration="{Binding Duration}" IsEmphasized="True"/>
                 </DockPanel>
                 <TextBlock Text="{Binding Condition}" Style="{StaticResource Note}" Margin="24,2,0,6"/>
                 <WrapPanel Margin="24,0,0,0">
@@ -107,7 +107,9 @@
                                              MaxHeight="465" ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="SelectAttempt"/>
                                 </StackPanel>
                                 <StackPanel>
-                                    <TextBlock Text="{Binding SelectedItem.Model,ElementName=Attempts}" FontSize="17" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                        <local:ModelMetadata Model="{Binding SelectedItem.Run.Attempt.Model, ElementName=Attempts}"
+                                             Effort="{Binding SelectedItem.Run.Attempt.Effort, ElementName=Attempts}"
+                                             TextElement.FontSize="17" IsEmphasized="True"/>
                                     <Border x:Name="BalancePanel" Visibility="Collapsed" BorderBrush="{DynamicResource BorderSubtle}"
                                             BorderThickness="0,1" Padding="0,12" Margin="0,4,0,12">
                                         <WrapPanel x:Name="Balances"/>

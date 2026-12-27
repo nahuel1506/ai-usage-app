@@ -1,0 +1,21 @@
+<UserControl x:Class="QuotaLab.Presentation.Views.Activity.SkillDocumentView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Foreground="{DynamicResource TextPrimary}" FontWeight="Normal" AutomationProperties.Name="Documento de la skill">
+    <DockPanel>
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,9">
+            <TextBlock Text="Versión instalada" Style="{StaticResource Meta}" DockPanel.Dock="Right" Margin="10,0,0,0"/>
+            <TextBlock x:Name="FileLabel" Style="{StaticResource Meta}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+        </DockPanel>
+        <ComboBox x:Name="Sources" DockPanel.Dock="Top" Margin="0,0,0,10" AutomationProperties.Name="Versión local de la skill" Visibility="Collapsed"/>
+        <Border Background="{DynamicResource BgCanvas}" CornerRadius="7" Padding="15">
+            <Grid>
+                <TextBlock x:Name="FileStatus" Text="Buscando el archivo instalado…" TextWrapping="Wrap"
+                           Foreground="{DynamicResource TextMuted}" LineHeight="20"/>
+                <TextBox x:Name="Markdown" Style="{StaticResource MessageText}" AutomationProperties.Name="Contenido de SKILL.md"
+                         Visibility="Collapsed" FontSize="13" FontFamily="Consolas"
+                         TextBlock.LineHeight="20" VerticalScrollBarVisibility="Auto"/>
+            </Grid>
+        </Border>
+    </DockPanel>
+</UserControl>

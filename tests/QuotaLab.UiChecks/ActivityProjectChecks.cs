@@ -35,7 +35,7 @@ internal static class ActivityProjectChecks
         void Draw(JsonElement data, bool weekly = true, int width = 810)
         {
             HierarchyRenderer.Render(host, new(), [data], state, ProviderKind.Codex, false, true,
-                () => Draw(data, weekly, width), weekly, "p", id => opened = id, new WindowBenchmarkLookup([], null), _ => { });
+                weekly, "p", id => opened = id, new WindowBenchmarkLookup([], null), _ => { });
             host.Measure(new Size(width, 1500));
             host.Arrange(new Rect(0, 0, width, 1500));
             host.UpdateLayout();
@@ -43,7 +43,7 @@ internal static class ActivityProjectChecks
         bool Has(string label, DependencyObject? where = null) => Children<TextBlock>(where ?? host).Any(t => t.Text == label);
         Button[] Rows(string name) => Children<Button>(host).Where(b =>
             AutomationProperties.GetName(b).StartsWith(name, StringComparison.Ordinal)).ToArray();
-        void Click(string name) => Rows(name).Single().RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        void Click(string name) => Program.ClickAndLayout(host, Rows(name).Single());
 
         foreach (var width in new[] { 440, 720, 1380 })
         {
@@ -51,16 +51,18 @@ internal static class ActivityProjectChecks
             var first = Rows("Abrir chat ").First();
             var contract = Rows("Abrir chat Contratos").Single();
             var hint = AutomationProperties.GetHelpText(contract);
-            var ring = Rows("Ver mediciones del proyecto").Single();
-            if (!Has("Pagos", first) || Rows("Ver mediciones de la cuenta").Length != 0 ||
-                !Has("≈ 10,5 %", ring) || !Has("9 %", ring) || !Has("1,5 %", ring) ||
-                !Has("31,5 %", ring) || !Has("58 %", ring) ||
-                !Has("4 chats") || !Has("US$3,60 · parcial") || !Has("Modelos y esfuerzo") || Has("Ajeno") ||
+            var quotaTotal = Rows("Ver mediciones del proyecto").Single();
+            if (!Has("Contratos", first) || !Has("Pagos", Rows("Ver chat reciente").Single()) || Rows("Ver mediciones de la cuenta").Length != 0 ||
+                !Has("≈ 10,5 %", quotaTotal) || Has("9 %", quotaTotal) || Has("1,5 %", quotaTotal) ||
+                !Has("58 % disponible") || quotaTotal.ToolTip != null ||
+                !AutomationProperties.GetHelpText(quotaTotal).Contains("31,5 %") || !AutomationProperties.GetHelpText(quotaTotal).Contains("58 %") ||
+                !Has("6 prompts  ·  4 chats") || !Has("US$3,60 · parcial") || !Has("Modelos y esfuerzo") || Has("Ajeno") ||
                 !hint.Contains("Último cambio") || !hint.Contains("1 de 3") || !hint.Contains("2,50*") ||
-                !Has("7 %", contract) || !Has("≈ 1,5 %", contract) || Has("Antes", first) ||
+                !Has("≈ 8,5 %", contract) || Has("≈ 1,5 %", contract) || Has("Antes", first) ||
                 !Has("0 %", Rows("Abrir chat Panel").Single()) || !Has("Compartida", Rows("Abrir chat Diseño").Single()))
                 throw new Exception($"El reparto por chat mezcló proyectos, lecturas o el último prompt a {width} px.");
         }
+        if (!Has("US$3,60 · parcial")) throw new Exception("Falta el subtotal de API del proyecto.");
         Click("Ordenar por costo API");
         if (!Has("Contratos", Rows("Abrir chat ").First())) throw new Exception("No se ordenaron los chats por costo.");
         Click("Ordenar por mayor uso");
@@ -69,10 +71,16 @@ internal static class ActivityProjectChecks
         if (!Has("Pagos", Rows("Abrir chat ").First())) throw new Exception("No se ordenaron los chats por su última actividad.");
         Click("Abrir chat Contratos");
         if (opened != "one") throw new Exception("La fila no abrió el chat correspondiente.");
+        var explanation = Program.ReadDetail(Rows("Ver mediciones del proyecto").Single());
+        if (!explanation.Contains("9 %") || !explanation.Contains("≈ 1,5 %") ||
+            explanation.Contains("≈ 10,5 %") || explanation.Contains("58 %"))
+            throw new Exception("La aclaración del proyecto debe separar sus mediciones sin duplicar la cabecera.");
+        // ReadDetail detaches the tree from its HwndSource. Use a fresh host for the next render.
+        host = new StackPanel();
         Draw(week, false);
-        var shortRing = Rows("Ver mediciones del proyecto").Single();
-        if (!Has("5 %", shortRing) || !Has("12 %", shortRing) || Has("12 %", Rows("Abrir chat Pagos").Single()) ||
-            !Has("Modelo corto") || Has("Modelos y esfuerzo") || Has("Modelo uno") || Has("Último cambio"))
+        var shortTotal = Rows("Ver mediciones del proyecto").Single();
+        if (!Has("5 %", shortTotal) || !AutomationProperties.GetHelpText(shortTotal).Contains("12 %") || Has("12 %", Rows("Abrir chat Pagos").Single()) ||
+            !Has("Modelo corto") || !Has("Modelos y esfuerzo") || Has("Modelo uno") || Has("Último cambio"))
             throw new Exception("El reparto de 5 h contiene datos de la semana o de otro proyecto.");
 
         Draw(JsonSerializer.Deserialize<JsonElement>("""{"windowId":"empty","hasOfficialWeek":true,"usedPct":25,"weeklyProjects":[]}"""));
@@ -82,7 +90,7 @@ internal static class ActivityProjectChecks
             {"windowId":"unmeasured","hasOfficialWeek":true,"usedPct":25,"weeklyProjects":[
             {"projectReference":"p","chats":[{"session":"f","title":"Sin medición","items":[{"statusWeek":"shared"}]}]}]}
             """));
-        if (Has("0 %") || Rows("Ver mediciones del proyecto").Length != 0 || !Has("Compartida") || Has("US$0,00"))
+        if (Has("0 %") || !Has("Sin medición") || !Has("Compartida") || Has("US$0,00"))
             throw new Exception("Se presentó como cero un chat sin medición o se inventó el resto de la cuenta.");
         var many = JsonSerializer.SerializeToElement(new
         {
@@ -98,10 +106,10 @@ internal static class ActivityProjectChecks
         });
         state.Directory.Order = DirectoryOrder.Quota;
         Draw(many);
-        if (Rows("Abrir chat ").Length != 5 || Has("Hilo 1") || !Has("6 chats"))
+        if (Rows("Abrir chat ").Length != 5 || Has("Hilo 1") || !Has("6 prompts  ·  6 chats"))
             throw new Exception("La primera página no muestra los cinco chats de mayor consumo.");
         Click("Siguiente página de chats");
-        if (Rows("Abrir chat ").Length != 1 || !Has("Hilo 1") || !Has("6 chats"))
+        if (Rows("Abrir chat ").Length != 1 || !Has("Hilo 1") || !Has("6 prompts  ·  6 chats"))
             throw new Exception("Paginar cambió el total de chats del proyecto.");
         Click("Abrir chat Hilo 1");
         if (opened != "chat-1") throw new Exception("La segunda página abrió otro chat.");

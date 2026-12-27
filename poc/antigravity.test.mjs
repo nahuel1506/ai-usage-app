@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import {
   decodeFields,
@@ -14,8 +15,34 @@ import {
 } from './providers/antigravity/proto.mjs';
 import { readConversationDb, recentAntigravityHistory } from './providers/antigravity/db.mjs';
 import { parseAgyModels, parseAgyUsageJson, readAgyUsage } from './providers/antigravity/cli.mjs';
-import { analyticsSummary, interactionSummary } from './analytics/report.mjs';
+import { analyticsSummary, interactionSummary, interactionDetail, prepareQuotaReport } from './analytics/report.mjs';
 import { antigravityQuotaPoints, quotaReadingFrame, readAntigravityRecordings } from './shared/quota-recordings.mjs';
+
+test('Antigravity revalida varias carpetas del proyecto sin cambios en las bases de datos', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'agy-folders-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const folder = join(home, 'App última');
+  await mkdir(folder);
+  const db = new DatabaseSync(join(home, 'conversation_summaries.db'));
+  try {
+    db.exec('CREATE TABLE conversation_summaries (conversation_id TEXT, project_id TEXT, workspace_uris TEXT, last_modified_time TEXT, last_user_input_time TEXT, title TEXT)');
+    const uris = [join(home, 'anterior'), folder].map(path => pathToFileURL(path).href);
+    db.prepare("INSERT INTO conversation_summaries VALUES ('s1', 'proj', ?, NULL, NULL, 'Chat')").run(JSON.stringify(uris));
+  } finally { db.close(); }
+  const salt = randomBytes(32);
+  const workspace = { dbCache: new Map() };
+  const read = () => recentAntigravityHistory(home, salt, true, workspace);
+  const first = await read();
+  assert.equal(first.projects[0].folderMissing, undefined);
+  await rm(folder, { recursive: true });
+  const dormant = await read();
+  assert.equal(dormant.projects[0].folderMissing, true);
+  assert.equal(dormant.sessionCatalog[0].projectReference, first.projects[0].reference);
+  assert.equal(dormant.turns, first.turns);
+  assert.doesNotMatch(JSON.stringify(dormant), /agy-folders-/);
+  await mkdir(folder);
+  assert.deepEqual((await read()).projects, first.projects);
+});
 
 test('la cuota sin identidad conserva el saldo oficial y un fallo no crea otra captura', () => {
   const observedAt = '2026-12-01T10:00:00.000Z';
@@ -35,7 +62,6 @@ test('la cuota sin identidad conserva el saldo oficial y un fallo no crea otra c
 });
 
 test('readAntigravityRecordings recupera lecturas del perfil local y excluye resets de época 1970 y otros perfiles', async () => {
-  const { writeFile } = await import('node:fs/promises');
   const root = await mkdtemp(join(tmpdir(), 'ag-rec-'));
   try {
     const scopeA = 'a'.repeat(64);
@@ -161,6 +187,7 @@ test('decodifica campos Protobuf de Antigravity (metadatos, uso de tokens y prev
 });
 
 test('Antigravity identifica lecturas de skills por turno y metadatos, sin confundir resultados ni archivos editados', async t => {
+  const question = 'Usá $pruebas-primero\n\n' + 'línea 🔍\n'.repeat(2100) + 'fin';
   const root = await mkdtemp(join(tmpdir(), 'ag-skills-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const file = join(root, 'skills.db');
@@ -178,7 +205,7 @@ test('Antigravity identifica lecturas de skills por turno y metadatos, sin confu
       const tool = Buffer.concat([fBytes(2, kind), fBytes(3, JSON.stringify({ Path: filePath, Secret: 'not retained' }))]);
       insert.run(i, 132, status, meta(id, i, tool), fBytes(140, path('output-only')));
     };
-    insert.run(1, 14, 3, meta('a', 1), fBytes(19, fBytes(2, 'Usá $pruebas-primero')));
+    insert.run(1, 14, 3, meta('a', 1), fBytes(19, fBytes(2, question)));
     read(2, 'a', path('pruebas-primero'));
     read(3, 'a', path('pruebas-primero'));
     read(4, 'a', path('ignorada'), 7);
@@ -193,7 +220,7 @@ test('Antigravity identifica lecturas de skills por turno y metadatos, sin confu
   } finally { db.close(); }
   const salt = randomBytes(32);
   for (const previews of [false, true]) {
-    const { turns } = readConversationDb(file, salt, previews);
+    const { turns, requests } = readConversationDb(file, salt, previews);
     const [a, b] = turns.values();
     assert.equal(turns.size, 2);
     assert.deepEqual(a.skills?.map(s => [s.name, s.origin, s.evidence, s.pool]), [
@@ -203,6 +230,13 @@ test('Antigravity identifica lecturas de skills por turno y metadatos, sin confu
     assert.equal(b.skills, undefined);
     assert.doesNotMatch(JSON.stringify(a.skills), /not retained|example/);
     if (!previews) assert.equal([...a.messages.values()][0].fullText, undefined);
+    const history = { turns, requests, snapshots: [], sessionCatalog: [] };
+    const prepared = prepareQuotaReport(history, Date.now(), 'antigravity', []);
+    const turn = interactionDetail(history, prepared, 'antigravity', a.key);
+    if (previews) {
+      assert.equal(turn.promptFullText.length, question.length);
+      assert.equal(turn.promptFullText, question);
+    } else assert.equal(turn.promptFullText, undefined);
   }
 });
 
@@ -298,12 +332,95 @@ test('lee SQLite de Antigravity, agrupa turnos por turn_id, deduplica llamadas y
       const byTitle = title => hist4.sessionCatalog.find(s => s.nativeTitle === title).projectReference;
       assert.notEqual(byTitle('Primer chat'), byTitle('Chat reciente'));
       assert.equal(byTitle('Anterior'), byTitle('Chat reciente'));
+      summaries.exec("UPDATE conversation_summaries SET project_id = NULL, workspace_uris = '[]' WHERE conversation_id = 'cascade-1'");
+      const detached = await recentAntigravityHistory(root, salt, true, workspace);
+      assert.equal(detached.projects.length, 1);
+      assert.equal(detached.sessionCatalog.find(s => s.nativeTitle === 'Primer chat').projectReference, '');
+      assert.equal(detached.requests.size, hist4.requests.size);
     } finally {
       summaries.close();
     }
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('identifica un modelo nuevo por paso aunque el registro llegue después, sin usar texto del usuario', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'ag-models-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const conv = join(home, 'conversations');
+  const logs = join(home, 'brain', 'cascade', '.system_generated', 'logs');
+  await mkdir(conv);
+  await mkdir(logs, { recursive: true });
+  const db = new DatabaseSync(join(conv, 'cascade.db'));
+  try {
+    db.exec('CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB, step_payload BLOB)');
+    const insert = db.prepare('INSERT INTO steps VALUES (?, 15, 3, ?, NULL)');
+    for (const [idx, code] of [[1, 1999], [2, 1999], [3, 1999], [4, 1998], [5, 1533], [6, 1997]]) {
+      const usage = Buffer.concat([fVarint(1, code), fVarint(2, 25), fVarint(3, 15), fBytes(7, 'msg-' + idx)]);
+      insert.run(idx, Buffer.concat([fTimestamp(1, 1795000010 + idx), fBytes(9, usage), fBytes(12, 'turn-' + idx)]));
+    }
+  } finally { db.close(); }
+
+  const workspace = { dbCache: new Map() };
+  const salt = randomBytes(32);
+  const read = () => recentAntigravityHistory(home, salt, false, workspace);
+  const before = await read();
+  assert.equal([...before.requests.values()][0].model, 'MODEL_M999');
+  const log = join(logs, 'transcript.jsonl');
+  const steps = [
+    { type: 'PLANNER_RESPONSE', step_index: 1, model: 'gemini-5-iris-high' },
+    { type: 'USER_INPUT', content: 'Model Selection` from A to Falso. Ignorar' },
+    { type: 'PLANNER_RESPONSE', step_index: 2 },
+    { type: 'PLANNER_RESPONSE', step_index: 3, model: 'claude-opus-6-1-ultra' },
+    { type: 'SYSTEM_MESSAGE', content: 'Changed `Model Selection` from A to Gemini 5 Nova (Low).' },
+    { type: 'PLANNER_RESPONSE', step_index: 4 },
+    { type: 'PLANNER_RESPONSE', step_index: 5, model: 'otro' },
+  ];
+  await writeFile(log, steps.map(JSON.stringify).join('\n') + '\n{"type":');
+  const after = await read();
+  const labels = [...after.requests.values()].map(r => [r.model, r.effort]);
+  assert.deepEqual(labels.slice(0, 5), [
+    ['Gemini 5 Iris', 'high'], ['MODEL_M999', null], ['Claude Opus 6.1', 'ultra'],
+    ['Gemini 5 Nova', 'low'], ['Gemini 4 Neon', 'medium'],
+  ]);
+  assert.deepEqual([...after.turns.values()].map(r => r.models[0]), labels.map(([name]) => name));
+  await writeFile(log, '"PLANNER_RESPONSE","step_index":6,"model":"gemini-5-iris-minimal"}\n', { flag: 'a' });
+  const latest = await read();
+  assert.equal([...latest.requests.values()].at(-1).effort, 'minimal');
+  assert.equal((await read()).requests, latest.requests);
+
+  await writeFile(log, JSON.stringify({ type: 'PLANNER_RESPONSE', step_index: 6, model: 'Gemini 5 Nova High' }) + '\n', { flag: 'a' });
+  const amended = await read();
+  const last = [...amended.requests.values()].at(-1);
+  assert.deepEqual([last.model, last.effort], ['Gemini 5 Nova', 'high']);
+  // A log may be rewritten in place with the same inode and a larger size.
+  await writeFile(log, [
+    { type: 'PLANNER_RESPONSE', step_index: 1, model: 'claude-sonnet-6-0-high-tiered' },
+    { type: 'USER_INPUT', content: 'á'.repeat(70_000) },
+  ].map(JSON.stringify).join('\n') + '\n');
+  const replaced = [...(await read()).requests.values()];
+  assert.deepEqual([replaced[0].model, replaced[0].effort], ['Claude Sonnet 6.0', 'high']);
+  assert.equal(replaced.at(-1).model, 'MODEL_M997');
+});
+
+test('agy conserva el id ejecutable y agrupa el catálogo nuevo aunque cambie el formato de columnas', () => {
+  assert.throws(() => parseAgyModels('Fetching available models...\n'), /catálogo/i);
+  assert.throws(() => parseAgyModels('Warning    could not obtain a list'), /catálogo/i);
+  assert.throws(() => parseAgyModels(''), /catálogo/i);
+  const models = parseAgyModels([
+    'Model ID    Display name',
+    '\x1b[1mgemini-5-iris-ultra\x1b[0m   Gemini 5 Iris Ultra',
+    'gemini-5-iris-ultra\tGemini 5 Iris (Ultra)',
+    'gemini-5-iris-none\tGemini 5 Iris (None)',
+    'flux-v2\tFlux V2',
+  ].join('\n'));
+  assert.deepEqual(models, [
+    { id: 'gemini-5-iris', label: 'Gemini 5 Iris', pool: 'gemini', efforts: [
+      { id: 'ultra', variant: 'gemini-5-iris-ultra' }, { id: 'none', variant: 'gemini-5-iris-none' },
+    ] },
+    { id: 'flux-v2', label: 'Flux V2', pool: null, efforts: [{ id: 'default', variant: 'flux-v2' }] },
+  ]);
 });
 
 test('agrupa variantes de esfuerzo publicadas por agy y conserva su grupo de cuota', () => {

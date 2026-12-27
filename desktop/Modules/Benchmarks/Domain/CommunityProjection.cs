@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using QuotaLab.Core.Models;
+using static QuotaLab.Core.Formatting.Formatters;
 
 namespace QuotaLab.Modules.Benchmarks.Domain;
 
@@ -87,7 +88,7 @@ internal static class CommunityProjection
         };
         var binary = method.StartsWith("harbor-", StringComparison.Ordinal)
             && evaluation.Total is null && evaluation.Completed is null;
-        var effort = VersusEngine.NormalizeEffortKey(a.Effort);
+        var effort = NormalizeEffortKey(a.Effort);
         if (CommunityRanking.PublicModel(a.Provider, a.Pool, protocol.Variant, effort) is not { } model) return null;
         var (plan, kind) = Plan(a);
         var context = new CommunityContext(run.Task, run.TaskVersion!, protocol.Version, a.Provider, a.Pool,

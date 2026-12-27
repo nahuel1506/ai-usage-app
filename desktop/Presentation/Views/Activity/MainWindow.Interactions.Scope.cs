@@ -34,7 +34,7 @@ public partial class MainWindow
     }
 
     private string? SelectedProjectLabel() =>
-        SelectedProjectFilter() is null ? null : ActiveProjectOption()?.RawName ?? "Sin proyecto";
+        SelectedProjectFilter() is null ? null : ActiveProjectOption()?.DisplayName ?? "Sin proyecto";
 
     private bool IsSingleChatSelected() => ActiveSessionOption(Current) is not null;
 
@@ -61,11 +61,9 @@ public partial class MainWindow
     private void ClearProviderView()
     {
         ChatUi.InteractionsGrid.ItemsSource = null;
-        ChatUi.CloseInspector();
         CloseInteractionDetail(this, new RoutedEventArgs());
         ChatUi.ChatContent.Visibility = Visibility.Collapsed;
-        ChatUi.ChatModels.Children.Clear();
-        ClearChatSkills();
+        ClearChatSummary();
         RenderActivityScopeTree(Current);
         SetChatStatus("Buscando chats…");
     }
@@ -74,7 +72,11 @@ public partial class MainWindow
     {
         var state = Current;
         var normalized = string.IsNullOrEmpty(projectRef) ? "" : projectRef;
-        if (state.SelectedProject == normalized && state.SelectedChatFilter == "*") return;
+        if (state.SelectedProject == normalized && state.SelectedChatFilter == "*")
+        {
+            if (hierarchySelections[activeProvider].Timeline) ToggleChatTimeline();
+            return;
+        }
         RememberLocation();
         CloseInteractionDetail(this, new RoutedEventArgs());
         var source = state.SelectedChatBlock;
@@ -96,7 +98,7 @@ public partial class MainWindow
         ActivityUi.ActivityScroll.ScrollToTop();
     }
 
-    private async void OpenChatFromExplorer(string sessionRef, string? requestedPool = null)
+    private async void OpenChatFromExplorer(string sessionRef, string? requestedPool = null, string? promptKey = null)
     {
         try
         {
@@ -108,8 +110,9 @@ public partial class MainWindow
                 SetChatStatus("Este chat no figura en el historial local. Consultá el uso para actualizar la lista.");
                 return;
             }
-            if (state.SelectedChatFilter == sessionRef && HasCurrentSession) return;
+            if (state.SelectedChatFilter == sessionRef && HasCurrentSession && promptKey is null) return;
             var fromChat = IsSingleChatSelected();
+            var fromTimeline = hierarchySelections[activeProvider].Timeline;
             var source = fromChat ? state.SelectedChatBlock : CurrentActivityWindow();
             var fullHistory = source is null && fromChat && !state.SelectLatestChatWindow;
             RememberLocation();
@@ -138,6 +141,12 @@ public partial class MainWindow
             state.ToolsPager.Reset();
             state.RequestsPager.Reset();
             state.PromptDetailOpen = false;
+            // The timeline and direct prompt links cover the whole window even if
+            // the user left a skill filter in the directory.
+            if (fromTimeline || promptKey is not null)
+                hierarchySelections[activeProvider].Directory.SetSkill(null);
+            if (promptKey is not null)
+                Journey.OpenPrompt = new(state.AccountScope, sessionRef, AggregatePool, state.SelectedChatBlock?.Key, promptKey);
 
             SyncActivityScopeVisibility();
             RenderActivityScopeTree(state);
@@ -183,7 +192,6 @@ public partial class MainWindow
         {
             Current.SelectedChatBlock = selection.HistoryOrigin;
             Current.SelectLatestChatWindow = selection.HistoryOrigin is null;
-            selection.FollowSelection = true;
         }
         Current.PromptsPager.Reset();
         selection.Directory.Reset();
@@ -198,16 +206,58 @@ public partial class MainWindow
         state.ChatRevision = revision;
         state.TurnDetailError = null;
         state.CurrentInteractions = details;
+        UpdateActivityCatalog(state, details);
+        if (state.Kind == activeProvider) RenderInteractionIndex(state);
+    }
+
+    // The overview can read all providers, including the ones not on screen.
+    private static void UpdateActivityCatalog(ProviderState state, JsonElement details)
+    {
+        var catalog = details.Rows("projects").Select(p => new
+        {
+            Id = p.Text("reference") ?? "", Name = p.Text("name") ?? "",
+            Local = p.Get("local").ValueKind == JsonValueKind.True,
+            Missing = p.Get("folderMissing").ValueKind == JsonValueKind.True
+        }).Where(p => p.Id.Length > 0 && p.Name.Length > 0).DistinctBy(p => p.Id).ToArray();
+        var projectIds = details.Get("projects").ValueKind == JsonValueKind.Array
+            ? catalog.Select(p => p.Id).ToHashSet(StringComparer.Ordinal) : null;
         state.AvailableSessions = details.Rows("sessions").Select(session =>
         {
             var fallback = session.Date("startedAt") is { } started ? $"Chat · {LocalTime(started)}" : "Chat local";
             var title = session.Text("title");
             var label = !string.IsNullOrEmpty(title) ? title : fallback;
+            var project = session.Text("projectReference") ?? "";
+            if (projectIds is not null && !projectIds.Contains(project)) project = "";
             return new SessionOption(session.Text("reference") ?? "", label, session.Date("updatedAt") ?? session.Date("startedAt"),
                 session.Get("partial").ValueKind == JsonValueKind.True,
-                session.Text("projectReference") ?? "", session.Get("recentlyActive").ValueKind == JsonValueKind.True);
+                project, session.Get("recentlyActive").ValueKind == JsonValueKind.True);
         }).OrderByDescending(session => session.UpdatedAt).ThenBy(session => session.Label, TextOrder).ToArray();
-        if (state.Kind == activeProvider) RenderInteractionIndex(state);
+
+        var countsByProject = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var s in state.AvailableSessions)
+            countsByProject[s.ProjectReference] = countsByProject.GetValueOrDefault(s.ProjectReference) + 1;
+
+        var projects = new List<ProjectOption> { new("*", $"Todos los proyectos ({state.AvailableSessions.Length})", null) };
+        var visible = catalog.Where(p => !p.Missing || countsByProject.ContainsKey(p.Id)).ToArray();
+        var labels = visible.GroupBy(p => (p.Name.ToUpperInvariant(), p.Missing))
+            .Where(g => g.Count() > 1).SelectMany(g => g.OrderBy(p => p.Id, StringComparer.Ordinal)
+            .Select((p, index) => (p.Id, Name: $"{p.Name} · {index + 1}")))
+            .ToDictionary(p => p.Id, p => p.Name);
+        foreach (var project in visible)
+        {
+            var name = labels.GetValueOrDefault(project.Id, project.Name);
+            var local = project.Local ? " · local" : "";
+            var count = countsByProject.GetValueOrDefault(project.Id);
+            projects.Add(new ProjectOption(project.Id, $"{name}{local} ({count})", name, project.Missing));
+        }
+        var ungrouped = countsByProject.GetValueOrDefault("");
+        var staleCatalog = details.Get("projectCatalogStale").ValueKind == JsonValueKind.True;
+        if (projectIds is not null && !staleCatalog && !visible.Any(p => p.Missing))
+            state.ExpandedProjects.Remove(ActivityScopeTreeRenderer.HistoryKey);
+        if (ungrouped > 0)
+            projects.Add(new ProjectOption("", staleCatalog ? $"Proyecto pendiente ({ungrouped})" : $"Sin proyecto ({ungrouped})", "Sin proyecto"));
+
+        state.AvailableProjects = projects.ToArray();
     }
 
     private void RenderInteractionIndex(ProviderState state, bool renderContent = true)
@@ -215,30 +265,6 @@ public partial class MainWindow
         var details = state.CurrentInteractions;
         if (details.ValueKind != JsonValueKind.Object) return;
         var actual = details.Text("selectedSession");
-
-        var countsByProject = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var s in state.AvailableSessions)
-            countsByProject[s.ProjectReference] = countsByProject.GetValueOrDefault(s.ProjectReference) + 1;
-
-        var projects = new List<ProjectOption> { new("*", $"Todos los proyectos ({state.AvailableSessions.Length})", null) };
-        var catalog = details.Rows("projects").DistinctBy(p => p.Text("reference")).ToArray();
-        var labels = catalog.GroupBy(p => p.Text("name"), StringComparer.OrdinalIgnoreCase)
-            .Where(g => g.Count() > 1).SelectMany(g => g.OrderBy(p => p.Text("reference"), StringComparer.Ordinal)
-            .Select((p, index) => (Key: p.Text("reference") ?? "", Name: $"{p.Text("name")} · {index + 1}")))
-            .ToDictionary(p => p.Key, p => p.Name);
-        foreach (var project in catalog)
-        {
-            if (project.Text("reference") is not { } key || project.Text("name") is not { } name) continue;
-            name = labels.GetValueOrDefault(key, name);
-            var local = project.Get("local").ValueKind == JsonValueKind.True ? " · local" : "";
-            projects.Add(new ProjectOption(key, $"{name}{local} ({countsByProject.GetValueOrDefault(key)})", name));
-        }
-        var ungrouped = countsByProject.GetValueOrDefault("");
-        var staleCatalog = details.Get("projectCatalogStale").ValueKind == JsonValueKind.True;
-        if (ungrouped > 0)
-            projects.Add(new ProjectOption("", staleCatalog ? $"Proyecto pendiente ({ungrouped})" : $"Sin proyecto ({ungrouped})", "Sin proyecto"));
-
-        state.AvailableProjects = projects.ToArray();
         if (!state.AvailableProjects.Any(p => p.Reference == state.SelectedProject))
             state.SelectedProject = "*";
         if (state.SelectedChatFilter != "*" && !state.AvailableSessions.Any(s => s.Reference == state.SelectedChatFilter))
@@ -277,6 +303,7 @@ public partial class MainWindow
         {
             if (state.Kind == activeProvider)
             {
+                Journey.OpenPrompt = null;
                 RenderInteractions();
                 SetChatStatus("Reanudá el monitor para cargar este chat.");
             }
@@ -300,6 +327,7 @@ public partial class MainWindow
             state.SessionSelectionId = previousSelectionId;
             state.PendingSession = null;
             if (state.Kind != activeProvider || state.SelectedChatFilter != session.Reference) return;
+            Journey.OpenPrompt = null;
             RenderInteractions();
             SetChatStatus("No se pudo abrir el chat. Volvé a seleccionarlo.");
             SetProviderStatus(state, "Error al abrir chat", ProviderStatusLevel.Warning);

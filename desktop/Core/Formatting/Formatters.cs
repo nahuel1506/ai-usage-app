@@ -34,6 +34,9 @@ internal static class Formatters
     internal static string Percent(double? value) =>
         value is { } number ? number.ToString("0.##", Locale) + " %" : "—";
 
+    internal static string UsdAmount(double? usd, bool partial = false) =>
+        usd is null ? "—" : "US" + Money(usd) + (partial ? " · parcial" : "");
+
     internal static string Money(double? usd) => usd switch
     {
         null => "—",
@@ -63,6 +66,9 @@ internal static class Formatters
     internal static string Number(long? value) =>
         value?.ToString("N0", Locale) ?? "—";
 
+    internal static string CountLabel(long count, string singular, string? plural = null) =>
+        $"{Number(count)} {(count == 1 ? singular : plural ?? singular + "s")}";
+
     internal static string ShortNumber(long? value) => value switch
     {
         null => "—",
@@ -89,23 +95,20 @@ internal static class Formatters
         return $"Reinicia en {Math.Max(1, remaining.Minutes)} m";
     }
 
-    internal static int? EffortOrder(string? value)
+    internal static int? EffortOrder(string? value) => NormalizeEffortKey(value) switch
     {
-        var norm = (value ?? "").Trim().ToLowerInvariant();
-        return norm switch
-        {
-            "none" or "sin esfuerzo" => 0,
-            "minimal" or "mínimo" or "minimo" => 1,
-            "low" or "bajo" => 2,
-            "medium" or "medio" => 3,
-            "high" or "alto" => 4,
-            "xhigh" or "muy alto" => 5,
-            "max" or "máximo" or "maximo" => 6,
-            "ultra" => 7,
-            "default" or "por defecto" or "estándar" or "estandar" or "" or "—" => 8,
-            _ => null,
-        };
-    }
+        "none" => 0,
+        "minimal" => 1,
+        "low" => 2,
+        "medium" => 3,
+        "high" => 4,
+        "xhigh" => 5,
+        "max" => 6,
+        "ultra" => 7,
+        "persistent" => 8,
+        "unspecified" => 9,
+        _ => null,
+    };
 
     internal static int EffortRank(string? value) => EffortOrder(value) ?? 50;
 
@@ -122,17 +125,42 @@ internal static class Formatters
             "xhigh" or "muy alto" => "xhigh",
             "max" or "máximo" or "maximo" => "max",
             "ultra" => "ultra",
-            "" or "—" or "por defecto" or "default" => "default",
+            "persistent" or "persistente" => "persistent",
+            "" or "—" or "por defecto" or "default" or "sin especificar" or "predeterminado"
+                or "estándar" or "estandar" => "unspecified",
             _ => norm,
         };
     }
 
-    internal static string EffortLabel(string? value) => value switch
+    internal static string EffortLabel(string? value) => NormalizeEffortKey(value) switch
     {
+        "unspecified" => "Predeterminado",
         "none" => "Sin esfuerzo", "minimal" => "Mínimo", "low" => "Bajo", "medium" => "Medio",
         "high" => "Alto", "xhigh" => "Muy alto", "max" => "Máximo", "ultra" => "Ultra",
+        "persistent" => "Persistente",
         _ => value ?? "—",
     };
+
+    internal static string ShortList(IReadOnlyList<string> names) => names.Count switch
+    {
+        <= 2 => string.Join(" y ", names),
+        3 => $"{names[0]}, {names[1]} y {names[2]}",
+        _ => $"{names[0]}, {names[1]}, {names[2]} y {Number(names.Count - 3)} más"
+    };
+
+    internal static bool IsModelCode(string model)
+    {
+        if (!model.StartsWith("MODEL_", StringComparison.OrdinalIgnoreCase)) return false;
+        var code = model.AsSpan(6);
+        if (code.StartsWith("M", StringComparison.OrdinalIgnoreCase)) code = code[1..];
+        return !code.IsEmpty && !code.ContainsAnyExceptInRange('0', '9');
+    }
+
+    internal static string ModelLabel(string model, string? effort = null)
+    {
+        var name = IsModelCode(model) ? $"Modelo sin identificar · {model[6..]}" : model;
+        return effort is null or "" or "—" ? name : $"{name} · {EffortLabel(effort)}";
+    }
 
     private static long? ElapsedSeconds(long? ms) =>
         ms >= 0 && ms <= long.MaxValue / TimeSpan.TicksPerMillisecond ? ms / 1000 : null;
@@ -209,28 +237,6 @@ internal static class Formatters
 
         return double.TryParse(normalized, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out value)
             && double.IsFinite(value);
-    }
-
-    /// <summary>
-    /// Classifies model names into canonical families for analytics and benchmarks.
-    /// </summary>
-    internal static string? ResolveModelFamily(string? modelName)
-    {
-        if (string.IsNullOrWhiteSpace(modelName)) return null;
-        var m = modelName.Trim();
-        if (m is "—" or "-" or "Sin modelo" or "Sin identificar") return null;
-        if (m.Contains("orchestrator", StringComparison.OrdinalIgnoreCase)) return "orchestrator";
-        if (m.Contains("gemini", StringComparison.OrdinalIgnoreCase)) return "gemini";
-        if (m.Contains("claude", StringComparison.OrdinalIgnoreCase) ||
-            m.Contains("opus", StringComparison.OrdinalIgnoreCase) ||
-            m.Contains("sonnet", StringComparison.OrdinalIgnoreCase) ||
-            m.Contains("haiku", StringComparison.OrdinalIgnoreCase)) return "claude";
-        if (m.Contains("gpt", StringComparison.OrdinalIgnoreCase) ||
-            m.Contains("codex", StringComparison.OrdinalIgnoreCase) ||
-            m.StartsWith("o1", StringComparison.OrdinalIgnoreCase) ||
-            m.StartsWith("o3", StringComparison.OrdinalIgnoreCase) ||
-            m.StartsWith("o4", StringComparison.OrdinalIgnoreCase)) return "openai";
-        return null;
     }
 
     internal static string FormatPlanLabel(string? rawPlan, bool weeklyOnly, ProviderKind provider)

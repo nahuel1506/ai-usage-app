@@ -1,167 +1,62 @@
-using System.ComponentModel;
 using System.IO;
 using System.Windows;
-using System.Windows.Controls;
 using QuotaLab.Core.Config;
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Modules.Benchmarks.Storage;
 using QuotaLab.Presentation.Shared;
 using QuotaLab.Presentation.Views.Benchmarks;
-using static QuotaLab.Core.Formatting.Formatters;
 
 namespace QuotaLab;
 
 /// <summary>
-/// Task queue grouping and selection, and per-run skills discovery.
+/// Keep the queue and the selected skills consistent with the active configuration.
 /// </summary>
 public partial class MainWindow
 {
-    private sealed class QueuedTaskItem(TaskTemplate task, bool selected, Action changed) : INotifyPropertyChanged
+    internal void SyncBenchmarkQueueList(TaskTemplate[] tasks)
     {
-        public TaskTemplate Task { get; } = task;
-        public bool Frontier => !Task.UsesDocker && Task.DifficultyRank == 1;
-        public string Category => Task.IsHard51 ? "HARD-51 · Docker local" : Frontier ? "Frontera · Nativo" : Task.UsesDocker ? "Docker · Harbor" : "Extrema · Nativo";
-        public string ShortLabel => Task.QueueLabel ?? Task.Label;
-        public string Tooltip { get; } = $"{task.Label}\n{task.TooltipText}";
-
-        public bool IsSelected
-        {
-            get => selected;
-            set
-            {
-                if (selected == value) return;
-                selected = value;
-                PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(IsSelected)));
-                changed();
-            }
-        }
-        public event PropertyChangedEventHandler? PropertyChanged;
-    }
-
-    private QueuedTaskItem[] benchmarkQueueItems = [];
-    private readonly ReentrancyGuard queueBatch = new();
-
-    internal void SyncBenchmarkQueueList(TaskTemplate[] isolatedTasks)
-    {
-        var eligible = isolatedTasks.Where(t => !t.IsCustom).ToArray();
-        if (benchmarkQueueItems.Select(i => i.Task).SequenceEqual(eligible)) return;
-        var initial = benchmarkQueueItems.Length == 0;
-        var previous = initial
-            ? AppSettings.Load().Benchmarks.QueuedTaskIds ?? []
-            : benchmarkQueueItems.Where(i => i.IsSelected).Select(i => i.Task.Id).ToArray();
-        var selected = previous.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        benchmarkQueueItems = eligible.Select(t => new QueuedTaskItem(t, selected.Contains(t.Id), OnQueueSelectionChanged)).ToArray();
-        if (initial || eligible.Length == 0)
-            RunUi.TaskMode.SelectedIndex = benchmarkQueueItems.Any(i => i.IsSelected) ? 1 : 0;
-        FilterTaskQueue();
+        var library = RunUi.BenchmarkQueuePanel;
+        if (library.Catalog.SequenceEqual(tasks)) return;
+        var settings = AppSettings.Load().Benchmarks;
+        library.SetCatalog(tasks, settings.QueuedTaskIds, settings.LastTaskId);
+        BenchmarksUi.Library.Ranking.SetTasks(tasks);
+        SyncTaskSource();
     }
 
     private void OnQueueSelectionChanged()
     {
-        if (queueBatch.IsActive) return;
-        if (RunUi.QueueOnlySelected.IsChecked == true) FilterTaskQueue();
-        else UpdateQueueHeader();
+        if (updatingBenchmarkFilters) return;
+        SyncTaskSource();
         UpdateBenchmarkControls();
         SaveBenchmarkPreferences();
     }
 
-    internal TaskTemplate[] SelectedExecutionTasks()
+    private void SyncTaskSource()
     {
-        if (RunUi.MultipleTasks)
-            return benchmarkQueueItems.Where(i => i.IsSelected).Select(i => i.Task).ToArray();
-        return RunUi.BenchmarkTaskPicker?.SelectedItem is TaskTemplate single ? [single] : [];
+        var custom = RunUi.BenchmarkQueuePanel.CustomSelected;
+        RunUi.BenchmarkQueuePanel.Visibility = VisibleWhen(!custom);
+        RunUi.BenchmarkCustomPanel.Visibility = VisibleWhen(custom);
     }
 
-    private QueuedTaskItem[] visibleQueueItems = [];
-    private void FilterTaskQueue()
+    internal TaskTemplate[] SelectedExecutionTasks() => RunUi.BenchmarkQueuePanel.SelectedTasks();
+
+    // Null means not loaded. An empty folder is still a valid cached result.
+    private Dictionary<string, SkillOption> AvailableBenchmarkSkills() => benchmarkSkillsByPath ??=
+        DiscoverBenchmarkSkills(benchmarkSkillsFolder).ToDictionary(s => s.FilePath, StringComparer.OrdinalIgnoreCase);
+
+    private static SkillOption[] DiscoverBenchmarkSkills(string? folder, string? project = null)
     {
-        var query = RunUi.QueueSearch.Text.Trim();
-        var selectedOnly = RunUi.QueueOnlySelected.IsChecked == true;
-        RunUi.QueuePlaceholder.Visibility = VisibleWhen(RunUi.QueueSearch.Text.Length == 0);
-        RunUi.ClearQueueSearch.Visibility = VisibleWhen(RunUi.QueueSearch.Text.Length > 0);
-        RunUi.QueuePresets.Visibility = VisibleWhen(query.Length == 0 && !selectedOnly);
-        visibleQueueItems = benchmarkQueueItems.Where(i => (!selectedOnly || i.IsSelected)
-            && (GuideTask.Matches(i.Task, query) || i.Category.Contains(query, StringComparison.CurrentCultureIgnoreCase))).ToArray();
-        RunUi.BenchmarkQueueGroupsPanel.ItemsSource = visibleQueueItems.GroupBy(i => i.Category)
-            .Select(g => new { Caption = $"{g.Key} ({g.Count()})", Items = g.ToArray() }).ToArray();
-        UpdateQueueHeader();
+        var standard = BenchmarkStore.DiscoverSkills(null, project);
+        return string.IsNullOrWhiteSpace(folder) || !Directory.Exists(folder)
+            ? standard
+            : standard.Concat(BenchmarkStore.DiscoverSkills(folder))
+                .DistinctBy(skill => skill.FilePath, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
-    private void UpdateQueueHeader()
+    private SkillOption[] ResolveSlotSkills(VersusSlotState slot)
     {
-        var count = benchmarkQueueItems.Count(i => i.IsSelected);
-        RunUi.BenchmarkQueuePanel.Visibility = VisibleWhen(RunUi.MultipleTasks);
-        RunUi.SingleTaskPanel.Visibility = VisibleWhen(!RunUi.MultipleTasks);
-        RunUi.ClearQueueButton.IsEnabled = count > 0;
-        var total = count == 1 ? "1 tarea marcada" : $"{count} tareas marcadas";
-        var hidden = count - visibleQueueItems.Count(i => i.IsSelected);
-        var visible = visibleQueueItems.Length switch
-        {
-            0 when RunUi.QueueOnlySelected.IsChecked == true && count == 0 => "Desactivá «Solo marcadas» para elegir tareas",
-            0 => "Sin coincidencias",
-            1 => "1 tarea visible",
-            _ => $"{visibleQueueItems.Length} tareas visibles",
-        };
-        var extra = hidden switch
-        {
-            0 => "",
-            1 => " · 1 marcada queda fuera de la búsqueda y también se ejecutará",
-            _ => $" · {hidden} marcadas quedan fuera de la búsqueda y también se ejecutarán",
-        };
-        RunUi.BenchmarkQueueSummary.Text = $"{total} · {visible}{extra}";
-    }
-
-    private void ApplyQueueSelection(Func<QueuedTaskItem, bool> include)
-    {
-        // A bulk edit must only calculate the run estimate and save preferences once.
-        using (queueBatch.Enter())
-            foreach (var item in benchmarkQueueItems) item.IsSelected = include(item);
-        OnQueueSelectionChanged();
-    }
-
-    private void QueueFrontierTasks(object sender, RoutedEventArgs e) => ApplyQueueSelection(item => item.Frontier);
-
-    private void QueueAllNativeTasks(object sender, RoutedEventArgs e) => ApplyQueueSelection(item => !item.Task.UsesDocker && !item.Task.IsHard51);
-
-    private void ClearTaskQueue(object sender, RoutedEventArgs e) => ApplyQueueSelection(_ => false);
-
-    private SkillOption[] AvailableBenchmarkSkills()
-    {
-        if (benchmarkSkillItems.Length == 0) LoadBenchmarkSkills();
-        return benchmarkSkillItems.Select(item => item.Skill).ToArray();
-    }
-
-    private SkillOption[] ResolveSlotSkills(VersusSlotState slot) => ResolveSkillPaths(slot.SkillPaths);
-
-    private SkillOption[] ResolveSkillPaths(IEnumerable<string> paths)
-    {
-        var pathList = paths.Where(p => !string.IsNullOrWhiteSpace(p)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
-        if (pathList.Length == 0) return [];
-        var byPath = AvailableBenchmarkSkills().ToDictionary(s => s.FilePath, StringComparer.OrdinalIgnoreCase);
-        var list = new List<SkillOption>(pathList.Length);
-        foreach (var path in pathList)
-            if (byPath.TryGetValue(path, out var skill)) list.Add(skill);
-        return [.. list];
-    }
-
-    private void ReloadBenchmarkSkills(object sender, RoutedEventArgs e)
-    {
-        LoadBenchmarkSkills();
-        RenderVersus();
-    }
-
-    private void SelectBenchmarkSkillsFolder(object sender, RoutedEventArgs e)
-    {
-        var dialog = new Microsoft.Win32.OpenFolderDialog
-        {
-            Title = "Elegí la carpeta raíz donde están tus skills (archivos SKILL.md)",
-        };
-        if (dialog.ShowDialog(this) == true && Directory.Exists(dialog.FolderName))
-        {
-            benchmarkSkillsFolder = dialog.FolderName;
-            LoadBenchmarkSkills();
-            RenderVersus();
-        }
+        var catalog = AvailableBenchmarkSkills();
+        return slot.SkillPaths.Where(catalog.ContainsKey).Select(path => catalog[path]).ToArray();
     }
 
     private void OpenSlotSkillsPicker(int slotIndex)
@@ -169,59 +64,48 @@ public partial class MainWindow
         if (benchmarkSuiteRunning || slotIndex < 0 || slotIndex >= versusSlots.Count) return;
         var slot = versusSlots[slotIndex];
         var letter = VersusEngine.SlotLetters[Math.Clamp(slotIndex, 0, VersusEngine.SlotLetters.Length - 1)];
-        var available = AvailableBenchmarkSkills();
+        if (PickBenchmarkSkills($"Elegir skills para Modelo {letter}", slot.SkillPaths, versusSlots.Count > 1) is not { } result)
+            return;
+        if (result.ApplyToAll)
+        {
+            foreach (var target in versusSlots) target.SetSkills(result.Paths);
+        }
+        else slot.SetSkills(result.Paths);
+        CommitModelSelection();
+    }
+
+    private (string[] Paths, bool ApplyToAll, bool Compare)? PickBenchmarkSkills(string title,
+        IEnumerable<string> selected, bool allowAll, bool? compare = null, bool canCompare = true, int? runs = null)
+    {
+        var available = AvailableBenchmarkSkills().Values.ToArray();
+        var folder = benchmarkSkillsFolder;
+        SkillOption[]? refreshed = null;
+        SkillOption[] Refresh() => refreshed = DiscoverBenchmarkSkills(folder);
         var dialog = new SkillPickerDialog(
-            $"Elegir skills para Modelo {letter}",
-            available,
-            slot.SkillPaths,
-            allowApplyAll: versusSlots.Count > 1,
+            title, available, selected, allowApplyAll: allowAll,
             onChangeFolder: () =>
             {
                 var folderDialog = new Microsoft.Win32.OpenFolderDialog
                 {
                     Title = "Elegí la carpeta raíz donde están tus skills (archivos SKILL.md)",
                 };
-                if (folderDialog.ShowDialog(this) != true || !Directory.Exists(folderDialog.FolderName)) return null;
-                benchmarkSkillsFolder = folderDialog.FolderName;
-                var refreshed = BenchmarkStore.DiscoverSkills(benchmarkSkillsFolder);
-                benchmarkSkillItems = refreshed.Select(s => new SkillCheckItem(s, false)).ToArray();
-                return refreshed;
+                if (folderDialog.ShowDialog() != true || !Directory.Exists(folderDialog.FolderName)) return null;
+                folder = folderDialog.FolderName;
+                return Refresh();
             },
-            onReload: () =>
-            {
-                var refreshed = BenchmarkStore.DiscoverSkills(benchmarkSkillsFolder);
-                benchmarkSkillItems = refreshed.Select(s => new SkillCheckItem(s, false)).ToArray();
-                return refreshed;
-            })
+            onReload: Refresh, compare: compare, canCompare: canCompare, runs: runs)
         {
             Owner = this,
         };
-        if (dialog.ShowDialog() != true) return;
-        var chosenPaths = dialog.SelectedSkills.Select(s => s.FilePath).ToArray();
-        if (dialog.ApplyToAll)
+        if (dialog.ShowDialog() != true || benchmarkSuiteRunning) return null;
+        if (refreshed is not null)
         {
-            foreach (var target in versusSlots)
-                target.SetSkills(chosenPaths);
+            benchmarkSkillsFolder = folder;
+            AppSettings.Update(s => s.Benchmarks.SkillsFolder = folder);
+            benchmarkSkillsByPath = refreshed.ToDictionary(s => s.FilePath, StringComparer.OrdinalIgnoreCase);
+            renderedPickerSignatures = [];
+            labEditor?.InvalidateCatalog();
         }
-        else
-        {
-            slot.SetSkills(chosenPaths);
-        }
-        SaveBenchmarkPreferences();
-        RenderVersus();
-    }
-
-    private void LoadBenchmarkSkills()
-    {
-        var skills = BenchmarkStore.DiscoverSkills(benchmarkSkillsFolder);
-        benchmarkSkillItems = skills.Select(s => new SkillCheckItem(s, false)).ToArray();
-        var validPaths = new HashSet<string>(skills.Select(s => s.FilePath), StringComparer.OrdinalIgnoreCase);
-        foreach (var slot in versusSlots)
-        {
-            if (slot.SkillPaths.Count == 0) continue;
-            var filtered = slot.SkillPaths.Where(validPaths.Contains).ToArray();
-            if (filtered.Length != slot.SkillPaths.Count)
-                slot.SetSkills(filtered);
-        }
+        return (dialog.SelectedSkills.Select(s => s.FilePath).ToArray(), dialog.ApplyToAll, dialog.Compare);
     }
 }

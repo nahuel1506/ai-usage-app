@@ -6,31 +6,41 @@ import {
   sessionQuotaHistory, turnQuotaLedger,
 } from './interaction-quota.mjs';
 import { aggregateCosts, normalizeTokens, pricingCatalogStatus } from './pricing.mjs';
+import { activatesFromIdle, createResetReader, RESET_JITTER_MS } from './quota-periods.mjs';
 import { estimateSharedQuota } from './quota-estimates.mjs';
 import { promptQuotaProfile } from './quota-explorer.mjs';
 import { mergeSkills } from '../shared/skill-usage.mjs';
+import { messageFullText } from '../shared/prompt-text.mjs';
+import { buildPeriodRollups } from './cost-analytics.mjs';
 import {
-  buildModelEffortComparison, buildPeriodRollups, getPricedRequest, isQuestion,
-  modelEffortLabels, requestTokens, resolveReqEffort, resolveReqModel, summarizeRequests,
-} from './cost-analytics.mjs';
+  interactionPrices, isQuestion, promptUsage, resolveReqEffort, resolveReqModel, summarizeRequests,
+} from './request-usage.mjs';
 
 function bucket(row) {
   return row.pool && row.minutes ? row.pool + '/' + row.minutes : null;
 }
 
-function sameWindowEnd(first, second, observedAt) {
-  const left = Date.parse(first);
-  const right = Date.parse(second);
-  return Math.min(left, right) > observedAt && Math.abs(left - right) <= 2000;
+function sameWindowEnd(left, right, observedAt) {
+  return Math.min(left, right) > observedAt && Math.abs(left - right) <= RESET_JITTER_MS;
+}
+
+function latestComparable(snapshots, live, observedAt) {
+  const key = bucket(live);
+  const reset = Date.parse(live.resetsAt);
+  if (!key || !(reset > observedAt)) return null;
+  let latest = null;
+  const parseReset = createResetReader();
+  for (const row of snapshots) {
+    if (row.scope !== 'same' || !(row.time <= observedAt) || (latest && row.time <= latest.time)) continue;
+    if (bucket(row) === key && sameWindowEnd(parseReset(row.resetsAt), reset, observedAt)) latest = row;
+  }
+  return latest;
 }
 
 export function reconcile(sample, history) {
+  const observedAt = Date.parse(sample.observedAt);
   return sample.windows.map(live => {
-    const comparable = history.snapshots
-      .filter(row => bucket(live) && bucket(row) === bucket(live) && row.scope === 'same'
-        && sameWindowEnd(row.resetsAt, live.resetsAt, Date.parse(sample.observedAt)) && row.time <= Date.parse(sample.observedAt))
-      .sort((a, b) => b.time - a.time);
-    const log = comparable[0];
+    const log = latestComparable(history.snapshots, live, observedAt);
     return {
       pool: live.pool, minutes: live.minutes,
       historical: log ? {
@@ -66,13 +76,10 @@ export function changesBetween(previous, current, history) {
     } else {
       const oldReset = old.resetsAt ? Date.parse(old.resetsAt) : NaN;
       const liveReset = Date.parse(live.resetsAt);
-      const freshWindowStart = old.usedPercent === 0 && live.usedPercent > 0
-        && Number.isFinite(liveReset) && liveReset > to
-        && (!Number.isFinite(oldReset) || oldReset <= to
-          || (liveReset >= oldReset && (liveReset - oldReset) <= (to - from) + 120_000));
+      const freshWindowStart = activatesFromIdle(old.usedPercent, live.usedPercent, oldReset, liveReset, to - from, to);
       if (!old.resetsAt && !freshWindowStart) {
         changes.push({ ...detail, status: 'window-unverified' });
-      } else if ((!freshWindowStart && !sameWindowEnd(old.resetsAt, live.resetsAt, to)) || live.usedPercent < old.usedPercent) {
+      } else if ((!freshWindowStart && !sameWindowEnd(oldReset, liveReset, to)) || live.usedPercent < old.usedPercent) {
         changes.push({ ...detail, status: 'discontinuity' });
       } else if (old.usedPercent !== live.usedPercent) {
         changes.push({
@@ -86,10 +93,10 @@ export function changesBetween(previous, current, history) {
   return changes;
 }
 
-export function requestSummary(history, since, until, provider = 'codex') {
+export function requestSummary(history, since, until, provider = 'codex', pricedCache) {
   const requests = [...history.requests.values()].filter(row => row.time > since && row.time <= until);
   const sameRequests = requests.filter(row => row.scope === 'same');
-  const pricedSame = interactionPrices(sameRequests, null, history, provider);
+  const pricedSame = interactionPrices(sameRequests, null, history, provider, pricedCache);
   const summary = summarizeRequests(sameRequests, provider);
   return {
     since: new Date(since).toISOString(), until: new Date(until).toISOString(),
@@ -174,30 +181,9 @@ function quotaGroup({ reference, members, requests }, history, provider, until) 
   return { turn, messages, started, sent, knownEnd, requests, quotaTurn, requestsByPool, skillOwners };
 }
 
-// Use the same pricing rule as the selected chat, including subagents that
-// inherit their parent's model. Don't cache an inferred model as an observed one.
-function interactionPrices(requests, turn, history, provider, cache) {
-  return requests.map(req => {
-    const model = resolveReqModel(req, history.turns.get(req.turn));
-    if (model === 'Sin identificar' && turn?.models?.length === 1)
-      return getPricedRequest(req, turn.models[0], provider);
-    return getPricedRequest(req, model, provider, cache);
-  });
-}
-
-function promptUsage(calls, turn, history, provider, cache) {
-  const { tokensObserved, tokenSamples } = summarizeRequests(calls, provider);
-  const { usd, pricedRequests, totalRequests, breakdown } =
-    aggregateCosts(interactionPrices(calls, turn, history, provider, cache));
-  return { observedRequests: calls.length, tokensObserved, tokenSamples,
-    apiCost: { usd, pricedRequests, totalRequests, breakdown } };
-}
-
 // Calls are sorted by time and belong to exactly one [start, end) interval
 // per quota scale. Only send an override when the whole prompt would overcount.
-function splitWindowUsage(windows, groups, history, provider) {
-  if (!windows.length) return;
-  const byId = new Map(groups.map(g => [g.quotaTurn.reference, g]));
+function splitWindowUsage(windows, byId, history, provider, pricedCache) {
   for (const window of windows) {
     for (const row of window.records) {
       if (!row.question) continue;
@@ -205,22 +191,29 @@ function splitWindowUsage(windows, groups, history, provider) {
       const calls = group.requestsByPool?.get(window.pool) ?? group.requests;
       if (!calls.length || (calls[0].time >= window.start && calls.at(-1).time < window.end)) continue;
       const slice = calls.filter(req => req.time >= window.start && req.time < window.end);
-      row.usage = promptUsage(slice, group.turn, history, provider);
+      row.usage = promptUsage(slice, group.turn, history, provider, pricedCache);
     }
   }
 }
 
-export function prepareQuotaReport(history, until, provider, live, quotaOptions) {
+export function prepareQuotaReport(history, until, provider, live, quotaOptions, pricedCache) {
   const series = quotaObservations(history, live, until, quotaOptions);
   const groups = interactionGroups(history, -Infinity, until)
     .map(group => quotaGroup(group, history, provider, until)).filter(Boolean);
-  const turns = groups.map(group => group.quotaTurn);
+  const turns = [];
+  const byReference = new Map();
+  const rootByMember = new Map();
+  for (const group of groups) {
+    const turn = group.quotaTurn;
+    turns.push(turn);
+    byReference.set(turn.reference, group);
+    for (const member of turn.members) rootByMember.set(member, turn.reference);
+  }
   const windows = quotaWindowHistory(series, turns, history, until);
-  const rootByMember = new Map(turns.flatMap(turn => [...turn.members].map(member => [member, turn.reference])));
   const impacts = turnQuotaLedger(series, turns, history, windows);
-  estimateSharedQuota(windows, groups, history, provider, impacts);
-  splitWindowUsage(windows, groups, history, provider);
-  return { series, groups, windows, rootByMember, impacts };
+  estimateSharedQuota(windows, { groups: byReference, history, provider, impacts, pricedCache });
+  splitWindowUsage(windows, byReference, history, provider, pricedCache);
+  return { series, groups, byReference, windows, rootByMember, impacts };
 }
 
 function rollingModelQuota(prompts, impacts, until) {
@@ -282,7 +275,7 @@ export function summarizeAccountUsage(accountUsage, history, until = Date.now(),
   const localByDate = new Map();
   for (const req of history?.requests?.values?.() ?? []) {
     if (req.scope !== 'same' || !Number.isFinite(req.time) || req.time > until) continue;
-    const tokens = requestTokens(req.usage, provider);
+    const { total: tokens } = normalizeTokens(req.usage, provider);
     if (!Number.isFinite(tokens) || tokens <= 0) continue;
     const dateKey = new Date(req.time).toISOString().slice(0, 10);
     localByDate.set(dateKey, (localByDate.get(dateKey) ?? 0) + tokens);
@@ -319,12 +312,61 @@ export function summarizeAccountUsage(accountUsage, history, until = Date.now(),
   };
 }
 
-export function analyticsSummary(history, until, provider = 'codex', live = [], quotaOptions = undefined, prepared = undefined, options = undefined) {
-  const sameRequests = [...history.requests.values()].filter(row => row.scope === 'same' && row.time <= until);
+// Use the exact same accepted readings as the prompt profile. Price a prompt
+// once, including its subagents, even when both quota windows are available.
+function planSummary(prompts, series, groups, impacts, until, provider) {
+  const cutoff = until - 30 * 86_400_000;
+  const latest = new Map();
+  for (const prompt of prompts.values()) {
+    if (!(prompt.time > cutoff && prompt.time <= until)) continue;
+    const pools = prompt.byPool ? Object.keys(prompt.byPool) : [prompt.pool];
+    for (const pool of pools) {
+      if (pool && prompt.time >= (latest.get(pool)?.time ?? -Infinity)) latest.set(pool, prompt);
+    }
+  }
+  function price(prompt) {
+    const { usd, pricedRequests, totalRequests } = prompt.usage().apiCost;
+    return totalRequests > 0 && pricedRequests === totalRequests ? usd : null;
+  }
+
+  const readings = new Map();
+  function observe(turn, impact) {
+    const prompt = prompts.get(turn.reference);
+    if (!prompt || prompt.time <= cutoff) return;
+    const usd = price(prompt);
+    if (!(usd > 0)) return;
+    const { pool } = turn;
+    const { minutes, plan } = impact;
+    const key = `${pool}/${minutes}`;
+    const row = readings.get(key) ?? { pool, minutes, plan, samples: 0, points: 0, usd: 0 };
+    row.samples++;
+    row.points += impact.deltaPp;
+    row.usd += usd;
+    readings.set(key, row);
+  }
+  const promptQuota = series ? promptQuotaProfile(series, groups, impacts, until, provider, observe) : [];
+  const plan = {
+    through: new Date(until).toISOString(),
+    latest: Object.fromEntries([...latest].map(([pool, prompt]) => [pool, {
+      at: new Date(prompt.time).toISOString(), usd: price(prompt.byPool?.[pool] ?? prompt),
+      complete: prompt.durationMs !== null,
+    }])),
+    readings: [...readings.values()],
+  };
+  return { plan, promptQuota };
+}
+
+function projectNamesForReport(history) {
   const projectNames = new Map();
   for (const p of history.projects ?? []) {
-    if (p?.reference && p?.name) projectNames.set(p.reference, p.name);
+    if (p?.reference && p?.name) projectNames.set(p.reference, p.folderMissing ? p.name + ' · carpeta ausente' : p.name);
   }
+  return projectNames;
+}
+
+export function analyticsSummary(history, until, provider = 'codex', live = [], quotaOptions = undefined, prepared = undefined, options = undefined) {
+  const sameRequests = [...history.requests.values()].filter(row => row.scope === 'same' && row.time <= until);
+  const projectNames = projectNamesForReport(history);
   const sessionProjects = new Map();
   const sessionTitles = new Map();
   for (const s of history.sessionCatalog ?? []) {
@@ -332,13 +374,13 @@ export function analyticsSummary(history, until, provider = 'codex', live = [], 
     if (s?.reference && (s.nativeTitle || s.title)) sessionTitles.set(s.reference, s.nativeTitle || s.title);
   }
 
+  const pricedCache = options?.pricedCache ?? new WeakMap();
   const { series, groups, windows: measuredWindows, impacts, rootByMember } =
-    prepared ?? prepareQuotaReport(history, until, provider, live, quotaOptions);
+    prepared ?? prepareQuotaReport(history, until, provider, live, quotaOptions, pricedCache);
   const hasAnyQuota = [...series.values()].some(v => (Array.isArray(v) ? v.length : v.samples.length) >= 2);
   const resolveTurnRoot = key => rootByMember.get(key) ?? key;
   const turnQuotaMap = new Map();
   const windowPrompts = new Map();
-  const pricedCache = new WeakMap();
   for (const group of groups) {
     const { turn, requests, sent, messages, quotaTurn, requestsByPool, started, knownEnd } = group;
     const { reference, session, question, firstRequest } = quotaTurn;
@@ -370,21 +412,20 @@ export function analyticsSummary(history, until, provider = 'codex', live = [], 
     });
   }
 
-  const labels = modelEffortLabels(sameRequests, history, resolveTurnRoot);
-  const periodOpts = { desktopLean: Boolean(options?.desktopLean) };
   const officialUsage = options?.accountUsage
     ? summarizeAccountUsage(options.accountUsage, history, until, provider)
     : null;
   return {
     catalog: pricingCatalogStatus(),
     modelHistory30d: rollingModelQuota(windowPrompts, impacts, until),
-    promptQuota: hasAnyQuota ? promptQuotaProfile(series, groups, impacts, until, provider) : [],
+    ...planSummary(windowPrompts, hasAnyQuota ? series : null, groups, impacts, until, provider),
     quotaCalibration: hasAnyQuota ? empiricalWeeklyCalibration(series) : [],
     ...(officialUsage ? { accountUsage: officialUsage } : {}),
-    periods: buildPeriodRollups(
-      sameRequests, history, until, provider, projectNames, sessionProjects, sessionTitles,
-      turnQuotaMap, resolveTurnRoot, measuredWindows, windowPrompts, labels, pricedCache, periodOpts,
-    ),
+    periods: buildPeriodRollups(sameRequests, {
+      history, until, provider, projectNames, sessionProjects, sessionTitles,
+      turnQuotaMap, resolveTurnRoot, measuredWindows, windowPrompts, pricedCache,
+      desktopLean: Boolean(options?.desktopLean),
+    }).periods,
   };
 }
 
@@ -460,31 +501,44 @@ function interactionSkills(group, history, until, skillPool = group.quotaTurn.po
     ({ name, at: new Date(time).toISOString(), origin, evidence }));
 }
 
-function interactionRow(group, history, provider, until, bySession, quota, summariesOnly) {
+function interactionRow(group, quota, context) {
+  const { history, provider, until, bySession, summariesOnly, pricedCache } = context;
   const { turn, messages, started, sent, knownEnd, requests, quotaTurn } = group;
   const { reference, members, question, firstRequest: firstActivity, lastRequest: lastActivity } = quotaTurn;
   const firstMain = requests.find(request => request.turn === reference);
+  // A partial Codex history can start with a response, before a turn_context is available.
+  // A delegated call's effort belongs to the agent, never to the prompt's heading.
+  let efforts = turn?.efforts ?? [];
+  if (provider === 'antigravity' && requests.length) {
+    efforts = [...new Set(requests.map(req => resolveReqEffort(req, history.turns.get(req.turn))).filter(e => e !== 'unspecified'))];
+  } else if (provider === 'codex' && !efforts.length) {
+    efforts = [...new Set(requests.filter(req => req.turn === reference && req.effort).map(req => req.effort))];
+  }
   const confirmedMessages = messages.length || (question ? 1 : 0);
-  const pricedAll = interactionPrices(requests, turn, history, provider);
+  const pricedAll = interactionPrices(requests, turn, history, provider, pricedCache);
   const summary = summarizeRequests(requests, provider);
   const apiCost = aggregateCosts(pricedAll, summary.tokenComposition);
   const recentSliceStart = Math.max(0, requests.length - 80);
   const calls = bySession && !summariesOnly ? interactionCalls(reference, requests, history, provider, quotaTurn, quota) : null;
+  const firstText = question && !summariesOnly ? messageFullText(messages[0]) : undefined;
+  const promptFullText = question && !summariesOnly ? firstText ?? messages[0]?.preview : undefined;
   const detail = {
     reference,
     kind: question ? 'question' : 'other',
     skills: bySession && question ? interactionSkills(group, history, until) : undefined,
     sentAt: sent === null ? null : new Date(sent).toISOString(),
     messageCount: confirmedMessages,
-    messages: bySession && question ? messages.map(message => ({
-      sentAt: new Date(message.time).toISOString(),
-      preview: message.preview,
-      ...(!summariesOnly && message.fullText ? { fullText: message.fullText } : {}),
-    })) : undefined,
+    messages: bySession && question ? messages.map((message, index) => {
+      const row = { sentAt: new Date(message.time).toISOString(), preview: message.preview };
+      if (!summariesOnly) {
+        const fullText = index === 0 ? firstText : messageFullText(message);
+        if (fullText) row.fullText = fullText;
+        if (message.truncated) row.truncated = true;
+      }
+      return row;
+    }) : undefined,
     promptPreview: question ? messages[0]?.preview : undefined,
-    ...(!summariesOnly && question && (messages[0]?.fullText ?? messages[0]?.preview)
-      ? { promptFullText: messages[0]?.fullText ?? messages[0]?.preview }
-      : {}),
+    ...(promptFullText ? { promptFullText } : {}),
     firstRequestAt: requests.length ? new Date(firstActivity).toISOString() : null,
     lastRequestAt: new Date(lastActivity).toISOString(),
     startedAt: started !== null && started <= until ? new Date(started).toISOString() : null,
@@ -494,9 +548,7 @@ function interactionRow(group, history, provider, until, bySession, quota, summa
     configuredModels: provider === 'antigravity' && requests.length
       ? [...new Set(requests.map(req => resolveReqModel(req, history.turns.get(req.turn))))]
       : turn?.models ?? [],
-    reasoningEfforts: provider === 'antigravity' && requests.length
-      ? [...new Set(requests.map(req => resolveReqEffort(req, history.turns.get(req.turn))).filter(e => e !== 'unspecified'))]
-      : turn?.efforts ?? [],
+    reasoningEfforts: efforts,
     ...(provider === 'antigravity' ? { quotaPools: quotaTurn.knownPools } : {}),
     ...summary,
     apiCost,
@@ -516,6 +568,7 @@ function interactionRow(group, history, provider, until, bySession, quota, summa
           tokenComposition: composition,
           actor: calls.labels.get(request),
           model: resolveReqModel(request, history.turns.get(request.turn)),
+          effort: resolveReqEffort(request, history.turns.get(request.turn)),
         } : {}),
         ...(priced?.available ? {
           costUsd: priced.usd,
@@ -535,28 +588,30 @@ function interactionRow(group, history, provider, until, bySession, quota, summa
       const subset = group.requestsByPool.get(pool);
       const part = { ...group, requests: subset, requestsByPool: null,
         quotaTurn: { ...quotaTurn, pool, pools: [pool], knownPools: [pool], firstRequest: subset[0].time, lastRequest: subset.at(-1).time } };
-      return [pool, interactionRow(part, history, provider, until, bySession,
-        quota.filter(impact => impact.pool === pool), summariesOnly)];
+      return [pool, interactionRow(part, quota.filter(impact => impact.pool === pool), context)];
     }));
   }
   return { ...detail, quota };
 }
 
 export function interactionDetail(history, prepared, provider, reference) {
-  const group = prepared.groups.find(entry => entry.quotaTurn.reference === reference);
+  const group = prepared.byReference.get(reference);
   if (!group) return null;
   return {
-    ...interactionRow(group, history, provider, group.quotaTurn.until, true, prepared.impacts.get(reference) ?? [], false),
+    ...interactionRow(group, prepared.impacts.get(reference) ?? [], {
+      history, provider, until: group.quotaTurn.until, bySession: true, summariesOnly: false,
+    }),
     session: group.quotaTurn.session ?? undefined,
   };
 }
 
 export function interactionSummary(history, since, until, live = [], bySession = false, quotaOptions = undefined,
-  prepared = undefined, { summariesOnly = false } = {}) {
+  prepared = undefined, { summariesOnly = false, pricedCache = new WeakMap() } = {}) {
   const provider = quotaOptions?.provider ?? (quotaOptions?.buckets ? 'antigravity' : 'codex');
   const roots = new Map();
-  const { groups, windows, impacts } = prepared ?? prepareQuotaReport(history, until, provider, live, quotaOptions);
+  const { groups, windows, impacts } = prepared ?? prepareQuotaReport(history, until, provider, live, quotaOptions, pricedCache);
   const interactions = [];
+  const context = { history, provider, until, bySession, summariesOnly, pricedCache };
   for (const group of groups) {
     const { knownEnd, quotaTurn } = group;
     if (bySession && quotaTurn.session !== history.selectedSession) continue;
@@ -564,8 +619,7 @@ export function interactionSummary(history, since, until, live = [], bySession =
     if (bySession && !summariesOnly) {
       for (const member of quotaTurn.members) roots.set(member, quotaTurn.reference);
     }
-    interactions.push(interactionRow(group, history, provider, until, bySession,
-      impacts.get(quotaTurn.reference) ?? [], summariesOnly));
+    interactions.push(interactionRow(group, impacts.get(quotaTurn.reference) ?? [], context));
   }
   interactions.sort((left, right) => (right.sentAt ?? right.lastRequestAt).localeCompare(left.sentAt ?? left.lastRequestAt));
   const questions = interactions.filter(row => row.kind === 'question');
@@ -576,16 +630,16 @@ export function interactionSummary(history, since, until, live = [], bySession =
     const turnQuotaMap = new Map(interactions.map(t => [t.reference, t.quota]));
     const sessionRequests = [...history.requests.values()].filter(req =>
       req.scope === 'same' && req.time <= until && roots.has(req.turn));
-    const resolveRoot = key => roots.get(key) ?? key;
-    const labels = modelEffortLabels(sessionRequests, history, resolveRoot);
-    const prices = new WeakMap();
-    sessionModelComparison = buildModelEffortComparison(sessionRequests, history, provider, turnQuotaMap, resolveRoot, labels, prices).byModelEffort;
     const chat = history.sessionCatalog?.find(s => s.reference === history.selectedSession);
-    const projectNames = new Map((history.projects ?? []).map(p => [p.reference, p.name]));
-    sessionPeriods = buildPeriodRollups(sessionRequests, history, until, provider, projectNames,
-      new Map([[history.selectedSession, chat?.projectReference]]),
-      new Map([[history.selectedSession, chat?.nativeTitle || chat?.title]]), turnQuotaMap,
-      resolveRoot, [], new Map(), labels, prices, { sessionOnly: true });
+    const report = buildPeriodRollups(sessionRequests, {
+      history, until, provider, turnQuotaMap, pricedCache, sessionOnly: true,
+      projectNames: projectNamesForReport(history),
+      sessionProjects: new Map([[history.selectedSession, chat?.projectReference]]),
+      sessionTitles: new Map([[history.selectedSession, chat?.nativeTitle || chat?.title]]),
+      resolveTurnRoot: key => roots.get(key) ?? key,
+    });
+    sessionModelComparison = report.sessionModelComparison;
+    sessionPeriods = report.periods;
   }
 
   return {

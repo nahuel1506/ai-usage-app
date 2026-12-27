@@ -3,26 +3,13 @@
 from __future__ import annotations
 
 import json
-import os
 from pathlib import Path
-import subprocess
 
-from .config import load_app_config, resolve_data_dir
-from .env_setup import (
-    _runner_app_root,
-    _strip_sensitive_agent_env,
-    configure_isolated_tool_caches,
-    prepend_runtime_paths,
-    probe_cli_version,
-)
-from .isolation import extract_antigravity_usage_dict
-from .process_io import (
-    detect_activated_skills,
-    detect_integrity_violations,
-    detect_unexpected_skill_reads,
-    log_line,
-    stream_process_with_timeout,
-)
+from .config import load_app_config
+from .env_setup import native_agent_env, probe_cli_version
+from .native_stream import NativeStream
+from .process_io import log_line
+from .usage import extract_antigravity_usage_dict
 
 
 def run_antigravity_native(
@@ -69,63 +56,23 @@ def run_antigravity_native(
     if not skills_loaded:
         cmd.append("--disable-slash-commands")
 
-    env = dict(os.environ)
-    _strip_sensitive_agent_env(env, bm_cfg)
-    if cache_dir is not None:
-        configure_isolated_tool_caches(env, cache_dir)
-    prepend_runtime_paths(env, python_bin=python_bin, node_bin=node_bin)
+    env = native_agent_env(bm_cfg, cache_dir, python_bin=python_bin, node_bin=node_bin)
     env["HOME"] = str(profile_dir)
     env["USERPROFILE"] = str(profile_dir)
 
     cli_version = cli_version_hint or probe_cli_version([binary, "--version"], timeout_sec=cli_ver_timeout)
 
     log_line(f"[FASE] Ejecutando Antigravity nativo ({model})...")
-    proc = subprocess.Popen(
-        cmd,
-        cwd=str(work_dir),
-        env=env,
-        stdin=subprocess.DEVNULL,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        creationflags=0x08000000,
+    stream = NativeStream(
+        work_dir, skills_loaded, integrity_violations=integrity_violations,
+        audit_warnings=audit_warnings, unexpected_skills=unexpected_skills,
     )
-    assert proc.stdout is not None and proc.stderr is not None
-
-    loaded_map = {s.lower(): s for s in skills_loaded}
-    activated: list[str] = []
-    activated_seen: set[str] = set()
-    unexpected_skills_list = unexpected_skills if unexpected_skills is not None else []
-    unexpected_seen: set[str] = set(s.lower() for s in unexpected_skills_list)
-    app_root = _runner_app_root()
-    data_dir = resolve_data_dir()
-    violations = integrity_violations if integrity_violations is not None else []
-    violation_seen: set[str] = set(v.lower() for v in violations)
-    audit_warnings_list = audit_warnings if audit_warnings is not None else []
-    audit_seen: set[str] = set(audit_warnings_list)
     seen_ag_steps: set[str] = set()
     step_num = 0
     result_obj: dict | None = None
-    error_lines: list[str] = []
 
-    def handle_ag_line(raw_line: str) -> None:
+    def on_event(ev: dict) -> None:
         nonlocal step_num, result_obj
-        line = raw_line.strip()
-        if not line:
-            return
-        if not line.startswith("{"):
-            detect_activated_skills(line, loaded_map, activated_seen, activated)
-            detect_unexpected_skill_reads(line, loaded_map, unexpected_seen, unexpected_skills_list)
-            return
-        try:
-            ev = json.loads(line)
-        except json.JSONDecodeError:
-            return
-        if not isinstance(ev, dict):
-            return
-
         kind = ev.get("event") or ev.get("type") or ""
         if kind == "step_update":
             step = ev.get("step_update") or {}
@@ -133,20 +80,11 @@ def run_antigravity_native(
             tool_name = step.get("tool_name") or (step.get("tool_info") or {}).get("name")
             if tool_name:
                 tool_info = step.get("tool_info") or {}
-                tool_params = json.dumps(tool_info.get("parameters") or tool_info, ensure_ascii=False)
-                detect_activated_skills(tool_params, loaded_map, activated_seen, activated, tool_name=str(tool_name))
-                detect_unexpected_skill_reads(tool_params, loaded_map, unexpected_seen, unexpected_skills_list)
                 tool_payload = json.dumps(tool_info, ensure_ascii=False)
-                detect_integrity_violations(
-                    tool_payload,
-                    work_dir=work_dir,
-                    app_root=app_root,
-                    data_dir=data_dir,
-                    seen=violation_seen,
-                    violations=violations,
-                    audit_seen=audit_seen,
-                    audit_warnings=audit_warnings_list,
-                )
+                params = tool_info.get("parameters")
+                tool_params = json.dumps(params, ensure_ascii=False) if params else tool_payload
+                stream.inspect_skills(tool_params, tool_name=str(tool_name))
+                stream.inspect_integrity(tool_payload)
                 step_key = step.get("step_index") or step.get("id") or step.get("tool_call_id") or step.get("call_id")
                 key_str = f"{step_key}:{tool_name}" if step_key is not None else None
                 if key_str is None or key_str not in seen_ag_steps:
@@ -165,28 +103,20 @@ def run_antigravity_native(
         elif "status" in ev and "usage" in ev and result_obj is None:
             result_obj = ev
 
-    try:
-        rc, stderr_lines = stream_process_with_timeout(proc, timeout_sec, "Antigravity", handle_ag_line, should_pause=should_pause)
-    except TimeoutError as exc:
-        rc = 124
-        stderr_lines = []
-        msg = str(exc)
-        error_lines.append(msg)
-        log_line(f"[TIMEOUT] {msg} Evaluando código parcial en disco...")
-    if stderr_lines and rc not in {0, 124}:
-        for l in stderr_lines[-6:]:
-            error_lines.append(l)
-            log_line(f"[stderr] {l}")
+    rc = stream.run(
+        "Antigravity", cmd, env=env, timeout_sec=timeout_sec,
+        on_event=on_event, should_pause=should_pause,
+    )
 
     if result_obj and result_obj.get("status") not in {None, "SUCCESS"}:
-        error_lines.append(f"Antigravity terminó con estado {result_obj.get('status')}")
+        stream.errors.append(f"Antigravity terminó con estado {result_obj.get('status')}")
 
     usage = extract_antigravity_usage_dict(
         result_obj,
         cli_version=cli_version,
         mode="Agéntico",
         skills_loaded=skills_loaded,
-        skills_activated=activated,
+        skills_activated=stream.activated,
         min_calls=step_num,
     )
-    return rc, usage, "\n".join(error_lines)
+    return rc, usage, "\n".join(stream.errors)

@@ -1,0 +1,208 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Input;
+using QuotaLab.Core.Json;
+using QuotaLab.Core.Models;
+using QuotaLab.Modules.Collection;
+using QuotaLab.Modules.Updates;
+using QuotaLab.Modules.Pricing;
+using QuotaLab.Presentation.Shared;
+using QuotaLab.Presentation.Views.Settings;
+using static QuotaLab.Core.Formatting.Formatters;
+
+namespace QuotaLab;
+
+public partial class MainWindow
+{
+    private SettingsView SettingsUi => (SettingsView)SettingsOverlay.Child;
+    private bool SettingsOpen => SettingsOverlay.Child?.Visibility == Visibility.Visible;
+    private bool AgentsOpen => SettingsOpen && SettingsUi.AgentsTab.IsSelected;
+    private IInputElement? settingsReturnFocus;
+    private JsonElement refreshedCatalog;
+
+    private void MountSettings()
+    {
+        SettingsOverlay.Child = new SettingsView { Visibility = Visibility.Collapsed };
+        SettingsUi.VersionText.Text = $"v{AppUpdates.CurrentVersion}" + (System.IO.File.Exists(System.IO.Path.Combine(AppContext.BaseDirectory, "build.ps1")) ? " · Local" : "");
+        SettingsUi.CloseRequested += (_, _) => CloseSettings();
+        SettingsUi.SettingsTabs.SelectionChanged += (_, args) =>
+        {
+            if (SettingsOpen && args.OriginalSource == SettingsUi.SettingsTabs) RefreshSettingsSection();
+        };
+        SettingsUi.PaletteChosen += SelectThemePreset;
+        SettingsUi.SelectColorModeRequested += SelectSettingsColorMode;
+        SettingsUi.PreferenceChangedRequested += OnSettingsPreferenceChanged;
+        SettingsUi.TestNotificationRequested += OnTestNotificationClicked;
+        SettingsUi.RescanProvidersRequested += OnRescanProvidersClicked;
+        SettingsUi.AgentInfo.SelectedAgentChanged += () =>
+        {
+            ShowSourceDetails();
+            RenderProviderDiagnostics();
+        };
+        SettingsUi.AgentInfo.RefreshPricing.Click += RefreshPricingClicked;
+        SettingsUi.RuntimeTools.Expanded += (_, _) => _ = RefreshRuntimeDiagnosticsAsync(forceRefresh: false);
+        SettingsUi.RescanRuntimesRequested += OnRescanRuntimesClicked;
+        SettingsUi.OpenRecordingsRequested += OpenRecordings;
+        SettingsUi.UpdateApplicationRequested += UpdateApplication;
+        SettingsUi.ExportDataBackupRequested += OnExportDataBackupClicked;
+        SettingsUi.ChangeDataDirectoryRequested += OnChangeDataDirectoryClicked;
+        SettingsUi.ResetDataDirectoryRequested += OnResetDataDirectoryClicked;
+        SettingsUi.ClearQuotaRecordingsRequested += OnClearQuotaRecordingsClicked;
+        SettingsUi.ClearBenchmarkArtifactsRequested += OnClearBenchmarkArtifactsClicked;
+        SettingsUi.ClearBenchmarkHistoryRequested += OnClearBenchmarkHistoryClicked;
+        SettingsUi.RestartApplicationRequested += OnRestartApplicationClicked;
+    }
+
+    private void OpenSettingsClicked(object sender, RoutedEventArgs e) => OpenSettings();
+
+    private void OpenSettings()
+    {
+        if (SettingsOpen) return;
+        ActivityDialogs.Close();
+        if (SettingsOverlay.Child is null) MountSettings();
+        settingsReturnFocus = Keyboard.FocusedElement;
+        SettingsUi.Visibility = Visibility.Visible;
+        RenderSettingsPreferences();
+        SettingsUi.CloseDialogButton.Focus();
+        Motion.RevealView(SettingsUi.DialogSurface, offsetY: 3, durationMs: 120);
+    }
+
+    private void CloseSettings()
+    {
+        if (!SettingsOpen) return;
+        SettingsUi.Visibility = Visibility.Collapsed;
+        ScheduleBalanceExpiry();
+        if (settingsReturnFocus is UIElement { IsVisible: true, IsEnabled: true, Focusable: true } previous)
+            Keyboard.Focus(previous);
+        else if (SettingsNav.IsVisible) SettingsNav.Focus();
+        else SidebarToggle.Focus();
+        settingsReturnFocus = null;
+    }
+
+    private void RefreshSourceCards()
+    {
+        var view = SettingsUi.AgentInfo;
+        var now = DateTimeOffset.Now;
+        view.SetSources(providers.Values.OrderBy(s => s.Kind).Select(s => AgentSourceRow.For(s, now)).ToArray());
+        ShowSourceDetails();
+        var catalog = DetectedProviders().Select(s => s.CurrentAnalytics.Get("catalog"))
+            .Append(refreshedCatalog)
+            .Where(c => c.ValueKind == JsonValueKind.Object)
+            .OrderByDescending(c => c.Date("syncedAt")).FirstOrDefault();
+        view.PricingSourceDetail.Text = DescribePricing(catalog);
+        ScheduleBalanceExpiry();
+    }
+
+    private async void RefreshPricingClicked(object sender, RoutedEventArgs e)
+    {
+        var view = SettingsUi.AgentInfo;
+        if (!view.RefreshPricing.IsEnabled || closing) return;
+        view.RefreshPricing.IsEnabled = false;
+        view.RefreshPricing.Content = "Actualizando…";
+        view.ShowPricingResult("");
+        try
+        {
+            var result = await Task.Run(() => PlanValueEngine.RefreshPricingAsync(lifetime.Token));
+            if (closing) return;
+            if (result.Get("updated").ValueKind != JsonValueKind.True)
+            {
+                view.ShowPricingResult("No se pudo actualizar el catálogo. Se conservan las tarifas anteriores.");
+                return;
+            }
+            // The local catalog is ready even when all collectors are paused.
+            refreshedCatalog = result;
+            view.PricingSourceDetail.Text = DescribePricing(result);
+            var waiting = false;
+            foreach (var state in DetectedProviders())
+            {
+                if (!state.WatchProcess || state.Active is not { } process || state.Stopping) continue;
+                try { await SendMonitorCommandAsync(state, process, "reload-pricing"); }
+                catch (Exception error) when (error is System.IO.IOException or InvalidOperationException)
+                {
+                    waiting = true;
+                }
+            }
+            if (closing) return;
+            if (pricedSnapshot is { Length: > 0 } runs) _ = EnsureBenchmarkApiCostsAsync(runs);
+            view.ShowPricingResult(waiting
+                ? "Catálogo actualizado. Algún agente necesita reconectarse para aplicar las tarifas."
+                : "Catálogo actualizado. Los equivalentes se recalculan con la próxima lectura de cada agente.");
+        }
+        catch (Exception error)
+        {
+            if (closing) return;
+            App.LogCrash("RefreshPricing", error);
+            view.ShowPricingResult("No se pudieron actualizar las tarifas. Revisá la conexión y la instalación de Node.js.");
+        }
+        finally
+        {
+            view.RefreshPricing.IsEnabled = true;
+            view.RefreshPricing.Content = "Actualizar tarifas";
+        }
+    }
+
+    private void ShowSourceDetails()
+    {
+        var view = SettingsUi.AgentInfo;
+        if (view.Selected is not { } selected) return;
+        var state = providers[selected.Provider];
+        view.SourceStatus.Text = !state.Detected ? "" : state.AccountBalance is { } sample
+            ? $"Última lectura {LocalTime(sample.At)} · {state.StatusMessage}" : state.StatusMessage;
+        view.SourceDetail.Text = state.Detected ? DescribeSource(state, selected.Models) : "";
+    }
+
+    internal static string DescribePricing(JsonElement catalog)
+    {
+        var version = catalog.Text("builtInVersion");
+        var label = DateOnly.TryParseExact(version, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date)
+            ? $"Tarifas base del {date.ToString("dd/MM/yyyy", Locale)}"
+            : string.IsNullOrWhiteSpace(version) ? "Tarifas de referencia" : $"Tarifas base · {version}";
+        if (catalog.Date("syncedAt") is not { } at) return $"{label} · Actualización diaria.";
+        var coverage = catalog.Count("externalModels") switch
+        {
+            long count when count > 0 => $" · Precios externos para {CountLabel(count, "modelo")}",
+            0 => " · Sin precios externos",
+            _ => ""
+        };
+        return $"{label}{coverage} · Última sincronización {LocalTime(at)}";
+    }
+
+    internal static string DescribeSource(ProviderState state, AgentModelCoverage? models = null)
+    {
+        var lines = new List<string>();
+        if (state.AccountBalance is { } sample)
+        {
+            var plan = FormatPlanLabel(sample.Quota.Text("plan"), sample.IsWeeklyOnly, state.Kind);
+            var latency = sample.Quota.Count("readMs") is { } ms ? $" · Consulta en {Number(ms)} ms" : "";
+            lines.Add(state.Kind switch
+            {
+                ProviderKind.Antigravity when sample.Quota.Text("source") == "agy-cli" =>
+                    "Cuota vía agy /usage" + latency + (sample.AccountScope is null ? " · Cuenta sin verificar" : ""),
+                ProviderKind.Antigravity => "Esperando la lectura de cuota de Antigravity.",
+                ProviderKind.ClaudeCode when sample.Quota.Text("source") is "claude-statusline" or "claude-jsonl" =>
+                    $"{plan} · Cuota vía {sample.Quota.Text("source")}",
+                ProviderKind.ClaudeCode => "Chats y costos locales activos. Activá statusLine para ver la cuota.",
+                _ => plan + latency,
+            });
+        }
+
+        var evidence = state.SourceEvidence;
+        var coverage = evidence.Get("historyCoverage");
+        if (coverage.Count("scannedFiles") is { } read && coverage.Count("discoveredFiles") is { } found)
+        {
+            var records = evidence.Get("tokenRecords");
+            var steps = records.Get("sameAccount").Count("observedRequests");
+            var unverified = records.Get("unverifiedAccount").Count("observedRequests");
+            lines.Add($"Archivos leídos · {Number(read)} de {Number(found)}"
+                + (steps is { } calls ? $" · {CountLabel(calls, "llamada")} en 24 h" : "")
+                + (unverified > 0 ? $" · {Number(unverified)} sin cuenta verificada" : ""));
+        }
+
+        models ??= AgentModelCoverage.Read(state.CurrentAnalytics.Get("periods").Get("30d"));
+        if (models.Names.Length > 0) lines.Add($"Modelos en tus chats (30 días) · {models.Names}");
+        if (models.Missing.Length > 0) lines.Add($"Sin equivalente API en algunas llamadas · {models.Missing}");
+        if (models.Unidentified) lines.Add("Hay llamadas sin modelo identificado.");
+        return string.Join(Environment.NewLine, lines);
+    }
+}

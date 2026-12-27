@@ -13,15 +13,33 @@ internal sealed record SkillUsage(string Name, int Manual, int Agent, int Unknow
 
     internal static PromptSkill[] Read(JsonElement turn, ChatBlockSelection? period)
     {
-        if (turn.Get("skills").ValueKind != JsonValueKind.Array) return [];
-        var skills = new List<PromptSkill>();
-        foreach (var item in turn.Rows("skills"))
+        var items = turn.Get("skills");
+        if (items.ValueKind != JsonValueKind.Array || items.GetArrayLength() == 0) return [];
+        var skills = new List<PromptSkill>(items.GetArrayLength());
+        foreach (var item in items.EnumerateArray())
         {
             if (item.Text("name") is not { Length: > 0 } name || item.Date("at") is not { } at ||
                 at < period?.Start || at >= period?.End) continue;
             skills.Add(new(name, at, item.Text("origin") ?? "unknown", item.Text("evidence") ?? ""));
         }
-        return skills.OrderBy(s => s.At).DistinctBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+        return skills.Count < 2 ? skills.ToArray()
+            : skills.OrderBy(s => s.At).DistinctBy(s => s.Name, StringComparer.OrdinalIgnoreCase).ToArray();
+    }
+
+    internal static PromptSkill? Find(PromptSkill[] skills, string name)
+    {
+        foreach (var skill in skills)
+            if (skill.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) return skill;
+        return null;
+    }
+
+    // The summary may be scoped to a period and the detail may be a partially refreshed turn.
+    internal static PromptSkill[] ForDetail(JsonElement turn, PromptSkill[] summary)
+    {
+        var full = Read(turn, null);
+        if (full.Length == 0) return summary;
+        if (summary.Length == 0 || full.SequenceEqual(summary)) return full;
+        return full.Concat(summary).DistinctBy(s => s.Name, StringComparer.OrdinalIgnoreCase).OrderBy(s => s.At).ToArray();
     }
 
     internal static SkillUsage[] Rank(IEnumerable<InteractionRow> rows) => Rank(rows.SelectMany(row => row.Skills));

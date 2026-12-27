@@ -1,4 +1,5 @@
 using System.Text.Json;
+using QuotaLab.Core.Models;
 using QuotaLab.Modules.Analytics;
 
 internal static class ActivityAllocationChecks
@@ -75,7 +76,7 @@ internal static class ActivityAllocationChecks
             throw new Exception("El modo semanal mezcló lecturas cortas o inventó una semana oficial.");
 
         var estimated = all with { Estimated = 2 };
-        if (estimated.MeasuredAccount != 24 || estimated.EstimatedAccount != 2 || estimated.RemainingAfterEstimates != 3.5 ||
+        if (estimated.Unassigned != 5.5 || estimated.EstimatedAccount != 2 || estimated.RemainingAfterEstimates != 3.5 ||
             (all with { Estimated = 10 }).RemainingAfterEstimates != 0 || (all with { Estimated = 10 }).EstimatedAccount != 5.5)
             throw new Exception("Las estimaciones deben descontarse una sola vez del remanente y respetar los benchmarks.");
     }

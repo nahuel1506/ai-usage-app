@@ -29,6 +29,23 @@ from benchmark_antigravity import (
 
 
 class BenchmarkAdaptersTests(unittest.TestCase):
+    def test_native_catalog_does_not_depend_on_the_optional_harbor_installation(self):
+        import os
+        import subprocess
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # A broken optional installation must not disable native tasks.
+            Path(tmp, "harbor.py").write_text("raise RuntimeError('unavailable Harbor')", encoding="utf-8")
+            runner = Path(__file__).with_name("native_benchmark_runner.py")
+            result = subprocess.run(
+                [sys.executable, "-B", str(runner), "--task-digests"],
+                env={**os.environ, "PYTHONPATH": tmp}, cwd=tmp, capture_output=True, text=True, timeout=15,
+            )
+            self.assertEqual(result.returncode, 0, result.stderr)
+            digests = json.loads(result.stdout)
+            self.assertIn("native/raft-consensus-sim", digests)
+            self.assertTrue(any(key.startswith("terminal/") for key in digests))
+
     def test_harbor_limits_use_pinned_task_and_one_shot_budget(self):
         from benchmarks.isolation import harbor_agent_limits
         self.assertEqual(harbor_agent_limits({"agent": {"timeout_sec": 1800.0}}, 1230),
@@ -429,7 +446,7 @@ class Broker(Broker):
             args = ["runner", "--provider", "codex", "--binary", "unused", "--model", "fixture",
                     "--task", "raft-consensus-sim", "--nonce", "fixture", "--result-out", str(result),
                     "--log-out", str(log)]
-            with patch.object(sys, "argv", args), patch.object(runner, "run_codex_native", side_effect=run_provider), \
+            with patch.object(sys, "argv", args), patch("benchmarks.drivers_codex.run_codex_native", side_effect=run_provider), \
                  patch.object(sys, "stdout") as closed_stdout:
                 closed_stdout.write.side_effect = BrokenPipeError
                 self.assertEqual(runner.main(), 0)
@@ -477,6 +494,10 @@ class Broker(Broker):
             self.assertEqual(loaded, ["implementar"])
             self.assertTrue((work / ".agents" / "skills" / "implementar" / "SKILL.md").is_file())
             self.assertTrue((profile / ".gemini" / "config" / "skills" / "implementar" / "SKILL.md").is_file())
+            claude_work = root / "claude-work"
+            stage_skills_into_workspace(bundle, profile, claude_work, "claude")
+            for directory in (".claude", ".agents"):
+                self.assertTrue((claude_work / directory / "skills" / "implementar" / "SKILL.md").is_file())
             (work / "index.html").write_text("<html></html>", encoding="utf-8")
             self.assertEqual(detect_entry_file(work), "index.html")
 
@@ -699,7 +720,7 @@ class Broker(Broker):
             res_path = root / "res.json"
             args = ["runner", "--provider", "codex", "--binary", "unused", "--model", "fixture",
                     "--task", "lossless-codec-frontier", "--nonce", "fixture", "--result-out", str(res_path)]
-            with patch.object(sys, "argv", args), patch.object(runner, "run_codex_native", side_effect=cheating_provider):
+            with patch.object(sys, "argv", args), patch("benchmarks.drivers_codex.run_codex_native", side_effect=cheating_provider):
                 self.assertEqual(runner.main(), 0)
             payload = json.loads(res_path.read_text(encoding="utf-8"))
             self.assertFalse(payload["passed"])
@@ -715,7 +736,7 @@ class Broker(Broker):
             args_to = ["runner", "--provider", "codex", "--binary", "unused", "--model", "fixture",
                        "--task", "lossless-codec-frontier", "--nonce", "fixture", "--timeout", "3600",
                        "--result-out", str(timeout_res)]
-            with patch.object(sys, "argv", args_to), patch.object(runner, "run_codex_native", side_effect=timeout_provider):
+            with patch.object(sys, "argv", args_to), patch("benchmarks.drivers_codex.run_codex_native", side_effect=timeout_provider):
                 self.assertEqual(runner.main(), 0)
             tp = json.loads(timeout_res.read_text(encoding="utf-8"))
             self.assertEqual(tp["status"], "timeout")
@@ -727,6 +748,78 @@ class Broker(Broker):
             self.assertIn("Tiempo agotado (60 min)", tp["eval_summary"])
             self.assertEqual(tp["usage"]["calls"], 17)
             self.assertEqual(tp["usage"]["total_tokens"], 123456)
+
+    def test_antigravity_native_stream_keeps_usage_and_audits_only_tool_inputs(self):
+        from benchmarks import runner
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            work, profile = root / "work", root / "profile"
+            work.mkdir()
+            profile.mkdir()
+            command = root / "agy.cmd"
+            script = root / "events.py"
+            command.write_text(f'@echo off\r\n"{sys.executable}" "{script}" %*\r\n', encoding="utf-8")
+            script.write_text("""
+import json, os, sys
+from pathlib import Path
+
+assert Path(os.environ["HOME"]) == Path(os.environ["USERPROFILE"]) == Path(__file__).parent / "profile"
+assert Path(sys.argv[sys.argv.index("--settings") + 1]).parent == Path(os.environ["HOME"])
+assert "--sandbox" in sys.argv and "--disable-slash-commands" not in sys.argv
+assert not any(k.startswith("QUOTALAB_") for k in os.environ)
+print("{invalid")
+print("cat .agents/skills/external/SKILL.md")
+tool = {"name": "Read", "parameters": {"path": ".agents/skills/current/SKILL.md"}}
+for n in (1, 1, 2):
+    print(json.dumps({"event": "step_update", "step_update": {"step_index": n, "tool_info": tool}}))
+print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response": "_hidden_eval",
+    "usage": {"prompt_tokens": 20, "cache_read_tokens": 7, "completion_tokens": 3}}}))
+""", encoding="utf-8")
+            violations, unexpected, replies = [], [], []
+            rc, usage, err = runner.run_antigravity_native(
+                binary=str(command), model="gemini-fixture", prompt="hello",
+                work_dir=work, profile_dir=profile, skills_loaded=["current"],
+                timeout_sec=30, cli_version_hint="fixture", integrity_violations=violations,
+                unexpected_skills=unexpected, final_text_out=replies,
+            )
+            self.assertEqual(rc, 0, err)
+            self.assertEqual(violations, [])
+            self.assertEqual(replies, ["_hidden_eval"])
+            self.assertEqual(unexpected, ["external"])
+            self.assertEqual(usage["skills_activated"], ["current"])
+            self.assertEqual(usage["calls"], 2)
+            self.assertEqual(usage["total_tokens"], 30)
+
+    def test_native_resume_reuses_workspace_and_preserves_audit(self):
+        from unittest.mock import patch
+        from benchmarks import runner
+        from benchmarks.process_io import PauseRequestedError
+
+        def provider(**kwargs):
+            marker = kwargs["work_dir"] / "checkpoint"
+            if "resume #" not in kwargs["prompt"]:
+                marker.write_text("first", encoding="utf-8")
+                kwargs["audit_warnings"].append("before pause")
+                raise PauseRequestedError()
+            self.assertIn("resume #1", kwargs["prompt"])
+            self.assertEqual(marker.read_text(encoding="utf-8"), "first")
+            self.assertEqual(kwargs["effort"], "high")
+            self.assertEqual(kwargs["cli_version_hint"], "fixture")
+            return 0, {"calls": 2, "total_tokens": 87}, ""
+
+        with tempfile.TemporaryDirectory() as td:
+            prompt, result = Path(td) / "prompt.txt", Path(td) / "result.json"
+            prompt.write_text("Edit the fixture", encoding="utf-8")
+            args = ["runner", "--provider", "claude", "--binary", "unused", "--model", "fixture",
+                    "--effort", "high", "--nonce", "local", "--cli-version", "fixture",
+                    "--custom-prompt-file", str(prompt), "--result-out", str(result)]
+            with patch.object(sys, "argv", args), patch("benchmarks.drivers_claude.run_claude_native", side_effect=provider):
+                self.assertEqual(runner.main(), 0)
+            payload = json.loads(result.read_text(encoding="utf-8"))
+            self.assertTrue(payload["resumed_from_pause"])
+            self.assertEqual(payload["audit_warnings"], ["before pause"])
+            self.assertEqual(payload["usage"], {"calls": 2, "total_tokens": 87})
 
     def test_claude_native_stream_json_and_artifact_caps(self):
         from benchmarks import runner

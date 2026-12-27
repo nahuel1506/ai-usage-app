@@ -3,90 +3,90 @@ using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Media;
 
 namespace QuotaLab.Presentation.Views.Activity;
 
 internal sealed partial class ActivityPeriodRibbon : UserControl
 {
-    private sealed record Slot(ActivityPeriod Period, int Index);
-
-    private IReadOnlyList<ActivityPeriod> periods = [];
-    private string? selected;
     private Action<string>? select;
     private Action<bool>? setWeekly;
-    private Action<int>? moved;
-    private int start = -1;
-    private int pageSize;
-    private bool Pinned => periods.Count > 0 && periods[^1].Current;
-    private int HistoryCount => periods.Count - (Pinned ? 1 : 0);
+    private ActivityPeriod? current;
+    internal ActivityPeriod? SelectedPeriod { get; private set; }
     internal IReadOnlyList<ActivityPeriod> VisiblePeriods { get; private set; } = [];
-    internal IEnumerable<Button> PeriodButtons => Slots.Children.OfType<Button>();
+    private bool historyDirty;
+
+    internal IEnumerable<Button> PrepareHistory()
+    {
+        if (historyDirty)
+        {
+            RenderSlots();
+            historyDirty = false;
+        }
+        return Slots.Children.OfType<Button>();
+    }
 
     public ActivityPeriodRibbon()
     {
         InitializeComponent();
-        SizeChanged += (_, e) =>
-        {
-            if (!e.WidthChanged || e.NewSize.Width <= 0) return;
-            var width = e.NewSize.Width;
-            var wrap = width < 475;
-            Grid.SetRow(Tools, wrap ? 1 : 0);
-            Grid.SetColumn(Tools, wrap ? 0 : 1);
-            Tools.HorizontalAlignment = wrap ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-            Tools.Margin = wrap ? new Thickness(0, 6, 0, 4) : default;
-            Title.FontSize = width < 600 ? 19 : 21;
-            LayoutBudget(width);
-            Refresh(true);
-        };
+        SizeChanged += (_, e) => AdjustHeader(e.NewSize.Width);
+        Unloaded += (_, _) => PeriodPopup.IsOpen = false;
     }
 
-    internal void SetSummary(FrameworkElement? budget, FrameworkElement? totals)
+    private void AdjustHeader(double width)
     {
-        Budget.Content = budget;
-        Totals.Content = totals;
-        LayoutBudget(ActualWidth);
-    }
-
-    private void LayoutBudget(double width)
-    {
-        var visible = Budget.Content is not null;
-        var wide = visible && width >= 790;
-        BudgetColumn.Width = wide ? new GridLength(1.08, GridUnitType.Star) : new GridLength(0);
-        Grid.SetColumn(Budget, wide ? 0 : 1);
-        Grid.SetRow(Comparison, visible && !wide ? 1 : 0);
-        Comparison.BorderThickness = wide ? new Thickness(1, 0, 0, 0) : default;
-        Comparison.Padding = wide ? new Thickness(20, 0, 0, 0) : default;
-        Comparison.Margin = visible && !wide ? new Thickness(0, 14, 0, 0) : default;
-        SummaryFrame.BorderThickness = visible ? new Thickness(0, 0, 0, 1) : default;
-        SummaryFrame.Padding = visible ? new Thickness(0, 4, 0, 17) : default;
-        Rail.Margin = new Thickness(0, 0, 0, visible ? 10 : 21);
+        var inline = width >= 490 + (Scales.Visibility == Visibility.Visible ? 180 : 0) +
+            (ReturnCurrent.Visibility == Visibility.Visible ? 125 : 0) +
+            (TimelineToggle.Visibility == Visibility.Visible ? 95 : 0);
+        Grid.SetColumnSpan(Identity, inline ? 1 : 2);
+        Grid.SetColumn(Tools, inline ? 1 : 0);
+        Grid.SetColumnSpan(Tools, inline ? 1 : 2);
+        Grid.SetRow(Tools, inline ? 0 : 1);
+        Tools.HorizontalAlignment = inline ? HorizontalAlignment.Right : HorizontalAlignment.Left;
+        Tools.Margin = new Thickness(0, inline ? 5 : 12, 0, 0);
     }
 
     internal void Show(IReadOnlyList<ActivityPeriod> periods, string? selectedKey, bool weekly, bool both,
-        Action<string> select, Action<bool> switchWeekly, int viewportStart, bool followSelection, Action<int> moveViewport, string? projectName = null,
-        string? chatName = null)
+        Action<string> select, Action<bool> switchWeekly, string? projectName = null, string? chatName = null, bool timeline = false)
     {
-        this.periods = periods;
-        selected = selectedKey;
         this.select = select;
         setWeekly = switchWeekly;
-        moved = moveViewport;
-        start = viewportStart;
         var parent = chatName is not null ? projectName : projectName is not null ? "Todos los proyectos" : null;
         ParentProject.Visibility = parent is not null ? Visibility.Visible : Visibility.Collapsed;
         ParentLabel.Text = parent ?? "";
-        ParentProject.ToolTip = parent is not null ? $"Volver a {parent}" : null;
-        ParentIcon.Data = (System.Windows.Media.Geometry)FindResource(chatName is null ? "IconLayersGeo" : "IconFolderGeo");
+        ParentIcon.Data = (Geometry)FindResource(chatName is null ? "IconLayersGeo" : "IconFolderGeo");
         AutomationProperties.SetName(ParentProject, parent is not null ? $"Volver a {parent}" : "");
-        Title.Text = chatName ?? projectName ?? "Todos los proyectos";
-        AutomationProperties.SetName(Slots, "Períodos de " + (chatName ?? projectName ?? "la cuenta"));
+        var title = timeline ? "Actividad por chat" : chatName ?? projectName ?? "Todos los proyectos";
+        if (title != Title.Text || weekly != Selector.GetIsSelected(Weeks) ||
+            selectedKey != SelectedPeriod?.Key || periods.Count == 0)
+            PeriodPopup.IsOpen = false;
+        Title.Text = title;
+        AutomationProperties.SetName(Slots, "Períodos de " + title);
         Scales.Visibility = both ? Visibility.Visible : Visibility.Collapsed;
-        SingleScale.Visibility = !both && (periods.Count > 0 || chatName is null) ? Visibility.Visible : Visibility.Collapsed;
-        SingleScale.Text = weekly ? "Solo semanal" : "Solo 5 h";
-        SingleIcon.Data = (System.Windows.Media.Geometry)FindResource(weekly ? "IconCalendarGeo" : "IconClockGeo");
         Selector.SetIsSelected(Hours, !weekly);
         Selector.SetIsSelected(Weeks, weekly);
-        Refresh(followSelection);
+        HistoryTitle.Text = weekly ? "Semanas" : "Bloques de 5 horas";
+        UsageTitle.Text = chatName is not null ? "Uso del chat" : projectName is not null ? "Uso del proyecto" : "Uso de la cuenta";
+
+        // The input is chronological, with the current window last, even if it is empty.
+        VisiblePeriods = periods.Reverse().ToArray();
+        current = VisiblePeriods.FirstOrDefault(p => p.Current);
+        SelectedPeriod = VisiblePeriods.FirstOrDefault(p => p.Key == selectedKey);
+        TimelineToggle.Visibility = timeline ? Visibility.Visible : Visibility.Collapsed;
+        Bar.Margin = new Thickness(0, 0, 0, chatName is null ? 18 : 26);
+        Rail.Visibility = SelectedPeriod is null ? Visibility.Collapsed : Visibility.Visible;
+        Tools.Visibility = both || SelectedPeriod is not null ? Visibility.Visible : Visibility.Collapsed;
+        var active = SelectedPeriod?.Current == true;
+        PeriodStatus.Text = active ? weekly ? "Esta semana" : "En curso" : "Histórico";
+        PeriodDate.Text = SelectedPeriod?.DateLabel ?? "";
+        LiveDot.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        HistoryIcon.Visibility = active ? Visibility.Collapsed : Visibility.Visible;
+        ReturnCurrent.Visibility = !active && current is not null && SelectedPeriod is not null
+            ? Visibility.Visible : Visibility.Collapsed;
+        AdjustHeader(ActualWidth);
+        AutomationProperties.SetName(PeriodPicker, $"{HistoryTitle.Text} · {PeriodStatus.Text} · {PeriodDate.Text}");
+        historyDirty = true;
+        if (PeriodPopup.IsOpen || periods.Count == 0) PrepareHistory();
     }
 
     private void SwitchScale(object sender, RoutedEventArgs e)
@@ -94,104 +94,95 @@ internal sealed partial class ActivityPeriodRibbon : UserControl
         if (!Selector.GetIsSelected((Button)sender)) setWeekly?.Invoke(sender == Weeks);
     }
 
-    private void Page(object sender, RoutedEventArgs e)
+    private void ToggleHistory(object sender, RoutedEventArgs e)
     {
-        // Page by historical periods only. The current period remains pinned.
-        Choose(sender == RightPage ? start - 1 : Math.Min(HistoryCount - 1, start + 2 * pageSize - 1));
+        if (PeriodPopup.IsOpen) PeriodPopup.IsOpen = false;
+        else OpenHistory();
+    }
+
+    private void OpenHistory()
+    {
+        PrepareHistory();
+        PeriodPopup.IsOpen = true;
+    }
+
+    private void OpenWithKeyboard(object sender, KeyEventArgs e)
+    {
+        if (e.Key is not (Key.Down or Key.Up)) return;
+        e.Handled = true;
+        OpenHistory();
+    }
+
+    private void FocusSelection(object sender, EventArgs e)
+    {
+        var selected = PrepareHistory().FirstOrDefault(Selector.GetIsSelected);
+        selected?.Focus();
+        selected?.BringIntoView();
     }
 
     private void NavigatePeriods(object sender, KeyEventArgs e)
     {
-        if (Keyboard.Modifiers != ModifierKeys.None || e.OriginalSource is not Button { DataContext: Slot slot }) return;
+        if (e.Key is Key.Escape or Key.Tab)
+        {
+            e.Handled = true;
+            PeriodPopup.IsOpen = false;
+            PeriodPicker.Focus();
+            if (e.Key == Key.Tab)
+                PeriodPicker.MoveFocus(new TraversalRequest(e.KeyboardDevice.Modifiers.HasFlag(ModifierKeys.Shift)
+                    ? FocusNavigationDirection.Previous : FocusNavigationDirection.Next));
+            return;
+        }
+        if (e.OriginalSource is not Button button || e.KeyboardDevice.Modifiers != ModifierKeys.None) return;
+        var index = Slots.Children.IndexOf(button);
         var target = e.Key switch
         {
-            Key.Home => periods.Count - 1,
-            Key.End => 0,
-            Key.Left => slot.Index + 1,
-            Key.Right => slot.Index - 1,
-            _ => (int?)null
+            Key.Home => 0,
+            Key.End => Slots.Children.Count - 1,
+            Key.Up => Math.Max(0, index - 1),
+            Key.Down => Math.Min(Slots.Children.Count - 1, index + 1),
+            _ => -1
         };
-        if (target is not { } index) return;
+        if (target < 0) return;
         e.Handled = true;
-        if (slot.Period.Current && index == slot.Index - 1 && e.Key == Key.Right)
-            index = start + pageSize - 1;
-        Choose(index);
+        var row = (Button)Slots.Children[target];
+        row.Focus();
+        row.BringIntoView();
     }
 
-    private void ClickSlot(object sender, RoutedEventArgs e)
+    private void ChoosePeriod(object sender, RoutedEventArgs e)
     {
-        if (sender is Button { DataContext: Slot slot }) Choose(slot.Index);
-    }
-
-    private void Choose(int index)
-    {
-        if (index < 0 || index >= periods.Count) return;
-        var key = periods[index].Key;
-        var focused = IsKeyboardFocusWithin;
-        if (key != selected) select?.Invoke(key);
-        if (focused) PeriodButtons.FirstOrDefault(b => Equals(b.Tag, key))?.Focus();
-    }
-
-    private void Refresh(bool followSelection)
-    {
-        var width = ActualWidth > 0 ? ActualWidth : 764;
-        var summary = Budget.Content is not null;
-        if (summary && width >= 790) width = width / 2.08 - 21;
-        var slotWidth = summary ? 102 : 144;
-        var capacity = summary && periods.Count * slotWidth <= width
-            ? Math.Max(2, periods.Count) : Math.Max(2, (int)((width - 72) / slotWidth));
-        var size = Math.Min(HistoryCount, capacity - (Pinned ? 1 : 0));
-        var last = HistoryCount - size;
-        var previous = start;
-        var target = periods.Count - 1;
-        while (target >= 0 && periods[target].Key != selected) target--;
-
-        // The data arrives in chronological order, but pages start at the newest period.
-        var resized = pageSize != size;
-        pageSize = size;
-        var outsidePage = target >= 0 && target < HistoryCount && (target < start || target >= start + size);
-        if (resized || start < 0 || start > last || outsidePage || (followSelection && target == HistoryCount))
-        {
-            start = size == 0 || target < 0 || target >= HistoryCount ? last
-                : Math.Max(0, last - (HistoryCount - 1 - target) / size * size);
-        }
-
-        Rail.Visibility = periods.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
-        Pager.Visibility = last > 0 ? Visibility.Visible : Visibility.Collapsed;
-        RightPage.IsEnabled = start > 0;
-        LeftPage.IsEnabled = start < last;
-
-        RenderSlots();
-        if (previous != start && periods.Count > 0) moved?.Invoke(start);
+        var period = sender == ReturnCurrent ? current : ((Button)sender).DataContext as ActivityPeriod;
+        if (period is null) return;
+        var restoreFocus = PeriodPopup.IsOpen || IsKeyboardFocusWithin;
+        PeriodPopup.IsOpen = false;
+        if (period.Key != SelectedPeriod?.Key) select?.Invoke(period.Key);
+        if (restoreFocus) PeriodPicker.Focus();
     }
 
     private void RenderSlots()
     {
-        var indexes = Enumerable.Range(start, pageSize).ToList();
-        if (Pinned) indexes.Add(periods.Count - 1);
-        indexes.Reverse();
-        VisiblePeriods = indexes.Select(i => periods[i]).ToArray();
-        while (Slots.Children.Count > indexes.Count) Slots.Children.RemoveAt(Slots.Children.Count - 1);
-        for (var i = 0; i < indexes.Count; i++)
+        while (Slots.Children.Count > VisiblePeriods.Count) Slots.Children.RemoveAt(Slots.Children.Count - 1);
+        for (var i = 0; i < VisiblePeriods.Count; i++)
         {
             if (i == Slots.Children.Count)
             {
                 var created = new Button { Style = (Style)Resources["PeriodSlot"] };
-                created.Click += ClickSlot;
+                created.Click += ChoosePeriod;
                 Slots.Children.Add(created);
             }
             var button = (Button)Slots.Children[i];
             var item = VisiblePeriods[i];
-            var active = item.Key == selected;
-            var slot = new Slot(item, indexes[i]);
-            if (!slot.Equals(button.DataContext)) button.DataContext = slot;
-            button.BorderThickness = i == 0 ? default : new Thickness(1, 0, 0, 0);
+            if (item.Equals(button.DataContext) && Selector.GetIsSelected(button) == (item == SelectedPeriod)) continue;
+            button.DataContext = item;
             button.Tag = item.Key;
-            Selector.SetIsSelected(button, active);
+            Selector.SetIsSelected(button, item == SelectedPeriod);
             var name = item.Label + (item.Current ? " · En curso" : "") + " · " + item.ValueLabel +
-                       (active ? " · Seleccionado" : "");
+                       (item.ResetLabel is { } reset ? " · " + reset : "") +
+                       (item == SelectedPeriod ? " · Seleccionado" : "");
             AutomationProperties.SetName(button, name);
-            button.ToolTip = item.Hint.Length > 0 ? name + Environment.NewLine + item.Hint : name;
+            var description = item.Description;
+            AutomationProperties.SetHelpText(button, description);
+            button.ToolTip = description.Length > 0 ? description : null;
         }
     }
 }

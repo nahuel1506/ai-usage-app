@@ -24,7 +24,7 @@ public partial class MainWindow
         var selection = hierarchySelections[activeProvider];
         var origin = selection.HistoryOrigin;
         var skill = selection.Directory.SelectedSkill;
-        selection.ResetAll();
+        selection.ResetAll(keepTimeline: true);
         if (IsSingleChatSelected())
         {
             var history = Current.SelectedChatBlock is null && !Current.SelectLatestChatWindow;
@@ -97,15 +97,23 @@ public partial class MainWindow
             activityRuns = [];
         }
         finally { readingActivityHistory = false; }
-        if (closing || !AggregateUi.IsVisible) return;
+        if (closing || !AggregateUi.IsVisible || hierarchySelections[activeProvider].Timeline) return;
         RenderActivityDirectory();
     }
 
     private void RenderChatDirectoryPage()
     {
         if (IsSingleChatSelected()) return;
-        if (Current.QuotaFor(AggregatePool).Any) _ = RefreshActivityHistoryAsync();
+        if (Current.QuotaFor(AggregatePool).Any && !hierarchySelections[activeProvider].Timeline) _ = RefreshActivityHistoryAsync();
         RenderActivityDirectory();
+    }
+
+    private void SelectDirectorySkill(string? name)
+    {
+        var directory = hierarchySelections[activeProvider].Directory;
+        directory.SetSkill(name == directory.SelectedSkill ? null : name);
+        RenderActivityDirectory();
+        ActivityUi.ActivityScroll.ScrollToTop();
     }
 
     private void RenderActivityDirectory()
@@ -118,6 +126,7 @@ public partial class MainWindow
         var projectFilter = SelectedProjectFilter();
         if (!Current.QuotaFor(AggregatePool).Any)
         {
+            HideChatTimeline();
             RenderChatsWithoutQuota(projectFilter, ScopedWeeks(period));
             return;
         }
@@ -129,17 +138,23 @@ public partial class MainWindow
             provider: activeProvider,
             showPool: activeProvider == ProviderKind.Antigravity && ActivityUi.PoolPicker.Visibility != Visibility.Visible,
             hasWeekly: Current.QuotaFor(AggregatePool).HasWeekly,
-            onSelectionChanged: RenderActivityDirectory,
             weekly: weekly,
             projectFilter: projectFilter,
             onOpenChat: session => OpenChatFromExplorer(session, AggregatePool),
             benchmarkRuns: activityHistory,
-            onOpenBenchmarks: () => SelectPage("benchmarks"),
+            onOpenBenchmarks: OpenBenchmarkResult,
             onOpenProject: SelectProjectFromExplorer,
             modelHistory: Current.CurrentAnalytics.Get("modelHistory30d"),
             accountUsage: activeProvider == ProviderKind.Codex ? Current.CurrentAnalytics.Get("accountUsage") : default,
-            ribbon: AggregateUi.AccountPeriods);
+            onOpenPrompt: OpenDirectoryPrompt, onOpenTimeline: ToggleChatTimeline, onSelectSkill: SelectDirectorySkill);
         RenderActivityWindows(windows, minutes, projectFilter);
+        if (sel.Timeline && CurrentActivityWindow() is { } selected)
+        {
+            var window = windows.First(w => HierarchyRenderer.WindowKey(w, minutes) == selected.Key);
+            ShowChatTimeline(window, selected, sel, projectFilter);
+            return;
+        }
+        HideChatTimeline();
         RenderAccountQuotaKpi(minutes);
     }
 
@@ -153,22 +168,15 @@ public partial class MainWindow
         var directory = hierarchySelections[activeProvider].Directory;
         var sessions = Current.AvailableSessions.Where(s => project is null || s.ProjectReference == project).ToArray();
         var prompts = CalendarSkillPrompt.Collect(weeks, sessions);
-        var skills = SkillUsage.Combine(prompts.GroupBy(p => project is null ? p.Project : p.Session)
-            .SelectMany(g => SkillUsage.Rank(g.SelectMany(p => p.Skills))));
-        var selected = directory.ResolveSkill(skills);
-        void SelectSkill(string? name)
-        {
-            directory.SetSkill(name == selected ? null : name);
-            RenderActivityDirectory();
-            ActivityUi.ActivityScroll.ScrollToTop();
-        }
+        var history = SkillHistory.Calendar(prompts, SelectedProjectLabel(), sessions, Current.AvailableProjects);
+        var selected = directory.ResolveSkill(history.Skills);
         var matches = prompts;
         if (selected is not null)
         {
             matches = prompts.Where(p => p.Skills.Any(s => s.Name.Equals(selected, StringComparison.OrdinalIgnoreCase))).ToArray();
             var ids = matches.Select(p => p.Session).ToHashSet();
             sessions = sessions.Where(s => ids.Contains(s.Reference)).ToArray();
-            var clear = HierarchyRenderer.ClearDirectorySkill(selected, () => SelectSkill(null));
+            var clear = HierarchyRenderer.ClearDirectorySkill(selected, () => SelectDirectorySkill(null));
             clear.HorizontalAlignment = HorizontalAlignment.Left;
             panel.Children.Add(clear);
         }
@@ -181,22 +189,14 @@ public partial class MainWindow
             row.Children.Add(date);
             row.Children.Add(Ui.Icon("IconChatGeo", Ui.Theme("TextMuted"), size: 13, margin: new Thickness(0, 0, 8, 0)));
             row.Children.Add(new TextBlock { Text = session.Label, TextTrimming = TextTrimming.CharacterEllipsis });
-            var open = new Button { Content = row, Style = (Style)panel.FindResource("SegmentButton"),
+            var open = new Button { Content = row, Style = (Style)panel.FindResource("ReadingLink"),
                 HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new Thickness(8, 7, 8, 7) };
             System.Windows.Automation.AutomationProperties.SetName(open, session.Label);
             open.Click += (_, _) => OpenChatFromExplorer(session.Reference, AggregatePool);
             panel.Children.Add(open);
         }
-        if (skills.Length > 0)
-        {
-            var models = AccountModelUsage.Group(matches.SelectMany(p => p.Items), weekly: true);
-            HierarchyRenderer.AccountModels(panel, models, directory.Models, RenderActivityDirectory, hasQuota: false,
-                scope: "Últimos 30 días");
-            var table = new StackPanel();
-            panel.Children.Add(table);
-            HierarchyRenderer.ChatSkills(table, skills, prompts.Count(p => p.Skills.Length > 0), prompts.Length,
-                directory.Skills, selected, SelectSkill, project is not null);
-        }
+        if (prompts.Length > 0)
+            panel.Children.Add(HierarchyRenderer.CalendarSummaries(matches, project is not null, directory, history, SelectDirectorySkill));
         AggregateUi.UsageHierarchyEmpty.Text = Current.Detected ? "Todavía no hay chats registrados para esta selección."
             : providersChecked ? "Para ver tus chats, configurá un agente en Configuración → Agentes." : "Buscando agentes…";
         AggregateUi.UsageHierarchyEmpty.Visibility = VisibleWhen(panel.Children.Count == 0);
@@ -207,7 +207,8 @@ public partial class MainWindow
         if (!Current.QuotaFor(AggregatePool).Any) return;
         var note = AggregateUi.LatestReadingNote;
         note.Visibility = Visibility.Collapsed;
-        if (SelectedProjectFilter() is not null || activityWindowScale == "api") return;
+        if (SelectedProjectFilter() is not null || activityWindowScale == "api" ||
+            hierarchySelections[activeProvider].Timeline) return;
         var sample = Current.LatestSample;
         if (sample is null || sample.Left(minutes, AggregatePool) is not { } left) return;
         var stale = !Current.LatestSucceeded || sample.At.AddSeconds(2 * Collector.IntervalSeconds) < DateTimeOffset.UtcNow;

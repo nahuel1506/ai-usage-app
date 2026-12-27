@@ -12,14 +12,6 @@ namespace QuotaLab.Modules.Collection;
 /// </summary>
 internal static class AntigravityLocator
 {
-
-    internal static bool IsUsableAgyPath(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path)) return false;
-        var trimmed = path.Trim();
-        return Path.IsPathFullyQualified(trimmed) && File.Exists(trimmed);
-    }
-
     /// <summary>
     /// Resolves any user-selected or discovered candidate (agy.exe, Antigravity.exe IDE binary,
     /// or folder shim) to the real CLI <c>agy.exe</c>.
@@ -63,8 +55,6 @@ internal static class AntigravityLocator
 
         return null;
     }
-
-    internal static Task<string?> FindAgyCliAsync() => Task.Run(FindAgyCli);
 
     internal static string? FindAgyCli()
     {

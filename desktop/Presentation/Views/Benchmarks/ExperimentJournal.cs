@@ -18,6 +18,8 @@ internal sealed record JournalEntry(
 {
     public Geometry? Icon => Application.Current.TryFindResource(IconKey) as Geometry;
     public Brush Ink => Ui.Theme(Color);
+    internal LabJournalItem? ProjectInfo { get; init; }
+    internal IReadOnlyList<LabCandidate> Candidates => ProjectInfo?.Candidates ?? [];
     internal bool Matches(string query)
     {
         bool Contains(string? value) => value?.Contains(query, StringComparison.CurrentCultureIgnoreCase) == true;
@@ -106,7 +108,8 @@ internal static class ExperimentJournal
         var name = string.IsNullOrWhiteSpace(item.Name) || item.Name == item.Project ? item.Project
             : item.Name.StartsWith(item.Project + " · ", StringComparison.OrdinalIgnoreCase) ? item.Name : $"{item.Project} · {item.Name}";
         return new($"lab:{item.Id}", name, item.AwaitingReview || item.Status == "En curso" ? $"{state} · {proposals}" : $"{When(item.Created)} · Proyecto",
-            item.Created, $"{state} · {proposals} · {item.Created.ToLocalTime():dd/MM/yyyy HH:mm}", [], "IconLabGeo", "AccentSecondary", item.Id, item.Status == "En curso", item.Category);
+            item.Created, $"{state} · {proposals} · {item.Created.ToLocalTime():dd/MM/yyyy HH:mm}", [], "IconLabGeo", "AccentSecondary", item.Id, item.Status == "En curso", item.Category)
+            { ProjectInfo = item };
     }
 
     private static string When(DateTimeOffset instant)

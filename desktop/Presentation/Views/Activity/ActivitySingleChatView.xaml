@@ -1,12 +1,13 @@
 <UserControl x:Class="QuotaLab.Presentation.Views.Activity.ActivitySingleChatView"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             Foreground="{DynamicResource TextPrimary}"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:QuotaLab.Presentation.Shared"
-             xmlns:act="clr-namespace:QuotaLab.Presentation.Views.Activity" SizeChanged="FitInspector" PreviewKeyDown="HandleInspectorKey">
+             xmlns:charts="clr-namespace:QuotaLab.Presentation.Charts"
+             xmlns:act="clr-namespace:QuotaLab.Presentation.Views.Activity">
     <UserControl.Resources>
         <Style x:Key="PromptHeader" TargetType="DataGridColumnHeader" BasedOn="{StaticResource {x:Type DataGridColumnHeader}}">
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="ToolTip" Value="Hacé clic para ordenar o invertir el orden."/>
             <Setter Property="Padding" Value="7,8"/>
             <Setter Property="Background" Value="{DynamicResource BgSurface}"/>
             <Setter Property="Foreground" Value="{DynamicResource TextMuted}"/>
@@ -38,21 +39,130 @@
             <Setter Property="StrokeStartLineCap" Value="Round"/>
             <Setter Property="StrokeEndLineCap" Value="Round"/>
         </Style>
+        <Style x:Key="ChatHeading" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="16"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+        </Style>
+        <Style x:Key="ChatTool" TargetType="Button" BasedOn="{StaticResource MutedReadingLink}">
+            <Setter Property="Width" Value="30"/>
+            <Setter Property="Height" Value="30"/>
+            <Setter Property="HorizontalContentAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="ChatMeta" TargetType="TextBlock" BasedOn="{StaticResource Meta}">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="TextWrapping" Value="NoWrap"/>
+            <Setter Property="TextTrimming" Value="CharacterEllipsis"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+        </Style>
+        <Style x:Key="ChatFilter" TargetType="Button" BasedOn="{StaticResource SubtleAccentButton}">
+            <Setter Property="Visibility" Value="Collapsed"/>
+            <Setter Property="Padding" Value="7,3"/>
+            <Setter Property="Margin" Value="0,0,8,7"/>
+        </Style>
     </UserControl.Resources>
     <StackPanel x:Name="ChatContent">
         <act:ActivityPeriodRibbon x:Name="ChatPeriods"/>
         <TextBlock x:Name="HistoryHeading" Style="{StaticResource Meta}" Margin="0,0,0,12" Visibility="Collapsed"/>
-        <Grid>
+        <Grid x:Name="ChatLayout" SizeChanged="FitLayout">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition/>
-                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition x:Name="DetailsWidth" Width="0"/>
             </Grid.ColumnDefinitions>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <StackPanel x:Name="Journal" SizeChanged="FitToolbar">
-                <Grid Margin="0,0,0,6">
+                <Border x:Name="ChatSummary" Visibility="Collapsed" BorderBrush="{DynamicResource BorderSubtle}"
+                        BorderThickness="0,0,0,1" Padding="0,0,0,18">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition/>
+                        </Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="Auto"/>
+                            <RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <StackPanel x:Name="RingPanel" Width="156" HorizontalAlignment="Center">
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
+                                <TextBlock Text="Total del chat" Style="{StaticResource ChatHeading}"/>
+                                <Button x:Name="ChatTotalButton" Style="{StaticResource MutedReadingLink}" Click="ShowChatTotal"
+                                        AutomationProperties.Name="Cómo se calculó la cuota del chat" Margin="3,0,0,0" Padding="4,3">
+                                    <Path Style="{StaticResource ChatActionIcon}" Data="{StaticResource IconInfoGeo}"/>
+                                </Button>
+                            </StackPanel>
+                            <Grid Margin="0,12,0,0">
+                                <charts:ActivityRing x:Name="ChatRing" Width="142" Height="142" AutomationProperties.Name="Cuota del chat por prompt"/>
+                                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Width="104">
+                                    <Viewbox StretchDirection="DownOnly" Stretch="Uniform">
+                                        <TextBlock x:Name="ChatTotalAmount" FontSize="20" FontWeight="SemiBold" Typography.NumeralAlignment="Tabular"/>
+                                    </Viewbox>
+                                    <TextBlock x:Name="ChatTotalStatus" Style="{StaticResource ChatMeta}" HorizontalAlignment="Center"/>
+                                </StackPanel>
+                            </Grid>
+                            <StackPanel x:Name="AccountKey" Margin="0,9,0,0" HorizontalAlignment="Center">
+                                <TextBlock x:Name="ChatBalance" FontWeight="SemiBold" FontSize="14" TextAlignment="Center"/>
+                                <TextBlock x:Name="ChatUsed" Style="{StaticResource ChatMeta}" TextAlignment="Center" FontSize="12"/>
+                            </StackPanel>
+                        </StackPanel>
+                        <Grid x:Name="CurvePanel" Grid.Column="1" Margin="22,0,0,0">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto"/>
+                                <RowDefinition Height="*"/>
+                            </Grid.RowDefinitions>
+                            <DockPanel Margin="17,0,0,0" MinHeight="22">
+                                <TextBlock Text="Cuota acumulada" Style="{StaticResource ChatHeading}"/>
+                                <TextBlock x:Name="CurveValue" Style="{StaticResource ChatMeta}" TextAlignment="Right" Margin="8,0,0,0"/>
+                            </DockPanel>
+                            <charts:QuotaCurve x:Name="ChatCurve" Grid.Row="1" MinHeight="139" Margin="0,14,0,0"
+                                               AutomationProperties.Name="Cuota acumulada del chat"/>
+                            <TextBlock x:Name="CurveHint" Grid.Row="1" Style="{StaticResource Meta}" Margin="17,17,0,0" Visibility="Collapsed" TextWrapping="Wrap"/>
+                        </Grid>
+                    </Grid>
+                </Border>
+                <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,0,1"
+                        Visibility="{Binding Visibility, ElementName=LastPromptButton}">
+                    <Button x:Name="LastPromptButton" Style="{StaticResource ReadingLink}" Click="InspectLatest" Visibility="Collapsed"
+                            Padding="0,13,0,20" AutomationProperties.Name="Abrir el último prompt del período">
+                        <StackPanel>
+                            <DockPanel>
+                                <Path DockPanel.Dock="Right" Data="{StaticResource IconChevronRightGeo}" Style="{StaticResource ChatActionIcon}"
+                                      Stroke="{DynamicResource AccentPrimary}" Margin="10,0,0,0"/>
+                                <TextBlock x:Name="LastPromptAmount" DockPanel.Dock="Right" FontSize="27" FontWeight="SemiBold"
+                                           Foreground="{DynamicResource AccentPrimary}" Typography.NumeralAlignment="Tabular"/>
+                                <Ellipse Fill="{DynamicResource AccentPrimary}" Width="10" Height="10" Margin="0,0,14,0"/>
+                                <TextBlock x:Name="LastPromptHeading" Style="{StaticResource ChatHeading}"/>
+                            </DockPanel>
+                            <TextBlock x:Name="LastPromptLabel" FontSize="15" FontWeight="Medium" Margin="0,9,0,12" TextTrimming="CharacterEllipsis"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                    <ColumnDefinition/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto"/>
+                                    <RowDefinition Height="Auto"/>
+                                </Grid.RowDefinitions>
+                                <StackPanel Orientation="Horizontal" MinWidth="137" Margin="0,0,4,0">
+                                    <Path Style="{StaticResource ChatActionIcon}" Data="{StaticResource IconClockGeo}" Stroke="{DynamicResource TextMuted}" Margin="0,0,5,0"/>
+                                    <TextBlock x:Name="LastPromptStamp" Style="{StaticResource ChatMeta}"/>
+                                </StackPanel>
+                                <StackPanel x:Name="LastDuration" Grid.Column="1" Orientation="Horizontal" MinWidth="86" Margin="0,0,8,0">
+                                    <Path Style="{StaticResource ChatActionIcon}" Data="{StaticResource IconTimerGeo}" Stroke="{DynamicResource AccentSecondary}" Margin="0,0,5,0"/>
+                                    <TextBlock x:Name="LastPromptDuration" Style="{StaticResource ChatMeta}"/>
+                                </StackPanel>
+                                <local:ModelMetadata x:Name="LastPromptModel" Grid.Column="2" TextElement.FontSize="13"/>
+                                <TextBlock x:Name="LastPromptPrice" Grid.Column="3" Style="{StaticResource ChatMeta}" Margin="8,0,2,0"/>
+                            </Grid>
+                        </StackPanel>
+                    </Button>
+                </Border>
+                <Grid Margin="0,14,0,10" MinHeight="32">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition/>
                         <ColumnDefinition Width="Auto"/>
@@ -62,41 +172,54 @@
                         <RowDefinition Height="Auto"/>
                         <RowDefinition Height="Auto"/>
                     </Grid.RowDefinitions>
-                    <StackPanel x:Name="ApiSummary" Grid.Column="1" Orientation="Horizontal" Margin="0,0,10,0" VerticalAlignment="Center">
-                        <Path Data="{StaticResource IconDollarGeo}" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.4" Width="16" Height="16"/>
-                        <TextBlock x:Name="ApiCaption" Text="Equivalente API" Style="{StaticResource Meta}" Margin="5,0,6,0"/>
-                        <TextBlock x:Name="ApiTotal" FontWeight="SemiBold" FontSize="13"/>
-                    </StackPanel>
-                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Top">
-                        <Button x:Name="ResetInteractionSortButton" Style="{StaticResource TitleIconButton}" Visibility="Collapsed"
+                    <DockPanel VerticalAlignment="Center">
+                        <Ellipse Fill="{DynamicResource AccentSecondary}" Width="10" Height="10" Margin="0,0,14,0"/>
+                        <TextBlock x:Name="ChatPromptsHeading" Style="{StaticResource ChatHeading}"/>
+                    </DockPanel>
+                    <StackPanel x:Name="ChatActions" Grid.Column="1" Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="ResetInteractionSortButton" Style="{StaticResource ChatTool}" Visibility="Collapsed"
                                 ToolTip="Ordenar por fecha más reciente" AutomationProperties.Name="Ordenar por fecha más reciente" Click="ResetInteractionSort">
                             <Path Style="{StaticResource ChatActionIcon}" Data="{StaticResource IconClockGeo}"/>
                         </Button>
-                        <Button Style="{StaticResource TitleIconButton}" Click="UseBenchmarkChat"
+                        <Button x:Name="ExpandPrompts" Style="{StaticResource ChatTool}" Click="ToggleColumns"
+                                ToolTip="Ver columnas y ordenar los prompts" AutomationProperties.Name="Ver columnas y ordenar los prompts">
+                            <Path Style="{StaticResource ChatActionIcon}" Data="{StaticResource IconColumnsGeo}"/>
+                        </Button>
+                        <Button Style="{StaticResource ChatTool}" Click="UseBenchmarkChat"
                                 ToolTip="Usar este chat como referencia en Benchmarks" AutomationProperties.Name="Usar chat en Benchmarks">
                             <Path Style="{StaticResource ChatActionIcon}" Data="{StaticResource IconNavBenchmarksGeo}"/>
                         </Button>
-                        <Button x:Name="FindPrompt" Style="{StaticResource TitleIconButton}" Click="OpenSearch"
+                        <Button x:Name="FindPrompt" Style="{StaticResource ChatTool}" Click="OpenSearch"
                                 ToolTip="Buscar en los prompts" AutomationProperties.Name="Buscar en los prompts">
                             <Path Style="{StaticResource ChatActionIcon}" Data="{StaticResource IconSearchGeo}"/>
                         </Button>
-                        <Button x:Name="HistoryButton" ContentTemplate="{StaticResource ActionCaption}"
-                                Style="{StaticResource TitleUtilityButton}" Click="ToggleHistory" Padding="7,3" FontSize="12" Margin="5,0,0,0"/>
+                        <Button x:Name="HistoryButton" Style="{StaticResource ChatTool}" Click="ToggleHistory" Visibility="Collapsed">
+                            <Path x:Name="HistoryIcon" Style="{StaticResource ChatActionIcon}" Data="{StaticResource IconResetGeo}"/>
+                        </Button>
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <Path Data="{StaticResource IconChatGeo}" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.4" Width="16" Height="16" Margin="0,0,7,0"/>
-                        <TextBlock x:Name="ChatPromptsHeading" FontSize="15" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                    <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock x:Name="ChatPromptsCount" Style="{StaticResource Meta}" Margin="8,0,0,0" VerticalAlignment="Center"/>
+                        <StackPanel x:Name="PromptsPager" Orientation="Horizontal" HorizontalAlignment="Right"/>
                     </StackPanel>
                 </Grid>
-                <Button x:Name="ClearSkill" Style="{StaticResource SubtleAccentButton}" Visibility="Collapsed"
-                        HorizontalAlignment="Left" Margin="0,0,0,6" Padding="7,3" ToolTip="Quitar filtro de skill"
-                        AutomationProperties.Name="Quitar filtro de skill">
-                    <StackPanel Orientation="Horizontal">
-                        <Path Style="{StaticResource ChatActionIcon}" Data="{StaticResource IconBoltGeo}"/>
-                        <TextBlock x:Name="SkillFilterName" Margin="6,0" MaxWidth="220" TextTrimming="CharacterEllipsis"/>
-                        <Path Style="{StaticResource ChatActionIcon}" Data="{StaticResource IconWinCloseGeo}" Width="10" Height="10"/>
-                    </StackPanel>
-                </Button>
+                <WrapPanel>
+                    <Button x:Name="ClearSkill" Style="{StaticResource ChatFilter}" ToolTip="Quitar filtro de skill"
+                            AutomationProperties.Name="Quitar filtro de skill">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource ChatActionIcon}" Data="{StaticResource IconBoltGeo}"/>
+                            <TextBlock x:Name="SkillFilterName" Margin="6,0" MaxWidth="212" TextTrimming="CharacterEllipsis"/>
+                            <Path Style="{StaticResource ChatActionIcon}" Data="{StaticResource IconWinCloseGeo}" Width="10" Height="10"/>
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="ClearInterval" Style="{StaticResource ChatFilter}" ToolTip="Quitar filtro de tiempo"
+                            Click="RemoveInterval" AutomationProperties.Name="Quitar filtro de tiempo">
+                        <StackPanel Orientation="Horizontal">
+                            <Path Style="{StaticResource ChatActionIcon}" Data="{StaticResource IconClockGeo}"/>
+                            <TextBlock x:Name="IntervalLabel" Margin="6,0"/>
+                            <Path Style="{StaticResource ChatActionIcon}" Data="{StaticResource IconWinCloseGeo}" Width="10" Height="10"/>
+                        </StackPanel>
+                    </Button>
+                </WrapPanel>
                 <Grid x:Name="PromptSearch" Margin="0,0,0,8" Visibility="Collapsed">
                     <TextBox x:Name="SearchBox" TextChanged="SearchInteractions" PreviewKeyDown="SearchKey" Padding="28,6,26,6" FontSize="12"
                              ToolTip="Buscar en mensajes, modelos, esfuerzo y skills" AutomationProperties.Name="Buscar por mensaje, modelo, esfuerzo o skill"/>
@@ -118,17 +241,17 @@
                         </TextBlock.Style>
                     </TextBlock>
                     <Button Click="ClearSearchBox" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="0,0,4,0"
-                            Style="{StaticResource TitleIconButton}" ToolTip="Cerrar búsqueda" AutomationProperties.Name="Cerrar búsqueda">
+                            Style="{StaticResource ChatTool}" ToolTip="Cerrar búsqueda" AutomationProperties.Name="Cerrar búsqueda">
                         <Path Style="{StaticResource ChatActionIcon}" Data="{StaticResource IconWinCloseGeo}"/>
                     </Button>
                 </Grid>
-                <DataGrid x:Name="InteractionsGrid" Style="{StaticResource ChatQuotaGrid}" CanUserSortColumns="True"
+                <DataGrid x:Name="InteractionsGrid" SelectedValuePath="Key" Style="{StaticResource ChatQuotaGrid}" CanUserSortColumns="True" HeadersVisibility="None" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderSubtle}"
                           PreviewMouseLeftButtonDown="BeginPromptClick" PreviewMouseLeftButtonUp="OpenClickedPrompt"
                           PreviewKeyDown="HandlePromptKey" PreviewMouseWheel="ScrollPage"
                           Sorting="SortInteractions" SelectionMode="Single" SelectionUnit="FullRow"
                           CanUserResizeColumns="False" CanUserReorderColumns="False"
                           ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Auto"
-                          ColumnHeaderStyle="{StaticResource PromptHeader}" RowHeight="53"
+                          ColumnHeaderStyle="{StaticResource PromptHeader}" RowHeight="NaN" MinRowHeight="60"
                           RowDetailsVisibilityMode="Collapsed" AutomationProperties.Name="Prompts del chat">
                     <DataGrid.CellStyle>
                         <Style TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
@@ -138,34 +261,31 @@
                     <DataGrid.RowStyle>
                         <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
                             <Setter Property="Cursor" Value="Hand"/>
+                            <Style.Triggers>
+                                <Trigger Property="IsSelected" Value="False">
+                                    <Setter Property="Background" Value="{DynamicResource BgSurface}"/>
+                                </Trigger>
+                            </Style.Triggers>
                         </Style>
                     </DataGrid.RowStyle>
                     <DataGrid.Columns>
-                        <DataGridTemplateColumn x:Name="PromptQuotaColumn" Header="Cuota" SortMemberPath="Quota" Width="116">
+                        <DataGridTemplateColumn x:Name="PromptQuotaColumn" Header="Cuota" SortMemberPath="Quota" Width="92" MinWidth="92">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
-                                    <StackPanel ToolTip="{Binding Quota.Hint}" VerticalAlignment="Center">
-                                        <TextBlock x:Name="Amount" Text="{Binding Quota.ListAmount}" FontSize="14" FontWeight="SemiBold"
+                                    <StackPanel ToolTip="{Binding Quota.Hint}" VerticalAlignment="Center" HorizontalAlignment="Right" Margin="0,0,4,0">
+                                        <TextBlock x:Name="Amount" Text="{Binding Quota.ListAmount}" FontSize="15" FontWeight="SemiBold"
                                                    Typography.NumeralAlignment="Tabular" Foreground="{DynamicResource TextPrimary}"/>
-                                        <ProgressBar x:Name="Meter" Height="4" Width="76" HorizontalAlignment="Left" Margin="0,5,0,0"
-                                                     Maximum="{Binding MaximumQuota, RelativeSource={RelativeSource AncestorType=act:ActivitySingleChatView}}"
-                                                     Value="{Binding Quota.Attributed, Mode=OneWay, TargetNullValue=0}"/>
-                                        <TextBlock x:Name="Partial" Text="Parcial" FontSize="11" Foreground="{DynamicResource TextMuted}" Visibility="Collapsed"/>
+                                        <TextBlock x:Name="Status" Visibility="Collapsed" Text="{Binding Quota.Status}" TextAlignment="Right" FontSize="12" Foreground="{DynamicResource TextMuted}"/>
                                     </StackPanel>
                                     <DataTemplate.Triggers>
-                                        <DataTrigger Binding="{Binding Quota.Status}" Value="Estimada">
-                                            <Setter TargetName="Amount" Property="Foreground" Value="{DynamicResource AccentPrimary}"/>
-                                            <Setter TargetName="Meter" Property="Opacity" Value="0.65"/>
-                                        </DataTrigger>
-                                        <DataTrigger Binding="{Binding Quota.Status}" Value="Parcial">
-                                            <Setter TargetName="Partial" Property="Visibility" Value="Visible"/>
-                                            <Setter TargetName="Meter" Property="Visibility" Value="Collapsed"/>
+                                        <DataTrigger Binding="{Binding Quota.Partial}" Value="True">
+                                            <Setter TargetName="Status" Property="Visibility" Value="Visible"/>
                                         </DataTrigger>
                                         <DataTrigger Binding="{Binding Quota.Attributed}" Value="{x:Null}">
                                             <Setter TargetName="Amount" Property="Foreground" Value="{DynamicResource TextMuted}"/>
                                             <Setter TargetName="Amount" Property="FontWeight" Value="Normal"/>
                                             <Setter TargetName="Amount" Property="FontSize" Value="12"/>
-                                            <Setter TargetName="Meter" Property="Visibility" Value="Collapsed"/>
+                                            <Setter TargetName="Status" Property="Visibility" Value="Collapsed"/>
                                         </DataTrigger>
                                     </DataTemplate.Triggers>
                                 </DataTemplate>
@@ -174,23 +294,35 @@
                         <DataGridTemplateColumn x:Name="PromptTextColumn" Header="Prompt y modelo" SortMemberPath="Label" Width="*" MinWidth="110">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
-                                    <StackPanel VerticalAlignment="Center">
-                                        <DockPanel>
+                                <StackPanel VerticalAlignment="Center" Margin="0,7">
+                                    <DockPanel>
                                             <TextBlock DockPanel.Dock="Right" Text="{Binding ExtraMessages}" Foreground="{DynamicResource TextMuted}"
                                                        FontSize="12" ToolTip="Mensajes adicionales de este turno. Abrí el detalle para leerlos."/>
-                                            <TextBlock Text="{Binding Label}" FontSize="13" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Label}"/>
+                                            <TextBlock Text="{Binding Label}" FontSize="14" FontWeight="Medium" TextTrimming="CharacterEllipsis">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock">
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding IsMouseOver, RelativeSource={RelativeSource AncestorType=DataGridRow}}" Value="True">
+                                                                <Setter Property="Foreground" Value="{DynamicResource AccentPrimary}"/>
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
                                         </DockPanel>
-                                        <DockPanel Margin="0,2,0,0" ToolTip="{Binding Metadata}">
-                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Duration}" Foreground="{DynamicResource TextMuted}" FontSize="11"
-                                                       Margin="4,0,0,0" Visibility="{Binding InlineDuration, RelativeSource={RelativeSource AncestorType=act:ActivitySingleChatView}}"/>
-                                            <TextBlock Text="{Binding ModelAndEffort}" FontSize="12" Foreground="{DynamicResource TextMuted}" TextTrimming="CharacterEllipsis"/>
-                                        </DockPanel>
+                                        <local:ModelMetadata x:Name="ModelLine" Margin="0,4,0,0"
+                                                             TextElement.FontSize="12.5" Model="{Binding Model}" Effort="{Binding Effort}"/>
                                     </StackPanel>
+                                    <DataTemplate.Triggers>
+                                        <DataTrigger Binding="{Binding HeadersVisibility, RelativeSource={RelativeSource AncestorType=DataGrid}}" Value="None">
+                                            <Setter TargetName="ModelLine" Property="Duration" Value="{Binding Duration}"/>
+                                        </DataTrigger>
+                                    </DataTemplate.Triggers>
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
                         <DataGridTemplateColumn x:Name="PromptSkillsColumn" Header="Skills" SortMemberPath="SkillCount"
-                                                Width="68" HeaderStyle="{StaticResource PromptQuotaHeader}" Visibility="Collapsed">
+                                                Width="68" MinWidth="68" HeaderStyle="{StaticResource PromptQuotaHeader}" Visibility="Collapsed">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
                                     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" ToolTip="{Binding SkillHint}">
@@ -208,12 +340,12 @@
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
-                        <DataGridTextColumn x:Name="PromptTokensColumn" Header="Tokens" Binding="{Binding TokensShort}" SortMemberPath="TotalTokens"
-                                            Width="98" ElementStyle="{StaticResource PromptNumber}" HeaderStyle="{StaticResource PromptQuotaHeader}"/>
-                        <DataGridTextColumn x:Name="PromptDurationColumn" Header="Duración" local:Ui.HeaderIcon="{StaticResource IconClockGeo}"
-                                            Binding="{Binding Duration}" SortMemberPath="DurationMs" Width="128"
+                        <DataGridTextColumn x:Name="PromptTokensColumn" Header="Tokens" Visibility="Collapsed" Binding="{Binding TokenAmount}" SortMemberPath="TotalTokens"
+                                            Width="98" MinWidth="82" ElementStyle="{StaticResource PromptNumber}" HeaderStyle="{StaticResource PromptQuotaHeader}"/>
+                        <DataGridTextColumn x:Name="PromptDurationColumn" Header="Duración" Visibility="Collapsed" local:Ui.HeaderIcon="{StaticResource IconTimerGeo}"
+                                            Binding="{Binding Duration}" SortMemberPath="DurationMs" Width="128" MinWidth="116"
                                             ElementStyle="{StaticResource PromptNumber}" HeaderStyle="{StaticResource PromptQuotaHeader}"/>
-                        <DataGridTextColumn x:Name="PromptCostColumn" Header="API · USD" SortMemberPath="CostUsd" Width="100"
+                        <DataGridTextColumn x:Name="PromptCostColumn" Header="API · USD" Visibility="Collapsed" SortMemberPath="CostUsd" Width="100" MinWidth="92"
                                             Binding="{Binding ApiAmount}" HeaderStyle="{StaticResource PromptQuotaHeader}">
                             <DataGridTextColumn.ElementStyle>
                                 <Style TargetType="TextBlock" BasedOn="{StaticResource PromptNumber}">
@@ -221,25 +353,49 @@
                                 </Style>
                             </DataGridTextColumn.ElementStyle>
                         </DataGridTextColumn>
-                        <DataGridTemplateColumn x:Name="PromptDateColumn" Header="Fecha" SortMemberPath="At" Width="84" HeaderStyle="{StaticResource PromptQuotaHeader}">
+                        <DataGridTemplateColumn x:Name="PromptDateColumn" Header="Fecha" SortMemberPath="At" Width="84" MinWidth="84" HeaderStyle="{StaticResource PromptQuotaHeader}">
                             <DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>
-                                    <StackPanel ToolTip="{Binding TimeHint}" VerticalAlignment="Center">
-                                        <TextBlock Text="{Binding Clock}" Style="{StaticResource PromptNumber}"/>
-                                        <TextBlock Text="{Binding Day}" TextAlignment="Right" FontSize="12" Foreground="{DynamicResource TextMuted}"/>
-                                    </StackPanel>
+                                    <DockPanel ToolTip="{Binding TimeHint}" VerticalAlignment="Center">
+                                        <Path DockPanel.Dock="Right" Data="{StaticResource IconChevronRightGeo}" Width="16" Height="16"
+                                              Stroke="{DynamicResource TextMuted}" StrokeThickness="1.4" Margin="4,0,0,0"/>
+                                        <StackPanel>
+                                            <TextBlock Text="{Binding Clock}" Style="{StaticResource PromptNumber}"/>
+                                            <TextBlock Text="{Binding Day}" TextAlignment="Right" FontSize="12" Foreground="{DynamicResource TextMuted}"/>
+                                        </StackPanel>
+                                    </DockPanel>
                                 </DataTemplate>
                             </DataGridTemplateColumn.CellTemplate>
                         </DataGridTemplateColumn>
                     </DataGrid.Columns>
                 </DataGrid>
                 <TextBlock x:Name="PromptsPageHint" Style="{StaticResource Meta}" Margin="0,8,0,0" TextWrapping="Wrap" Visibility="Collapsed"/>
-                <StackPanel x:Name="PromptsPagerBottom" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,8,0,0"/>
             </StackPanel>
-            <act:PromptInspectorView x:Name="Inspector" Grid.Column="1" Visibility="Collapsed"/>
+            <Border x:Name="SummaryDivider" BorderBrush="{DynamicResource BorderSubtle}"
+                    Visibility="{Binding Visibility, ElementName=ChatDetails}" Grid.Row="1">
+                <ContentControl x:Name="ChatDetails" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Top"
+                                Visibility="Collapsed" Focusable="False"/>
+            </Border>
         </Grid>
-        <StackPanel x:Name="ChatModels"/>
-        <StackPanel x:Name="ChatSkills"/>
-        <TextBlock x:Name="Legend" Style="{StaticResource Meta}" Margin="6,10,0,0" TextWrapping="Wrap"/>
+        <Border x:Name="ChatFooter" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0"
+                Visibility="Collapsed" Margin="0,28,0,0" Padding="0,17,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <DockPanel x:Name="ChatNotes">
+                    <Path Data="{StaticResource IconInfoGeo}" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.4"
+                          Width="16" Height="16" VerticalAlignment="Top" Margin="0,0,7,0"/>
+                    <TextBlock x:Name="Legend" Style="{StaticResource Meta}" Margin="0,0,8,0"/>
+                </DockPanel>
+                <TextBlock x:Name="ApiLegend" Style="{StaticResource Meta}" Grid.Column="1"
+                           Text="Equivalente API en dólares de referencia"/>
+            </Grid>
+        </Border>
     </StackPanel>
 </UserControl>

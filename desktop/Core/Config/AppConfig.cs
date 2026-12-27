@@ -36,7 +36,6 @@ internal sealed class AppConfig
     {
         public string[] Repositories { get; set; } = ["nahuel1506/quotalab", "nahuel1506/ai-usage-app"];
         public string PackageName { get; set; } = "QuotaLab-win-x64.exe";
-        public string Arm64PackageName { get; set; } = "QuotaLab-win-arm64.exe";
         public string LegacyPackageName { get; set; } = "AI-Usage-Intelligence-win-x64.exe";
         public long MaxPackageBytes { get; set; } = 512L * 1024L * 1024L;
         public string[] AllowedDownloadHosts { get; set; } =
@@ -548,7 +547,6 @@ internal sealed class AppConfig
             {
                 if (TryStrArray(upd, "repositories", out var repos) && repos.Length > 0) cfg.Updates.Repositories = repos;
                 if (TryStr(upd, "packageName", out var pkg)) cfg.Updates.PackageName = pkg;
-                if (TryStr(upd, "arm64PackageName", out var armPkg)) cfg.Updates.Arm64PackageName = armPkg;
                 if (TryStr(upd, "legacyPackageName", out var lpkg)) cfg.Updates.LegacyPackageName = lpkg;
                 if (TryLong(upd, "maxPackageBytes", 10L * 1024 * 1024, 2L * 1024 * 1024 * 1024, out var mpb)) cfg.Updates.MaxPackageBytes = mpb;
                 if (TryStrArray(upd, "allowedDownloadHosts", out var adh) && adh.Length > 0) cfg.Updates.AllowedDownloadHosts = adh;

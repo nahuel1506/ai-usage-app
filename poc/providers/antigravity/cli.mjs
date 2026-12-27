@@ -3,8 +3,10 @@
 
 import { execFile } from 'node:child_process';
 import { access } from 'node:fs/promises';
-import { promisify } from 'node:util';
+import { promisify, stripVTControlCharacters } from 'node:util';
+import { splitModelAndEffort, splitModelVariant } from './proto.mjs';
 import { expandEnvPath, loadAppConfig } from '../../shared/config.mjs';
+import { antigravityRequestPool } from '../../shared/quota-pool.mjs';
 
 const execFileAsync = promisify(execFile);
 
@@ -55,18 +57,21 @@ export async function readAgyModels(executable) {
 
 export function parseAgyModels(stdout) {
   const models = new Map();
-  for (const line of stdout.split(/\r?\n/)) {
-    const match = line.trim().match(/^([a-z0-9][a-z0-9._-]*)\t+(.+)$/i);
+  for (const line of stripVTControlCharacters(stdout).split(/\r?\n/)) {
+    const match = /^([a-z0-9][a-z0-9._-]*)(?:\s*\t\s*| {2,})(\S.*)$/i.exec(line.trim());
     if (!match) continue;
     const [, variant, display] = match;
-    const suffix = variant.match(/-(minimal|low|medium|high|xhigh|max)$/i);
-    const id = suffix ? variant.slice(0, -suffix[0].length) : variant;
-    const label = suffix ? display.replace(/\s+\((?:minimal|low|medium|high|xhigh|max)\)$/i, '') : display;
-    const pool = /^(claude|gpt)-/i.test(id) ? 'claude_gpt'
-      : /^gemini-/i.test(id) && !id.includes('orchestrator') ? 'gemini' : null;
+    if (/^(?:id|name|model|variant|warning|warn|error|info|fetching)$/i.test(variant)) continue;
+    const { id, effort } = splitModelVariant(variant);
+    const label = effort ? splitModelAndEffort(display, effort).model : display;
+    const pool = antigravityRequestPool({ model: id });
     if (!models.has(id)) models.set(id, { id, label, efforts: [], pool });
-    models.get(id).efforts.push({ id: suffix?.[1]?.toLowerCase() ?? 'default', variant });
+    const { efforts } = models.get(id);
+    if (!efforts.some(item => item.variant === variant)) efforts.push({ id: effort ?? 'default', variant });
   }
+  // agy produces plain text. A blank response or an unfamiliar layout does
+  // not confirm the caller has lost access to every previously listed model.
+  if (!models.size) throw new Error('No se reconoció el catálogo de Antigravity.');
   return [...models.values()];
 }
 

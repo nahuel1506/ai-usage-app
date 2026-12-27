@@ -1,281 +1,142 @@
 import { randomBytes } from 'node:crypto';
-import { appendFile, mkdir } from 'node:fs/promises';
-import { isAbsolute, join } from 'node:path';
-import { parseArgs } from 'node:util';
+import { join } from 'node:path';
+import { changesBetween, reconcile } from './analytics/report.mjs';
 import { liveQuotaPoints } from './analytics/interaction-quota.mjs';
-import { resolveCodexHome } from './shared/config.mjs';
-import { monthlyRecordingPath, quotaReadingFrame, recordedQuotaPoints, readQuotaRecordings, recordingScope } from './shared/quota-recordings.mjs';
-import { prepareProjectIndex, readProjectFolders } from './shared/projects.mjs';
 import { openCodex } from './providers/codex/app-server.mjs';
 import { withDesktopMembership } from './providers/codex/project-membership.mjs';
-import {
-  buildCachedSessionDetails,
-  createMonitorLifecycle,
-  createPricingSyncController,
-  defaultDataFolder,
-  numberInRange,
-  prepareMonitorReports,
-} from './shared/collector-runtime.mjs';
 import { recentHistory } from './providers/codex/rollouts.mjs';
-import { analyticsSummary, changesBetween, reconcile, requestSummary } from './analytics/report.mjs';
-import { MonitorStream } from './shared/monitor-stream.mjs';
+import { runCollector, reportCollectorError } from './shared/collector.mjs';
+import { collectorOptions } from './shared/collector-options.mjs';
+import { resolveCodexHome } from './shared/config.mjs';
+import { prepareProjectIndex, readProjectFolders } from './shared/projects.mjs';
+import { quotaReadingFrame, recordedQuotaPoints, readQuotaRecordings, recordingScope } from './shared/quota-recordings.mjs';
 
-const HELP = `node poc/codex-poc.mjs
-node poc/codex-poc.mjs --watch --interval 90 [--samples 10]
-Opciones adicionales: --hours 24, --home RUTA_ABSOLUTA, --codex RUTA_ABSOLUTA, --help`;
+async function refreshProjects(workspace, accountId, client, home, salt, options) {
+  if (!workspace || !accountId) return;
+  if (workspace.accountId !== accountId) {
+    workspace.accountId = accountId;
+    workspace.selected = null;
+    workspace.projectIndex = undefined;
+    workspace.projectCatalogAt = undefined;
+    workspace.projectCatalogStale = true;
+    workspace.projectRefreshAt = 0;
+    workspace.cache.clear();
+    workspace.recentCache.clear();
+    workspace.headerCache.clear();
+  }
+  if (Date.now() < workspace.projectRefreshAt) return;
+  try {
+    const [catalog, folders] = await Promise.all([
+      client.projectIndex(),
+      readProjectFolders(join(options.dataFolder, 'project-folders.json')),
+    ]);
+    if (!catalog.projectsPartial || !workspace.projectCatalogAt) {
+      const resolved = await withDesktopMembership(home, catalog);
+      workspace.projectIndex = prepareProjectIndex(resolved, salt, folders, workspace.projectIndex);
+    }
+    if (!catalog.projectsPartial) workspace.projectCatalogAt = new Date().toISOString();
+    workspace.projectCatalogStale = catalog.partial;
+    workspace.projectRefreshAt = Date.now() + options.intervalMs;
+  } catch {
+    workspace.projectCatalogStale = true;
+    workspace.projectRefreshAt = Date.now() + 30_000;
+  }
+}
 
 async function main() {
-  const { values } = parseArgs({ options: {
-    help: { type: 'boolean' },
-    watch: { type: 'boolean' },
-    json: { type: 'boolean' },
-    'quota-only': { type: 'boolean' },
-    'benchmark-models': { type: 'boolean' },
-    details: { type: 'boolean' },
-    'question-previews': { type: 'boolean' },
-    'session-view': { type: 'boolean' },
-    'desktop-stream': { type: 'boolean' },
-    'stop-on-stdin-close': { type: 'boolean' },
-    interval: { type: 'string', default: '90' },
-    samples: { type: 'string' },
-    hours: { type: 'string', default: '24' },
-    home: { type: 'string' },
-    codex: { type: 'string' },
-  } });
-  if (values.help) {
-    console.log(HELP);
-    return;
-  }
-  if (values.samples && !values.watch) throw new Error('--samples requiere --watch.');
-  const interval = numberInRange(values.interval, '--interval', 30, 3600);
-  const samples = values.samples ? numberInRange(values.samples, '--samples', 1, 10000) : Infinity;
-  const hours = numberInRange(values.hours, '--hours', 1, 168);
-  if (values.home && !isAbsolute(values.home)) throw new Error('--home requiere una ruta absoluta.');
-  if (values.codex && !isAbsolute(values.codex)) throw new Error('--codex requiere una ruta absoluta.');
-
-  const home = resolveCodexHome(values.home);
-  const executable = values.codex || (process.platform === 'win32' ? 'codex.exe' : 'codex');
-  const dataFolder = defaultDataFolder();
-  if (values['benchmark-models']) {
-    const client = await openCodex(executable, home, false);
-    try { console.log(JSON.stringify({ models: await client.models() })); }
-    finally { await client.close(); }
-    return;
-  }
-  if (values['quota-only']) {
+  const options = collectorOptions('codex', { defaultInterval: 90, minInterval: 30, samplesRequireWatch: true });
+  if (!options) return;
+  const home = resolveCodexHome(options.home);
+  const executable = options.executable || (process.platform === 'win32' ? 'codex.exe' : 'codex');
+  if (options.benchmarkModels || options.quotaOnly) {
     const client = await openCodex(executable, home, false);
     try {
-      const { accountId, sample } = await client.snapshot();
-      const accountScope = await recordingScope(dataFolder, accountId);
-      console.log(JSON.stringify(quotaReadingFrame('codex', sample, accountScope)));
+      if (options.benchmarkModels) console.log(JSON.stringify({ models: await client.models() }));
+      else {
+        const { accountId, sample } = await client.snapshot();
+        const scope = await recordingScope(options.dataFolder, accountId);
+        console.log(JSON.stringify(quotaReadingFrame('codex', sample, scope)));
+      }
     } finally {
       await client.close();
     }
     return;
   }
 
-  const recordingsFolder = join(dataFolder, 'poc');
-  const pricingSync = await createPricingSyncController(dataFolder);
   const salt = randomBytes(32);
-  const stream = values['desktop-stream'] ? new MonitorStream() : null;
-  const workspace = values['session-view']
+  const workspace = options.sessionView
     ? { selected: null, cache: new Map(), recentCache: new Map(), headerCache: new Map() }
     : undefined;
+  let client;
+  let previous;
+  let account;
+  let accountScope = null;
+  let accountUsage = null;
+  let usageRefreshAt = 0;
+  let recordings = [];
+  let recorded = [];
 
-  const { nextCycle, finishFullCycle, cleanup } = createMonitorLifecycle({
-    watch: Boolean(values.watch),
-    intervalMs: interval * 1000,
-    stopOnStdinClose: Boolean(values['stop-on-stdin-close']),
-    stream,
-    onSession(session, selectionId) {
-      if (!workspace) return false;
-      workspace.selected = session;
-      workspace.selectionId = selectionId;
-      return true;
-    },
+  async function close() {
+    await client?.close();
+    client = undefined;
+    previous = undefined;
+  }
+
+  await runCollector(options, {
+    workspace,
+    announceRecording: true,
+    recordFailures: true,
     onSample() {
       if (workspace) workspace.projectRefreshAt = 0;
-      accountUsageRefreshAt = 0;
+      usageRefreshAt = 0;
     },
-  });
-
-  let client;
-  let output;
-  let previous;
-  let currentAccount;
-  let accountScope = null;
-  let cachedAccountUsage = null;
-  let accountUsageRefreshAt = 0;
-  let recordings = [];
-  let cachedRecordedPoints = null;
-  const livePoints = [];
-  let lastSnapshot = null;
-
-  function currentSelection() {
-    return workspace ? {
-      requestedSession: workspace.selected ?? null,
-      selectionId: workspace.selectionId,
+    selectionInfo: () => ({
       projectCatalogAt: workspace.projectCatalogAt,
       projectCatalogStale: workspace.projectCatalogStale,
-    } : undefined;
-  }
-
-  async function readReport(accountId) {
-    const selection = currentSelection();
-    const history = await recentHistory(home, accountId, salt, Boolean(values.details && values['question-previews']),
-      workspace ? { ...workspace, projectIndex: accountId ? workspace.projectIndex : undefined, selected: selection.requestedSession } : undefined);
-    const recordedPts = cachedRecordedPoints ?? recordedQuotaPoints(recordings, accountScope, history);
-    const quotaPoints = livePoints.length ? recordedPts.concat(livePoints) : recordedPts;
-    const report = prepareMonitorReports(history, {
-      hours, provider: 'codex', quotaPoints, selection,
-      includeDetails: values.details, summariesOnly: Boolean(stream),
-    });
-    return { history, quotaPoints, ...report };
-  }
-
-  async function record(frame, interactionDetails, analytics) {
-    if (output) {
-      await appendFile(output, JSON.stringify(frame) + '\n', { mode: 0o600 });
-    }
-    if (stream) return;
-    const rendered = {
-      ...frame,
-      ...(interactionDetails ? { interactionDetails } : {}),
-      ...(analytics ? { analytics } : {}),
-    };
-    console.log(values.watch || values.json ? JSON.stringify(rendered) : JSON.stringify(rendered, null, 2));
-  }
-
-  try {
-    if (values.watch) {
-      await mkdir(recordingsFolder, { recursive: true, mode: 0o700 });
-      output = monthlyRecordingPath(recordingsFolder, 'codex');
-      console.error('Grabación local: ' + output);
-    }
-    for (let fullSamples = 0; fullSamples < (values.watch ? samples : 1);) {
-      const cycle = await nextCycle();
-      if (!cycle) break;
-      if (cycle === 'session' && stream && workspace && values.details && previous && client) {
-        try {
-          const cached = buildCachedSessionDetails(lastSnapshot, workspace.selected, currentSelection(), {
-            summariesOnly: true,
-          });
-          if (cached?.details) {
-            stream.publishChats(cached.details, { history: cached.history, prepared: cached.prepared, provider: 'codex' });
-            continue;
-          }
-          const { history, prepared, details } = await readReport(previous.accountId);
-          stream.publishChats(details, { history, prepared, provider: 'codex' });
-          continue;
-        } catch { /* Retry through the full collection path. */ }
+    }),
+    readHistory: () => recentHistory(home, account, salt, options.previews,
+      workspace ? { ...workspace, projectIndex: account ? workspace.projectIndex : undefined } : undefined),
+    recordedPoints: history => recorded ?? recordedQuotaPoints(recordings, accountScope, history),
+    async collect({ begin, readHistory }) {
+      client ??= await openCodex(executable, home, Boolean(workspace));
+      const current = await client.snapshot();
+      const changed = account !== current.accountId;
+      if (changed) {
+        account = current.accountId;
+        accountScope = options.watch || options.details ? await recordingScope(options.dataFolder, account) : null;
+        accountUsage = null;
+        usageRefreshAt = 0;
       }
-      let quotaPublished = false;
-      try {
-        pricingSync.maybeRefresh();
-        client ??= await openCodex(executable, home, Boolean(workspace));
-        const current = await client.snapshot();
-        const accountChanged = currentAccount !== current.accountId;
-        if (accountChanged) {
-          currentAccount = current.accountId;
-          accountScope = values.watch || values.details ? await recordingScope(dataFolder, currentAccount) : null;
-          cachedAccountUsage = null;
-          accountUsageRefreshAt = 0;
-          livePoints.length = 0;
-          lastSnapshot = null;
-        }
-        if (Date.now() >= accountUsageRefreshAt) {
-          const freshUsage = await client.accountUsage();
-          if (freshUsage) cachedAccountUsage = freshUsage;
-          accountUsageRefreshAt = Date.now() + 300_000;
-        }
-        const quotaFrame = quotaReadingFrame('codex', current.sample, accountScope);
-        stream?.begin(quotaFrame);
-        quotaPublished = Boolean(stream);
-        if (accountChanged) {
-          recordings = accountScope && values.details ? await readQuotaRecordings(recordingsFolder) : [];
-          const hasLegacy = recordings.some(r => r.accountScope === undefined);
-          cachedRecordedPoints = hasLegacy ? null : recordedQuotaPoints(recordings, accountScope, null);
-        }
-        const addedLive = liveQuotaPoints([current], current.accountId);
-        if (addedLive.length) {
-          livePoints.push(...addedLive);
-          if (livePoints.length > 80_000) livePoints.splice(0, livePoints.length - 80_000);
-        }
-        if (workspace && current.accountId) {
-          if (workspace.accountId !== current.accountId) {
-            workspace.accountId = current.accountId;
-            workspace.selected = null;
-            workspace.projectIndex = undefined;
-            workspace.projectCatalogAt = undefined;
-            workspace.projectCatalogStale = true;
-            workspace.projectRefreshAt = 0;
-            workspace.cache.clear();
-            workspace.recentCache?.clear();
-            workspace.headerCache?.clear();
-          }
-          if (Date.now() >= workspace.projectRefreshAt) {
-            try {
-              const [catalog, folders] = await Promise.all([
-                client.projectIndex(),
-                readProjectFolders(join(dataFolder, 'project-folders.json')),
-              ]);
-              if (!catalog.partial || !workspace.projectCatalogAt)
-                workspace.projectIndex = prepareProjectIndex(await withDesktopMembership(home, catalog), salt, folders);
-              if (!catalog.partial) workspace.projectCatalogAt = new Date().toISOString();
-              workspace.projectCatalogStale = catalog.partial;
-              workspace.projectRefreshAt = Date.now() + interval * 1000;
-            } catch {
-              workspace.projectCatalogStale = true;
-              workspace.projectRefreshAt = Date.now() + 30000;
-            }
-          }
-        }
-        const { history, quotaPoints, until, since, prepared, details } = await readReport(current.accountId);
-        lastSnapshot = { history, prepared, quotaPoints, until, since };
-        const evidence = {
-          historyCoverage: history.coverage,
-          tokenRecords: requestSummary(history, since, until),
-          reconciliation: reconcile(current.sample, history),
-          intervalStartedAt: previous?.sample.observedAt ?? null,
-          changes: changesBetween(previous, current, history),
-        };
-        if (details) stream?.publishChats(details, { history, prepared, provider: 'codex' });
-        const analytics = analyticsSummary(history, until, 'codex', quotaPoints, undefined, prepared, {
-          desktopLean: Boolean(stream),
-          accountUsage: cachedAccountUsage,
-        });
-        stream?.report('analytics', { analytics, ...evidence });
-        await record({ ...quotaFrame, ...evidence }, details, analytics);
-        previous = current;
-        if (process.exitCode === 1) process.exitCode = 0;
-      } catch (error) {
-        if (!values.watch && !stream) throw error;
-        const baseFailure = quotaReadingFrame('codex', null, null);
-        const failure = error?.reason ? { ...baseFailure, reason: error.reason } : baseFailure;
-        if (stream) {
-          if (quotaPublished) stream.report('analysis-error', { reason: 'analysis-unavailable' });
-          else stream.begin(failure);
-        }
-        await record(failure);
-        console.error(error.message);
-        await client?.close();
-        client = undefined;
-        previous = undefined;
-        lastSnapshot = null;
-        if (!values.watch) process.exitCode = 1;
-      } finally {
-        fullSamples++;
-        finishFullCycle();
+      if (Date.now() >= usageRefreshAt) {
+        accountUsage = await client.accountUsage() || accountUsage;
+        usageRefreshAt = Date.now() + 300_000;
       }
-    }
-  } finally {
-    await client?.close();
-    cleanup();
-  }
+      begin(quotaReadingFrame('codex', current.sample, accountScope), liveQuotaPoints([current], account), account);
+      if (changed) {
+        recordings = accountScope && options.details ? await readQuotaRecordings(options.recordingsFolder) : [];
+        // Unscoped legacy readings must be checked against this history on each refresh.
+        recorded = recordings.some(r => r.accountScope === undefined) ? null : recordedQuotaPoints(recordings, accountScope, null);
+      }
+      await refreshProjects(workspace, account, client, home, salt, options);
+      const sample = await readHistory();
+      const evidence = {
+        reconciliation: reconcile(current.sample, sample.history),
+        intervalStartedAt: previous?.sample.observedAt ?? null,
+        changes: changesBetween(previous, current, sample.history),
+      };
+      previous = current;
+      return { ...sample, accountUsage, evidence };
+    },
+    failureFrame(error) {
+      const frame = quotaReadingFrame('codex', null, null);
+      return error?.reason ? { ...frame, reason: error.reason } : frame;
+    },
+    async onFailure() {
+      await close();
+      if (!options.watch) process.exitCode = 1;
+    },
+    close,
+  });
 }
 
-main().catch(error => {
-  // Errors raised by the transport are sanitized at the boundary.
-  console.error(error.message);
-  process.exitCode = 1;
-});
+main().catch(reportCollectorError);

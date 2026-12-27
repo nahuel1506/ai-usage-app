@@ -1,0 +1,175 @@
+<Window x:Class="QuotaLab.Presentation.Views.Shell.MiniViewWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:ui="clr-namespace:QuotaLab.Presentation.Shared"
+        xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
+        Title="Minivista de QuotaLab" MinWidth="280" WindowStyle="None" ResizeMode="CanResize"
+        Background="{DynamicResource BgSurface}" Foreground="{DynamicResource TextPrimary}"
+        UseLayoutRounding="True" TextOptions.TextFormattingMode="Display"
+        MouseLeftButtonDown="DragMiniView" PreviewKeyDown="HandleKey">
+    <shell:WindowChrome.WindowChrome>
+        <shell:WindowChrome CaptionHeight="0" ResizeBorderThickness="6" GlassFrameThickness="0"
+                            CornerRadius="0" UseAeroCaptionButtons="False"/>
+    </shell:WindowChrome.WindowChrome>
+    <Window.Resources>
+        <Style x:Key="MiniAction" TargetType="Button" BasedOn="{StaticResource TitleIconButton}">
+            <Setter Property="Width" Value="38"/>
+            <Setter Property="Height" Value="34"/>
+            <Setter Property="Margin" Value="4,0,0,0"/>
+        </Style>
+        <Style x:Key="MiniIcon" TargetType="Path">
+            <Setter Property="Height" Value="14"/>
+            <Setter Property="Width" Value="14"/>
+            <Setter Property="Stretch" Value="Uniform"/>
+            <Setter Property="Stroke" Value="{Binding Foreground,RelativeSource={RelativeSource AncestorType=Button}}"/>
+            <Setter Property="StrokeThickness" Value="1.5"/>
+            <Setter Property="StrokeStartLineCap" Value="Round"/>
+            <Setter Property="StrokeEndLineCap" Value="Round"/>
+            <Setter Property="StrokeLineJoin" Value="Round"/>
+        </Style>
+        <DataTemplate x:Key="Balance">
+            <StackPanel ToolTip="{Binding Hint}" VerticalAlignment="Center">
+                <StackPanel Orientation="Horizontal">
+                    <Path x:Name="Icon" Data="{StaticResource IconClockGeo}" Style="{StaticResource MiniIcon}"
+                          Stroke="{DynamicResource TextMuted}" Margin="0,0,8,0"/>
+                    <TextBlock x:Name="Label" Text="5 horas" FontSize="13" Foreground="{DynamicResource TextMuted}"/>
+                </StackPanel>
+                <TextBlock Text="{Binding Text}" FontSize="25" FontWeight="SemiBold" Margin="0,4,0,7"/>
+                <ProgressBar x:Name="Bar" Height="5" Value="{Binding Available,Mode=OneWay,TargetNullValue=0}"
+                             Maximum="100" Background="{DynamicResource BorderSubtle}" Foreground="{DynamicResource AccentPrimary}"/>
+                <TextBlock Text="{Binding Reset}" Style="{StaticResource Meta}" Margin="0,7,0,0"/>
+            </StackPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Tag,RelativeSource={RelativeSource AncestorType=ContentControl}}" Value="Week">
+                    <Setter TargetName="Icon" Property="Data" Value="{StaticResource IconCalendarGeo}"/>
+                    <Setter TargetName="Label" Property="Text" Value="Semanal"/>
+                    <Setter TargetName="Bar" Property="Foreground" Value="{DynamicResource AccentSecondary}"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+        <DataTemplate x:Key="SmallBalance">
+            <StackPanel VerticalAlignment="Center">
+                <DockPanel SizeChanged="ArrangeCompactBalance">
+                    <TextBlock x:Name="Label" Text="5 h" Style="{StaticResource Meta}" VerticalAlignment="Center" Margin="0,0,5,0"/>
+                    <Viewbox StretchDirection="DownOnly" HorizontalAlignment="Right">
+                        <TextBlock Text="{Binding Text}" FontSize="16" FontWeight="SemiBold"/>
+                    </Viewbox>
+                </DockPanel>
+                <ProgressBar x:Name="Bar" Height="5" Margin="0,6,0,0" Maximum="100"
+                             Value="{Binding Available,Mode=OneWay,TargetNullValue=0}" Background="{DynamicResource BorderSubtle}"
+                             Foreground="{DynamicResource AccentPrimary}"/>
+            </StackPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Tag,RelativeSource={RelativeSource AncestorType=ContentControl}}" Value="Week">
+                    <Setter TargetName="Label" Property="Text" Value="7 d"/>
+                    <Setter TargetName="Bar" Property="Foreground" Value="{DynamicResource AccentSecondary}"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+    </Window.Resources>
+    <Border x:Name="Root" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
+            Background="{DynamicResource BgSurface}" SizeChanged="FitContent">
+        <Grid>
+            <Grid.LayoutTransform><ScaleTransform x:Name="Zoom"/></Grid.LayoutTransform>
+            <Grid x:Name="FullView" Margin="12,0">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="54*" MinHeight="40"/>
+                    <RowDefinition Height="61*" MinHeight="44"/>
+                    <RowDefinition Height="127*" MinHeight="98"/>
+                    <RowDefinition Height="90*" MinHeight="68"/>
+                </Grid.RowDefinitions>
+                <DockPanel LastChildFill="True">
+                    <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
+                        <Button x:Name="PinButton" Style="{StaticResource MiniAction}" Click="TogglePin"
+                                AutomationProperties.Name="Siempre visible" ToolTip="Fijar sobre otras ventanas">
+                            <Path Style="{StaticResource MiniIcon}" Data="{StaticResource IconPinGeo}"/>
+                        </Button>
+                        <Button x:Name="CompactButton" Style="{StaticResource MiniAction}" Click="ToggleCompact"
+                                AutomationProperties.Name="Compactar" ToolTip="Compactar">
+                            <Path Style="{StaticResource NavigationChevron}" Width="13" Height="13">
+                                <Path.LayoutTransform><RotateTransform Angle="90"/></Path.LayoutTransform>
+                            </Path>
+                        </Button>
+                        <Button x:Name="ReturnButton" Style="{StaticResource MiniAction}" Click="ReturnToApp"
+                                AutomationProperties.Name="Volver a QuotaLab" ToolTip="Volver a QuotaLab (Esc)">
+                            <Path Style="{StaticResource MiniIcon}" Data="{StaticResource IconOpenHistoryGeo}"/>
+                        </Button>
+                    </StackPanel>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,0">
+                        <Path Style="{StaticResource MiniIcon}" Data="{StaticResource QuotaLabBrandGeo}" Width="17" Height="17"
+                              Stroke="{DynamicResource AccentPrimary}"/>
+                        <TextBlock Text="QuotaLab" Margin="8,0,0,0" FontSize="14" FontWeight="Medium"/>
+                    </StackPanel>
+                </DockPanel>
+                <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Grid.Row="1">
+                    <DockPanel VerticalAlignment="Center">
+                        <Button x:Name="AccountButton" Style="{StaticResource TitleUtilityButton}" Click="SelectAccount"
+                                Height="38" Padding="5,0" ToolTip="Cambiar de cuenta" Foreground="{DynamicResource TextPrimary}">
+                            <StackPanel Orientation="Horizontal">
+                                <Path Style="{StaticResource ProviderMark}" Width="19" Height="19" Stretch="Uniform"/>
+                                <TextBlock Text="{Binding Label}" Margin="7,0,0,0" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                <Ellipse x:Name="Dot" Width="6" Height="6" Margin="7,0,0,0"/>
+                                <Path x:Name="AccountArrow" Style="{StaticResource NavigationChevron}" Margin="6,0,0,0">
+                                    <Path.LayoutTransform><RotateTransform Angle="90"/></Path.LayoutTransform>
+                                </Path>
+                            </StackPanel>
+                        </Button>
+                        <TextBlock Text="{Binding Reading}" Style="{StaticResource Meta}" TextAlignment="Right" VerticalAlignment="Center"
+                                   ToolTip="{Binding Reading}" Margin="0,0,5,0"/>
+                    </DockPanel>
+                </Border>
+                <Grid Grid.Row="2" Margin="5,0,5,6">
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="24"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                    <ContentControl x:Name="ShortMeter" Content="{Binding Short}" ContentTemplate="{StaticResource Balance}"/>
+                    <Border x:Name="Divider" Grid.Column="1" Width="1" Background="{DynamicResource BorderSubtle}" Margin="0,7"/>
+                    <ContentControl x:Name="WeekMeter" Grid.Column="2" Tag="Week" Content="{Binding Week}" ContentTemplate="{StaticResource Balance}"/>
+                    <TextBlock x:Name="Unavailable" Grid.ColumnSpan="3" Text="Revisá la conexión en Configuración → Agentes." Style="{StaticResource Meta}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                </Grid>
+                <Border x:Name="PromptRow" Grid.Row="3" Margin="5,0" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderSubtle}">
+                    <Button x:Name="LastPrompt" Style="{StaticResource TitleUtilityButton}" Height="Auto"
+                            Margin="-5,3" Click="OpenPrompt" ToolTipService.ShowOnDisabled="True" Foreground="{DynamicResource TextPrimary}">
+                        <StackPanel Width="{Binding ActualWidth, ElementName=PromptRow}">
+                            <DockPanel>
+                                <Path x:Name="PromptArrow" DockPanel.Dock="Right" Style="{StaticResource NavigationChevron}" Margin="8,0,0,0"/>
+                                <TextBlock Text="{Binding PromptValue}" DockPanel.Dock="Right" FontSize="19" FontWeight="Medium"
+                                           Foreground="{DynamicResource AccentPrimary}" VerticalAlignment="Center"/>
+                                <TextBlock Text="Último prompt" FontSize="14" FontWeight="Medium" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <WrapPanel Margin="0,2,0,0">
+                                <TextBlock Text="{Binding PromptInfo}" Style="{StaticResource Meta}" Margin="0,0,8,0" VerticalAlignment="Center"/>
+                                <ui:ModelMetadata Duration="{Binding Duration}" TextElement.FontSize="12"/>
+                            </WrapPanel>
+                        </StackPanel>
+                    </Button>
+                </Border>
+            </Grid>
+            <Grid x:Name="CompactStrip" Visibility="Collapsed" Margin="8,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="10"/>
+                    <ColumnDefinition/><ColumnDefinition Width="36"/>
+                </Grid.ColumnDefinitions>
+                <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
+                    <StackPanel Orientation="Horizontal">
+                        <Path Style="{StaticResource ProviderMark}" Width="16" Height="16" Stretch="Uniform"/>
+                        <TextBlock Text="{Binding Label}" FontSize="13" VerticalAlignment="Center" Margin="7,0,0,0"/>
+                        <Ellipse x:Name="CompactDot" Width="5" Height="5" Margin="5,0,0,0"/>
+                    </StackPanel>
+                    <TextBlock Text="{Binding CompactReading}" Style="{StaticResource Meta}" Margin="0,6,0,0"/>
+                </StackPanel>
+                <ContentControl x:Name="CompactShort" Grid.Column="1" Content="{Binding Short}" ContentTemplate="{StaticResource SmallBalance}" VerticalAlignment="Center"/>
+                <ContentControl x:Name="CompactWeek" Grid.Column="3" Tag="Week" Content="{Binding Week}" ContentTemplate="{StaticResource SmallBalance}" VerticalAlignment="Center"/>
+                <Button x:Name="ExpandButton" Grid.Column="4" Style="{StaticResource MiniAction}" Width="32" Click="ToggleCompact"
+                        ToolTip="Ampliar" AutomationProperties.Name="Ampliar">
+                    <Path Style="{StaticResource NavigationChevron}" Width="14" Height="14">
+                        <Path.LayoutTransform><RotateTransform Angle="-90"/></Path.LayoutTransform>
+                    </Path>
+                </Button>
+            </Grid>
+            <Border Width="16" Height="16" Background="Transparent" HorizontalAlignment="Right" VerticalAlignment="Bottom"
+                    shell:WindowChrome.ResizeGripDirection="BottomRight" Cursor="SizeNWSE">
+                <Path Data="M 3,13 L 13,3 M 8,13 L 13,8" Stroke="{DynamicResource TextMuted}" Opacity="0.55"/>
+            </Border>
+        </Grid>
+    </Border>
+</Window>

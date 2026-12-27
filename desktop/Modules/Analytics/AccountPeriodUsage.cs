@@ -13,25 +13,21 @@ internal sealed record AccountModelUsage(string Model, string? Effort, int Promp
     private readonly record struct Sample(string? Model, string? Effort, double? Duration, double? Measured,
         bool Partial, double? Estimated, double? CostUsd = null, bool PartialCost = false);
 
-    internal static AccountModelUsage[] Group(IEnumerable<JsonElement> prompts, bool weekly)
-    {
-        var status = weekly ? "statusWeek" : "status5h";
-        var metric = weekly ? "dropWeek" : "drop5h";
-        return Group(prompts.Select(item =>
-        {
-            var value = item.Number(metric);
-            var reading = item.Text(status);
-            var price = ApiPriceCoverage.Read(item);
-            return new Sample(item.Text("model"), item.Text("effort"), item.Number("durationMs"),
-                reading is "observed" or "partial" ? value : null, reading == "partial",
-                item.Number(weekly ? "estimatedWeekPp" : "estimated5hPp"), price.Usd, price.IsPartial);
-        }));
-    }
+    private static Sample WindowSample(JsonElement item, string? model, WindowPromptQuota quota, UsageTotals usage) =>
+        new(model, item.Text("effort"), item.Number("durationMs"), quota.Measured,
+            quota.Reading == ActivityReading.Partial, quota.Estimated, usage.Cost, usage.PartialCost);
+
+    internal static AccountModelUsage[] Group(IEnumerable<ActivityMoment> moments) =>
+        Group(moments.Select(m => WindowSample(m.Item, m.Model, m.Quota, m.Usage)));
+
+    internal static AccountModelUsage[] Group(IEnumerable<JsonElement> prompts, bool weekly) =>
+        Group(prompts.Select(item => WindowSample(item, item.Text("model"),
+            WindowPromptQuota.Read(item, weekly), UsageTotals.From(item))));
 
     internal static AccountModelUsage[] Group(IEnumerable<InteractionRow> rows) =>
         Group(rows.Select(row =>
         {
-            var partial = row.Quota is { Status: "Parcial", CrossedReset: false, IsShared: false };
+            var partial = row.Quota.Partial;
             return new Sample(row.Model, row.Effort, row.DurationMs,
                 row.Quota.Complete || partial ? row.Quota.Value : null, partial,
                 row.Quota.Estimate?.Pp, row.CostUsd, row.PartialCost);

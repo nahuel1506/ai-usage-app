@@ -1,5 +1,6 @@
 using System.Text.Json;
 using QuotaLab.Core.Models;
+using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Modules.Benchmarks.Execution;
 
 internal static class CapturedQuotaChecks
@@ -76,15 +77,15 @@ internal static class CapturedQuotaChecks
             throw new InvalidOperationException("Se confundió la primera activación capturada del chat con un reinicio.");
         var next = fresh.Short with { Before = fresh.Short.After, After = fresh.Short.After!.Value.AddSeconds(20),
             ActivatedFromIdle = false, Drop = 1 };
-        var combined = BenchmarkExecutionService.CombineReadings([next, fresh.Short], false);
+        var combined = BenchmarkReading.Combine([next, fresh.Short], false);
         if (!combined.ActivatedFromIdle || combined.ObservedDrop != 4.45)
             throw new InvalidOperationException("Combinar la primera activación con otro turno perdió la fecha de inicio.");
         var first = gemini.Short;
         var second = first with { Before = first.After, After = first.After!.Value.AddSeconds(10) };
         foreach (var invalid in new[] { first with { Drop = -1 }, first with { Drop = 99 }, first with { After = first.Before } })
-            if (BenchmarkExecutionService.CombineReadings([invalid, second], false).ObservedDrop.HasValue)
+            if (BenchmarkReading.Combine([invalid, second], false).ObservedDrop.HasValue)
                 throw new InvalidOperationException("Una combinación inválida produjo una baja observada.");
-        if (BenchmarkExecutionService.CombineReadings([first, second], false).ObservedDrop != 4)
+        if (BenchmarkReading.Combine([first, second], false).ObservedDrop != 4)
             throw new InvalidOperationException("Se descartaron lecturas consecutivas de la misma ventana.");
 
         var prompt = BenchmarkExecutionService.BuildCapturedCandidate([codex], "Prompt", ProviderKind.Codex, null);

@@ -11,7 +11,8 @@ internal sealed partial class LabEditorController
     private string inspectionError = "";
 
     private bool CanStart => ready && !loading && participants.Count > 0 && CandidateError == null &&
-        !string.IsNullOrWhiteSpace(view.Prompt.Text) && IsEnvironmentReady && HiddenCommandValid && inspection is
+        !string.IsNullOrWhiteSpace(view.Prompt.Text) && IsEnvironmentReady && HiddenCommandValid &&
+        (ReviewOnly || view.ProjectTests.IsChecked != true || UseDockerMode && !string.IsNullOrWhiteSpace(view.Tests.Text)) && inspection is
         { Hash.Length: > 0, Level: "ready" or "partial" or "review" };
 
     // Never read files or run project scripts from the editor. The worker inspects a temporary copy.

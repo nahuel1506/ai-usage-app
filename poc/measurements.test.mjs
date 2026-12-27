@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { analyticsSummary, interactionDetail, interactionSummary, prepareQuotaReport, requestSummary } from './analytics/report.mjs';
 import { pickQuotaDelta, quotaExplorer } from './analytics/quota-explorer.mjs';
-import { summarizeQuotaWindow } from './analytics/interaction-quota.mjs';
+import { antigravityRequestPool, summarizeQuotaWindow } from './analytics/interaction-quota.mjs';
 
 const start = Date.UTC(2026, 11, 1, 10);
 const until = start + 120_000;
@@ -36,6 +36,7 @@ test('el período, el turno y la llamada usan partes disjuntas, incluso sin tari
     const summary = requestSummary(history, start, until, provider).sameAccount;
     for (const result of [period, turn, summary]) {
       assert.equal(result.tokensObserved, total);
+      assert.deepEqual(result.apiCost.missingReasons, ['unpriced-model']);
       assert.deepEqual(result.tokenComposition,
         { freshInput, cacheRead: 30, cacheWrite: 10, output: 12, reasoning: 8, samples: 1 });
     }
@@ -46,6 +47,28 @@ test('el período, el turno y la llamada usan partes disjuntas, incluso sin tari
     assert.equal(period.apiCost.cacheHitRatePct, hitRate);
     assert.equal(turn.apiCost.cacheHitRatePct, hitRate);
   }
+});
+
+test('un modelo nuevo sin familia clara queda sin grupo aunque el orquestador mencione Gemini', () => {
+  assert.equal(antigravityRequestPool({ model: 'Orchestrator Gemini' }), null);
+  assert.equal(antigravityRequestPool({ model: 'Flux V2' }), null);
+  assert.equal(antigravityRequestPool({ model: 'Gemini 5 Iris' }), 'gemini');
+  assert.equal(antigravityRequestPool({ model: 'Claude Demo' }), 'claude_gpt');
+  assert.equal(antigravityRequestPool({ model: 'GPT Next' }), 'claude_gpt');
+});
+
+test('la vista de agentes distingue las llamadas tarifadas de las que todavía no tienen precio', () => {
+  const history = chat([
+    { turn: 'a', model: 'gpt-6.2-sol', at: 5 },
+    { turn: 'b', model: 'modelo nuevo', at: 10 },
+    { turn: 'c', model: 'gpt-6.2-sol', at: 15, counts: {} },
+  ]);
+  const profile = analyticsSummary(history, until, 'codex', [], undefined, undefined, { desktopLean: true });
+  const rows = profile.periods['30d'].byModelEffort;
+  const known = rows.find(r => r.model === 'gpt-6.2-sol');
+  const recent = rows.find(r => r.model === 'modelo nuevo');
+  assert.deepEqual([known.requests, known.tokenSamples, known.pricedRequests], [2, 1, 1]);
+  assert.deepEqual([recent.requests, recent.tokenSamples, recent.pricedRequests], [1, 1, 0]);
 });
 
 test('el contexto máximo usa todas las llamadas del prompt y no depende de la cobertura de precios', () => {
@@ -67,6 +90,7 @@ test('el contexto máximo usa todas las llamadas del prompt y no depende de la c
   assert.equal(detail.requests[0].contextTokens, 0);
   assert.equal(detail.requests[1].contextTokens, 100);
   assert.equal(detail.apiCost.pricedRequests, 79);
+  assert.deepEqual(detail.apiCost.missingReasons, ['unpriced-model', 'missing-usage']);
   const period = analyticsSummary(history, until, 'codex', [], { provider: 'codex' }, prepared).periods['30d'];
   assert.equal(period.apiCost.pricedRequests, 79);
   assert.equal(period.apiCost.totalRequests, 82);
@@ -80,6 +104,8 @@ test('una lectura vacía deja el importe ausente y el cero explícito se puede t
   const prepared = prepareQuotaReport(history, until, 'codex', [], { provider: 'codex' });
   const missing = interactionDetail(history, prepared, 'codex', 'missing');
   const zero = interactionDetail(history, prepared, 'codex', 'zero');
+  assert.deepEqual(missing.apiCost.missingReasons, ['missing-usage']);
+  assert.equal(zero.apiCost.missingReasons, undefined);
   assert.equal(missing.maxContextTokens, null);
   assert.equal(missing.apiCost.usd, null);
   assert.equal(zero.maxContextTokens, 0);
@@ -210,7 +236,8 @@ test('un mismo prompt con llamadas de dos grupos conserva solo los pasos y token
     const item = week.blocks5h[0].projects[0].chats[0].items[0];
     assert.deepEqual([item.steps, item.tokens, item.model], [1, tokens, model]);
     assert.deepEqual(item.skills?.map(s => s.name), pool === 'gemini' ? ['implementar'] : undefined);
-    assert.deepEqual(item.apiCost, { usd: detail.byPool[pool].apiCost.usd, pricedRequests: 1, totalRequests: 1 });
+    assert.deepEqual(item.apiCost, { usd: detail.byPool[pool].apiCost.usd, pricedRequests: 1, totalRequests: 1,
+      breakdown: detail.byPool[pool].apiCost.breakdown });
     assert.equal(item.tokenSamples, 1);
     const row = period.byPool[pool].byModelEffort[0];
     assert.deepEqual([row.requests, row.tokens, row.avgStepsPerTurn], [1, tokens, 1]);

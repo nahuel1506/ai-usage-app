@@ -1,21 +1,76 @@
 using System.Diagnostics;
 using System.Text.Json;
+using QuotaLab.Core.Json;
 using QuotaLab.Core.Models;
 
 namespace QuotaLab.Modules.Collection;
 
 /// <summary>
-/// Live telemetry and session state for one AI provider (Codex or Antigravity).
+/// Live telemetry and session state for one AI provider.
 /// Strictly presentation-agnostic (no WPF Brushes or controls).
 /// </summary>
 internal sealed class ProviderState(ProviderKind kind)
 {
     public ProviderKind Kind { get; } = kind;
     public bool Detected { get; set; }
+    internal string? CliPath { get; private set; }
+    internal string? SetupError { get; set; }
+    internal string? QuotaFailure { get; set; }
+    internal bool ReaderAvailable { get; private set; }
+    internal bool NeedsReader => !ReaderAvailable || QuotaFailure == ProviderCli.For(Kind).MissingReason;
+
+    internal void SetCliPath(string? path)
+    {
+        CliPath = path;
+        ReaderAvailable = path is not null;
+    }
+
+    internal void RecordReaderResult(bool succeeded, string? reason)
+    {
+        QuotaFailure = succeeded ? null : reason;
+        if (succeeded)
+        {
+            SetupError = null;
+            // Antigravity's probe can find agy on PATH even without a desktop-discovered path.
+            if (Kind == ProviderKind.Antigravity) ReaderAvailable = true;
+        }
+        else if (reason == ProviderCli.For(Kind).MissingReason)
+        {
+            SetCliPath(null);
+            ProviderCli.For(Kind).Invalidate();
+        }
+    }
+
     public List<QuotaSample> Samples { get; } = [];
     internal BalanceHistory Balances { get; set; } = new();
     public QuotaSample? LatestSample { get; set; }
     internal QuotaSample? AccountBalance => LatestSample is { } sample && sample.AccountScope == AccountScope && sample.Provider == Kind ? sample : null;
+
+    private static TimeSpan ReadingLifetime => TimeSpan.FromSeconds(2 * Modules.Collection.Collector.IntervalSeconds);
+
+    internal bool HasFreshReading(DateTimeOffset now) =>
+        LatestSample is { Saved: false } sample && LatestSucceeded && (!WatchProcess || Recording) &&
+        (now - sample.At).Duration() <= ReadingLifetime;
+
+    internal DateTimeOffset? NextBalanceExpiry(string? pool, DateTimeOffset now)
+    {
+        if (AccountBalance is not { } sample || !HasFreshReading(now)) return null;
+        var expiry = sample.At + ReadingLifetime;
+        foreach (var minutes in new[] { 300, 10080 })
+            if (sample.Window(minutes, pool).Date("resetsAt") is { } reset && reset > now && reset < expiry)
+                expiry = reset;
+        return expiry;
+    }
+
+    // A saved, paused or expired reading can be plotted but can't predict a new balance.
+    internal double? FreshBalance(int minutes, string? pool, DateTimeOffset now)
+    {
+        if (AccountBalance is not { } sample || string.IsNullOrWhiteSpace(AccountScope) || !HasFreshReading(now) ||
+            sample.Window(minutes, pool).Date("resetsAt") <= now)
+            return null;
+        return sample.Left(minutes, pool);
+    }
+
     // The worker can finish while background monitoring is paused. A closing
     // reading updates the live balance only, without resuming or recording samples.
     internal bool AcceptBenchmarkBalance(QuotaSample sample, DateTimeOffset now)
@@ -31,8 +86,8 @@ internal sealed class ProviderState(ProviderKind kind)
     public string? PrimaryQuotaPool => Kind switch
     {
         ProviderKind.Codex => null,
-        ProviderKind.ClaudeCode => "claude",
-        _ => QuotaFor("gemini").Any ? "gemini" : QuotaFor("claude_gpt").Any ? "claude_gpt" : null,
+        ProviderKind.Antigravity => QuotaFor("gemini").Any ? "gemini" : QuotaFor("claude_gpt").Any ? "claude_gpt" : null,
+        _ => Kind.DefaultPool(),
     };
     public string? AccountScope { get; set; }
     public Collector? Collector { get; set; }
@@ -69,7 +124,7 @@ internal sealed class ProviderState(ProviderKind kind)
     public string? SelectedChatBlockSession { get; set; }
     public bool PromptDetailOpen { get; set; }
 
-    public PaginatorState PromptsPager { get; } = new(6);
+    public PaginatorState PromptsPager { get; } = new(4);
     public PaginatorState ToolsPager { get; } = new(15);
     public PaginatorState RequestsPager { get; } = new(15);
 }

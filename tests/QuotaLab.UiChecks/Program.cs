@@ -44,10 +44,24 @@ internal static class Program
     private static void Run(string dataDir)
     {
         LoadThemes();
+        InstalledSkillChecks.Run(dataDir);
+        SkillCardChecks.Run(dataDir);
+        ActivityBucketsChecks.Run();
+        ModelMetadataChecks.Run();
+        ActivityRecentChecks.Run();
+        ActivityChartsChecks.Run();
+        PromptChromeChecks.Run();
+        ActivitySummaryChecks.Run();
+        ShellChecks.Run();
+        AgentSourceChecks.Run();
+        ModelCatalogChecks.Run();
         CheckPromptQuota();
         CheckExistingRows();
         ExperimentChecks.Run();
         BenchmarkGuideChecks.Run();
+        MatrixPickerChecks.Run();
+        ProjectPreparationChecks.Run();
+        ModelPreparationChecks.Run();
         LabGuideChecks.Run();
         LabEvidenceChecks.Run();
         MatrixChecks.Run();
@@ -75,7 +89,9 @@ internal static class Program
         ActivityNavigationChecks.Run();
         WindowHistoryChecks.Run();
         OverviewChecks.Run();
-        ShellChecks.Run();
+        PlanChecks.Run();
+        RecentChatChecks.Run();
+        MiniViewChecks.Run();
         CollectorRefreshChecks.Run();
         Console.WriteLine("OK · Cuotas, cambio de tema y navegación de benchmarks");
     }
@@ -92,6 +108,12 @@ internal static class Program
     {
         Source = new Uri($"pack://application:,,,/QuotaLab;component/Presentation/Themes/{name}.xaml"),
     };
+
+    internal static void ClickAndLayout(FrameworkElement root, Button action)
+    {
+        action.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Layout(root, root.ActualWidth, root.ActualHeight);
+    }
 
     internal static void Layout(FrameworkElement element, double width, double height)
     {
@@ -110,14 +132,76 @@ internal static class Program
         }
     }
 
+    internal static string[] ReadDialog(Button trigger)
+    {
+        FrameworkElement owner = trigger;
+        while (VisualTreeHelper.GetParent(owner) is FrameworkElement parent) owner = parent;
+        var layer = new ActivityDialogLayer { Children = { owner } };
+        using var source = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("QuotaLab · desglose")
+        {
+            Width = 880, Height = 620, WindowStyle = unchecked((int)0x80000000)
+        });
+        try
+        {
+            source.RootVisual = layer;
+            Layout(layer, 880, 620);
+            var sources = PresentationSource.CurrentSources.Cast<PresentationSource>().ToHashSet();
+            ClickAndLayout(layer, trigger);
+            var card = Descendants<Border>(layer).Single(b => b.Name == "ActivityDialogCard");
+            if (PresentationSource.CurrentSources.Cast<PresentationSource>().Any(s => !sources.Contains(s)))
+                throw new Exception("El desglose debe vivir dentro de la misma ventana de la aplicación.");
+            var labels = Descendants<TextBlock>(card).Select(t => t.Text).ToArray();
+            var escape = new System.Windows.Input.KeyEventArgs(TestKeyboard.Plain, source, 0, System.Windows.Input.Key.Escape)
+                { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+            card.RaiseEvent(escape);
+            if (!escape.Handled || layer.IsOpen) throw new Exception("Escape debe cerrar el desglose.");
+            return labels;
+        }
+        finally
+        {
+            source.RootVisual = null;
+            layer.Children.Clear();
+        }
+    }
+
+    internal static string[] ReadDetail(Button trigger)
+    {
+        using var source = new System.Windows.Interop.HwndSource(new System.Windows.Interop.HwndSourceParameters("QuotaLab · prueba")
+        {
+            Width = 880, Height = 620, WindowStyle = unchecked((int)0x80000000),
+        });
+        DependencyObject owner = trigger;
+        while (VisualTreeHelper.GetParent(owner) is { } parent) owner = parent;
+        source.RootVisual = (Visual)owner;
+        trigger.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        var before = PresentationSource.CurrentSources.Cast<PresentationSource>().ToHashSet();
+        trigger.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        trigger.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+        var root = PresentationSource.CurrentSources.Cast<PresentationSource>()
+            .FirstOrDefault(source => !before.Contains(source))?.RootVisual as FrameworkElement
+            ?? throw new Exception("El botón no abrió el detalle del período.");
+        root.UpdateLayout();
+        var close = Descendants<Button>(root).Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Cerrar");
+        try { return Descendants<TextBlock>(root).Select(t => t.Text).ToArray(); }
+        finally
+        {
+            var escape = new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                PresentationSource.FromVisual(root), 0, System.Windows.Input.Key.Escape)
+                { RoutedEvent = System.Windows.Input.Keyboard.PreviewKeyDownEvent };
+            close.RaiseEvent(escape);
+            if (!escape.Handled) throw new Exception("Escape debe cerrar el detalle.");
+            source.RootVisual = null;
+        }
+    }
+
     private static void CheckPromptQuota()
     {
         var view = new ActivitySingleChatView();
         var grid = view.InteractionsGrid;
-        var partial = new PromptQuotaCell(1.49, "1,49 %", "Parcial", "");
-        var shared = new PromptQuotaCell(null, "Compartida", "Compartida", "", IsShared: true);
-        var zero = new PromptQuotaCell(0, "0 %", "Medida", "");
-        var row = new InteractionRow("t", null, "12:05", "Se abre el detalle del prompt directamente, sin mover las filas ni recortar las cuotas.", "", "Modelo", "Medio", 2, "1 k", 1000,
+        var partial = new PromptQuotaCell(1.49, ActivityReading.Partial, "");
+        var shared = new PromptQuotaCell(null, ActivityReading.Shared, "");
+        var zero = new PromptQuotaCell(0, ActivityReading.Complete, "");
+        var row = new InteractionRow("t", null, "12:05", "Se abre el detalle del prompt directamente, sin mover las filas ni recortar las cuotas.", "", "Modelo", "Medio", 2, 1000,
             null, partial, shared, false, 225000, default);
         foreach (var (ms, label) in new (long?, string)[] { (null, "—"), (0, "0 s"), (3_600_000, "1 h"), (90_060_000, "25 h 1 min") })
             if ((row with { DurationMs = ms }).Duration != label)
@@ -158,6 +242,10 @@ internal static class Program
         var strip = new StackPanel { Orientation = Orientation.Horizontal };
         var agents = new AgentNavigationView();
         strip.Children.Add(agents);
+        var action = new Button { Content = "Usar mi proyecto", ContentTemplate = (DataTemplate)view.FindResource("ActionCaption") };
+        var folder = (Geometry)view.FindResource("IconFolderGeo");
+        Ui.SetHeaderIcon(action, folder);
+        strip.Children.Add(action);
         foreach (var name in new[] { "LeaderboardShortCol", "LeaderboardWeekCol" })
         {
             var column = (DataGridTemplateColumn)view.FindName(name);
@@ -169,6 +257,10 @@ internal static class Program
             strip.Resources.MergedDictionaries.Clear();
             strip.Resources.MergedDictionaries.Add(Theme(theme));
             Layout(strip, 460, 165);
+            strip.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
+            var glyph = Descendants<System.Windows.Shapes.Path>(action).Single();
+            if (glyph.Data != folder || glyph.Stroke is null || glyph.Stroke.ToString() != action.Foreground.ToString())
+                throw new InvalidOperationException($"El icono de la acción no tomó la geometría o el color en {theme}.");
             var primary = strip.FindResource("TextPrimary").ToString();
             var values = Descendants<TextBlock>(strip).Where(t => t.Text.EndsWith('%')).ToArray();
             if (values.Length != 2 || values.Any(t => t.Foreground.ToString() != primary))
@@ -202,10 +294,12 @@ internal static class Program
                     throw new InvalidOperationException($"Pestaña sin contenido a {width}px");
                 var bounds = new List<Rect>();
                 var headers = new List<Button>();
-                if (view.Navigation.Visibility == Visibility.Visible && view.LibraryButton.Visibility == Visibility.Visible)
-                    headers.Add(view.LibraryButton);
-                if (tab == view.BmLibraryTab)
-                    headers.AddRange([view.Library.ProjectButton, view.Library.RankingButton, view.Library.FilesButton]);
+                if (view.Navigation.Visibility == Visibility.Visible)
+                    headers.AddRange([view.ModelsButton, view.ResultsButton]);
+                if (tab == view.BmRunTab)
+                    headers.AddRange([view.RunTab.SourceSwitch.LibraryButton, view.RunTab.SourceSwitch.ProjectButton]);
+                if (tab == view.BmLibraryTab && view.Library.FilesButton.Visibility == Visibility.Visible)
+                    headers.Add(view.Library.FilesButton);
                 foreach (var header in headers)
                 {
                     if (!Descendants<System.Windows.Shapes.Path>(header).Any(p => p.Data is not null))

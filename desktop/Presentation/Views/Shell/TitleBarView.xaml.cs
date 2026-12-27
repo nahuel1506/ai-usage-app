@@ -5,6 +5,8 @@ namespace QuotaLab.Presentation.Views.Shell;
 
 public partial class TitleBarView : UserControl
 {
+    private string statusText = "Preparando…";
+    private string shortStatus = "Preparando…";
     public event RoutedEventHandler? RefreshRequested;
     public event RoutedEventHandler? ToggleRecordingRequested;
     public event RoutedEventHandler? ToggleThemeRequested;
@@ -18,10 +20,31 @@ public partial class TitleBarView : UserControl
         SizeChanged += (_, args) =>
         {
             if (!args.WidthChanged) return;
-            var narrow = args.NewSize.Width < 650;
-            RefreshLabel.Visibility = narrow ? Visibility.Collapsed : Visibility.Visible;
-            StatusLabel.MaxWidth = narrow ? 70 : 175;
+            UpdateLayoutMode();
         };
+    }
+
+    private void UpdateLayoutMode()
+    {
+        MiniLabel.Visibility = ActualWidth >= 930 ? Visibility.Visible : Visibility.Collapsed;
+        RefreshLabel.Visibility = ActualWidth >= 650 ? Visibility.Visible : Visibility.Collapsed;
+        MonitorStatus.Visibility = ActualWidth < 505 ? Visibility.Collapsed : Visibility.Visible;
+        UpdateStatusLabel();
+    }
+
+    internal void ShowStatus(string text, string? compact = null)
+    {
+        statusText = text;
+        shortStatus = compact ?? text;
+        System.Windows.Automation.AutomationProperties.SetName(MonitorStatus, text);
+        UpdateStatusLabel();
+    }
+
+    private void UpdateStatusLabel()
+    {
+        var narrow = ActualWidth < 650;
+        StatusLabel.MaxWidth = narrow ? 112 : 175;
+        Status.Text = statusText.Length <= (narrow ? 16 : 27) ? statusText : shortStatus;
     }
 
     private void RefreshClick(object sender, RoutedEventArgs e) => RefreshRequested?.Invoke(sender, e);

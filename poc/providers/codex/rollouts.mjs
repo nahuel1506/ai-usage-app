@@ -3,9 +3,10 @@ import { createHmac } from 'node:crypto';
 import { open, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createZstdDecompress } from 'node:zlib';
+import { promptMessage } from '../../shared/prompt-text.mjs';
 import { windowsFromLog } from './app-server.mjs';
 import { mapConcurrent } from '../../shared/async.mjs';
-import { projectPath, sessionProject } from '../../shared/projects.mjs';
+import { projectPath, refreshProjectFolders, sessionProject } from '../../shared/projects.mjs';
 import { addSkill, mergeSkills, requestedSkills, skillFromPath } from '../../shared/skill-usage.mjs';
 
 const MAX_FILES = 128;
@@ -43,7 +44,12 @@ const usageKeys = [
 ];
 const TOOL_CALL_TYPES = new Set(['function_call', 'custom_tool_call', 'web_search_call', 'mcp_call']);
 const END_EVENT_TYPES = new Set(['task_complete', 'turn_aborted']);
-const VALID_EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'none']);
+const VALID_EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent', 'none']);
+
+function effortIdentifier(value) {
+  const name = typeof value === 'string' ? value.trim().toLowerCase() : null;
+  return VALID_EFFORTS.has(name) ? name : null;
+}
 
 function modelIdentifier(value) {
   return typeof value === 'string' && /^[a-z0-9][a-z0-9._:-]{0,79}$/i.test(value) ? value : null;
@@ -203,6 +209,7 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
   let omittedRequests = 0;
   let activeTurnId = null;
   const skillContext = new WeakMap();
+  const modelContext = new WeakMap();
   const pendingSkills = new Map();
 
   // A fork replays its parent's history at spawn time. The ordinal counts all
@@ -319,12 +326,11 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
         let preview;
         let fullText;
         if (includePreviews && scope === 'same') {
-          const rawFull = nonAmbient.join('\n\n').trim();
-          if (rawFull) fullText = rawFull.length > 8000 ? rawFull.slice(0, 8000).trimEnd() + '…' : rawFull;
+          fullText = nonAmbient.join('\n\n').trim();
           const text = nonAmbient.map(t => t.slice(0, 180)).join(' ').replace(/\s+/g, ' ').trim();
           preview = text.length > 96 ? text.slice(0, 96).trimEnd() + '…' : text || undefined;
         }
-        if (!turn.messages.has(msgKey) || preview) turn.messages.set(msgKey, { time, preview, ...(fullText ? { fullText } : {}) });
+        if (!turn.messages.has(msgKey) || preview) turn.messages.set(msgKey, promptMessage(time, preview, fullText));
       }
     }
     if (isEnd && (turn.ended === null || time >= turn.ended)) {
@@ -349,8 +355,11 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
     }
     if (isContext) {
       // Only retain machine identifiers, not free-text settings from the context record.
-      const model = modelIdentifier(payload.model);
-      const effort = VALID_EFFORTS.has(payload.effort) ? payload.effort : null;
+      const settings = payload.collaboration_mode?.settings;
+      const model = modelIdentifier(payload.model) ?? modelIdentifier(settings?.model);
+      const effort = effortIdentifier(payload.effort ?? payload.reasoning_effort ?? settings?.reasoning_effort);
+      // A → B → A leaves the distinct labels [A, B]. Keep the active pair separately.
+      modelContext.set(turn, { model, effort });
       turn.models = addLabels(turn.models, [model]);
       turn.efforts = addLabels(turn.efforts, [effort]);
     }
@@ -366,14 +375,16 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
       return Number.isSafeInteger(value) && value >= 0 ? [[field, value]] : [];
     }));
     const requestId = reference(threadId + '/' + payload.response_id);
-    const model = modelIdentifier(payload.model) ?? turn.models?.at(-1);
+    const context = modelContext.get(turn);
+    const model = modelIdentifier(payload.model) ?? context?.model;
+    const effort = effortIdentifier(payload.effort ?? payload.reasoning_effort) ?? context?.effort;
     const record = {
       turn: key,
       time,
       usage,
       scope,
       ...(model ? { model } : {}),
-      ...(turn.efforts?.length ? { effort: turn.efforts.at(-1) } : {}),
+      ...(effort ? { effort } : {}),
     };
     if (!requests.has(requestId) || time < requests.get(requestId).time) requests.set(requestId, record);
   }
@@ -764,8 +775,8 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
     }
     snapshots.push(...result.snapshots.map(row => ({ ...row, scope: result.scope })));
   }
-  return {
+  return refreshProjectFolders({
     coverage, turns, requests, snapshots, sessionCatalog, selectedSession,
-    projects: workspace?.projectIndex ? workspace.projectIndex.projectList : null,
-  };
+    projects: workspace?.projectIndex?.projectList ?? null,
+  }, workspace?.projectIndex?.projectRoots);
 }

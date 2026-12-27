@@ -11,6 +11,8 @@ using static QuotaLab.Core.Formatting.Formatters;
 
 namespace QuotaLab.Modules.Benchmarks.Storage;
 
+internal sealed record StagedSkillBundle(string SkillsLabel, string SkillsHash, string BundleDir, string FullDigest, string[] Names);
+
 internal static partial class BenchmarkStore
 {
     internal static readonly string BenchmarkFile = Path.Combine(AppConfig.Current.DataDir, "benchmarks.json");
@@ -590,6 +592,35 @@ internal static partial class BenchmarkStore
 
     internal static string SkillsDigest(IEnumerable<SkillOption> skills) => SkillsFullDigest(skills)[..10];
 
+    // El historial guarda nombres, nunca rutas. Las corridas antiguas solo tienen una etiqueta abreviada.
+    // La etiqueta puede sugerir una selección, pero solo una huella coincidente permite restaurarla.
+    internal static string[]? MatchPreviousSkills(SkillOption[] catalog, string[]? names, string? label, string? digest)
+    {
+        if (catalog.Length == 0 || digest?.Length is not (10 or 64)) return null;
+        var available = catalog.Select(s => s with { Name = SkillFolderName(s.Name) }).ToArray();
+        var candidates = new List<SkillOption[]>();
+        var requested = names is { Length: > 0 } ? names : label?.Split(" + ", StringSplitOptions.RemoveEmptyEntries);
+        if (requested is { Length: > 0 })
+        {
+            var wanted = requested.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var matching = available.Where(s => wanted.Contains(s.Name)).ToArray();
+            if (matching.Length == wanted.Count) candidates.Add(matching);
+        }
+        if (names is not { Length: > 0 })
+        {
+            candidates.Add(available);
+            candidates.AddRange(available.GroupBy(s => s.Group, StringComparer.OrdinalIgnoreCase).Select(g => g.ToArray()));
+            candidates.AddRange(available.Select(s => new[] { s }));
+        }
+        return candidates.FirstOrDefault(set => SkillsFullDigest(set).StartsWith(digest, StringComparison.OrdinalIgnoreCase))
+            ?.Select(s => s.FilePath).ToArray();
+    }
+
+    private static string SkillFolderName(string name) => Regex.Replace(name, @"[^a-zA-Z0-9._-]", "-").TrimEnd('.');
+
+    internal static string SelectedSkillsDigest(IEnumerable<SkillOption> skills) =>
+        SkillsFullDigest(skills.Select(s => s with { Name = SkillFolderName(s.Name) }).DistinctBy(s => (s.Name, s.ContentHash)));
+
     private static string SkillsFullDigest(IEnumerable<SkillOption> skills)
     {
         var input = new StringBuilder();
@@ -598,13 +629,38 @@ internal static partial class BenchmarkStore
         return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(input.ToString()))).ToLowerInvariant();
     }
 
-    internal static (string SkillsLabel, string SkillsHash, string BundleDir, string FullDigest) StageSkillsBundle(
+    internal static Dictionary<string, StagedSkillBundle> StageQueueSkills(
+        IEnumerable<PersistedQueueItem> items, string[] sharedPaths, IReadOnlyDictionary<string, SkillOption> catalog,
+        string root, CancellationToken token)
+    {
+        var bySelection = new Dictionary<string, StagedSkillBundle>(StringComparer.OrdinalIgnoreCase);
+        var byItem = new Dictionary<string, StagedSkillBundle>();
+        var allSkills = catalog.Values.ToArray();
+        foreach (var item in items)
+        {
+            token.ThrowIfCancellationRequested();
+            if (!item.WithSkills) continue;
+            var skills = item.ResolveSkills(catalog, sharedPaths);
+            var key = string.Join("|", skills.Select(skill => skill.FilePath));
+            if (!bySelection.TryGetValue(key, out var bundle))
+            {
+                bundle = StageSkillsBundle(skills, Path.Combine(root, $"skills-bundle-{bySelection.Count}"), allSkills);
+                bySelection.Add(key, bundle);
+            }
+            if (item.SkillsDigest is { } expected && !string.Equals(expected, bundle.FullDigest, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("Cambió el contenido de las skills. Restaurá la versión original o prepará otra tanda.");
+            byItem.Add(item.ItemId, bundle);
+        }
+        return byItem;
+    }
+
+    internal static StagedSkillBundle StageSkillsBundle(
         IReadOnlyList<SkillOption> selected, string destinationDir, IReadOnlyList<SkillOption>? allDiscovered = null)
     {
         var bundle = new Dictionary<string, (SkillOption Skill, byte[] Bytes)>(StringComparer.OrdinalIgnoreCase);
         foreach (var skill in selected.OrderBy(s => s.Name, StringComparer.OrdinalIgnoreCase))
         {
-            var safeName = Regex.Replace(skill.Name, @"[^a-zA-Z0-9._-]", "-").TrimEnd('.');
+            var safeName = SkillFolderName(skill.Name);
             if (safeName.Length == 0)
                 throw new InvalidDataException("Se encontró una skill sin nombre de carpeta válido.");
             var bytes = File.ReadAllBytes(skill.FilePath);
@@ -627,7 +683,7 @@ internal static partial class BenchmarkStore
         var staged = bundle.Values.Select(b => b.Skill).ToArray();
         var combinedHash = SkillsFullDigest(staged);
         var label = FormatSkillsLabel(staged, allDiscovered);
-        return (label, combinedHash[..10], destinationDir, combinedHash);
+        return new StagedSkillBundle(label, combinedHash[..10], destinationDir, combinedHash, staged.Select(s => s.Name).ToArray());
     }
 
     internal static BenchmarkUsageTelemetry? ReadSuiteUsage(string trialDirectory)

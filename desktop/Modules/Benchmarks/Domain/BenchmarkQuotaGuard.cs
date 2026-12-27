@@ -1,4 +1,3 @@
-using System.Text.Json;
 using QuotaLab.Core.Json;
 using QuotaLab.Core.Models;
 
@@ -15,10 +14,13 @@ internal sealed record BenchmarkQuotaGuard(int Minutes, double? Remaining, DateT
         BenchmarkQuotaGuard? limit = null;
         var found = false;
         var uncertain = false;
-        foreach (var minutes in new[] { 300, 10080 })
+        // An unidentified model cannot safely bypass a quota pause. Check every
+        // reported window for this provider without assigning any usage to it.
+        foreach (var window in sample.Quota.Rows("windows"))
         {
-            var window = sample.Window(minutes, pool);
-            if (window.ValueKind == JsonValueKind.Undefined) continue; // Some plans only have a weekly window.
+            if (pool != ProviderKindExtensions.UnknownPool && window.Text("pool") != pool) continue;
+            if (window.Count("minutes") is not { } duration || duration is not (300 or 10080)) continue;
+            var minutes = (int)duration;
             found = true;
             var used = window.Number("usedPercent");
             var reset = window.Date("resetsAt");

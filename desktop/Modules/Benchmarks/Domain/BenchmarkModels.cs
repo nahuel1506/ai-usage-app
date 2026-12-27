@@ -77,40 +77,12 @@ internal sealed record SkillOption(
     public string DetailHint => $"Grupo: {Group} · Origen: {SourceLabel} · #{ContentHash[..Math.Min(6, ContentHash.Length)].ToLowerInvariant()}\n{FilePath}";
 }
 
-internal sealed class SkillCheckItem : System.ComponentModel.INotifyPropertyChanged
-{
-    private bool selected;
-
-    public SkillCheckItem(SkillOption skill, bool isSelected)
-    {
-        Skill = skill;
-        selected = isSelected;
-    }
-
-    public SkillOption Skill { get; }
-    public string Group => Skill.Group;
-    public string PillLabel => Skill.Name;
-    public string Hint => $"{Skill.Name}\n{Skill.DetailHint}";
-
-    public bool IsSelected
-    {
-        get => selected;
-        set
-        {
-            if (selected == value) return;
-            selected = value;
-            PropertyChanged?.Invoke(this, new System.ComponentModel.PropertyChangedEventArgs(nameof(IsSelected)));
-        }
-    }
-
-    public event System.ComponentModel.PropertyChangedEventHandler? PropertyChanged;
-}
-
 internal sealed record BenchmarkModelOption(
     string Id,
     string Label,
     string? Pool,
-    BenchmarkEffortOption[] Efforts);
+    BenchmarkEffortOption[] Efforts,
+    string? Source = null);
 
 internal sealed record BenchmarkEffortOption(string Id, string Variant);
 
@@ -188,7 +160,11 @@ internal sealed record BenchmarkRun(
         && !value.AsSpan(7).ContainsAnyExcept("0123456789abcdefABCDEF");
 }
 
-internal sealed record BenchmarkTrial(int Slot, int Round, int Rounds, bool ComparesSkills);
+// BatchId identifica una prueba. SuiteId reúne todas las pruebas elegidas al iniciar una tanda.
+internal sealed record BenchmarkTrial(int Slot, int Round, int Rounds, bool ComparesSkills,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SuiteId = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? SkillNames = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? SuiteSize = null);
 
 internal sealed record BenchmarkEvaluation(
     string Method,
@@ -319,6 +295,26 @@ internal sealed record BenchmarkReading(
     public BenchmarkRollover? Rollover { get; init; }
     public bool ActivatedFromIdle { get; init; }
 
+    internal static BenchmarkReading Combine(BenchmarkReading[] readings, bool planChanged)
+    {
+        if (readings.Length == 1) return readings[0];
+        if (readings.All(reading => reading.Status == "unavailable"))
+            return BenchmarkReading.Unavailable;
+        var ordered = readings.OrderBy(reading => reading.Before).ToArray();
+        var complete = ordered.All(reading => reading.ObservedDrop.HasValue && reading.Reset.HasValue);
+        if (!complete || planChanged || ordered.Zip(ordered.Skip(1)).Any(pair => pair.First.After > pair.Second.Before))
+            return new BenchmarkReading("partial", null, null, null, null);
+        if (ordered.Select(reading => reading.Reset).Distinct().Count() > 1)
+            return new BenchmarkReading("split", null, null, null, null);
+        var total = Math.Round(ordered.Sum(reading => reading.Drop!.Value), 6);
+        if (total > 100) return BenchmarkReading.Unavailable;
+        return new BenchmarkReading("observed", total,
+            ordered[0].Before, ordered[^1].After, ordered[0].Reset)
+        {
+            ActivatedFromIdle = ordered[0].ActivatedFromIdle,
+        };
+    }
+
     internal BenchmarkReading ForAttempt(DateTimeOffset sent, DateTimeOffset ended, bool weekly)
     {
         if (Status == "shared") return this;
@@ -385,6 +381,20 @@ internal sealed record BenchmarkUsageTelemetry(
 
 internal sealed record BenchmarkApiCost(double Low, double High)
 {
+    internal static BenchmarkApiCost? Sum(IEnumerable<BenchmarkApiCost?> amounts)
+    {
+        double low = 0, high = 0;
+        var any = false;
+        foreach (var amount in amounts)
+        {
+            if (amount is null) return null;
+            any = true;
+            low += amount.Low;
+            high += amount.High;
+        }
+        return any ? new(low, high) : null;
+    }
+
     internal string FormatCompact() => Formatters.MoneyRange(Low, High);
 
     internal string FormatTooltip() =>

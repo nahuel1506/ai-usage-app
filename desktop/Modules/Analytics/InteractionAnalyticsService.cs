@@ -1,6 +1,5 @@
 using System.Text.Json;
 using QuotaLab.Core.Json;
-using QuotaLab.Core.Formatting;
 using QuotaLab.Core.Models;
 
 namespace QuotaLab.Modules.Analytics;
@@ -65,13 +64,6 @@ internal static class InteractionAnalyticsService
     internal static JsonElement TurnImpact(JsonElement turn, int minutes, string? pool) =>
         turn.Rows("quota").FirstOrDefault(row => row.Count("minutes") == minutes && MatchesPool(row, pool));
 
-    private static string? LegacyPool(string? model) => Formatters.ResolveModelFamily(model) switch
-    {
-        "gemini" => "gemini",
-        "claude" or "openai" => "claude_gpt",
-        _ => null,
-    };
-
     internal static IEnumerable<string> ChatTurnPools(JsonElement turn)
     {
         // An explicit empty list means the requests could not be assigned reliably.
@@ -80,7 +72,7 @@ internal static class InteractionAnalyticsService
         var measured = turn.Rows("quota").Select(q => q.Text("pool")).OfType<string>().Distinct().ToArray();
         if (measured.Length > 0) return measured;
         return turn.Rows("configuredModels").Where(m => m.ValueKind == JsonValueKind.String)
-            .Select(m => LegacyPool(m.GetString())).OfType<string>().Distinct();
+            .Select(m => ProviderKind.Antigravity.ModelPool(m.GetString())).OfType<string>().Distinct();
     }
 
     internal static QuotaAvailability ChatWindows(JsonElement details, string? pool, QuotaAvailability live)

@@ -3,6 +3,7 @@ using System.Windows.Controls;
 using System.Windows.Automation;
 using System.Windows.Media;
 using System.Text.Json;
+using QuotaLab.Core.Formatting;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Presentation.Charts;
@@ -44,9 +45,15 @@ internal static class InteractionChecks
 
     private static void CheckDetailsAndModelViews()
     {
+        var astra = new ModelMetadata { Model = "gpt-6.3-astra", Effort = "persistent" };
+        if (!AutomationProperties.GetName(astra).Contains("Persistente")
+            || Formatters.NormalizeEffortKey("Persistente") != "persistent"
+            || Formatters.EffortRank("persistent") >= Formatters.EffortRank("unspecified"))
+            throw new Exception("El modo persistente de Astra debe identificarse en las vistas de actividad.");
+
         var modal = new PromptDetailModalView();
         if (!modal.DetailTabs.Items.Cast<TabItem>().SequenceEqual(
-            [modal.ExecutionTimeline, modal.CallsTab, modal.ToolsTab, modal.AgentsTab, modal.TokenTab]))
+            [modal.ExecutionTimeline, modal.CallsTab, modal.ToolsTab, modal.SkillsTab, modal.AgentsTab, modal.TokenTab]))
             throw new Exception("Las pestañas del prompt deben estar al mismo nivel.");
         modal.CallsTab.Visibility = Visibility.Visible;
         modal.CallsTab.IsSelected = true;
@@ -55,6 +62,14 @@ internal static class InteractionChecks
         modal.CallsTab.Visibility = Visibility.Collapsed;
         modal.UpdateExecutionViews();
         if (!modal.TokenTab.IsSelected) throw new Exception("Quedó una pestaña oculta activa.");
+        modal.DetailTabs.ApplyTemplate();
+        var strip = Program.Descendants<System.Windows.Controls.Primitives.TabPanel>(modal.DetailTabs).Single();
+        if (strip.Visibility != Visibility.Collapsed)
+            throw new Exception("La vista ampliada no necesita una pestaña cuando solo hay métricas.");
+        modal.CallsTab.Visibility = Visibility.Visible;
+        modal.UpdateExecutionViews();
+        if (strip.Visibility != Visibility.Visible || !modal.CallsTab.IsSelected)
+            throw new Exception("Al recuperar las llamadas se debe restaurar la navegación y la pestaña elegida.");
         var view = new ActivityView();
         if (view.FindName("AnalysisModeButton") is not null || view.FindName("ActivityModeButton") is not null ||
             view.AggregateView.FindName("InsightTabs") is not null)
@@ -74,7 +89,7 @@ internal static class InteractionChecks
         var selection = new HierarchySelectionState();
         string? chat = null;
         void Draw() => HierarchyRenderer.Render(host, new(), [weekly], selection, ProviderKind.Codex, false, true,
-            Draw, true, "Ejemplo", id => chat = id, new WindowBenchmarkLookup([], null), onOpenProject: _ => { });
+            true, "Ejemplo", id => chat = id, new WindowBenchmarkLookup([], null), onOpenProject: _ => { });
         static IEnumerable<Button> Buttons(DependencyObject node)
         {
             if (node is Button button) yield return button;

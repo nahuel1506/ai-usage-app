@@ -2,31 +2,12 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Shapes;
-using QuotaLab.Core.Formatting;
 using QuotaLab.Presentation.Shared;
 
 namespace QuotaLab.Presentation.Charts;
 
 internal static partial class ChartRenderer
 {
-    internal static StreamGeometry RingArc(double cx, double cy, double radius, double start, double sweep)
-    {
-        Point At(double degrees)
-        {
-            var angle = degrees * Math.PI / 180;
-            return new Point(cx + radius * Math.Cos(angle), cy + radius * Math.Sin(angle));
-        }
-        var arc = new StreamGeometry();
-        using (var context = arc.Open())
-        {
-            context.BeginFigure(At(start), false, false);
-            context.ArcTo(At(start + sweep), new Size(radius, radius), 0,
-                sweep > 180, SweepDirection.Clockwise, true, false);
-        }
-        arc.Freeze();
-        return arc;
-    }
-
     private static readonly string[] SeriesColorKeys =
         ["AccentPrimary", "AccentSecondary", "AccentBlue", "AccentPurple", "AccentRose", "AccentAmber"];
 

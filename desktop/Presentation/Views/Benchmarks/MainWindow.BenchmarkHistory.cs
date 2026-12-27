@@ -1,11 +1,9 @@
 using System.IO;
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
 using QuotaLab.Core.Config;
-using QuotaLab.Core.Json;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Modules.Benchmarks.Execution;
@@ -243,7 +241,10 @@ public partial class MainWindow
     private void ResetClearedBenchmarkResults()
     {
         resultBatchIds = lastSuiteBatchIds = [];
-        selectedVersusBatchId = null;
+        pendingCompletion = false;
+        BenchmarksUi.Library.Ranking.ClearCompletion();
+        BenchmarksUi.Report.Clear();
+        if (BenchmarksUi.BmReportTab.IsSelected) OpenBenchmarkLibrary();
         comparisonKeys.Clear();
         lbDetailOpen = bmDetailOpen = false;
         EndBenchmarkComparison();
@@ -281,7 +282,7 @@ public partial class MainWindow
             lastLeaderboardEntries = [];
             if (BenchmarksUi.BmLibraryTab.IsSelected)
             {
-                BenchmarksUi.Library.History.Update([], [], [], benchmarkApiCosts, benchmarkPriceRevision);
+                BenchmarksUi.Library.Ranking.History.Update([], [], [], benchmarkApiCosts, benchmarkPriceRevision);
                 BenchmarksUi.Library.ShowNotice("No se pudo leer el historial local de benchmarks.");
             }
             if (BenchmarksUi.BmDetailTab.IsSelected) RenderExperimentJournal([], "No se pudo leer el historial de pruebas.");
@@ -312,29 +313,19 @@ public partial class MainWindow
         RunUi.BenchmarkCapture.Visibility = !benchmarkSuiteRunning && benchmarkCandidate?.Provider == providerName ? Visibility.Visible : Visibility.Collapsed;
         if (benchmarkCandidate is { } candidate)
         {
-            RunUi.BenchmarkCandidateText.Text = $"{candidate.Scope ?? "Prompt"} · {LocalTime(candidate.Sent)} · {candidate.Model} · {candidate.Effort}";
+            RunUi.BenchmarkCandidateText.Content = ModelMetadata.Heading(
+                $"{candidate.Scope ?? "Prompt"} · {LocalTime(candidate.Sent)}", candidate.Model, candidate.Effort, 14);
             RenderBenchmarkCandidateQuota(candidate);
         }
 
-        // Refresh runner task picker & dynamic task filter cleanly under updatingBenchmarkFilters guard (prevents re-entrancy)
+        // Un cambio de catálogo no debe guardar una selección a medio restaurar.
         updatingBenchmarkFilters = true;
         try
         {
             RestoreBenchmarkPreferences();
             var savedBm = AppSettings.Load().Benchmarks;
-            var currentTaskId = (RunUi.BenchmarkTaskPicker.SelectedItem as TaskTemplate)?.Id ?? savedBm.LastTaskId;
             var updatedTasks = BenchmarkCatalog.GetEnriched(local.Where(IsCurrentBenchmark), task => task.CanRunIsolated &&
                 (providers[ProviderKind.Codex].Detected || providers[ProviderKind.ClaudeCode].Detected && !task.UsesDocker || task.SupportsAntigravity));
-            if (RunUi.BenchmarkTaskPicker.ItemsSource is not TaskTemplate[] existingTasks || !existingTasks.SequenceEqual(updatedTasks))
-            {
-                RunUi.BenchmarkTaskPicker.ItemsSource = updatedTasks;
-                RunUi.BenchmarkTaskPicker.SelectedItem = updatedTasks.FirstOrDefault(t => t.Id == currentTaskId) ?? updatedTasks.FirstOrDefault();
-                BenchmarksUi.Library.SetTasks(updatedTasks.Select(task => new LibraryTask(task)).ToArray());
-            }
-            else if (providerChanged && RunUi.BenchmarkTaskPicker.SelectedIndex < 0 && updatedTasks.Length > 0)
-            {
-                RunUi.BenchmarkTaskPicker.SelectedIndex = 0;
-            }
             SyncBenchmarkQueueList(updatedTasks);
             if (isResultsTab)
             {
@@ -349,13 +340,13 @@ public partial class MainWindow
                 if (ResultsUi.ClaudeLeaderboardFilter is not null)
                     ResultsUi.ClaudeLeaderboardFilter.Visibility = VisibleWhen(
                         providers[ProviderKind.ClaudeCode].Detected ||
-                        resultRows.Any(r => r.Attempt.Provider.Equals("ClaudeCode", StringComparison.OrdinalIgnoreCase)));
+                        resultRows.Any(r => r.Attempt.IsProvider(ProviderKind.ClaudeCode)));
             }
         }
         finally { updatingBenchmarkFilters = false; }
 
-        UpdateBenchmarkTaskDetails();
         RefreshPendingQueueBanner();
+        UpdateBenchmarkControls();
         BenchmarksUi.Library.PendingButton.Visibility = VisibleWhen(!benchmarkSuiteRunning && RunUi.PendingQueueBanner.Visibility == Visibility.Visible);
         _ = EnsureBenchmarkApiCostsAsync(local);
         if (BenchmarksUi.BmDetailTab.IsSelected)
@@ -363,11 +354,12 @@ public partial class MainWindow
             RenderExperimentJournal(local);
             return;
         }
-        if (BenchmarksUi.BmLibraryTab.IsSelected)
+        if (BenchmarksUi.BmLibraryTab.IsSelected || BenchmarksUi.BmReportTab.IsSelected)
         {
             var projects = GetLabJournal().Select(ExperimentJournal.Project).OrderByDescending(p => p.Created).ToArray();
-            BenchmarksUi.Library.History.Update(local, local.Where(IsCurrentBenchmark).ToArray(), projects,
+            BenchmarksUi.Library.Ranking.History.Update(local, local.Where(IsCurrentBenchmark).ToArray(), projects,
                 benchmarkApiCosts, benchmarkPriceRevision);
+            if (BenchmarksUi.BmLibraryTab.IsSelected) ShowPendingCompletion();
             return;
         }
         if (isResultsTab)
@@ -588,11 +580,7 @@ public partial class MainWindow
         header.Children.Add(closeBtn);
 
         var titleCol = new StackPanel();
-        titleCol.Children.Add(new TextBlock
-        {
-            Text = $"{VersusEngine.ShortTaskName(run.Task)}  ·  {att.Model} ({att.Effort})  ·  {att.Provider}",
-            FontWeight = FontWeights.SemiBold, FontSize = 14, Foreground = primary, TextWrapping = TextWrapping.Wrap,
-        });
+        titleCol.Children.Add(ModelMetadata.Heading(VersusEngine.ShortTaskName(run.Task), att.Model, att.Effort, 14, att.Provider));
         var subRow = new DockPanel { Margin = new Thickness(0, 2, 0, 0), VerticalAlignment = VerticalAlignment.Center };
         subRow.Children.Add(Ui.Icon("IconCalendarGeo", muted, size: 11, margin: new Thickness(0, 0, 4, 0)));
         subRow.Children.Add(new TextBlock
@@ -635,7 +623,7 @@ public partial class MainWindow
             var sVal = Ui.FormatReading(att.Measurement(false), showArrow: true);
             AddMiniMetricTile(tiles, "Cuota 5 h", sVal, surfaceAlt, border, muted, primary);
         }
-        AddMiniMetricTile(tiles, "Tiempo", FormatDuration(att.DurationMs), surfaceAlt, border, muted, primary);
+        AddMiniMetricTile(tiles, "Tiempo", FormatDuration(att.DurationMs), surfaceAlt, border, muted, primary, duration: true);
         AddMiniMetricTile(tiles, "Pasos · tokens",
             (att.Calls.HasValue ? $"{Number(att.Calls)} p." : "—") + (att.TokensTotal.HasValue ? $" · {CompactTokens(att.TokensTotal.Value)}" : ""),
             surfaceAlt, border, muted, primary);
@@ -679,7 +667,7 @@ public partial class MainWindow
     }
     private static void AddMiniMetricTile(
         System.Windows.Controls.Primitives.UniformGrid parent,
-        string label, string value, Brush bg, Brush border, Brush muted, Brush primary)
+        string label, string value, Brush bg, Brush border, Brush muted, Brush primary, bool duration = false)
     {
         var tile = new Border
         {
@@ -691,7 +679,8 @@ public partial class MainWindow
             Margin = new Thickness(3, 0, 3, 0),
         };
         var s = new StackPanel();
-        s.Children.Add(new TextBlock { Text = label, Foreground = muted, FontSize = 11 });
+        var caption = new TextBlock { Text = label, Foreground = muted, FontSize = 11 };
+        s.Children.Add(duration ? Ui.WithTimer(caption) : caption);
         s.Children.Add(new TextBlock
         {
             Text = value,

@@ -4,63 +4,6 @@ using QuotaLab.Core.Json;
 
 namespace QuotaLab.Core.Models;
 
-internal enum ProviderKind
-{
-    Codex,
-    Antigravity,
-    ClaudeCode,
-}
-
-internal static class ProviderKindExtensions
-{
-    internal static string DisplayName(this ProviderKind kind) => kind switch
-    {
-        ProviderKind.Codex => "Codex",
-        ProviderKind.Antigravity => "Antigravity",
-        ProviderKind.ClaudeCode => "Claude Code",
-        _ => kind.ToString(),
-    };
-
-    internal static string Tag(this ProviderKind kind) => kind switch
-    {
-        ProviderKind.Codex => "codex",
-        ProviderKind.Antigravity => "antigravity",
-        ProviderKind.ClaudeCode => "claude",
-        _ => "codex",
-    };
-
-    internal static string DefaultPool(this ProviderKind kind) => kind switch
-    {
-        ProviderKind.Codex => "codex",
-        ProviderKind.Antigravity => "gemini",
-        ProviderKind.ClaudeCode => "claude",
-        _ => "codex",
-    };
-
-    internal static ProviderKind FromTag(string? tag) => (tag ?? "").Trim().ToLowerInvariant() switch
-    {
-        "antigravity" => ProviderKind.Antigravity,
-        "claude" or "claudecode" or "claude-code" => ProviderKind.ClaudeCode,
-        _ => ProviderKind.Codex,
-    };
-
-    internal static bool TryParseName(string? name, out ProviderKind kind)
-    {
-        switch ((name ?? "").Trim().ToLowerInvariant())
-        {
-            case "codex": kind = ProviderKind.Codex; return true;
-            case "antigravity": kind = ProviderKind.Antigravity; return true;
-            case "claude":
-            case "claudecode":
-            case "claude code":
-            case "claude-code":
-                kind = ProviderKind.ClaudeCode; return true;
-            default:
-                kind = ProviderKind.Codex; return false;
-        }
-    }
-}
-
 internal enum ProviderStatusLevel
 {
     Neutral,
@@ -150,7 +93,10 @@ internal sealed record ChatBlockSelection(
     string? Pool = null,
     bool IsCurrent = false);
 
-internal sealed record ProjectOption(string Reference, string Label, string? RawName = null);
+internal sealed record ProjectOption(string Reference, string Label, string? RawName = null, bool FolderMissing = false)
+{
+    public string DisplayName => FolderMissing ? $"{RawName ?? Label} · carpeta ausente" : RawName ?? Label;
+}
 
 internal sealed record SessionOption(
     string Reference,
@@ -159,80 +105,3 @@ internal sealed record SessionOption(
     bool Partial,
     string ProjectReference,
     bool RecentlyActive);
-
-internal sealed record PromptSkill(string Name, DateTimeOffset At, string Origin, string Evidence);
-
-internal sealed record InteractionRow(
-    string Key,
-    DateTimeOffset? At,
-    string Time,
-    string Label,
-    string ExtraMessages,
-    string Model,
-    string Effort,
-    long? Count,
-    string TokensShort,
-    long TotalTokens,
-    double? CostUsd,
-    PromptQuotaCell ShortQuota,
-    PromptQuotaCell WeeklyQuota,
-    bool Weekly,
-    long? DurationMs,
-    JsonElement Raw)
-{
-    public PromptQuotaCell Quota => Weekly ? WeeklyQuota : ShortQuota;
-    internal PromptSkill[] Skills { get; init; } = [];
-    public int SkillCount => Skills.Length;
-    public string? SkillHint => Skills.Length == 0 ? null : string.Join(" · ", Skills.Select(skill => skill.Name));
-    public string Clock => At?.ToLocalTime().ToString("HH:mm", Formatters.Locale) ?? Time;
-    public string? Day => At?.ToLocalTime().ToString("d MMM", Formatters.Locale);
-    public bool PartialCost { get; init; }
-    internal JsonElement ApiCost { get; init; }
-    public string ApiAmount => Formatters.Money(CostUsd).TrimStart('$') + (PartialCost ? "*" : "");
-    public string ApiHint => !CostUsd.HasValue ? "Sin tarifa o datos suficientes" : PartialCost
-        ? "Equivalente parcial. Hay llamadas sin precio." : "Equivalente estimado en USD, no es un cargo.";
-    public string Duration => Formatters.PromptDuration(DurationMs);
-    public string ModelAndEffort => Effort is "" or "—" ? Model : $"{Model} · {Effort}";
-    public string Metadata
-    {
-        get
-        {
-            var parts = new List<string>(3) { ModelAndEffort };
-            if (Count.HasValue) parts.Add(Count == 1 ? "1 llamada" : $"{Formatters.Number(Count)} llamadas");
-            if (TokensShort != "—") parts.Add($"{TokensShort} tokens");
-            return string.Join(" · ", parts);
-        }
-    }
-
-    public string? TimeHint => At?.ToLocalTime().ToString("dd/MM HH:mm:ss", Formatters.Locale);
-}
-
-internal sealed record QuotaEstimate(double Pp, bool Calibrated, long Training, long Validation, double? Error)
-{
-    internal static QuotaEstimate? Read(JsonElement impact)
-    {
-        var item = impact.Get("estimate");
-        return item.Number("pp") is > 0 and <= 100 and var pp &&
-            impact.Get("crossedReset").ValueKind != JsonValueKind.True &&
-            (impact.Text("status") == "shared" || impact.Count("otherTurns") > 0)
-            ? new(pp, item.Text("method") == "calibrated", item.Count("training") ?? 0,
-                item.Count("validation") ?? 0, item.Number("maePp")) : null;
-    }
-
-    internal static string Format(double pp) => pp < 0.005 ? "< 0,01 %" : $"≈ {Formatters.Percent(pp)}";
-    internal string Amount => Format(Pp);
-    internal string Method => Calibrated ? "Calibrada con tu historial" : "Proporcional al costo API";
-    internal string Reliability => Validation > 0 && Error.HasValue
-        ? $"Error medio de calibración · {Error.Value.ToString("0.###", Formatters.Locale)} pp en {Validation} pruebas"
-        : "Sin validación suficiente";
-    internal string Hint => $"{Method} · {Training} muestras previas\n{Reliability}\n" +
-        "La validación usa prompts aislados. No mide el error del reparto entre chats simultáneos.";
-}
-
-internal sealed record PromptQuotaCell(double? Value, string Text, string Status, string Hint, bool IsShared = false, bool CrossedReset = false, double? AccountDelta = null, QuotaEstimate? Estimate = null)
-{
-    public double? Attributed => Value ?? Estimate?.Pp;
-    public string ListAmount => Attributed.HasValue || CrossedReset ? Text : Status;
-    internal bool Complete => Status == "Medida" && Value.HasValue && !IsShared && !CrossedReset;
-    public string DisplayStatus => Status == "Medida" ? "Completa" : Status;
-}

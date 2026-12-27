@@ -18,15 +18,14 @@ internal sealed partial class LabResultsController
         view.Notes.Text = current.Review?.Notes ?? "";
         view.ReviewSection.Visibility = !Running && HasProposals ? Visibility.Visible : Visibility.Collapsed;
         view.Save.Content = Blind ? "Guardar y revelar modelos" : "Guardar evaluación";
-        view.Vote.ItemsSource = available.Select(p => new Choice(p.Slot, p.Label))
+        view.Vote.ItemsSource = available.Select(p => new Choice(p.Slot, p.ModelCaption))
             .Concat(available.Length >= 2 ? new[] { new Choice("tie", "Empate") } : [])
             .Append(new Choice("none", "Ninguna")).ToArray();
         view.Vote.SelectedValue = current.Review?.Vote;
+        view.VotePlaceholder.Text = current.Spec.ReviewOnly ? "Elegí un informe" : "Elegí una copia";
+        view.NotesPanel.IsExpanded = !string.IsNullOrWhiteSpace(view.Notes.Text);
         var criteria = current.Spec.Criteria;
-        view.ReviewHelp.Text = criteria.Length > 0 && available.Length > 0
-            ? "Podés votar sin poner notas. Si puntuás una propuesta, completá todos sus criterios."
-            : ManualEvaluation ? "Elegí una propuesta y anotá qué probaste o qué resultado dieron tus tests."
-            : "Elegí la propuesta que preferís. Las observaciones son opcionales.";
+        view.ReviewHelp.Visibility = criteria.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (criteria.Length == 0) return;
         foreach (var proposal in available)
         {
@@ -102,27 +101,17 @@ internal sealed partial class LabResultsController
 
     private void PrepareVote(object? selected)
     {
-        if (Running || !HasProposals || current.Review != null) return;
-        var vote = selected switch
-        {
-            Proposal { CanVote: true } proposal => proposal.Slot,
-            "tie" when view.Vote.Items.OfType<Choice>().Any(x => x.Key == "tie") => "tie",
-            "none" => "none",
-            _ => null
-        };
-        if (vote == null) return;
-        view.Vote.SelectedValue = vote;
+        if (Running || current.Review != null || selected is not Proposal { MayChoose: true } proposal ||
+            !view.Proposals.Items.Contains(proposal)) return;
+        view.Vote.SelectedValue = proposal.Slot;
         view.ReviewSection.IsExpanded = true;
         view.Vote.BringIntoView();
     }
 
     private void ReviewButtonState()
     {
-        view.VotePair.Visibility = Running || !HasProposals || view.ReviewSection.IsExpanded || current.Review != null
-            ? Visibility.Collapsed : Visibility.Visible;
+        view.Save.IsEnabled = !Running && view.Vote.SelectedItem != null;
+        view.VotePlaceholder.Visibility = view.Vote.SelectedItem is null ? Visibility.Visible : Visibility.Collapsed;
         view.VoteHint.Visibility = Blind ? Visibility.Visible : Visibility.Collapsed;
-        view.VoteHint.Text = "Los modelos y el consumo se revelan al guardar tu voto.";
-        view.TieButton.Visibility = view.Vote.Items.OfType<Choice>().Any(x => x.Key == "tie")
-            ? Visibility.Visible : Visibility.Collapsed;
     }
 }

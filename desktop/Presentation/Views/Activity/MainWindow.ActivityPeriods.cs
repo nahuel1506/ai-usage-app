@@ -27,6 +27,7 @@ public partial class MainWindow
             double? estimate = null;
             var empty = false;
             var hints = new List<string>();
+            // Project attribution can be partial even when the provider has an exact account reading.
             if (projectFilter is not null)
             {
                 var projects = HierarchyRenderer.WindowProjects(w, weekly, projectFilter);
@@ -34,13 +35,11 @@ public partial class MainWindow
                 measured = HierarchyRenderer.MeasuredUsage(projects, weekly);
                 var estimatedPp = projects.Sum(p => p.Number(weekly ? "estimatedWeekPp" : "estimated5hPp") ?? 0);
                 if (estimatedPp > 0) estimate = estimatedPp;
-                if (account.HasValue) hints.Add("Cuenta · " + Percent(account) + " usado");
-                AddQuotaParts(hints, measured, estimate);
                 if (projects.Any(p => p.Number(weekly ? "partialWeekPp" : "partial5hPp") > 0)) hints.Add("Medición parcial");
             }
             if (period.CalendarWeek) hints.Add("Semana de calendario sin lectura oficial");
             periods[i] = new(period.Key, period.Label, period.Start, period.End, period.IsCurrent,
-                weekly, measured, string.Join(Environment.NewLine, hints), empty, estimate);
+                weekly, measured, string.Join(Environment.NewLine, hints), empty, estimate, account, w.Date("earlyResetObservedAt"));
         }
         void Select(string id)
         {
@@ -51,7 +50,7 @@ public partial class MainWindow
 
         AggregateUi.AccountPeriods.Show(periods, key, weekly, Current.QuotaFor(AggregatePool).Both, Select,
             showWeek => SelectWindowScale(showWeek ? "week" : "5h"),
-            selection.ViewportStart, selection.FollowSelection, selection.MoveViewport, SelectedProjectLabel());
+            SelectedProjectLabel(), timeline: selection.Timeline);
     }
 
     // A calendar grouping has no session quota window. Use the same turn ids as the list,
@@ -65,13 +64,6 @@ public partial class MainWindow
             .Select(t => t.Text("reference")).OfType<string>().ToHashSet(StringComparer.Ordinal);
     }
 
-    private static void AddQuotaParts(List<string> hints, double? measured, double? estimated)
-    {
-        if (estimated is not > 0) return;
-        if (measured.HasValue) hints.Add("Cuota medida · " + Percent(measured));
-        hints.Add("Cuota estimada · " + QuotaEstimate.Format(estimated.Value));
-    }
-
     private sealed record ChatQuotaEntry(ChatBlockSelection Selection, JsonElement Window, JsonElement Total)
     {
         internal bool Active => Selection.IsCurrent;
@@ -80,14 +72,14 @@ public partial class MainWindow
         {
             var info = new List<string>();
             var accountUsed = account.Number("usedPct") ?? Total.Number("usedPct") ?? Window.Number("usedPct");
-            if (accountUsed.HasValue) info.Add("Cuenta · " + Percent(accountUsed) + " usado");
             if (Total.Count("activities") is > 0 and var count)
-                info.Add($"{Number(Total.Count("measured") ?? 0)} de {Number(count)} con medición");
+                info.Add($"{Number(Total.Count("measured") ?? 0)} de {CountLabel(count, "prompt")} con medición directa.");
             var measured = Total.Number("deltaPp");
             var estimated = Total.Number("estimatedPp");
-            AddQuotaParts(info, measured, estimated);
-            if (detail?.State == ActivityReading.Shared) info.Add("Medición compartida");
-            if (Total.Count("partial") > 0 || detail?.State == ActivityReading.Partial) info.Add("Medición parcial");
+            if (detail?.State == ActivityReading.Shared && estimated is not > 0)
+                info.Add("La lectura abarca varios chats simultáneos.");
+            else if (info.Count == 0 && (Total.Count("partial") > 0 || detail?.State == ActivityReading.Partial))
+                info.Add("Las lecturas cubren solo parte del período.");
             if (Selection.Minutes == 300 && showWeekly)
             {
                 var parts = detail is null ? Window.Rows("weekly").Select(w => w.Get("questions").Number("deltaPp"))
@@ -97,18 +89,18 @@ public partial class MainWindow
             }
             return new(Selection.Key, Selection.Label, Selection.Start, Selection.End, Active,
                 Selection.Minutes == 10080, measured, string.Join(Environment.NewLine, info),
-                !HasActivity && !Selection.CalendarWeek, estimated);
+                !HasActivity && !Selection.CalendarWeek, estimated, accountUsed,
+                account.Date("earlyResetObservedAt") ?? Window.Date("earlyResetObservedAt"));
         }
     }
 
     private JsonElement RenderSessionQuota(ProviderState state, QuotaAvailability quota, bool weekly, SessionOption session)
     {
-        var selection = hierarchySelections[activeProvider];
         var parent = SelectedProjectLabel() ?? "Todos los proyectos";
         void Show(ActivityPeriod[] periods, Action<string> select) =>
             ChatUi.ChatPeriods.Show(periods, state.SelectedChatBlock?.Key, weekly, quota.Both, select,
                 showWeek => SelectWindowScale(showWeek ? "week" : "5h"),
-                selection.ViewportStart, selection.FollowSelection, selection.MoveViewport, parent, session.Label);
+                parent, session.Label);
         UpdateActivityHeadings();
         if (!quota.Any)
         {
@@ -150,11 +142,11 @@ public partial class MainWindow
                 .Select(w => new ChatQuotaEntry(HierarchyRenderer.WindowSelection(w, minutes), default, default)))
             .DistinctBy(entry => entry.Selection.Key, StringComparer.Ordinal)
             .ToList();
-        if (source is not null && entries.All(e => e.Selection.Key != source.Key))
+        if (source is not null && !source.IsCurrent && entries.All(e => e.Selection.Key != source.Key))
             entries.Add(new(source, default, default));
         var ordered = entries.OrderBy(e => e.Active).ThenBy(e => e.Selection.Start).ToArray();
-        var selected = state.SelectLatestChatWindow
-            ? ordered.LastOrDefault(e => e.HasActivity) ?? ordered.LastOrDefault()
+        var selected = state.SelectLatestChatWindow || source?.IsCurrent == true
+            ? ordered.LastOrDefault(e => e.Active) ?? ordered.LastOrDefault(e => e.HasActivity) ?? ordered.LastOrDefault()
             : ordered.FirstOrDefault(e => e.Selection.Key == source?.Key);
         if (selected is not null) state.SelectLatestChatWindow = false;
         state.SelectedChatBlock = selected?.Selection;

@@ -1,271 +1,137 @@
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
-using System.Windows.Media;
-using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Presentation.Shared;
 using static QuotaLab.Core.Formatting.Formatters;
+using static QuotaLab.Presentation.Views.Benchmarks.RankingTable;
 
 namespace QuotaLab.Presentation.Views.Benchmarks;
 
+// The right-hand label explains the relationship between this attempt and the selected board.
+// A project links to the copy review, never to a synthetic score.
 internal static class TaskResults
 {
-    private sealed record Configuration(string Key, BenchmarkRun[] History, BenchmarkRun? Evaluated)
-    {
-        internal BenchmarkRun Display => Evaluated ?? History[0];
-        internal double? Score => Evaluated is null ? null : BenchmarkLeaderboardEngine.RunScorePct(Evaluated);
-    }
-
-    internal static FrameworkElement Build(LibraryTask task, IEnumerable<BenchmarkRun> runs,
-        string? expandedKey, Action newRun, Action<BenchmarkRun> openRun, Action<string?> onExpanded,
-        Func<BenchmarkRun, bool>? isCurrent = null) =>
-        Build(task.Name, runs, expandedKey, newRun, openRun, onExpanded, isCurrent, task.Group, task.Hint);
-
-    internal static FrameworkElement Build(string title, IEnumerable<BenchmarkRun> runs,
-        string? expandedKey, Action? newRun, Action<BenchmarkRun> openRun, Action<string?> onExpanded,
-        Func<BenchmarkRun, bool>? isCurrent = null, string? category = null, string? hint = null)
-    {
-        var attempts = runs.ToArray();
-        var scoped = isCurrent is null ? attempts : attempts.Where(isCurrent);
-        var comparable = GeneralRanking.ComparableRuns(scoped).ToHashSet<BenchmarkRun>(ReferenceEqualityComparer.Instance);
-        var groups = attempts.GroupBy(GeneralRanking.ConfigurationId).Select(group =>
-        {
-            var ordered = group.OrderByDescending(run => run.Attempt.Sent)
-                .ThenBy(run => run.RunId, StringComparer.Ordinal).ToArray();
-            return new Configuration(group.Key, ordered, ordered.FirstOrDefault(comparable.Contains));
-        }).OrderByDescending(group => group.Score)
-          .ThenByDescending(group => group.Display.Attempt.Sent).ToArray();
-
-        var panel = new StackPanel();
-        panel.Children.Add(Header(title, category, hint, attempts.Length, newRun));
-        if (groups.Length == 0)
-        {
-            panel.Children.Add(Text("Todavía no hay resultados para esta prueba.", muted: true));
-            return panel;
-        }
-
-        var pager = new BenchmarkDetailPager();
-        var history = new StackPanel { Margin = new Thickness(8, 8, 8, 8) };
-        var host = new Border { Child = history };
-        host.SetResourceReference(Border.BackgroundProperty, "BgCanvas");
-        Action? close = null;
-        foreach (var section in groups.GroupBy(group => group.Evaluated is not null))
-        {
-            var label = Text(section.Key ? "Última corrida evaluada por configuración" : "Otras corridas",
-                size: 15, strong: true);
-            label.Margin = new Thickness(0, section.Key ? 0 : 12, 0, 8);
-            panel.Children.Add(label);
-            var headings = Columns(Text("Modelo y esfuerzo", muted: true), Text("Resultado", muted: true),
-                NumberCell("Uso 5 h", true), NumberCell("Uso semanal", true), NumberCell("Duración", true), null);
-            headings.Margin = new Thickness(7, 4, 7, 5);
-            panel.Children.Add(headings);
-            foreach (var group in section)
-            {
-                var arrow = Chevron();
-                var row = ConfigurationRow(group, arrow);
-                panel.Children.Add(row);
-                if (group.History.Length == 1)
-                {
-                    row.Click += (_, _) => openRun(group.Display);
-                    if (expandedKey == group.Key)
-                    {
-                        row.Loaded += (_, _) => row.BringIntoView();
-                        Ui.SetButtonSelection(row, true);
-                    }
-                    continue;
-                }
-                void RenderHistory() => ShowHistory(history, group, pager, comparable, openRun, RenderHistory);
-                void Toggle()
-                {
-                    bool wasOpen = Selector.GetIsSelected(row);
-                    close?.Invoke();
-                    close = null;
-                    if (wasOpen) return;
-                    Selector.SetIsSelected(row, true);
-                    arrow.LayoutTransform = new RotateTransform(90);
-                    RenderHistory();
-                    panel.Children.Insert(panel.Children.IndexOf(row) + 1, host);
-                    close = () =>
-                    {
-                        Selector.SetIsSelected(row, false);
-                        arrow.LayoutTransform = Transform.Identity;
-                        panel.Children.Remove(host);
-                    };
-                }
-                row.Click += (_, _) =>
-                {
-                    Toggle();
-                    onExpanded(Selector.GetIsSelected(row) ? group.Key : null);
-                };
-                if (expandedKey == group.Key)
-                {
-                    Toggle();
-                    row.Loaded += (_, _) => row.BringIntoView();
-                }
-            }
-        }
-        return panel;
-    }
-
-    private static DockPanel Header(string title, string? category, string? hint, int count, Action? newRun)
-    {
-        var header = new DockPanel { Margin = new Thickness(0, 0, 0, 20) };
-        if (newRun is not null)
-        {
-            var launch = new Button
-            {
-                Content = "Nueva corrida", Style = Ui.FindStyle("PrimaryButton"),
-                VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(10, 0, 0, 0)
-            };
-            launch.SetResourceReference(ContentControl.ContentTemplateProperty, "ActionCaption");
-            launch.SetResourceReference(Ui.HeaderIconProperty, "IconPlayGeo");
-            launch.Click += (_, _) => newRun();
-            DockPanel.SetDock(launch, Dock.Right);
-            header.Children.Add(launch);
-        }
-        var heading = new StackPanel();
-        var name = Text(title, size: 21, strong: true);
-        name.TextWrapping = TextWrapping.Wrap;
-        name.ToolTip = hint;
-        heading.Children.Add(name);
-        var summary = count == 1 ? "1 corrida" : $"{count} corridas";
-        heading.Children.Add(Text(category is null ? summary : $"{category} · {summary}", muted: true));
-        header.Children.Add(heading);
-        return header;
-    }
-
-    private static Viewbox Chevron() =>
-        Ui.Icon("IconChevronRightGeo", Ui.Theme("TextMuted"), 12, new Thickness(0));
-
-    private static Button ConfigurationRow(Configuration group, Viewbox arrow)
-    {
-        var run = group.Display;
-        var attempt = run.Attempt;
-        var identity = new DockPanel();
-        var providerName = attempt.Provider;
-        if (ProviderKindExtensions.TryParseName(attempt.Provider, out var provider))
-        {
-            providerName = provider.DisplayName();
-            var mark = new Image { Width = 16, Height = 16, Margin = new Thickness(0, 0, 9, 0) };
-            Ui.SetBrandMarkKey(mark, Ui.ModelMarkKey(attempt.Model, provider));
-            identity.Children.Add(mark);
-        }
-        var model = new StackPanel();
-        var effort = string.IsNullOrWhiteSpace(attempt.Effort) ? "Por defecto" : EffortLabel(attempt.Effort);
-        var modelName = string.IsNullOrWhiteSpace(attempt.Model) ? "Sin modelo" : attempt.Model;
-        model.Children.Add(Text(modelName, strong: true));
-        var context = $"{providerName} · {effort} · {attempt.NormalizedSkills}";
-        var date = attempt.Sent.ToLocalTime().ToString("dd/MM HH:mm", Locale);
-        var historyLabel = group.History.Length > 1 ? $"{group.History.Length} corridas" : date;
-        model.Children.Add(Text($"{historyLabel} · {context}", muted: true));
-        identity.Children.Add(model);
-        identity.ToolTip = $"{modelName} · {context}\n{attempt.ComparisonPlan} · {date}";
-        var count = group.History.Length == 1 ? "1 corrida" : $"{group.History.Length} corridas";
-        return Row(run, identity, arrow, $"{modelName} · {context} · {count}");
-    }
-
-    private static void ShowHistory(StackPanel history, Configuration group, BenchmarkDetailPager pager,
-        HashSet<BenchmarkRun> comparable, Action<BenchmarkRun> openRun, Action refresh)
-    {
-        history.Children.Clear();
-        foreach (var item in pager.Show(history, group.Key, group.History, refresh))
-        {
-            var date = item.Attempt.Sent.ToLocalTime().ToString("dd/MM/yyyy · HH:mm", Locale);
-            var stamp = new StackPanel();
-            stamp.Children.Add(Text(date));
-            if (!comparable.Contains(item)) stamp.Children.Add(Text(Reason(item), muted: true));
-            var entry = Row(item, stamp, Chevron(), date);
-            entry.Click += (_, _) => openRun(item);
-            history.Children.Add(entry);
-        }
-    }
-
-    private static string Reason(BenchmarkRun run) => run switch
+    internal static string Reason(BenchmarkRun run, bool current, bool required) => run switch
     {
         { Origin: BenchmarkRun.Capture } => "Captura",
         { Origin: BenchmarkRun.Imported } => "Importada",
-        { Protocol.AuditClean: false } => "Verificación de integridad fallida",
-        _ when !BenchmarkLeaderboardEngine.RunScorePct(run).HasValue => run.RunStatus ?? "Sin evaluar",
-        { TaskVersion: null } => "Versión sin identificar",
-        _ => "Otra cuenta, plan o versión"
+        { RunStatus: BenchmarkRun.Running } => "En curso",
+        { RunStatus: BenchmarkRun.Interrupted } => "Interrumpida",
+        { RunStatus: "Cancelado" } => "Cancelada",
+        { Protocol.AuditClean: false } => "Sin verificar",
+        { RunStatus: not (null or "" or "Tiempo agotado") } => "Error de ejecución",
+        _ when !BenchmarkLeaderboardEngine.RunScorePct(run).HasValue => "Sin evaluar",
+        { TaskVersion: null } => "Sin versión",
+        _ when !current => "Otra cuenta o plan",
+        _ when !required => "Fuera del general",
+        _ => "Anterior"
     };
 
-    private static Button Row(BenchmarkRun run, FrameworkElement name, Viewbox arrow, string description)
+    internal static Button Attempt(BenchmarkRun run, string title, string icon, string reason, bool general, bool selected,
+        bool compact, Action open)
     {
-        var attempt = run.Attempt;
-        var score = BenchmarkLeaderboardEngine.RunScorePct(run);
-        var result = score is null ? Ui.FormatVerdict(run).Text
-            : run.IsOptimization ? Ui.QualityScore(run)
-            : run.Evaluation is { Completed: { } passed, Total: > 0 } evaluation
-                ? $"{passed} / {evaluation.Total}" : Percent(score);
-        var value = new StackPanel { VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 8, 0) };
-        value.Children.Add(Text(result, strong: true));
-        if (score.HasValue && run.IsOptimization && run.Evaluation is { Completed: int valid, Total: > 0 } quality)
-            value.Children.Add(Text($"{valid}/{quality.Total} válidos", muted: true));
-        if (score.HasValue)
-        {
-            var bar = new ProgressBar { Height = 4, BorderThickness = new Thickness(0), Value = score.Value,
-                Margin = new Thickness(0, 4, 0, 0), ToolTip = Percent(score) };
-            bar.SetResourceReference(Control.ForegroundProperty, "AccentPrimary");
-            bar.SetResourceReference(Control.BackgroundProperty, "TrackBg");
-            value.Children.Add(bar);
-        }
-        var duration = run.RunStatus == BenchmarkRun.Running ? "En curso" : FormatDuration(attempt.DurationMs);
-        var shortUse = NumberCell(Ui.FormatReading(attempt.Measurement(false)));
-        var weekUse = NumberCell(Ui.FormatReading(attempt.Measurement(true)));
-        var time = NumberCell(duration, true);
-        time.ToolTip = attempt.TokensTotal.HasValue ? $"{duration} · {Number(attempt.TokensTotal)} tokens" : duration;
-        var button = new Button
-        {
-            Content = Columns(name, value, shortUse, weekUse, time, arrow),
-            Style = Ui.FindStyle("SegmentButton"), HorizontalContentAlignment = HorizontalAlignment.Stretch,
-            Padding = new Thickness(7, 9, 7, 9), BorderThickness = new Thickness(0, 0, 0, 1),
-            FontWeight = FontWeights.Normal
-        };
-        button.SetResourceReference(Control.BorderBrushProperty, "BorderSubtle");
-        AutomationProperties.SetName(button, $"{description} · {result} · Uso 5 h {shortUse.Text} · Uso semanal {weekUse.Text} · {duration}");
-        return button;
-    }
-
-    private static Grid Columns(FrameworkElement name, FrameworkElement score, TextBlock shortUse, TextBlock weekUse, TextBlock duration, Viewbox? arrow)
-    {
-        var row = new Grid();
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(2.6, GridUnitType.Star) });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 70 });
-        foreach (var quota in new[] { shortUse, weekUse })
-        {
-            quota.TextWrapping = TextWrapping.Wrap;
-            row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MinWidth = 90 });
-        }
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = 107 });
-        row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(20) });
-        foreach (var item in new FrameworkElement?[] { name, score, shortUse, weekUse, duration, arrow })
-        {
-            if (item is null) continue;
-            Grid.SetColumn(item, row.Children.Count);
-            row.Children.Add(item);
-        }
+        var a = run.Attempt;
+        var usage = (a.Short.Status == "unavailable" ? "" : $"5 h {Ui.FormatReading(a.Measurement(false))} · ")
+            + $"Semanal {Ui.FormatReading(a.Measurement(true))}";
+        var label = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        label.Children.Add(selected ? Text(title, strong: true) : Model(a));
+        var notes = new List<string>();
+        if (!selected && general) notes.Add(title);
+        if (!selected && a.HasSkills) notes.Add(SkillSummary(run));
+        if (run.Trial is { Rounds: > 1 } trial) notes.Add($"Ronda {trial.Round}/{trial.Rounds}");
+        if (selected || !general) notes.Add(usage);
+        if (run.IsOptimization && run.Evaluation is { Completed: int valid, Total: > 0 } quality)
+            notes.Add($"{valid}/{quality.Total} válidos");
+        var note = Text(string.Join(" · ", notes), 12, "TextMuted");
+        note.Margin = new Thickness(!selected && Ui.KnownModelMark(ModelName(a)) != null ? 22 : 0, 3, 0, 0);
+        label.Children.Add(note);
+        var score = Score(run);
+        var row = Line(run.Attempt.Sent, selected ? icon : null, label, score, reason, compact, run, open);
+        AutomationProperties.SetName(row,
+            $"{LocalTime(a.Sent)} · {title} · {ModelLabel(ModelName(a), a.Effort)} · {a.NormalizedSkills} · {score} · {usage} · {reason}");
         return row;
     }
 
-    private static TextBlock NumberCell(string label, bool muted = false)
+    internal static Button Project(JournalEntry entry, bool own, bool compact, Action open)
     {
-        var text = Text(label, muted);
-        text.TextAlignment = TextAlignment.Right;
-        return text;
+        var project = entry.ProjectInfo;
+        var title = string.IsNullOrWhiteSpace(project?.Project) ? entry.Name : project.Project;
+        var status = project switch
+        {
+            { AwaitingReview: true } => "Revisar copias",
+            null or { Status: "Finalizado" } => "Ver copias",
+            _ => project.Status
+        };
+        var prompt = entry.Name.StartsWith(title + " · ", StringComparison.OrdinalIgnoreCase) ? entry.Name[(title.Length + 3)..] : "";
+        var summary = project == null ? entry.Summary : string.IsNullOrEmpty(prompt)
+            ? CountLabel(project.Proposals, "copia") : $"{prompt} · {CountLabel(project.Proposals, "copia")}";
+        var label = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+        label.Children.Add(Text(title, strong: true));
+        if (summary.Length > 0)
+        {
+            var caption = Text(summary, 12, "TextMuted");
+            caption.TextWrapping = TextWrapping.NoWrap;
+            caption.TextTrimming = TextTrimming.CharacterEllipsis;
+            caption.Margin = new Thickness(0, 3, 0, 0);
+            label.Children.Add(caption);
+        }
+        if (own && entry.Candidates.Count > 0)
+        {
+            var configurations = new WrapPanel { Margin = new Thickness(0, 4, 0, 0) };
+            foreach (var variant in entry.Candidates.Take(2))
+                configurations.Children.Add(new ModelMetadata { Model = variant.Model, Effort = variant.Effort, Margin = new Thickness(0, 0, 12, 0) });
+            if (entry.Candidates.Count > 2) configurations.Children.Add(Text($"+{entry.Candidates.Count - 2}", 12, "TextMuted"));
+            label.Children.Add(configurations);
+        }
+        var row = Line(entry.Created, "IconFolderGeo", label, status, "Proyecto", compact, entry, open);
+        AutomationProperties.SetName(row, $"{entry.Name} · {entry.Metadata}");
+        return row;
     }
 
-    private static TextBlock Text(string label, bool muted = false, double size = 13, bool strong = false)
+    private static Button Line(DateTimeOffset date, string? icon, StackPanel label, string result, string status,
+        bool compact, object tag, Action open)
     {
-        var text = new TextBlock
+        var local = date.ToLocalTime();
+        var day = (DateTime.Today - local.Date).Days switch
         {
-            Text = label, TextTrimming = TextTrimming.CharacterEllipsis, VerticalAlignment = VerticalAlignment.Center,
-            FontSize = muted ? 12 : size, FontWeight = strong ? FontWeights.SemiBold : FontWeights.Normal,
-            Margin = new Thickness(0, 0, 6, 0)
+            0 => "Hoy", 1 => "Ayer", _ => local.ToString(local.Year == DateTime.Today.Year ? "d MMM" : "dd/MM/yy", Locale)
         };
-        text.SetResourceReference(TextBlock.ForegroundProperty, muted ? "TextMuted" : "TextPrimary");
-        return text;
+        var line = new DockPanel();
+        line.Children.Add(new StackPanel
+        {
+            Width = compact ? 65 : 76, VerticalAlignment = VerticalAlignment.Center,
+            Children = { Text(day, 12, "TextMuted"), Text(local.ToString("HH:mm", Locale), 12, "TextMuted") }
+        });
+        var arrow = Ui.Icon("IconChevronRightGeo", "TextMuted", 13, new Thickness(8, 0, 0, 0));
+        DockPanel.SetDock(arrow, Dock.Right);
+        line.Children.Add(arrow);
+        var scores = new StackPanel
+        {
+            Orientation = compact ? Orientation.Vertical : Orientation.Horizontal,
+            VerticalAlignment = VerticalAlignment.Center
+        };
+        var score = Text(result, 13, tag is JournalEntry ? "AccentPrimary" : "TextPrimary", true);
+        score.Width = compact ? 108 : 124;
+        score.TextAlignment = TextAlignment.Right;
+        scores.Children.Add(score);
+        var meaning = new StackPanel
+        {
+            HorizontalAlignment = HorizontalAlignment.Right, Orientation = Orientation.Horizontal
+        };
+        if (status == "En el ranking")
+            meaning.Children.Add(Ui.Icon("IconCheckGeo", "AccentSuccess", 13, new Thickness(0, 0, 5, 0)));
+        meaning.Children.Add(Text(status, 12, status switch
+        {
+            "En el ranking" => "AccentSuccess", "Proyecto" when result == "Revisar copias" => "AccentAmber",
+            _ => "TextMuted"
+        }));
+        scores.Children.Add(new Border { Child = meaning, Width = compact ? 108 : 132 });
+        DockPanel.SetDock(scores, Dock.Right);
+        line.Children.Add(scores);
+        if (icon != null && !compact) line.Children.Add(Ui.Icon(icon, "TextMuted", 15, new Thickness(0, 0, 8, 0)));
+        label.Margin = new Thickness(0, 0, 8, 0);
+        line.Children.Add(label);
+        return RowButton(line, tag, open);
     }
 }

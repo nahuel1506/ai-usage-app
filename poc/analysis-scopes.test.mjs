@@ -78,6 +78,48 @@ test('la tendencia de 24 h conserva las llamadas de la primera hora parcial', ()
   assert.equal(period.series[0].requests, 1);
 });
 
+test('Mi plan usa el último envío del grupo sin exponer texto ni suplantar una llamada sin tarifa', () => {
+  const h = history([
+    ['b', 3, 'Gemini 4 Neon', 140], ['a', 2, 'gpt-6.2-sol', 7200],
+    ['c', 1, 'Gemini 4 Neon', 215], ['c', 0.1, 'Gemini 4 Neon', 220000, 'other'],
+  ]);
+  const fetch = () => analyticsSummary(h, until, 'antigravity', [], { provider:'antigravity' },
+    undefined, { desktopLean: true }).plan;
+  h.turns.get('t2').messages = new Map([[1, { time: until - hour - 800, preview: 'texto privado' }]]);
+  const report = fetch();
+  assert.equal(report.through, new Date(until).toISOString());
+  assert.equal(report.latest.gemini.at, new Date(until - hour - 800).toISOString());
+  assert.equal(report.latest.claude_gpt.at, new Date(until - 2 * hour - 800).toISOString());
+  assert.ok(report.latest.gemini.usd > 0 && report.latest.claude_gpt.usd > 0);
+  assert.equal(JSON.stringify(report).includes('texto privado'), false);
+  h.requests.set('incomplete', { ...h.requests.get(2), usage: {} });
+  assert.equal(fetch().latest.gemini.usd, null);
+  assert.equal(fetch().latest.claude_gpt.usd, report.latest.claude_gpt.usd);
+  const empty = history([['c', 24 * 31, 'gpt-6.2-sol', 120]]);
+  assert.deepEqual(analyticsSummary(empty, until).plan.latest, {});
+});
+
+test('Mi plan vincula el precio del prompt completo a las lecturas aisladas del plan vigente', () => {
+  const h = history([['b', 28, 'gpt-6.2-sol', 150000], ['a', 1, 'gpt-6.2-sol', 450]]);
+  h.snapshots = [28, 1].flatMap(age => [300, 10080].flatMap(minutes => [-1000, 1000].map((offset, i) => ({
+    pool: 'codex', minutes, time: until - age * hour + offset, resetsAt: new Date(until - (age - 3) * hour).toISOString(),
+    source: 'app-server', scope: 'same', plan: age === 1 ? 'plus' : 'free', usedPercent: 2 + i * (minutes === 300 ? 3 : 1),
+  }))));
+  const plan = analyticsSummary(h, until, 'codex', [], undefined, undefined, { desktopLean: true }).plan;
+  assert.equal(plan.readings.length, 2);
+  for (const row of plan.readings) {
+    assert.equal(row.pool, 'codex');
+    assert.equal(row.samples, 1);
+    assert.equal(row.plan, 'plus');
+    assert.equal(row.points, row.minutes === 300 ? 3 : 1);
+    assert.equal(row.usd, plan.latest.codex.usd);
+  }
+  h.requests.set('incomplete', { ...h.requests.get(1), usage: {} });
+  const incomplete = analyticsSummary(h, until).plan;
+  assert.equal(incomplete.latest.codex.usd, null);
+  assert.deepEqual(incomplete.readings, []);
+});
+
 test('el informe de escritorio conserva los agregados activos y omite el análisis retirado', () => {
   const h = history([['a', 1, 'gpt-6.2-sol', 450], ['b', 28, 'gpt-6.2-sol', 360]]);
   h.snapshots = [300, 10080].flatMap(minutes => [-1000, 1000].map((offset, i) => ({

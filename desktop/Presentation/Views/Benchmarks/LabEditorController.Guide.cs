@@ -7,6 +7,7 @@ namespace QuotaLab.Presentation.Views.Benchmarks;
 internal sealed partial class LabEditorController
 {
     private string suggestedName = "";
+    private bool dockerForTests;
     private const string HiddenPathError = "El comando se ejecuta desde /lab. Indicá _hidden_eval o un archivo de esa carpeta para evaluar las pruebas ocultas.";
     [GeneratedRegex("""(?:^|[\s='"])(?:\./|/lab/)?_hidden_eval(?=$|[/\s'"])""")]
     private static partial Regex HiddenPath();
@@ -42,18 +43,42 @@ internal sealed partial class LabEditorController
         view.Prompt.TextChanged += (_, _) => SuggestName();
         view.BasePicker.SelectionChanged += (_, _) => { UpdateSummary(); InspectSource(); };
         view.InspectAgain.Click += (_, _) => InspectSource(force: true);
-        view.Tests.TextChanged += (_, _) => ShowSuggestion(view.SuggestTests, view.Tests, inspection?.SuggestedTests);
+        view.Tests.TextChanged += (_, _) =>
+        {
+            ShowSuggestion(view.SuggestTests, view.Tests, inspection?.SuggestedTests);
+            view.StartButton.IsEnabled = CanStart;
+        };
         view.Preview.TextChanged += (_, _) => ShowSuggestion(view.SuggestPreview, view.Preview, inspection?.SuggestedPreview);
         view.DockerImage.TextChanged += (_, _) => ShowSuggestion(view.SuggestImage, view.DockerImage, inspection?.SuggestedImage);
         view.SuggestTests.Click += (_, _) => ApplySuggestion(view.Tests, inspection?.SuggestedTests);
         view.SuggestPreview.Click += (_, _) => ApplySuggestion(view.Preview, inspection?.SuggestedPreview);
         view.SuggestImage.Click += (_, _) => ApplySuggestion(view.DockerImage, inspection?.SuggestedImage);
-        view.Delivery.SelectionChanged += (_, _) => { UpdateSummary(); DisplayInspection(); };
+        view.Delivery.SelectionChanged += (_, _) =>
+        {
+            if (ReviewOnly) view.ManualEvaluation.IsChecked = true;
+            UpdateSummary();
+            DisplayInspection();
+        };
         view.Category.SelectionChanged += (_, _) => UpdateSummary();
         view.Protocol.SelectionChanged += (_, _) => UpdateSummary();
         view.HiddenCommand.TextChanged += (_, _) => RefreshHiddenValidation();
         view.SourceBox.TextChanged += (_, _) => { UpdateSummary(); CheckEnvironment(); };
-        foreach (var option in new[] { view.ProjectTests, view.Hidden, view.Timed, view.Blind, view.UseCriteria, view.Interactive })
+        view.ProjectTests.Checked += (_, _) =>
+        {
+            dockerForTests = !UseDockerMode;
+            view.UseDocker.IsChecked = true;
+            UpdateSummary();
+        };
+        view.ManualEvaluation.Checked += (_, _) =>
+        {
+            // Keep an explicitly configured container or other checks in the advanced settings.
+            if (dockerForTests && !Session && view.Hidden.IsChecked != true && view.Timed.IsChecked != true &&
+                view.Interactive.IsChecked != true && view.Npm.IsChecked != true && string.IsNullOrWhiteSpace(view.Setup.Text))
+                view.UseDocker.IsChecked = false;
+            dockerForTests = false;
+            UpdateSummary();
+        };
+        foreach (var option in new[] { view.Hidden, view.Timed, view.Blind, view.UseCriteria, view.Interactive })
         {
             option.Checked += (_, _) => UpdateSummary();
             option.Unchecked += (_, _) => UpdateSummary();
@@ -114,17 +139,22 @@ internal sealed partial class LabEditorController
     {
         RefreshHiddenValidation();
         var source = view.SourceBox.Text.Trim();
-        view.ProjectButton.Content = source.Length == 0 ? "Elegir carpeta" : "Cambiar";
-        var copies = participants.Count == 1 ? "1 copia independiente" : $"{participants.Count} copias independientes";
-        var runtimeTag = UseDockerMode ? "Docker" : "Prueba local";
-        view.SummaryCount.Text = participants.Count switch
+        view.ProjectButton.Content = source.Length == 0 ? "Elegir carpeta" : "Cambiar carpeta";
+        view.ProjectNameLabel.Text = source.Length == 0 ? "Proyecto" : ProjectName(source);
+        view.SourceBox.Visibility = source.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        var count = participants.Count;
+        view.SummaryRuns.Text = count switch
         {
-            0 when ready && !loading => "Agregá un modelo para iniciar la prueba.",
+            0 when ready && !loading => "Elegí un modelo y un esfuerzo.",
             0 => "",
-            _ => source.Length == 0
-                ? $"{copies} · {runtimeTag}"
-                : $"{copies} de {ProjectName(source)} · {runtimeTag}",
+            1 => "1 corrida",
+            _ => $"{count} corridas"
         };
+        var delivery = ReviewOnly ? (count == 1 ? "1 informe" : $"{count} informes")
+            : count == 1 ? "1 copia" : $"{count} copias";
+        view.SummaryCount.Text = count == 0 ? "" : $"{delivery} · Original intacto" + (UseDockerMode ? " · Docker" : "");
+        view.EvaluationMode.Visibility = ReviewOnly ? Visibility.Collapsed : Visibility.Visible;
+        view.ReportHint.Visibility = ReviewOnly ? Visibility.Visible : Visibility.Collapsed;
         var issue = CandidateError;
         if (view.CandidateWarning.Text.Length > 0 && view.Message.Text == view.CandidateWarning.Text && view.Message.Text != issue)
             ShowMessage();

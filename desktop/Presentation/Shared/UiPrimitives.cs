@@ -1,11 +1,8 @@
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
-using System.Windows.Shapes;
-using QuotaLab.Core.Json;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
 using static QuotaLab.Core.Formatting.Formatters;
@@ -41,6 +38,11 @@ internal static class Ui
     public static Geometry? GetHeaderIcon(DependencyObject obj) => (Geometry?)obj.GetValue(HeaderIconProperty);
     public static void SetHeaderIcon(DependencyObject obj, Geometry? value) => obj.SetValue(HeaderIconProperty, value);
 
+    // A deferred template can be loaded under a different XAML namespace prefix.
+    // Resolve the attached property once by identity, independent of which view opens first.
+    public static PropertyPath HeaderIconPath { get; } = new(HeaderIconProperty);
+    public static PropertyPath ColumnHeaderIconPath { get; } = new("Column.(0)", HeaderIconProperty);
+
     public static readonly DependencyProperty BrandMarkKeyProperty = DependencyProperty.RegisterAttached(
         "BrandMarkKey", typeof(string), typeof(Ui), new PropertyMetadata(null, (target, args) =>
         {
@@ -60,13 +62,16 @@ internal static class Ui
         _ => "OpenAiModelMark",
     };
 
-    internal static string ModelMarkKey(string model, ProviderKind fallbackProvider) => ResolveModelFamily(model) switch
+    internal static string? KnownModelMark(string model) => model.Contains(',') ? null : ModelFamilies.Identify(model) switch
     {
-        "openai" => "OpenAiModelMark",
-        "claude" => "ClaudeModelMark",
-        "gemini" or "orchestrator" => "GeminiModelMark",
-        _ => ProviderMarkKey(fallbackProvider),
+        ModelFamily.OpenAI => "OpenAiModelMark",
+        ModelFamily.Claude => "ClaudeModelMark",
+        ModelFamily.Gemini or ModelFamily.Orchestrator => "GeminiModelMark",
+        _ => null,
     };
+
+    internal static string ModelMarkKey(string model, ProviderKind fallbackProvider) =>
+        KnownModelMark(model) ?? ProviderMarkKey(fallbackProvider);
 
     internal static Brush Theme(string key) => (Brush)Application.Current.Resources[key];
     internal static SolidColorBrush ThemeSolid(string key) => (SolidColorBrush)Application.Current.Resources[key];
@@ -137,6 +142,19 @@ internal static class Ui
         > 0 => "↓ " + Percent(value),
         _ => Percent(value),
     };
+
+    internal static DockPanel WithTimer(UIElement label) => new()
+    {
+        VerticalAlignment = VerticalAlignment.Center,
+        Children = { Icon("IconTimerGeo", "AccentSecondary", 14, new Thickness(0, 0, 5, 0)), label },
+    };
+
+    internal static Viewbox Icon(string geoKey, string colorKey, double size = 12.5, Thickness? margin = null, double thickness = 1.55)
+    {
+        var icon = Icon(geoKey, Theme(colorKey), size, margin, thickness);
+        ((System.Windows.Shapes.Path)icon.Child).SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty, colorKey);
+        return icon;
+    }
 
     internal static Viewbox Icon(string geoKey, Brush stroke, double size = 12.5, Thickness? margin = null, double thickness = 1.55)
     {
@@ -216,6 +234,7 @@ internal static class Ui
     {
         "gemini" => "Gemini",
         "claude_gpt" => "Claude/GPT",
+        ProviderKindExtensions.UnknownPool => "Grupo sin identificar",
         "codex" => "Codex",
         _ => string.IsNullOrEmpty(pool) ? "Codex" : pool,
     };
@@ -231,28 +250,6 @@ internal static class Ui
         { Status: "combined" } => "Combinado",
         _ => "—",
     };
-
-    private static readonly System.Text.RegularExpressions.Regex SafeModelIdPattern =
-        new(@"^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,79}$", System.Text.RegularExpressions.RegexOptions.Compiled);
-
-    internal static bool IsSafeModelId(string? id) =>
-        id is not null && SafeModelIdPattern.IsMatch(id);
-
-    internal static BenchmarkModelOption[] ParseModelCatalog(System.Text.Json.JsonElement root) =>
-        root.Rows("models")
-            .Select(m =>
-            {
-                var id = m.Text("id") ?? "";
-                var efforts = m.Rows("efforts")
-                    .Where(e => IsSafeModelId(e.Text("variant")))
-                    .Select(e => new BenchmarkEffortOption(
-                        e.Text("id") ?? "default",
-                        e.Text("variant")!))
-                    .ToArray();
-                return new BenchmarkModelOption(id, m.Text("label") ?? id, m.Text("pool"), efforts);
-            })
-            .Where(o => IsSafeModelId(o.Id) && o.Efforts.Length > 0)
-            .ToArray();
 
     internal static bool IsTimeoutRun(BenchmarkRun run) =>
         string.Equals(run.RunStatus, "Tiempo agotado", StringComparison.OrdinalIgnoreCase)
@@ -367,26 +364,10 @@ internal static class Ui
 
 public static class SemanticCellBrush
 {
-    public static readonly System.Windows.Data.IValueConverter Delta = new DeltaBrushConverter();
     public static readonly System.Windows.Data.IValueConverter Verdict = new VerdictBrushConverter();
 
     private static Brush Lookup(string key) =>
         Application.Current.TryFindResource(key) as Brush ?? Brushes.Gray;
-
-    private sealed class DeltaBrushConverter : System.Windows.Data.IValueConverter
-    {
-        public object Convert(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture)
-        {
-            var text = (value as string)?.Trim() ?? "";
-            if (text.Length == 0 || text == "—" || text == "0 pp" || text == "0 %") return Lookup("TextMuted");
-            if (text.StartsWith('+')) return Lookup("AccentSuccess");
-            if (text.StartsWith('-') || text.StartsWith('−')) return Lookup("AccentDanger");
-            return Lookup("AccentPrimary");
-        }
-
-        public object ConvertBack(object? value, Type targetType, object? parameter, System.Globalization.CultureInfo culture) =>
-            System.Windows.Data.Binding.DoNothing;
-    }
 
     private sealed class VerdictBrushConverter : System.Windows.Data.IValueConverter
     {

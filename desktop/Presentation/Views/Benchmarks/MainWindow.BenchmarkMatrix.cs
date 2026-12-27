@@ -1,12 +1,10 @@
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Automation;
 using System.Windows.Media;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Presentation.Shared;
 using QuotaLab.Presentation.Views.Benchmarks;
-using static QuotaLab.Core.Formatting.Formatters;
 
 namespace QuotaLab;
 
@@ -190,9 +188,7 @@ public partial class MainWindow
 
     private void PrepareMissingCell(BenchmarkMatrix.TaskKey task, LeaderboardEntry column)
     {
-        var candidate = column.Runs[0].Attempt;
-        var variant = BenchmarkMatrix.Variant(column);
-        PrepareMatrixRun(task.Name, candidate.Provider, variant.Length > 0 ? variant : candidate.Model, candidate.Effort, candidate.SkillsHash);
+        PrepareHistoricConfiguration(column.Runs[0], [task.Name]);
     }
 
     private void OpenMatrixConfiguration(LeaderboardEntry entry)

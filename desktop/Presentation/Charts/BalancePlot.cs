@@ -1,4 +1,5 @@
 using System.Windows;
+using System.Windows.Automation.Peers;
 using System.Windows.Input;
 using System.Windows.Media;
 using QuotaLab.Core.Models;
@@ -15,9 +16,12 @@ public sealed class BalancePlot : FrameworkElement
     internal int Selected { get; set; } = -1;
     internal int Minutes { get; set; }
     internal DateTimeOffset End { get; set; }
+    internal bool ShowResets { get; set; }
     internal Action<int>? Pick { get; set; }
     internal Action? Open { get; set; }
-    private const double Left = 38, Right = 9, Top = 20, Bottom = 24;
+    private const double Left = 48, Right = 4, Top = 20, Bottom = 28;
+
+    protected override AutomationPeer OnCreateAutomationPeer() => new FrameworkElementAutomationPeer(this);
 
     protected override void OnRender(DrawingContext dc)
     {
@@ -31,29 +35,50 @@ public sealed class BalancePlot : FrameworkElement
         Brush Color(string key) => (Brush)FindResource(key);
         var muted = Color("TextMuted");
         var grid = new Pen(Color("BorderSubtle"), 1);
-        var accent = Color("AccentPrimary");
-        var line = new Pen(accent, 1.6);
+        var accent = Color(Minutes == 300 ? "AccentPrimary" : "AccentSecondary");
         var face = new Typeface(System.Windows.Documents.TextElement.GetFontFamily(this), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
         var dpi = VisualTreeHelper.GetDpi(this).PixelsPerDip;
-        void Label(string text, double x, double y, double alignment = 0)
+        void Label(string text, double x, double y, double alignment = 0, double fontSize = 11)
         {
-            var label = new FormattedText(text, Locale, FlowDirection.LeftToRight, face, 10.5, muted, dpi);
+            var label = new FormattedText(text, Locale, FlowDirection.LeftToRight, face, fontSize, muted, dpi);
             dc.DrawText(label, new Point(Math.Clamp(x - label.Width * alignment, 0, Math.Max(0, ActualWidth - label.Width)), y));
         }
         foreach (var level in new[] { 100, 50, 0 })
         {
-            dc.DrawLine(grid, new Point(Left, Y(level)), new Point(Left + width, Y(level)));
-            Label(level + " %", Left - 5, Y(level) - 7, 1);
+            dc.DrawRectangle(grid.Brush, null, new Rect(Left, Y(level), width, 1));
+            Label(level + " %", Left - 12, Y(level) - 8, 1);
         }
         for (int i = 0; i < 3; i++)
         {
             var at = start.AddMinutes(i * Minutes / 2.0);
-            Label(at.ToLocalTime().ToString(Minutes == 300 ? "HH:mm" : "d MMM", Locale),
-                X(at), Y(0) + 6, i / 2.0);
+            var local = at.ToLocalTime();
+            var stamp = Minutes == 300 ? local.ToString("HH:mm", Locale) : local.ToString("d MMM", Locale).TrimEnd('.') + ".";
+            Label(stamp, X(at), Y(0) + 11, i / 2.0, 11.5);
         }
 
         // A reset marker uses a reported deadline actually crossed between two observations.
         double lastMarker = -100;
+        void MarkReset(DateTimeOffset reset)
+        {
+            if (X(reset) - lastMarker <= 68) return;
+            lastMarker = X(reset);
+            dc.DrawLine(grid, new Point(lastMarker, Top - 3), new Point(lastMarker, Y(0)));
+            Label("Reinicio", lastMarker, 1, .5);
+        }
+        DrawReadings(dc, Points, X, Y, accent, ShowResets ? MarkReset : null);
+        if (Selected >= 0 && Selected < Points.Count)
+        {
+            var point = Points[Selected];
+            dc.DrawEllipse(accent, null, new Point(X(point.At), Y(point.Value)), 4, 4);
+        }
+    }
+
+    internal static void DrawReadings(DrawingContext dc, IReadOnlyList<BalancePoint> points,
+        Func<DateTimeOffset, double> X, Func<double, double> Y, Brush accent, Action<DateTimeOffset>? markReset = null)
+    {
+        var line = new Pen(accent, 2.5) { LineJoin = PenLineJoin.Round };
+        var area = accent.Clone();
+        area.Opacity = .055;
         var path = new StreamGeometry();
         var dots = new StreamGeometry();
         using (var strokes = path.Open())
@@ -61,24 +86,29 @@ public sealed class BalancePlot : FrameworkElement
         {
             double lastDot = -10;
             BalancePoint? previous = null;
-            foreach (var point in Points)
+            for (int i = 0; i < points.Count; i++)
             {
+                var point = points[i];
                 var pos = new Point(X(point.At), Y(point.Value));
+                bool nextConnected = i + 1 < points.Count && points[i + 1].Connected;
                 if (point.Connected && previous is { } prior)
                 {
-                    strokes.LineTo(new Point(pos.X, Y(prior.Value)), true, false);
+                    // Keep all readings selectable but draw flat runs as a single segment.
+                    if (prior.Value != point.Value || !nextConnected)
+                        strokes.LineTo(new Point(pos.X, Y(prior.Value)), true, false);
                     if (prior.Value != point.Value) strokes.LineTo(pos, true, false);
                 }
-                else strokes.BeginFigure(pos, false, false);
-                if (previous is { Reset: { } reset } before && before.At < reset && reset <= point.At &&
-                    point.Reset > reset && X(reset) - lastMarker > 68)
+                else
                 {
-                    lastMarker = X(reset);
-                    dc.DrawLine(grid, new Point(lastMarker, Top - 3), new Point(lastMarker, Y(0)));
-                    Label("Reinicio", lastMarker, 1, .5);
+                    // Each run has its own baseline. Never shade an interval without observations.
+                    strokes.BeginFigure(new Point(pos.X, Y(0)), true, false);
+                    strokes.LineTo(pos, false, false);
                 }
-                // Coalesce dots at screen resolution, retaining every reading for selection.
-                if (pos.X - lastDot >= 3 || previous?.Value != point.Value && pos.X - lastDot >= 1)
+                if (!nextConnected) strokes.LineTo(new Point(pos.X, Y(0)), false, false);
+                if (markReset is not null && previous is { Reset: { } reset } before && before.At < reset &&
+                    reset <= point.At && point.Reset > reset) markReset(reset);
+                // Retain isolated observations without adding a dot to every connected step.
+                if (!point.Connected && !nextConnected && (pos.X - lastDot >= 3 || previous?.Value != point.Value))
                 {
                     marks.BeginFigure(new Point(pos.X - .6, pos.Y), false, false);
                     marks.LineTo(new Point(pos.X + .6, pos.Y), true, false);
@@ -89,13 +119,8 @@ public sealed class BalancePlot : FrameworkElement
         }
         path.Freeze();
         dots.Freeze();
-        dc.DrawGeometry(null, line, path);
+        dc.DrawGeometry(area, line, path);
         dc.DrawGeometry(null, new Pen(accent, 3) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round }, dots);
-        if (Selected >= 0 && Selected < Points.Count)
-        {
-            var point = Points[Selected];
-            dc.DrawEllipse(Color("BgSurface"), line, new Point(X(point.At), Y(point.Value)), 3.7, 3.7);
-        }
     }
 
     protected override void OnMouseLeftButtonDown(MouseButtonEventArgs e)

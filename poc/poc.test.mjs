@@ -10,13 +10,13 @@ import { prepareProjectIndex, projectPath, sessionProject } from './shared/proje
 import { withDesktopMembership } from './providers/codex/project-membership.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { recordedQuotaPoints, readQuotaRecordings, recordingScope } from './shared/quota-recordings.mjs';
-import { parseAccountUsage, parseRateLimitMeta, windowsFrom } from './providers/codex/app-server.mjs';
+import { parseAccountUsage, parseCodexModels, parseRateLimitMeta, windowsFrom } from './providers/codex/app-server.mjs';
 import { analyticsSummary, changesBetween, interactionDetail, interactionSummary, prepareQuotaReport, reconcile, requestSummary, summarizeAccountUsage } from './analytics/report.mjs';
 import { createMonitorLifecycle } from './shared/collector-runtime.mjs';
 import { MonitorCadence, MonitorStream } from './shared/monitor-stream.mjs';
 import { recentHistory, summarizeRollout } from './providers/codex/rollouts.mjs';
 import { promptQuotaProfile } from './analytics/quota-explorer.mjs';
-import { interactionQuota, liveQuotaPoints, quotaObservations } from './analytics/interaction-quota.mjs';
+import { interactionQuota, liveQuotaPoints, quotaObservations, quotaWindowHistory } from './analytics/interaction-quota.mjs';
 
 const at = seconds => new Date(Date.UTC(2026, 0, 1) + seconds * 1000).toISOString();
 const row = (usedPercent, resetsAt = at(60)) => ({ pool: 'codex', minutes: 300, usedPercent, resetsAt });
@@ -244,6 +244,24 @@ test('la mediana por turno usa bajas aisladas, incluidos ceros, sin promediar gr
     assert.equal(scope.byModelEffort.find(row => row.turns === 2).median5hDropPp, 1);
     assert.equal(scope.byModelEffort.find(row => row.effort === 'high').median5hDropPp, 80);
   }
+});
+
+test('el reparto preserva el orden y atribuye un turno a cada ventana que toca en el reinicio', () => {
+  const time = seconds => Date.parse(at(seconds));
+  const snapshots = [
+    sample(60, row(6, at(18000))),
+    sample(18060, row(1, at(36000))),
+    sample(18060, { ...row(9, at(604800)), minutes: 10080 }),
+  ];
+  const series = quotaObservations(emptyHistory, liveQuotaPoints(snapshots, 'test-account'), time(18100));
+  const turns = [
+    ['nuevo', 18000, 18010], ['cruza', 17990, 18010], ['anterior', 300, 350],
+    ['justo', 17999, 18000], ['fuera', 36000, 36005],
+  ].map(([reference, start, end]) => ({ reference, firstRequest: time(start), lastRequest: time(end) }));
+  const windows = quotaWindowHistory(series, turns, emptyHistory, time(18100)).filter(w => w.minutes === 300);
+  const expected = [['nuevo', 'cruza', 'justo'], ['cruza', 'anterior', 'justo']];
+  assert.deepEqual(windows.map(w => w.records.map(r => r.reference)), expected);
+  assert.deepEqual(windows.map(w => w.weekly.flatMap(week => week.records.map(r => r.reference))), expected);
 });
 
 test('el período conserva el pico aunque haya más de 32 ventanas de 5 h', () => {
@@ -495,6 +513,13 @@ test('ignora sondeos ociosos al 0 % de Codex y arma jerarquía semana → 5 h �
   assert.equal(b5.projects[0].chats[0].items[0].preview, 'Implementar OAuth');
   assert.equal(b5.projects[0].chats[0].items[0].drop5h, 40);
   assert.equal(b5.projects[0].chats[0].items[0].dropWeek, 8);
+
+  const removed = { ...history, projects: [{ ...history.projects[0], folderMissing: true }] };
+  const updated = analyticsSummary(removed, ts(200)).periods['24h'].quotaHierarchy[0];
+  const prior = updated.blocks5h.find(b => b.usedPct === 45).projects[0];
+  assert.equal(prior.project, 'Proyecto Alpha · carpeta ausente');
+  assert.equal(prior.projectReference, 'proj-a');
+  assert.deepEqual(prior.chats, b5.projects[0].chats);
 });
 
 test('plan solo semanal (sin ventana de 5 h) arma jerarquía semanal directa con proyectos, chats y prompts', () => {
@@ -700,6 +725,24 @@ test('reconciliación exige cuenta, pool, duración y reinicio en común', () =>
   assert.equal(reconcile(sample(4, row(4)).sample, { snapshots })[0].historical, null);
 });
 
+test('reconciliación preserva el primer empate y excluye lecturas futuras o con otro reinicio', () => {
+  const capture = (time, used, reset = 60) => ({ ...row(used, at(reset)), scope: 'same', time: Date.parse(at(time)) });
+  const snapshots = [capture(12, 87), capture(7, 8), capture(5, 4), capture(7, 22), capture(8, 31, 120)];
+  const current = { observedAt: at(10), windows: [row(14), row(38, at(120)), row(16, at(9))] };
+  const result = reconcile(current, { snapshots });
+  assert.deepEqual(result.map(item => item.historical?.differencePp), [6, 7, undefined]);
+  assert.equal(result[0].historical.observedAt, at(7));
+});
+
+test('al deduplicar pesan la fuente, la hora y el plan sin esconder lecturas contradictorias', () => {
+  const capture = (t, used, plan = 'plan', source = 'rollout') =>
+    ({ ...row(used), source, scope: 'same', time: Date.parse(at(t)), plan });
+  const reads = [capture(5, 24), capture(3, 24), capture(5, 21), capture(5, 24, 'nuevo'), capture(5, 24)];
+  const official = capture(5, 24, 'plan', 'app-server');
+  const series = quotaObservations({ snapshots: reads }, [official], Date.parse(at(5)));
+  assert.deepEqual(series.get(300), [reads[1], official, reads[2], reads[3]]);
+});
+
 test('aumento simultáneo queda sin asignar incluso si hay un candidato identificable', () => {
   const turns = new Map([
     ['a', { key: 'a', scope: 'same', started: Date.parse(at(3)), ended: null }],
@@ -717,6 +760,66 @@ test('reinicio, retroceso y cambios de cuenta no generan consumo', () => {
     assert.equal(changesBetween(previous, current, emptyHistory)[0].status, 'discontinuity');
   }
   assert.deepEqual(changesBetween(previous, sample(20, row(8), 'another-account'), emptyHistory), []);
+});
+
+test('catálogo de Codex con esfuerzos, filas repetidas y modelos sin esfuerzo', () => {
+  const models = parseCodexModels([
+    { model: 'gpt-nuevo', displayName: 'GPT Nuevo', supportedReasoningEfforts: ['low', { reasoningEffort: 'high' }, null] },
+    { model: 'gpt-nuevo', supportedReasoningEfforts: ['high', 'ultra'] },
+    { model: 'gpt-simple', displayName: '  ' },
+    { id: 'gpt-alterno', defaultReasoningEffort: 'medium' },
+    { model: 'gpt-oculto', hidden: true }, { model: 'fallo de lectura' }, null,
+  ]);
+  assert.deepEqual(models.map(m => [m.id, m.label, m.efforts.map(e => e.id)]), [
+    ['gpt-nuevo', 'GPT Nuevo', ['low', 'high', 'ultra']],
+    ['gpt-simple', 'gpt-simple', ['default']],
+    ['gpt-alterno', 'gpt-alterno', ['medium']],
+  ]);
+  assert.ok(models.every(m => m.efforts.every(e => e.variant === m.id)));
+  assert.throws(() => parseCodexModels([{ model: 'incorrecto /' }]), /catálogo/i);
+  assert.deepEqual(parseCodexModels([{ model: 'gpt-oculto', hidden: true }]), []);
+});
+
+test('Codex conserva el modo persistente de Astra en llamadas e historial sin extenderlo a otros turnos', () => {
+  const line = (type, seconds, payload) => JSON.stringify({ type, timestamp: at(seconds), payload });
+  const meta = line('session_meta', 0, { id: 'thread-a', creator_account_id: 'account-a' });
+  const model = 'gpt-6.3-astra';
+  const request = (turn_id, seconds) => line('token_usage_record', seconds, {
+    turn_id, model, response_id: String(seconds), usage: { input_tokens: 12, output_tokens: 3 },
+  });
+  const history = summarizeRollout([meta], [
+    line('turn_context', 1, { turn_id: 'a', model, effort: 'persistent' }), request('a', 2),
+    line('turn_context', 3, { turn_id: 'b', model, effort: 'high' }), request('b', 4),
+    line('turn_context', 5, { turn_id: 'c', model, collaboration_mode: {
+      mode: 'default', settings: { reasoning_effort: 'persistent' },
+    } }), request('c', 6),
+    line('turn_context', 7, { turn_id: 'd', model, effort: 'unknown-mode' }), request('d', 8),
+  ], 'account-a', Buffer.alloc(32));
+  assert.deepEqual([...history.requests.values()].map(r => r.effort ?? null), ['persistent', 'high', 'persistent', null]);
+  const { turns } = interactionSummary(history, Date.parse(at(0)), Date.parse(at(9)));
+  assert.deepEqual(turns.map(t => t.reasoningEfforts), [[], ['persistent'], ['high'], ['persistent']]);
+  const onlyResponse = summarizeRollout([meta], [
+    line('token_usage_record', 1, { turn_id: 'e', response_id: 'r', model,
+      reasoning_effort: 'persistent', usage: { input_tokens: 4 } }),
+  ], 'account-a', Buffer.alloc(32));
+  assert.deepEqual(interactionSummary(onlyResponse, 0, Date.parse(at(3))).turns[0].reasoningEfforts, ['persistent']);
+});
+
+test('Codex conserva el contexto vigente después de alternar modelos y prioriza el esfuerzo de la respuesta', () => {
+  const meta = JSON.stringify({ type: 'session_meta', payload: { id: 'tid', creator_account_id: 'a' } });
+  const context = (i, model, effort) => JSON.stringify({ type: 'turn_context', timestamp: at(i),
+    payload: { turn_id: 'a', collaboration_mode: { settings: { model, reasoning_effort: effort, developer_instructions: 'privado' } } } });
+  const request = (i, fields = {}) => JSON.stringify({ type: 'token_usage_record', timestamp: at(i),
+    payload: { turn_id: 'a', response_id: String(i), usage: { input_tokens: 2, output_tokens: 1 }, ...fields } });
+  const history = summarizeRollout([meta], [
+    context(1, 'gpt-futuro', 'high'), request(2), context(3, 'gpt-mini', 'low'), request(4),
+    context(5, 'gpt-futuro', 'high'), request(6), request(7, { model: 'gpt-final', reasoning_effort: 'ultra' }),
+  ], 'a', Buffer.alloc(32));
+  const records = [...history.requests.values()];
+  assert.deepEqual(records.map(r => [r.model, r.effort]), [
+    ['gpt-futuro', 'high'], ['gpt-mini', 'low'], ['gpt-futuro', 'high'], ['gpt-final', 'ultra'],
+  ]);
+  assert.doesNotMatch(JSON.stringify(records), /privado/);
 });
 
 test('Codex usa el modelo de la respuesta aunque cambie respecto al contexto configurado', () => {
@@ -1075,6 +1178,7 @@ test('una pregunta agrupa llamadas propias y delegadas sin convertirlas en otros
   const salt = Buffer.alloc(32);
   const main = summarizeRollout(head('thread-a'), [
     begin(10, 'main', 'main', 'composer'),
+    line('turn_context', 10, { turn_id: 'main', effort: 'persistent' }),
     user(11, 'environments.environment_context', 'harness', 'contexto interno'),
     user(12, 'user.text', 'user', 'Una pregunta real'),
     request(13, 'main', 'main'),
@@ -1086,7 +1190,9 @@ test('una pregunta agrupa llamadas propias y delegadas sin convertirlas en otros
   const childHead = [line('session_meta', 0, { id: 'thread-b', creator_account_id: 'account-a',
     source: { subagent: { thread_spawn: { parent_thread_id: 'thread-a', agent_nickname: 'Fixture Agent' } } } })];
   const child = summarizeRollout(childHead, [
-    begin(14, 'child', 'main', 'agent', 'main'), request(18, 'child', 'main'), end(20, 'child'),
+    begin(14, 'child', 'main', 'agent', 'main'),
+    line('turn_context', 15, { turn_id: 'child', effort: 'high' }),
+    request(18, 'child', 'main'), end(20, 'child'),
   ], 'account-a', salt);
   const unknown = summarizeRollout(head('thread-c'), [
     request(23, 'separate', 'separate'), end(25, 'separate'),
@@ -1105,6 +1211,8 @@ test('una pregunta agrupa llamadas propias y delegadas sin convertirlas en otros
   const selectedSession = [...main.turns.values()][0].session;
   const chat = interactionSummary({ ...history, selectedSession, sessionCatalog: [] }, 0, Date.parse(at(30)), [], true);
   const measured = chat.turns[0];
+  assert.deepEqual(measured.reasoningEfforts, ['persistent']);
+  assert.deepEqual(measured.requests.map(r => r.effort), ['persistent', 'persistent', 'high']);
   assert.deepEqual(measured.activity.map(actor => [actor.label, actor.calls, actor.quota.length]),
     [['Agente principal', 2, 0], ['Fixture Agent', 1, 0]]);
   assert.deepEqual(measured.toolCalls, [{ name: 'shell_command', actor: 'Agente principal', at: at(14) }]);
@@ -1231,6 +1339,29 @@ test('Codex Desktop sigue el proyecto al moverlo y respeta cuenta, host y chats 
   assert.ok(!index.threads.has('foreign'));
   catalog.projects[1].roots = [{ path: 'D:/renamed' }];
   assert.equal(sessionProject(await read(), 'moved').projectReference, ref('moved'));
+  catalog.projects.pop();
+  const withoutProject = await read();
+  assert.equal(sessionProject(withoutProject, 'moved').projectReference, undefined);
+  assert.equal(sessionProject(withoutProject, 'native').projectReference, ref('native'));
+});
+
+test('Codex retira proyectos borrados aunque la lista de chats archivados sea parcial', () => {
+  const salt = Buffer.alloc(32);
+  const first = prepareProjectIndex({
+    projects: [{ id: 'old', name: 'Antes' }],
+    threads: [{ id: 'archived', projectId: 'old', name: 'Anterior' }, { id: 'active', projectId: 'old' }],
+  }, salt);
+  const latest = prepareProjectIndex({
+    projects: [{ id: 'new', name: 'Ahora' }],
+    threads: [{ id: 'active', projectId: 'new' }],
+    partial: true, projectsPartial: false,
+  }, salt, {}, first);
+  assert.deepEqual(latest.projectList.map(p => p.name), ['Ahora']);
+  assert.equal(sessionProject(latest, 'archived').nativeTitle, 'Anterior');
+  assert.equal(sessionProject(latest, 'archived').projectReference, undefined);
+  assert.equal(sessionProject(latest, 'active').projectReference, latest.projects.get('new').reference);
+  const complete = prepareProjectIndex({ projects: [], threads: [] }, salt, {}, latest);
+  assert.equal(complete.threads.size, 0);
 });
 
 test('agrupa por el proyecto de Codex y solo usa una carpeta raíz inequívoca como respaldo', () => {
@@ -1403,6 +1534,37 @@ test('detecta mensajes de usuario sin content_item_metadata, envíos en medio de
   } finally {
     await rm(home, { recursive: true, force: true });
   }
+});
+
+test('Codex revalida carpetas aun con el índice en caché y preserva chats y proyectos sin ruta local', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'codex-folders-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const folder = join(home, 'Proyecto');
+  const missing = join(home, 'borrado');
+  await mkdir(folder);
+  await mkdir(join(home, 'sessions'));
+  await writeFile(join(home, 'sessions', 'rollout-main.jsonl'), JSON.stringify({
+    type: 'session_meta', timestamp: at(1), payload: { id: 'main', source: 'vscode', creator_account_id: 'account' },
+  }) + '\n');
+  const salt = Buffer.alloc(32);
+  const project = (name, ...paths) => ({ id: name, name, roots: paths.map(path => ({ path })) });
+  const projectIndex = prepareProjectIndex({
+    projects: [project('App', folder), project('Vacío', home), project('Fantasma', missing),
+      project('Remoto', missing, 'vscode-remote://host/work'), project('Virtual'), project('Red', '//host/share/path')],
+    threads: [{ id: 'main', projectId: 'App' }],
+  }, salt);
+  const workspace = { cache: new Map(), recentCache: new Map(), headerCache: new Map(), projectIndex };
+  const read = () => recentHistory(home, 'account', salt, false, workspace);
+  const first = await read();
+  assert.deepEqual(first.projects.map(p => p.name), ['App', 'Vacío', 'Remoto', 'Virtual', 'Red']);
+  assert.equal(first.projects[0].folderMissing, undefined);
+  await rmdir(folder);
+  const dormant = interactionSummary(await read(), 0, Date.parse(at(10)), [], true);
+  assert.equal(dormant.projects[0].folderMissing, true);
+  assert.equal(dormant.sessions[0].projectReference, first.projects[0].reference);
+  assert.doesNotMatch(JSON.stringify(dormant), /codex-folders-/);
+  await mkdir(folder);
+  assert.deepEqual((await read()).projects, first.projects);
 });
 
 test('oculta subagentes guardian de Codex del catálogo, recupera chats legacy verificados por thread/list y filtra bloques ambientales', async () => {
@@ -1821,7 +1983,8 @@ test('reparto estimado conserva el saldo entre chats y excluye las estimaciones 
 test('reparto estimado calibra por esfuerzo y valida con lecturas posteriores sin mezclar ventanas', () => {
   const { history, until } = concurrentUsage(10);
   history.snapshots.push(...history.snapshots.slice(-2).map(p => ({ ...p, minutes: 10080, resetsAt: at(604800) })));
-  const { impacts } = prepareQuotaReport(history, until, 'codex', []);
+  const prepared = prepareQuotaReport(history, until, 'codex', []);
+  const { impacts } = prepared;
   const [short, week] = impacts.get('a');
   assert.equal(short.estimate.method, 'calibrated');
   assert.equal(short.estimate.pp, 1);
@@ -1832,6 +1995,18 @@ test('reparto estimado calibra por esfuerzo y valida con lecturas posteriores si
   assert.equal(week.estimate.pp, 1.75);
   assert.equal(week.estimate.validation, 0);
   assert.equal(impacts.get('a0')[0].estimate, undefined);
+  const lean = analyticsSummary(history, until, 'codex', [], undefined, prepared, { desktopLean: true });
+  const period = lean.periods['30d'].quotaHierarchy.find(w => w.hasOfficialWeek);
+  const item = projects => projects.flatMap(p => p.chats.flatMap(c => c.items)).find(i => i.reference === 'a');
+  for (const prompt of [item(period.weeklyProjects), item(period.blocks5h.flatMap(b => b.projects))]) {
+    assert.deepEqual(prompt.estimate5h, short.estimate);
+    assert.deepEqual(prompt.estimateWeek, week.estimate);
+    assert.equal(prompt.estimated5hPp, 1);
+    assert.equal(prompt.estimatedWeekPp, 1.75);
+    assert.ok(prompt.apiCost?.breakdown?.outputUsd > 0);
+    assert.equal(prompt.apiCost.breakdown.inputUsd, 0);
+  }
+  assert.equal(period.through, new Date(until).toISOString());
 });
 
 test('reparto estimado no reutiliza la caída de una lectura para tres turnos con solapamientos distintos', () => {

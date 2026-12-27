@@ -237,6 +237,13 @@ internal static class WindowsDiscovery
         return allowed;
     }
 
+    internal static bool IsUsableCliPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path)) return false;
+        var trimmed = path.Trim();
+        return Path.IsPathFullyQualified(trimmed) && File.Exists(trimmed);
+    }
+
     internal static bool IsElectronAppDir(string? dir)
     {
         if (string.IsNullOrEmpty(dir)) return false;

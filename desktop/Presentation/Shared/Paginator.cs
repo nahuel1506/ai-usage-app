@@ -1,18 +1,12 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Media;
+using System.Windows.Automation;
 using QuotaLab.Core.Models;
 using static QuotaLab.Core.Formatting.Formatters;
 
 namespace QuotaLab.Presentation.Shared;
 
-/// <summary>
-/// Unified, coherent pagination control shared across every tab (Resumen, Chats, Benchmarks):
-/// - Smart numbered page buttons with ellipsis (never 50 buttons, direct jump to first/last/neighbors)
-/// - Optional page-size selector pills (e.g. 15 | 30 | 50) when item count exceeds the smallest page size
-/// - Auto-hides cleanly when everything fits on one page
-/// </summary>
+// Shared by the technical prompt tables and benchmark results.
 internal static class Paginator
 {
     internal static readonly int[] TableSizes = [15, 30, 50];
@@ -59,117 +53,72 @@ internal static class Paginator
 
         if (showSizePicker)
         {
-            var surfaceAlt = Ui.Theme("BgSurfaceAlt");
-            var border = Ui.Theme("BorderSubtle");
-            var muted = Ui.Theme("TextMuted");
-            var selectedBg = Ui.Theme("BgSelected");
-            var selectedFg = Ui.Theme("TextSelected");
-            var sizeWrap = new StackPanel
+            var sizes = new StackPanel
             {
                 Orientation = Orientation.Horizontal,
                 VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, showPages ? 12 : 0, 0),
+                Margin = new Thickness(0, 0, showPages ? 12 : 0, 0)
             };
-            sizeWrap.Children.Add(new TextBlock
+            sizes.Children.Add(new TextBlock
             {
-                Text = "Por página:",
-                Foreground = muted,
-                FontSize = 11,
-                VerticalAlignment = VerticalAlignment.Center,
-                Margin = new Thickness(0, 0, 6, 0),
+                Text = "Por página", Foreground = Ui.Theme("TextMuted"), FontSize = 12,
+                VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 6, 0)
             });
-            var group = new Border
+            foreach (var sizeOption in pageSizes)
             {
-                Background = surfaceAlt,
-                BorderBrush = border,
-                BorderThickness = new Thickness(1),
-                CornerRadius = new CornerRadius(7),
-                Padding = new Thickness(2),
-            };
-            var row = new StackPanel { Orientation = Orientation.Horizontal };
-            foreach (var opt in pageSizes)
-            {
-                var active = state.PageSize == opt;
-                var captured = opt;
-                var pill = new Border
+                sizes.Children.Add(PageLink(Number(sizeOption), $"{Number(sizeOption)} por página", () =>
                 {
-                    Background = active ? selectedBg : Brushes.Transparent,
-                    CornerRadius = new CornerRadius(5),
-                    Padding = new Thickness(7, 2.5, 7, 2.5),
-                    Cursor = active ? Cursors.Arrow : Cursors.Hand,
-                    Child = new TextBlock
-                    {
-                        Text = opt.ToString(Locale),
-                        Foreground = active ? selectedFg : muted,
-                        FontSize = 11,
-                        FontWeight = active ? FontWeights.SemiBold : FontWeights.Normal,
-                    },
-                };
-                if (!active)
-                {
-                    pill.MouseLeftButtonUp += (_, _) =>
-                    {
-                        state.PageSize = captured;
-                        state.Page = 0;
-                        onChanged();
-                    };
-                }
-                row.Children.Add(pill);
+                    state.PageSize = sizeOption;
+                    state.Reset();
+                    onChanged();
+                }, current: sizeOption == state.PageSize));
             }
-            group.Child = row;
-            sizeWrap.Children.Add(group);
-            controlsHost.Children.Add(sizeWrap);
+            controlsHost.Children.Add(sizes);
         }
 
         if (showPages)
-            controlsHost.Children.Add(BuildCompact(state.Page, totalPages, p => { state.Page = p; onChanged(); }));
+            controlsHost.Children.Add(BuildCompact(state.Page, totalPages, page => { state.Page = page; onChanged(); }));
     }
 
-    internal static StackPanel BuildCompact(int page, int totalPages, Action<int> onGoToPage)
+    private static StackPanel BuildCompact(int page, int totalPages, Action<int> go)
     {
-        var surface = Ui.Theme("BgSurface");
-        var bg = Ui.Theme("BgSurfaceAlt");
-        var border = Ui.Theme("BorderSubtle");
-        var primary = Ui.Theme("TextPrimary");
-        var muted = Ui.Theme("TextMuted");
-        var accent = Ui.Theme("AccentPrimary");
-        var selectedBg = Ui.Theme("BgSelected");
-        var selectedFg = Ui.Theme("TextSelected");
         var panel = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
-
-        panel.Children.Add(MakeBtn("‹", page > 0, false, bg, border, primary, accent, () => onGoToPage(page - 1), "Página anterior"));
-
+        panel.Children.Add(PageLink("‹", "Página anterior", () => go(page - 1), enabled: page > 0));
         foreach (var token in ComputePageTokens(page, totalPages))
         {
-            if (token == -1)
+            if (token < 0)
             {
                 panel.Children.Add(new TextBlock
                 {
-                    Text = "…",
-                    Foreground = muted,
-                    FontSize = 11,
-                    VerticalAlignment = VerticalAlignment.Center,
-                    Margin = new Thickness(4, 0, 4, 0),
+                    Text = "…", Foreground = Ui.Theme("TextMuted"), FontSize = 12,
+                    VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(4, 0, 4, 0)
                 });
+                continue;
             }
-            else
-            {
-                var target = token;
-                var isCurrent = target == page;
-                panel.Children.Add(MakeBtn(
-                    (target + 1).ToString(Locale),
-                    !isCurrent,
-                    isCurrent,
-                    isCurrent ? selectedBg : surface,
-                    isCurrent ? accent : border,
-                    isCurrent ? selectedFg : primary,
-                    accent,
-                    () => onGoToPage(target)));
-            }
+            var number = Number(token + 1);
+            panel.Children.Add(PageLink(number, $"Página {number}", () => go(token), current: token == page));
         }
-
-        panel.Children.Add(MakeBtn("›", page + 1 < totalPages, false, bg, border, primary, accent, () => onGoToPage(page + 1), "Página siguiente"));
+        panel.Children.Add(PageLink("›", "Página siguiente", () => go(page + 1), enabled: page + 1 < totalPages));
         return panel;
+    }
+
+    private static Button PageLink(string text, string name, Action activate, bool enabled = true, bool current = false)
+    {
+        var button = new Button
+        {
+            Style = Ui.FindStyle("MutedReadingLink"), Content = text, MinWidth = 27, MinHeight = 28,
+            FontSize = text is "‹" or "›" ? 18 : 12, Padding = new Thickness(4, 0, 4, 0),
+            HorizontalContentAlignment = HorizontalAlignment.Center, IsEnabled = enabled && !current
+        };
+        AutomationProperties.SetName(button, current ? name + " · Actual" : name);
+        if (current)
+        {
+            button.Opacity = 1;
+            button.FontWeight = FontWeights.SemiBold;
+            button.SetResourceReference(Control.ForegroundProperty, "AccentPrimary");
+        }
+        else if (enabled) button.Click += (_, _) => activate();
+        return button;
     }
 
     /// <summary>
@@ -193,46 +142,5 @@ internal static class Paginator
         if (end < totalPages - 2) tokens.Add(-1);
         tokens.Add(totalPages - 1);
         return tokens.ToArray();
-    }
-
-    private static Border MakeBtn(
-        string text,
-        bool enabled,
-        bool isCurrent,
-        Brush bg,
-        Brush border,
-        Brush fg,
-        Brush accent,
-        Action onClick,
-        string? tooltip = null)
-    {
-        var b = new Border
-        {
-            Background = bg,
-            BorderBrush = border,
-            BorderThickness = new Thickness(1),
-            CornerRadius = new CornerRadius(6),
-            MinWidth = 27,
-            Padding = new Thickness(7, 3, 7, 3),
-            Margin = new Thickness(2, 0, 2, 0),
-            Opacity = enabled || isCurrent ? 1.0 : 0.38,
-            Cursor = enabled ? Cursors.Hand : Cursors.Arrow,
-            ToolTip = tooltip,
-            Child = new TextBlock
-            {
-                Text = text,
-                Foreground = fg,
-                FontSize = 11,
-                FontWeight = FontWeights.SemiBold,
-                HorizontalAlignment = HorizontalAlignment.Center,
-            },
-        };
-        if (enabled)
-        {
-            b.MouseEnter += (_, _) => b.BorderBrush = accent;
-            b.MouseLeave += (_, _) => b.BorderBrush = border;
-            b.MouseLeftButtonUp += (_, _) => onClick();
-        }
-        return b;
     }
 }

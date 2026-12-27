@@ -19,10 +19,27 @@ import {
 import { recentClaudeHistory } from './providers/claude/sessions.mjs';
 import { priceRequest } from './analytics/pricing.mjs';
 import { priceBenchmarkTokens } from './analytics/benchmark-value.mjs';
-import { analyticsSummary } from './analytics/report.mjs';
+import { analyticsSummary, interactionDetail, prepareQuotaReport } from './analytics/report.mjs';
 import { claudeQuotaPoints } from './shared/quota-recordings.mjs';
 
 const execFileAsync = promisify(execFile);
+
+test('Claude conserva párrafos y bloques largos de usuario en la ficha sin intercalar resultados de herramientas', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'claude-skill-turn-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const dir = join(home, 'projects', 'demo');
+  await mkdir(dir, { recursive: true });
+  const body = 'Primera línea\n\nSegunda línea';
+  const end = 'b'.repeat(12000) + ' final';
+  const row = { type: 'user', timestamp: new Date(1234567890000).toISOString(), sessionId: 'demo', uuid: 'q',
+    message: {role: 'user', content: [{ type: 'text', text: body }, { type: 'tool_result', content: 'privado' }, { type: 'text', text: end }] } };
+  await writeFile(join(dir, 'a.jsonl'), JSON.stringify(row) + '\n');
+  const history = await recentClaudeHistory(home, randomBytes(32), true);
+  const prepared = prepareQuotaReport(history, Date.now(), 'claude', []);
+  const detail = interactionDetail(history, prepared, 'claude', history.turns.keys().next().value);
+  assert.equal(detail.promptFullText.length, body.length + 2 + end.length);
+  assert.equal(detail.promptFullText, body + '\n\n' + end);
+});
 
 test('Claude reconoce Skill y Read confirmados aunque llegue la respuesta más tarde, sin guardar argumentos', async t => {
   const home = await mkdtemp(join(tmpdir(), 'claude-skill-'));
@@ -136,6 +153,33 @@ test('parseClaudeRateLimits y readClaudeStatusLineQuota leen ventanas 5 h y sema
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test('Claude revalida la carpeta raíz al borrar y restaurar, sin tocar el JSONL en caché', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'claude-folder-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const folder = join(home, 'App Mixta');
+  const dir = join(home, 'projects', folder.replace(/[^a-z0-9]/gi, '-'));
+  await mkdir(dir, { recursive: true });
+  await mkdir(folder);
+  await writeFile(join(dir, 'chat.jsonl'), JSON.stringify({
+    type: 'user', sessionId: 'chat', uuid: 'turn-1', cwd: join(folder, 'subcarpeta-borrada'),
+    timestamp: '2026-11-24T11:00:00Z', message: { role: 'user', content: 'consulta' },
+  }) + '\n');
+  const salt = randomBytes(32);
+  const workspace = { fileCache: new Map() };
+  const read = () => recentClaudeHistory(home, salt, false, workspace);
+  const first = await read();
+  assert.equal(first.projects[0].folderMissing, undefined);
+  await rm(folder, { recursive: true });
+  const dormant = await read();
+  assert.equal(dormant.projects[0].folderMissing, true);
+  assert.equal(dormant.sessionCatalog[0].projectReference, first.projects[0].reference);
+  assert.equal(dormant.turns, first.turns);
+  assert.doesNotMatch(JSON.stringify(dormant), /claude-folder-/);
+  await mkdir(folder);
+  assert.deepEqual((await read()).projects, first.projects);
+  assert.equal(dormant.projects[0].folderMissing, true);
 });
 
 test('Claude actualiza la carpeta al reanudar y elimina proyectos fantasma de copias antiguas', async t => {
@@ -407,12 +451,21 @@ test('claude-poc.mjs --benchmark-models expone el catálogo actualizado y descub
     await writeFile(join(projDir, 'recent.jsonl'), [
       JSON.stringify({ type: 'assistant', message: { model: 'claude-haiku-6-0' } }),
       JSON.stringify({ type: 'assistant', message: { model: '<synthetic>' } }),
+      JSON.stringify({ type: 'user', message: { model: 'claude-opus-95' } }),
+      JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', input: { model: 'claude-falso-94' } }] } }),
+      JSON.stringify({ type: 'assistant', message: { model: 'claude-sonnet-6-0-20270115' } }),
+      '{"type":"assistant","message":{"model":"claude-sonnet-95",',
     ].join('\n'), 'utf8');
 
-    const discovered = await discoverClaudeModels({ dataFolder: dataDir, claudeHome, env: {} });
+    const discovered = await discoverClaudeModels({ dataFolder: dataDir, claudeHome, env: { ANTHROPIC_MODEL: 'claude-custom-5-1' } });
     assert.ok(discovered.some(m => m.id === 'claude-opus-6-0' && m.label === 'Claude Opus 6.0'));
     assert.ok(discovered.some(m => m.id === 'claude-sonnet-6-0' && m.label === 'Claude Sonnet 6.0'));
     assert.ok(discovered.some(m => m.id === 'claude-haiku-6-0' && m.label === 'Claude Haiku 6.0'));
+    assert.equal(discovered.some(m => m.id.includes('95') || m.id.includes('falso')), false);
+    assert.equal(discovered.find(m => m.id === 'claude-opus-6-0').source, 'pricing');
+    assert.equal(discovered.find(m => m.id === 'claude-haiku-6-0').source, 'local');
+    assert.equal(discovered.find(m => m.id === 'claude-sonnet-6-0').source, 'local'); // a real response outranks preferences
+    assert.equal(discovered.find(m => m.id === 'claude-custom-5-1').source, 'configured');
     // Must filter legacy 3.x, preview codenames, and duplicate dated/vertex tags
     assert.equal(discovered.some(m => m.id.includes('3-5')), false);
     assert.equal(discovered.some(m => m.id.includes('mythos')), false);

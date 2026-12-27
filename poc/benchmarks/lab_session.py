@@ -118,11 +118,15 @@ Project metadata:
         raise RuntimeError("Codex devolvió una traza de sesión inválida.") from error
     # A completed turn can confirm usage even if the delivery itself is rejected.
     finished = [e for e in events if isinstance(e,dict) and e.get("type") == "turn.completed"]
-    tokens = _tokens(finished[0].get("usage")) if len(finished) == 1 else None
+    billing = []
+    tokens = _tokens(finished[0].get("usage"), billing=billing) if len(finished) == 1 else None
     if usage and tokens is not None:
         usage(dict(calls=1,measuredCalls=1,measuredTokens=tokens,durationMs=elapsed))
     if fatal:
         raise fatal
     report,tokens = parse_session(events,commands,review)
     # The CLI reports total tokens for the entire turn, not individual inference calls.
-    return dict(operations=len(commands),report=report,tokens=tokens,durationMs=elapsed)
+    metrics = dict(operations=len(commands),report=report,tokens=tokens,durationMs=elapsed)
+    if billing:
+        metrics["billing"] = billing
+    return metrics

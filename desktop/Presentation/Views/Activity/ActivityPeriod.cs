@@ -4,25 +4,47 @@ using static QuotaLab.Core.Formatting.Formatters;
 namespace QuotaLab.Presentation.Views.Activity;
 
 internal sealed record ActivityPeriod(string Key, string Label, DateTimeOffset? Start, DateTimeOffset? End,
-    bool Current, bool Weekly, double? Value, string Hint, bool Empty = false, double? Estimated = null)
+    bool Current, bool Weekly, double? Value, string Hint, bool Empty = false, double? Estimated = null, double? Account = null,
+    DateTimeOffset? EarlyResetObservedAt = null)
 {
     // Only the visual total combines the two amounts. The measured value stays independent.
-    public double? DisplayValue => Estimated is > 0 ? Value.GetValueOrDefault() + Estimated : Value;
-    public string ValueLabel => Empty ? "Sin actividad" : DisplayValue is not { } total ? "Sin medición"
-        : Estimated is > 0 ? QuotaEstimate.Format(total) : Percent(total);
+    public double? DisplayValue => Empty ? null : Total(Value, Estimated.GetValueOrDefault());
+    public string ValueLabel => Empty ? "Sin actividad" : DisplayValue is null ? "Sin medición"
+        : FormatTotal(Value, Estimated.GetValueOrDefault());
 
-    public string? Range => !Weekly && Start.HasValue && End.HasValue ? Interval : null;
-    public string Stamp
+    internal string AccountLabel => Percent(Account);
+    internal bool HasBalance => Account is >= 0 and <= 100;
+
+    internal static string BalanceLabel(double? used, bool current) =>
+        $"{Percent(100 - used)} {(current ? "disponible" : "sin usar")}";
+
+    internal string Description
     {
         get
         {
-            if (Start is not { } start || End is not { } end) return Label;
-            var from = start.ToLocalTime();
-            if (!Weekly) return from.ToString("d MMM", Locale).TrimEnd('.');
-            var to = end.ToLocalTime();
-            return from.Month == to.Month ? Interval : $"{from:d'/'MM}–{to:d'/'MM}";
+            var lines = new List<string>();
+            if (Account is { } account && (DisplayValue is null || Math.Abs(account - DisplayValue.Value) >= 0.005))
+                lines.Add($"Uso de la cuenta · {Percent(account)}");
+            if (Value > 0 && Estimated is > 0 and var estimate)
+                lines.Add($"Medido · {Percent(Value)}   Estimado · {QuotaEstimate.Format(estimate)}");
+            if (Hint.Length > 0) lines.Add(Hint);
+            return string.Join(Environment.NewLine, lines);
         }
     }
+
+    private static double? Total(double? measured, double estimated) =>
+        estimated > 0 ? measured.GetValueOrDefault() + estimated : measured;
+
+    internal static string FormatTotal(double? measured, double estimated) =>
+        Total(measured, estimated) is not { } total ? "—"
+            : estimated > 0 ? QuotaEstimate.Format(total) : Percent(total);
+
+    public string DateLabel => !Weekly && Start is { } start && End.HasValue
+        ? start.ToLocalTime().ToString("d MMM", Locale).TrimEnd('.') + " · " + Interval
+        : Interval;
+    public string HistoryLabel => Current ? DateLabel + " · Actual" : DateLabel;
+    public string? ResetLabel => !Current && EarlyResetObservedAt is { } reset
+        ? $"Reinicio anticipado · {reset.ToLocalTime():HH:mm}" : null;
 
     internal string Interval => FormatInterval(Start, End, Weekly, Label);
 

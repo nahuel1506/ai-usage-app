@@ -1,7 +1,7 @@
 using System.Text.Json;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
-using QuotaLab.Presentation.Views.Benchmarks;
+using QuotaLab.Presentation.Views.Overview;
 using QuotaLab.Modules.Pricing;
 using QuotaLab.Modules.Collection;
 
@@ -75,7 +75,7 @@ internal static class DecisionChecks
         var prices = new Dictionary<string, double> { ["Codex"] = 25, ["Codex|plus"] = 25 };
         Require(PlanComparison.MonthlyPrice(prices, "Codex|free", 0) == 0 &&
             PlanComparison.MonthlyPrice(prices, "Codex|plus", 20) == 25, "Se usó el precio de otro plan.");
-        var price = new BenchmarkValueTabView();
+        var price = new PlanView();
         price.SetPlanContext("Codex|plus", Account);
         price.BenchmarkValueMonthly.Text = "20";
         price.OtherPlanPrice.Text = "35,00";

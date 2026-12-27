@@ -118,19 +118,17 @@ public partial class MainWindow
         var root = new DockPanel { Margin = new Thickness(16) };
 
         var header = new StackPanel { Margin = new Thickness(0, 0, 0, 10) };
-        header.Children.Add(new TextBlock
-        {
-            Text = $"{VersusEngine.ShortTaskName(run.Task)}  ·  {run.Attempt.Model} ({run.Attempt.Effort})  ·  {run.Attempt.Provider}",
-            FontSize = 15,
-            FontWeight = FontWeights.SemiBold,
-        });
-        header.Children.Add(new TextBlock
-        {
-            Text = $"{LocalTime(run.Attempt.Sent)} · Duración {FormatDuration(run.Attempt.DurationMs)} · {run.Evaluation?.Detail ?? run.RunStatus ?? ""}",
-            FontSize = 11.5,
-            Foreground = Ui.Theme("TextMuted"),
-            Margin = new Thickness(0, 2, 0, 0),
-        });
+        var attempt = run.Attempt;
+        header.Children.Add(ModelMetadata.Heading(VersusEngine.ShortTaskName(run.Task), attempt.Model, attempt.Effort, 15, attempt.Provider));
+        var summary = new WrapPanel { Margin = new Thickness(0, 2, 0, 0) };
+        System.Windows.Documents.TextElement.SetFontSize(summary, 11.5);
+        summary.SetResourceReference(System.Windows.Documents.TextElement.ForegroundProperty, "TextMuted");
+        summary.Children.Add(new TextBlock { Text = LocalTime(attempt.Sent), VerticalAlignment = VerticalAlignment.Center });
+        if (attempt.DurationMs > 0)
+            summary.Children.Add(new ModelMetadata { Duration = FormatDuration(attempt.DurationMs), Margin = new Thickness(10, 0, 0, 0) });
+        summary.Children.Add(new TextBlock { Text = run.Evaluation?.Detail ?? run.RunStatus ?? "", TextWrapping = TextWrapping.Wrap,
+            VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(10, 0, 0, 0) });
+        header.Children.Add(summary);
         DockPanel.SetDock(header, Dock.Top);
         root.Children.Add(header);
 

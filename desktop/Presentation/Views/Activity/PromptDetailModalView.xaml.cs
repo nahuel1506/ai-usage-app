@@ -17,6 +17,7 @@ public partial class PromptDetailModalView : UserControl
     public PromptDetailModalView()
     {
         InitializeComponent();
+        Summary.SkillEvents.SkillRequested += ShowSkill;
         DetailTabs.SelectionChanged += Shared.Motion.FollowTabSelection;
         DetailTabs.SelectionChanged += (_, e) =>
         {
@@ -37,9 +38,52 @@ public partial class PromptDetailModalView : UserControl
         };
     }
 
+    internal event Action? ModeChanged;
+    internal bool Expanded => ModalScroll.Visibility == Visibility.Visible;
+
+    private void OpenTimelineSkill(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { Tag: string name }) ShowSkill(name);
+    }
+
+    private void ShowSkill(string name)
+    {
+        if (!Expanded)
+        {
+            SetExpanded(true);
+            ModeChanged?.Invoke();
+        }
+        if (SkillsTab.Visibility != Visibility.Visible) return;
+        SkillsTab.IsSelected = true;
+        TechnicalSkills.ShowDocument(name);
+    }
+
+    private void ToggleMode(object sender, RoutedEventArgs e)
+    {
+        SetExpanded(!Expanded);
+        ModeChanged?.Invoke();
+    }
+
+    internal void SetExpanded(bool expanded)
+    {
+        DetailHost.MaxWidth = expanded ? 942 : 584;
+        DetailHost.MaxHeight = expanded ? 850 : 780;
+        SummaryHeading.Visibility = Summary.Visibility = expanded ? Visibility.Collapsed : Visibility.Visible;
+        TechnicalHeading.Visibility = ModalScroll.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+        ToggleDetails.Content = expanded ? "Ver resumen" : "Datos técnicos";
+        ToggleDetails.SetResourceReference(Shared.Ui.HeaderIconProperty, expanded ? "IconArrowLeftGeo" : "IconPromptGeo");
+    }
+
+    internal void ShowSummary(PromptInspection prompt)
+    {
+        Stamp.Text = prompt.Stamp;
+        Stamp.ToolTip = prompt.TimeHint;
+        Summary.Render(prompt);
+    }
+
     internal void Open()
     {
-        if (IsVisible && !closing) return;
+        if (Visibility == Visibility.Visible && !closing) return;
         closing = false;
         BeginAnimation(OpacityProperty, null);
         ModalCard.IsHitTestVisible = true;
@@ -59,6 +103,7 @@ public partial class PromptDetailModalView : UserControl
             if (!closing) return;
             closing = false;
             Visibility = Visibility.Collapsed;
+            Summary.DataContext = null;
             ModalCard.IsHitTestVisible = true;
             onClosed();
         });
@@ -68,8 +113,11 @@ public partial class PromptDetailModalView : UserControl
     {
         // The summary can arrive before the timeline. Preserve an explicit choice
         // across updates and navigation, but never leave a hidden section selected.
-        var next = preferredSection is { Visibility: Visibility.Visible } preferred
-            ? preferred : DetailTabs.Items.OfType<TabItem>().First(tab => tab.Visibility == Visibility.Visible);
+        var sections = DetailTabs.Items.OfType<TabItem>().Where(tab => tab.Visibility == Visibility.Visible).ToArray();
+        DetailTabs.ApplyTemplate();
+        if (DetailTabs.Template.FindName("TabStrip", DetailTabs) is FrameworkElement strip)
+            strip.Visibility = sections.Length > 1 ? Visibility.Visible : Visibility.Collapsed;
+        var next = preferredSection is { Visibility: Visibility.Visible } preferred ? preferred : sections.FirstOrDefault();
         if (next == DetailTabs.SelectedItem) return;
         selectingFallback = true;
         try { DetailTabs.SelectedItem = next; }
@@ -78,6 +126,7 @@ public partial class PromptDetailModalView : UserControl
 
     internal void ResetDetail()
     {
+        TechnicalSkills.ClearSelection();
         ModalScroll.ScrollToTop();
         messagesExpanded = false;
         UpdateMessageLength();

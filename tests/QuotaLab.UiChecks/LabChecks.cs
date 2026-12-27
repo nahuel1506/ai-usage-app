@@ -1,4 +1,5 @@
 using QuotaLab.Core.Config;
+using QuotaLab.Core.Models;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
@@ -26,10 +27,10 @@ internal static class LabChecks
         if (LabResultsController.TokenSummary(new() { Tokens = 180, Calls = 3 }) != "180" ||
             LabResultsController.TokenSummary(new() { Calls = 3 }) != "—")
             throw new Exception("Compatibilidad de lecturas anteriores.");
-        if (new LabCandidate("Codex", "sample", "").QuotaPool() != "codex" ||
-            new LabCandidate("Claude", "sample", "").QuotaPool() != "claude" ||
-            new LabCandidate("Antigravity", "sample", "", "claude_gpt").QuotaPool() != "claude_gpt" ||
-            new LabCandidate("Antigravity", "unknown", "").QuotaPool() is not null)
+        if (new LabCandidate("Codex", "sample", "").QuotaGroup() != (ProviderKind.Codex, "codex") ||
+            new LabCandidate("Claude", "sample", "").QuotaGroup() != (ProviderKind.ClaudeCode, "claude") ||
+            new LabCandidate("Antigravity", "sample", "", "claude_gpt").QuotaGroup() != (ProviderKind.Antigravity, "claude_gpt") ||
+            new LabCandidate("Antigravity", "unknown", "").QuotaGroup() is not null)
             throw new Exception("No imputar un modelo ambiguo a otra cuota.");
         var row = new LabScoreRow("A", "Criterio", 50, -1);
         if (row.Score != -1) throw new Exception("Se inventó una nota sin evaluar.");

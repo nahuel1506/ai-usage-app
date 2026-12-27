@@ -6,14 +6,8 @@ namespace QuotaLab.Presentation.Views.Benchmarks;
 
 public partial class LabView : UserControl
 {
-    public LabView()
-    {
-        InitializeComponent();
-        ExitButton.Click += (_, _) => RequestCancel();
-    }
+    public LabView() => InitializeComponent();
 
-    internal event Action? CancelRequested;
-    internal void RequestCancel() => CancelRequested?.Invoke();
     internal event RoutedEventHandler? RemoveRequested;
     internal event RoutedEventHandler? DuplicateRequested;
     internal event RoutedEventHandler? CopyFromFirstRequested;
@@ -30,16 +24,26 @@ public partial class LabView : UserControl
         Selector.SetIsSelected(SettingsToggle, SettingsPopup.IsOpen);
     }
 
+    private void ConfigureDocker(object sender, RoutedEventArgs e)
+    {
+        SettingsPopup.IsOpen = Advanced.IsExpanded = DockerSection.IsExpanded = true;
+        Selector.SetIsSelected(SettingsToggle, true);
+        DockerImage.BringIntoView();
+        DockerImage.Focus();
+    }
+
+    private void TogglePrivacy(object sender, RoutedEventArgs e)
+    {
+        var show = PrivacyDetails.Visibility != Visibility.Visible;
+        PrivacyDetails.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        PrivacyButton.Content = show ? "Ocultar información" : "Qué reciben los proveedores";
+    }
+
     private void SettingsPopupClosed(object? sender, EventArgs e) =>
         Selector.SetIsSelected(SettingsToggle, false);
 
     private void FitForm(object sender, SizeChangedEventArgs e)
     {
-        if (!e.WidthChanged) return;
-        var wide = e.NewSize.Width >= 970;
-        PromptWidth.Width = wide ? new GridLength(1.35, GridUnitType.Star) : new GridLength(0);
-        Grid.SetColumn(PromptCard, wide ? 1 : 0);
-        Grid.SetRow(PromptCard, wide ? 0 : 1);
-        PromptCard.Margin = wide ? new Thickness(24, 0, 0, 0) : new Thickness(0, 10, 0, 0);
+        if (e.WidthChanged) BenchmarkPreparationLayout.Fit(e.NewSize.Width, ColumnGap, ProjectWidth, ProjectPanel);
     }
 }

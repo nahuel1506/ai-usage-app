@@ -44,7 +44,11 @@ export async function withDesktopMembership(home, catalog) {
       for (const path of local?.[id]?.rootPaths ?? []) {
         for (const candidate of roots.get(projectPath(path)) ?? []) matches.add(candidate);
       }
-      return matches.size === 1 ? { ...thread, projectId: matches.values().next().value } : thread;
+      // If the assigned project disappeared, the rollout's original cwd can
+      // point at an unrelated project the user moved this chat out of.
+      return matches.size === 1
+        ? { ...thread, projectId: matches.values().next().value }
+        : { ...thread, projectless: true };
     });
     return { ...catalog, threads };
   } catch {

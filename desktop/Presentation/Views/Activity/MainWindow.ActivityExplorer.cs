@@ -13,7 +13,7 @@ public partial class MainWindow
     private readonly ObservableCollection<ExplorerRow> explorerRows = [];
     private readonly DispatcherTimer explorerSearchTimer = new() { Interval = TimeSpan.FromMilliseconds(150) };
 
-    private (ProviderState State, string? Account, string Project, string Chat)? explorerLocation;
+    private (ProviderState State, string? Account, string Project, string Chat, bool Previous)? explorerLocation;
 
     private static string ExplorerPrefix(ProviderState state) => $"{state.Kind}/{state.AccountScope}/";
 
@@ -44,6 +44,7 @@ public partial class MainWindow
         ActivityUi.NavBack.Click += (_, _) => NavigateHistory(false);
         ActivityUi.NavForward.Click += (_, _) => NavigateHistory(true);
         ActivityUi.NavUp.Click += (_, _) => NavigateUp();
+        AggregateUi.AccountPeriods.TimelineToggle.Click += (_, _) => ToggleChatTimeline();
         explorerSearchTimer.Tick += (_, _) =>
         {
             explorerSearchTimer.Stop();
@@ -67,7 +68,7 @@ public partial class MainWindow
 
     private void NavigateExplorer(object sender, KeyEventArgs e)
     {
-        if (e.Key is not (Key.Up or Key.Down or Key.Enter) || Keyboard.Modifiers != ModifierKeys.None) return;
+        if (e.Key is not (Key.Up or Key.Down or Key.Enter) || e.KeyboardDevice.Modifiers != ModifierKeys.None) return;
         e.Handled = true;
         // Resolve a just-typed query even if Enter beats the debounce.
         if (explorerSearchTimer.IsEnabled)
@@ -80,7 +81,7 @@ public partial class MainWindow
         var query = ProjectExplorer.ExplorerSearchBox.Text.Trim();
         var result = list.SelectedItem as ExplorerRow;
         if (result is null && query.Length > 0)
-            result = explorerRows.FirstOrDefault(r => r.Kind != "all" && r.Label.Contains(query, StringComparison.OrdinalIgnoreCase));
+            result = explorerRows.FirstOrDefault(r => r.Kind is "project" or "chat" && r.Label.Contains(query, StringComparison.OrdinalIgnoreCase));
         if (e.Key == Key.Enter)
         {
             if (result is not null) HandleExplorerCommand(result.Kind, result.Reference);
@@ -111,9 +112,15 @@ public partial class MainWindow
             case "chat":
                 OpenChatFromExplorer(id);
                 return;
+            case "history" when ProjectExplorer.HasQuery:
+                state.ExpandedProjects.Add(id);
+                CloseExplorerSearch();
+                return;
+            case "history":
             case "expand":
                 var open = state.ExpandedProjects.Add(id);
                 if (!open) state.ExpandedProjects.Remove(id);
+                if (id == ActivityScopeTreeRenderer.HistoryKey) break;
                 AppSettings.Update(s =>
                 {
                     if (open) s.ExplorerFolders.Add(key);
@@ -132,13 +139,15 @@ public partial class MainWindow
         if (state.Kind != activeProvider || ProjectExplorer.Visibility != Visibility.Visible) return;
         var view = ProjectExplorer;
         // Reveal only when the location changes. Live refreshes must not reopen folders or scroll the tree.
-        var location = (state, state.AccountScope, state.SelectedProject, state.SelectedChatFilter);
+        var previous = ActiveProjectOption(state)?.FolderMissing == true;
+        var location = (state, state.AccountScope, state.SelectedProject, state.SelectedChatFilter, previous);
         if (explorerLocation != location)
         {
             explorerLocation = location;
             view.ClearSearch();
             reveal = true;
         }
+        if (reveal && previous) state.ExpandedProjects.Add(ActivityScopeTreeRenderer.HistoryKey);
         if (reveal && ActiveSessionOption(state) is { } chat)
             state.ExpandedProjects.Add(chat.ProjectReference);
         var query = view.ExplorerSearchBox.Text.Trim();

@@ -108,5 +108,11 @@ internal static class ThemeManager
             palettes[palettes.IndexOf(current)] = next;
         else
             palettes.Insert(0, next);
+
+        // The shared drawing can outlive its first visual tree and retain the old palette.
+        // Update its brush in place so existing model icons keep the same source.
+        if (Application.Current.TryFindResource("OpenAiModelMark") is DrawingImage
+            { Drawing: GeometryDrawing { IsFrozen: false } mark } && next["OpenAiBrandBrush"] is Brush brush)
+            mark.SetCurrentValue(GeometryDrawing.BrushProperty, brush);
     }
 }

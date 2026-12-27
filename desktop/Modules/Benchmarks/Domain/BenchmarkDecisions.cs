@@ -16,7 +16,7 @@ internal static class BenchmarkDecisions
         BenchmarkLeaderboardEngine.RunScorePct(r).HasValue;
 
     private static (string Model, string Effort, string? Bundle) Setup(BenchmarkRun r) => (r.Attempt.Model,
-        VersusEngine.NormalizeEffortKey(r.Attempt.Effort), r.Attempt.HasSkills ? r.Attempt.SkillsHash : null);
+        NormalizeEffortKey(r.Attempt.Effort), r.Attempt.HasSkills ? r.Attempt.SkillsHash : null);
 
     // Select one observed revision per task before comparing configurations. A different
     // rubric or runner changes the experiment, even when the task ID stayed the same.

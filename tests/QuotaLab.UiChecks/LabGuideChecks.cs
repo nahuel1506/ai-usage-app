@@ -20,16 +20,16 @@ internal static class LabGuideChecks
         var editor = new LabEditorController(lab, service, results);
         var skillA = new SkillOption("Diseñar", "a/SKILL.md", "hash-a", "Local", "Diseño");
         var skillB = new SkillOption("Revisar", "b/SKILL.md", "hash-b", "Local", "Código");
-        editor.LoadCatalog = (_, _) => Task.FromResult<(VersusOption[], SkillOption[])>(([
+        editor.LoadCatalog = (_, _) => Task.FromResult<(VersusOption[], SkillOption[], string)>(([
             new("a", ProviderKind.Codex, "gpt", "GPT", "Ejemplo", "low", "Bajo", "modelo"),
-            new("b", ProviderKind.Codex, "gpt", "GPT", "Ejemplo", "medium", "Medio", "modelo")], [skillA, skillB]));
+            new("b", ProviderKind.Codex, "gpt", "GPT", "Ejemplo", "medium", "Medio", "modelo")], [skillA, skillB], "Modelo nuevo en Codex · Ejemplo"));
         T Find<T>(string name) where T : FrameworkElement => lab.FindName(name) as T
             ?? throw new Exception($"Falta {name} en el asistente de proyectos.");
         void Click(string name) => Find<Button>(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (lab.StartButton.Content as string != "Iniciar prueba" || lab.StartButton.Visibility != Visibility.Visible ||
-            lab.ExitButton.Content as string != "Volver a la biblioteca" || lab.StartButton.IsEnabled)
+            !lab.SourceSwitch.ProjectSelected || lab.StartButton.IsEnabled)
             throw new Exception("El formulario debe ofrecer iniciar la prueba y volver a la biblioteca desde la primera vista.");
-        foreach (var element in new FrameworkElement[] { lab.SourceBox, lab.CopiesDirBox, lab.Prompt, lab.CandidatesPanel, lab.StartButton })
+        foreach (var element in new FrameworkElement[] { lab.ProjectButton, lab.Prompt, lab.SaveButton, lab.Configurations, lab.StartButton })
             for (FrameworkElement? parent = element; parent != null; parent = parent.Parent as FrameworkElement)
                 if (parent.Visibility != Visibility.Visible || parent is Expander { IsExpanded: false })
                     throw new Exception($"El formulario de proyecto oculta {element.Name} en otro paso.");
@@ -37,16 +37,33 @@ internal static class LabGuideChecks
             throw new Exception("El modo predeterminado debe trabajar con copias locales aisladas sin exigir Docker.");
         if (Find<Expander>("AutomatedChecks").IsExpanded || !lab.EvaluationHint.Text.Contains("tu entorno"))
             throw new Exception("La guía debe priorizar que el usuario pruebe las copias en su entorno.");
-        if (lab.Blind.IsChecked != true || lab.UseCriteria.IsChecked == true || lab.ProjectTests.IsChecked == true ||
+        if (lab.Blind.IsChecked == true || lab.UseCriteria.IsChecked == true || lab.ProjectTests.IsChecked == true ||
             lab.Timed.IsChecked == true || lab.Hidden.IsChecked == true || lab.Interactive.IsChecked == true || lab.Npm.IsChecked == true)
-            throw new Exception("La comparación manual debe empezar a ciegas y sin activar notas, pruebas, descargas ni vistas previas.");
+            throw new Exception("Una prueba nueva debe mostrar los modelos y no activar notas, tests, descargas ni vistas previas.");
         foreach (var profile in new[] { 1, 2, 3, 0 })
         {
             lab.Recipe.SelectedIndex = profile;
             if (lab.ProjectTests.IsChecked == true || lab.Interactive.IsChecked == true || lab.Npm.IsChecked == true)
                 throw new Exception("El perfil de entorno activó verificaciones o descargas sin pedirlas.");
         }
-        Click("ReloadButton");
+        lab.ModelsHeading.RefreshButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (lab.CatalogHint.Visibility != Visibility.Visible || lab.CatalogHint.Text != "Modelo nuevo en Codex · Ejemplo")
+            throw new Exception("El formulario debe mostrar el cambio de catálogo sin abrir otro diálogo.");
+        var read = editor.LoadCatalog;
+        var attempts = 0;
+        editor.LoadCatalog = (reload, path) =>
+        {
+            if (++attempts == 1)
+            {
+                editor.InvalidateCatalog();
+                return Task.FromResult<(VersusOption[], SkillOption[], string)>(([], [], "Cuenta anterior"));
+            }
+            return read(reload, path);
+        };
+        lab.ModelsHeading.RefreshButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (attempts != 2 || lab.CatalogHint.Text != "Modelo nuevo en Codex · Ejemplo" || lab.CandidatesPanel.Items.Count != 2)
+            throw new Exception("Una lectura pendiente no puede reemplazar los modelos de la cuenta nueva.");
+        editor.LoadCatalog = read;
         Click("SaveButton");
         if (lab.Message.Visibility != Visibility.Visible || !lab.Message.Text.Contains("carpeta"))
             throw new Exception("El formulario omitió la carpeta requerida.");
@@ -69,6 +86,29 @@ internal static class LabGuideChecks
         var nativeSaved = service.Templates().Single();
         if (nativeSaved.Mode != "native" || nativeSaved.Image.Length != 0 || nativeSaved.CopiesDir != nativeCopiesDir)
             throw new Exception("El borrador nativo debe usar mode='native', sin imagen Docker y conservar la carpeta de copias elegida.");
+        var selector = lab.Configurations;
+        var chooseSkills = selector.PickSkills;
+        selector.PickSkills = (_, comparing, _) => ([skillA.FilePath, skillB.FilePath], !comparing);
+        selector.ChooseSkills.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Click("SaveButton");
+        var compared = service.Templates().Single().Candidates;
+        if (!lab.SummaryCount.Text.Contains("4 copias") || compared.Length != 4 ||
+            compared.GroupBy(c => c.Effort).Count(g => g.Count() == 2 && g.Any(c => c.Skills?.Length == 0)
+                && g.Any(c => c.Skills?.SequenceEqual([skillA.FilePath, skillB.FilePath]) == true)) != 2)
+            throw new Exception("El proyecto debe guardar una copia sin skills y una con las dos skills por esfuerzo.");
+        Click("LoadButton");
+        if (!selector.Comparing || lab.AdvancedConfigurations.IsExpanded)
+            throw new Exception("Restaurar el proyecto perdió la comparación común.");
+        Program.Layout(lab, 760, 670);
+        CheckBox Medium() => Program.Descendants<CheckBox>(selector).Single(c => c.Tag is VersusOption { EffortRaw: "medium" });
+        BenchmarkGuideChecks.Toggle(Medium());
+        if (!lab.SummaryCount.Text.Contains("2 copias")) throw new Exception("Quitar el esfuerzo debe quitar sus dos copias.");
+        Program.Layout(lab, 760, 670);
+        BenchmarkGuideChecks.Toggle(Medium());
+        if (!lab.SummaryCount.Text.Contains("4 copias")) throw new Exception("El nuevo esfuerzo perdió la comparación habilitada.");
+        selector.ChooseSkills.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (!lab.SummaryCount.Text.Contains("2 copias")) throw new Exception("Desmarcar skills debe dejar una copia por esfuerzo.");
+        selector.PickSkills = chooseSkills;
         File.Delete(Path.Combine(AppConfig.Current.DataDir, "laboratory", "templates.json"));
 
         // Enable optional Docker mode and verify Docker-specific validations
@@ -125,11 +165,9 @@ internal static class LabGuideChecks
             CheckCandidateRows(lab, editor, service, saved, skillA, skillB);
         }
         finally { File.Delete(templates); }
-        var cancel = false;
-        lab.CancelRequested += () => cancel = true;
-        Click("ExitButton");
+        lab.SourceSwitch.LibraryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         editor.BeginEditor();
-        if (!cancel || lab.Prompt.Text != "Reordenar los filtros" || lab.BasePicker.SelectedIndex != 1)
+        if (lab.Prompt.Text != "Reordenar los filtros" || lab.BasePicker.SelectedIndex != 1)
             throw new Exception("Volver a la biblioteca perdió los datos del proyecto.");
         lab.Tests.Text = "npm run smoke";
         lab.Preview.Text = "npm run preview";
@@ -165,13 +203,13 @@ internal static class LabGuideChecks
         if (results.Proposals.Items.Count != 2 || results.TechnicalDetails.IsExpanded ||
             results.MetricsPanel.Visibility == Visibility.Visible || results.Metrics.ItemsSource is not null)
             throw new Exception("La revisión a ciegas debe mostrar las propuestas con los detalles cerrados.");
-        var choose = (Button)((DataTemplate)results.Resources["QuickVote"]).LoadContent();
-        choose.DataContext = results.QuickChoices.Items[1];
+        var comparison = (Border)((DataTemplate)results.Resources["ProposalSummary"]).LoadContent();
+        comparison.DataContext = results.Proposals.Items[1];
+        var choose = (Button)LogicalTreeHelper.FindLogicalNode(comparison, "ChooseCopy");
         choose.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (!results.ReviewSection.IsExpanded || results.Vote.SelectedValue as string != "B" || results.MetricsPanel.Visibility == Visibility.Visible)
             throw new Exception("Elegir B debe preparar el voto sin revelar los modelos ni guardar automáticamente.");
-        results.ReviewSection.IsExpanded = false;
-        results.TieButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        results.Vote.SelectedValue = "tie";
         if (results.Vote.SelectedValue as string != "tie" || results.RepeatButton.Visibility == Visibility.Visible)
             throw new Exception("El empate no debe revelar las configuraciones antes de confirmar.");
         bool refresh = false;
@@ -220,6 +258,7 @@ internal static class LabGuideChecks
         SkillOption skillA, SkillOption skillB)
     {
         var baseline = new LabCandidate("Codex", "modelo", "low", "codex", []);
+        view.AdvancedConfigurations.IsExpanded = true;
         var candidates = new[] { baseline, baseline with { Skills = [skillA.FilePath] }, baseline with { Skills = [skillB.FilePath] } };
         editor.ImportProject(saved with { Candidates = candidates });
         void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -234,7 +273,7 @@ internal static class LabGuideChecks
         }
         AssertCandidates(candidates);
         Click(view.LoadButton);
-        Click(view.ReloadButton);
+        Click(view.ModelsHeading.RefreshButton);
         AssertCandidates(candidates);
         Click(view.AddButton);
         if (view.CandidatesPanel.Items.Count != 4) throw new Exception("No se agregó una fila al proyecto.");
@@ -257,15 +296,15 @@ internal static class LabGuideChecks
         }
         var firstRow = Row(0);
         var firstParticipant = (LabParticipant)firstRow.DataContext;
-        // Verify shared SkillPickerDialog filters, multi-selects, and shows selected chips at the bottom
+        // Verify shared SkillPickerDialog filters, multi-selects, and summarizes the selection
         var picker = new SkillPickerDialog("Elegir skills", firstParticipant.AvailableSkills, [], allowApplyAll: true);
         picker.SearchBox.Text = "Diseñar";
-        if (picker.SkillsGrid.Items.Count != 1 || picker.SelectedChipsScroll.Visibility == Visibility.Visible)
+        if (picker.SkillsGrid.Items.Count != 1 || picker.ClearAllSelectedButton.Visibility == Visibility.Visible)
             throw new Exception("El modal de skills debe filtrar por texto y comenzar sin seleccionadas.");
         picker.ToggleVisibleButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        if (picker.SelectedSkills.Length != 1 || picker.SelectedChipsScroll.Visibility != Visibility.Visible ||
-            !picker.SelectedBarTitle.Text.Contains("(1)"))
-            throw new Exception("Tildar en el modal debe mostrar las seleccionadas inmediatamente en la barra inferior.");
+        if (picker.SelectedSkills.Length != 1 || picker.ClearAllSelectedButton.Visibility != Visibility.Visible ||
+            !picker.SelectionCount.Text.Contains("1 skill"))
+            throw new Exception("La selección debe actualizar de inmediato la cantidad y la opción de limpiar.");
         firstParticipant.SetSkills(picker.SelectedSkills);
         Click(view.SaveButton);
         if (!view.Message.Text.Contains("idénticas")) throw new Exception("La skill seleccionada no se asignó a su configuración.");
@@ -279,22 +318,27 @@ internal static class LabGuideChecks
         Click(view.SaveButton);
         if (!view.Message.Text.Contains("idénticas") || service.Templates().Single().Candidates.Length != 3)
             throw new Exception("Se aceptaron dos configuraciones idénticas.");
+        editor.ImportProject(saved with { Candidates = [baseline with { Model = "retirado" }] });
+        Click(view.SaveButton);
+        if (!view.Message.Text.Contains("disponible") || !view.AdvancedConfigurations.IsExpanded ||
+            service.Templates().Single().Candidates.Length != 3)
+            throw new Exception("Un modelo retirado no se puede reemplazar por otro al abrir el borrador.");
         editor.ImportProject(saved with { Candidates = candidates });
         var catalog = editor.LoadCatalog;
-        editor.LoadCatalog = async (reload, project) => ((await catalog(reload, project)).Options, [skillB]);
-        Click(view.ReloadButton);
+        editor.LoadCatalog = async (reload, project) => ((await catalog(reload, project)).Options, [skillB], "");
+        Click(view.ModelsHeading.RefreshButton);
         Click(view.SaveButton);
         if (!view.Message.Text.Contains("no están disponibles"))
             throw new Exception("Se perdió de forma silenciosa una skill del borrador al cambiar el catálogo.");
         editor.LoadCatalog = catalog;
-        Click(view.ReloadButton);
+        Click(view.ModelsHeading.RefreshButton);
         AssertCandidates(candidates);
         while (view.CandidatesPanel.Items.Count > 0)
         {
             Layout(1000);
             Click(Row(0).RemoveButton);
         }
-        Click(view.ReloadButton);
+        Click(view.ModelsHeading.RefreshButton);
         if (view.StartButton.IsEnabled || view.CandidatesPanel.Items.Count != 0 || !view.AddButton.IsEnabled)
             throw new Exception("Quitar la última configuración debe permitir elegir otra antes de iniciar.");
         editor.ImportProject(saved);
@@ -343,7 +387,8 @@ internal static class LabGuideChecks
         var first = Card(0);
         var metrics = Control<ItemsControl>(first, "MetricList").Items.Cast<object>().Select(x => Value(x, "Value")).ToArray();
         if (metrics.Length != 0 || Control<Button>(first, "FolderButton").Visibility != Visibility.Visible ||
-            Value(view.Proposals.Items[0], "Summary") != "")
+            Value(view.Proposals.Items[0], "Summary") != "" || Value(view.Proposals.Items[0], "Model") != "" ||
+            Value(view.Proposals.Items[0], "Effort") != "" || Program.Descendants<Image>(first).Any(i => i.Source != null))
             throw new Exception("La evaluación a ciegas debe ocultar modelos y consumo hasta votar.");
         if (!Control<Button>(first, "ChangesButton").Content.ToString()!.Contains("5 archivos"))
             throw new Exception("La comparación debe indicar el total de archivos.");

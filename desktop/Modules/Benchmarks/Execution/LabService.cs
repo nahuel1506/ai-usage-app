@@ -338,13 +338,9 @@ internal sealed class LabService(BenchmarkRunHooks hooks)
         foreach (var candidate in spec.Candidates)
         {
             if (binaries.ContainsKey(candidate.Provider)) continue;
-            binaries[candidate.Provider] = candidate.Provider switch
-            {
-                "Codex" => await Collector.GetCodexPathAsync(),
-                "Antigravity" => await Collector.GetAgyPathAsync(),
-                "Claude" => await Collector.GetClaudePathAsync(),
-                _ => throw new InvalidOperationException("Proveedor desconocido.")
-            };
+            if (!ProviderKindExtensions.TryParseName(candidate.Provider, out var provider) || candidate.Provider != provider.CliName())
+                throw new InvalidOperationException("Proveedor desconocido.");
+            binaries[candidate.Provider] = await ProviderCli.For(provider).GetPathAsync();
         }
         token.ThrowIfCancellationRequested();
         var isNative = string.Equals(spec.Mode, "native", StringComparison.OrdinalIgnoreCase);
@@ -441,9 +437,7 @@ internal sealed class LabService(BenchmarkRunHooks hooks)
     private sealed class LabQuota(LabCandidate candidate, BenchmarkRunHooks hooks, CancellationToken token)
     {
         private QuotaSample? before;
-        private readonly ProviderKind provider = ProviderKindExtensions.TryParseName(candidate.Provider, out var kind)
-            ? kind : throw new ArgumentException("Proveedor desconocido.");
-        private readonly string? pool = candidate.QuotaPool();
+        private readonly (ProviderKind Provider, string Pool)? quota = candidate.QuotaGroup();
         internal string Short { get; private set; } = "";
         internal string Week { get; private set; } = "";
         internal string? Plan => before?.Quota.Text("plan");
@@ -452,7 +446,7 @@ internal sealed class LabService(BenchmarkRunHooks hooks)
 
         internal async Task Measure(bool start)
         {
-            if (pool is null) return;
+            if (quota is not (var provider, var pool)) return;
             try
             {
                 if (start)
@@ -464,18 +458,12 @@ internal sealed class LabService(BenchmarkRunHooks hooks)
                 var after = await BenchmarkExecutionService.ReadAfterQuotaWithRetryAsync(provider, before, pool,
                     (long)(DateTimeOffset.UtcNow - before.At).TotalMilliseconds, AppConfig.Current.Benchmarks.QuotaSettleNativeSeconds, hooks, token);
                 if (after is null) return;
-                var shared = hooks.HasConcurrentActivity(provider, before.At, after.At);
-                var samples = hooks.GetWindowSamples?.Invoke(provider, before.At, after.At);
-                string Read(int minutes)
-                {
-                    if (!before.Left(minutes, pool).HasValue && !after.Left(minutes, pool).HasValue) return "";
-                    var r = BenchmarkExecutionService.ComputeSuiteReading(before, after, minutes, pool, shared, samples);
-                    if (minutes == 300) ShortReading = r;
-                    else WeekReading = r;
-                    return LabResult.FormatQuota(r);
-                }
-                Short = Read(300);
-                Week = Read(10080);
+                var (shortReading, weekReading) = BenchmarkExecutionService.MeasureQuota(before, after, pool, hooks);
+                (string Text, BenchmarkReading? Reading) Display(int minutes, BenchmarkReading reading) =>
+                    before.Left(minutes, pool).HasValue || after.Left(minutes, pool).HasValue
+                        ? (LabResult.FormatQuota(reading), reading) : ("", null);
+                (Short, ShortReading) = Display(300, shortReading);
+                (Week, WeekReading) = Display(10080, weekReading);
             }
             catch (Exception) when (!token.IsCancellationRequested) { /* A missing measurement must never become zero. */ }
         }

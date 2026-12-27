@@ -14,7 +14,9 @@ except ImportError:  # Allows running unit tests without Harbor installed global
     BaseAgent = object
 
 from .config import load_app_config, min_agy_version_tuple, parse_semver
-from .isolation import extract_antigravity_usage_dict, harbor_print_timeout, load_skills_bundle
+from .isolation import harbor_print_timeout
+from .skill_bundle import load_skills_bundle
+from .usage import extract_antigravity_usage_dict
 
 
 _BENCH_CFG = load_app_config()["benchmarks"]

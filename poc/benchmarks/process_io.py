@@ -1,4 +1,4 @@
-"""Workspace staging, skill staging/detection, artifact export, and process streaming I/O."""
+"""Workspace preparation, command auditing, artifact export, and process streaming I/O."""
 
 from __future__ import annotations
 
@@ -19,9 +19,8 @@ import time
 import uuid
 
 from .config import load_app_config
-from .isolation import ACTIVATED_SKILL_RE, WILDCARD_SKILL_READ_RE, load_skills_bundle
+from .skill_bundle import ACTIVATED_SKILL_RE, WILDCARD_SKILL_READ_RE
 
-SKILL_NAME_RE = re.compile(r"(?:^|[/\\]+)skills[/\\]+([a-zA-Z0-9][a-zA-Z0-9._-]{0,79})(?:[/\\]+SKILL\.md)?", re.IGNORECASE)
 IGNORED_COPY_NAMES = {
     ".git",
     "node_modules",
@@ -121,28 +120,6 @@ def inherited_run_dir(parent: Path):
         yield root
     finally:
         shutil.rmtree(root, ignore_errors=True)
-
-
-def stage_skills_into_workspace(skills_bundle: Path | None, profile_dir: Path, work_dir: Path, provider: str) -> list[str]:
-    """Copy selected SKILL.md folders into native discovery directories for Codex, Antigravity, or Claude Code."""
-    if not skills_bundle or not skills_bundle.is_dir():
-        return []
-    skills = load_skills_bundle(skills_bundle)
-    loaded: list[str] = []
-    if provider == "codex":
-        targets = [work_dir / ".agents" / "skills"]
-    elif provider == "claude":
-        targets = [work_dir / ".claude" / "skills", work_dir / ".agents" / "skills"]
-    else:
-        targets = [profile_dir / ".gemini" / "config" / "skills", profile_dir / ".agents" / "skills", work_dir / ".agents" / "skills"]
-    for name, _ in skills:
-        loaded.append(name)
-        src = skills_bundle / name / "SKILL.md"
-        for base in targets:
-            dest_dir = base / name
-            dest_dir.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(src, dest_dir / "SKILL.md")
-    return loaded
 
 
 _LISTING_ONLY_CMD_RE = re.compile(
@@ -457,15 +434,29 @@ def kill_process_tree(proc: subprocess.Popen) -> None:
         pass
 
 
+def feed_stdin(pipe, data: str | bytes | None) -> None:
+    """Write concurrently with both output readers. Closing the pipe also signals EOF."""
+    try:
+        with pipe:
+            if data:
+                pipe.write(data)
+    except (OSError, ValueError):
+        # The process may have exited or been stopped while its input pipe was full.
+        pass
+
+
 def stream_process_with_timeout(
     proc: subprocess.Popen,
     timeout_sec: int,
     label: str,
     on_line,
     should_pause=None,
+    *,
+    stdin_text: str | None = None,
 ) -> tuple[int, list[str]]:
-    """Drain stderr concurrently (preventing OS pipe deadlock) and stream stdout with a real wall-clock deadline."""
+    """Keep one deadline while sending a prompt, consuming events and waiting for exit."""
     assert proc.stdout is not None and proc.stderr is not None
+    deadline = time.monotonic() + timeout_sec if timeout_sec and timeout_sec > 0 else None
     stop_wait_sec = int(load_app_config()["benchmarks"].get("processStopWaitSeconds") or 15)
     out_q: queue.Queue[str | None] = queue.Queue()
     stderr_tail: deque[str] = deque(maxlen=32)
@@ -488,33 +479,46 @@ def stream_process_with_timeout(
         except Exception:
             pass
 
-    t_out = threading.Thread(target=_read_stdout, daemon=True)
-    t_err = threading.Thread(target=_drain_stderr, daemon=True)
-    t_out.start()
-    t_err.start()
+    def wait_slice() -> float:
+        if should_pause is not None and should_pause():
+            raise PauseRequestedError(f"{label} pausado por el usuario.")
+        if deadline is None:
+            return 0.4
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise TimeoutError(f"{label} superó el límite de {timeout_sec} s.")
+        return min(0.4, remaining)
 
-    deadline = (time.monotonic() + timeout_sec) if (timeout_sec and timeout_sec > 0) else None
+    threads = [threading.Thread(target=_read_stdout, daemon=True),
+               threading.Thread(target=_drain_stderr, daemon=True)]
+    if stdin_text is not None:
+        assert proc.stdin is not None
+        threads.append(threading.Thread(target=feed_stdin, args=(proc.stdin, stdin_text), daemon=True))
+    for thread in threads:
+        thread.start()
     try:
         while True:
-            if should_pause is not None and should_pause():
-                kill_process_tree(proc)
-                raise PauseRequestedError(f"{label} pausado por el usuario.")
-            wait_slice = 0.4
-            if deadline is not None:
-                remaining = deadline - time.monotonic()
-                if remaining <= 0:
-                    kill_process_tree(proc)
-                    raise TimeoutError(f"{label} superó el límite de {timeout_sec} s.")
-                wait_slice = min(0.4, remaining)
             try:
-                item = out_q.get(timeout=wait_slice)
+                item = out_q.get(timeout=wait_slice())
             except queue.Empty:
                 continue
             if item is None:
                 break
             on_line(item)
-        rc = proc.wait(timeout=stop_wait_sec)
-    except Exception:
+
+        # Some agents close stdout before exiting. Keep the original deadline and
+        # allow a pause during that last wait, even for an otherwise unlimited run.
+        stop_by = time.monotonic() + stop_wait_sec
+        while True:
+            remaining = stop_by - time.monotonic()
+            if remaining <= 0:
+                raise subprocess.TimeoutExpired(proc.args, stop_wait_sec)
+            try:
+                rc = proc.wait(timeout=min(remaining, wait_slice()))
+                break
+            except subprocess.TimeoutExpired:
+                continue
+    except BaseException:
         kill_process_tree(proc)
         try:
             proc.wait(timeout=5)
@@ -522,10 +526,8 @@ def stream_process_with_timeout(
             pass
         raise
     finally:
-        if proc.poll() is None:
-            kill_process_tree(proc)
-        t_out.join(timeout=2)
-        t_err.join(timeout=2)
+        for thread in threads:
+            thread.join(timeout=2)
         for pipe in (proc.stdout, proc.stderr):
             try:
                 pipe.close()

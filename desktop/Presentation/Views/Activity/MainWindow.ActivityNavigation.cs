@@ -1,8 +1,6 @@
 using System.Text.Json;
 using System.ComponentModel;
-using QuotaLab.Presentation.Shared;
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Threading;
 using QuotaLab.Core.Json;
 using QuotaLab.Core.Models;
@@ -15,6 +13,7 @@ public partial class MainWindow
     // History holds only references, filters and UI state. Resolve them against the current account on return.
     private sealed record PromptLocation(string Session, string Search,
         string Sort, ListSortDirection Direction, int Page);
+    private sealed record RequestedPrompt(string? Account, string Session, string? Pool, string? Period, string Key);
     private sealed record ActivityLocation(
         string? Account, string Project, string Chat, ChatBlockSelection? Window, bool Latest,
         string? Pool, string Mode, bool PickedMode,
@@ -24,6 +23,7 @@ public partial class MainWindow
         public List<ActivityLocation> Back { get; } = [];
         public List<ActivityLocation> Forward { get; } = [];
         public PromptLocation? RestorePrompts { get; set; }
+        public RequestedPrompt? OpenPrompt { get; set; }
     }
 
     private readonly Dictionary<ProviderKind, ActivityJourney> activityJourneys = new();
@@ -155,7 +155,8 @@ public partial class MainWindow
         TitleBarUi.LocationPage.Text = activePage switch { "activity" => "Chats", "benchmarks" => "Benchmarks", _ => "Resumen" };
         TitleBarUi.LocationScope.Text = activePage != "activity" ? ""
             : chat is not null ? $"  /  {view.PathProject.Text}  /  {chat.Label}"
-            : "  /  " + (project is null ? "Todos los proyectos" : view.PathProject.Text);
+            : "  /  " + (project is null ? "Todos los proyectos" : view.PathProject.Text) +
+                (hierarchySelections[activeProvider].Timeline ? "  /  Actividad" : "");
     }
 
     private void RenderActivityContent()
@@ -219,7 +220,7 @@ public partial class MainWindow
     private ChatBlockSelection? CorrespondingChatPeriod(int minutes, ChatBlockSelection? source)
     {
         if (source is not { Start: { } start, End: { } end }) return null;
-        var inspected = ChatUi.InspectedKey;
+        var inspected = Current.PromptDetailOpen ? activeModalPrompt?.Key : null;
         var match = ChatWindows(minutes)
             .Where(w => w.Date("startsAt") < end && w.Date("endsAt") > start)
             .OrderByDescending(w => inspected is not null && (minutes == 300 ? w.Get("short") : w)

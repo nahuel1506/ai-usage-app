@@ -21,7 +21,6 @@
       "nahuel1506/ai-usage-app"
     ],
     "packageName": "QuotaLab-win-x64.exe",
-    "arm64PackageName": "QuotaLab-win-arm64.exe",
     "legacyPackageName": "AI-Usage-Intelligence-win-x64.exe",
     "maxPackageBytes": 536870912,
     "allowedDownloadHosts": [

@@ -1,0 +1,32 @@
+<UserControl x:Class="QuotaLab.Presentation.Views.Benchmarks.BenchmarkBatchReport"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:QuotaLab.Presentation.Shared"
+             xmlns:bm="clr-namespace:QuotaLab.Presentation.Views.Benchmarks"
+             Foreground="{DynamicResource TextPrimary}">
+    <ScrollViewer x:Name="Scroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel Margin="22,18,22,24" MaxWidth="1440">
+            <DockPanel Margin="0,0,0,18">
+                <Button x:Name="RepeatButton" Content="Repetir con cambios" Style="{StaticResource ReadingLink}"
+                        DockPanel.Dock="Right" local:Ui.HeaderIcon="{StaticResource IconResetGeo}"
+                        ContentTemplate="{StaticResource ActionCaption}"/>
+                <Button x:Name="Back" Content="Resultados" Style="{StaticResource MutedReadingLink}"
+                        HorizontalAlignment="Left" local:Ui.HeaderIcon="{StaticResource IconArrowLeftGeo}"
+                        ContentTemplate="{StaticResource ActionCaption}"/>
+            </DockPanel>
+            <DockPanel Margin="0,0,0,16">
+                <Button x:Name="Criteria" Content="Criterios actuales" Style="{StaticResource ReadingLink}" DockPanel.Dock="Right"
+                        local:Ui.HeaderIcon="{StaticResource IconLayersGeo}" ContentTemplate="{StaticResource ActionCaption}"/>
+                <StackPanel>
+                    <TextBlock Text="Resultados por modelo" FontSize="21" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="Metadata" Style="{StaticResource Meta}" Margin="0,5,0,0"/>
+                </StackPanel>
+            </DockPanel>
+            <StackPanel x:Name="AccountTotals"/>
+            <TextBlock x:Name="Caption" Margin="0,9,0,12" TextWrapping="Wrap" Style="{StaticResource Meta}"/>
+            <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0">
+                <StackPanel x:Name="Models"/>
+            </Border>
+        </StackPanel>
+    </ScrollViewer>
+</UserControl>

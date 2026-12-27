@@ -253,7 +253,7 @@
                                 <DataGrid x:Name="BenchmarkLeaderboardGrid" Style="{StaticResource ChatQuotaGrid}" SelectionMode="Single"
                                           SelectionChanged="SelectLeaderboardEntry" PreviewMouseLeftButtonDown="ClickLeaderboardRow"
                                           ScrollViewer.VerticalScrollBarVisibility="Disabled" ScrollViewer.HorizontalScrollBarVisibility="Auto"
-                                          RowHeight="44" Cursor="Hand">
+                                          RowHeight="NaN" MinRowHeight="44" Cursor="Hand">
                                     <DataGrid.Columns>
                                         <DataGridTemplateColumn Width="38" MinWidth="38">
                                             <DataGridTemplateColumn.CellStyle>
@@ -285,10 +285,8 @@
                                                         <Ellipse Width="7" Height="7" Fill="{Binding ModelDotBrush}" VerticalAlignment="Center" Margin="0,0,7,0"
                                                                  ToolTip="Color de serie en el gráfico"/>
                                                         <StackPanel VerticalAlignment="Center">
-                                                            <TextBlock Text="{Binding Model}" FontWeight="SemiBold" FontSize="12.5"
-                                                                       Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=DataGridRow}}"
-                                                                       TextTrimming="CharacterEllipsis"/>
-                                                            <TextBlock Text="{Binding Configuration}" FontSize="11.5" Foreground="{DynamicResource TextMuted}"
+                                                            <local:ModelMetadata Model="{Binding Model}" Effort="{Binding Effort}" IsEmphasized="True" TextElement.FontSize="12.5"/>
+                                                            <TextBlock Text="{Binding Provider}" FontSize="11.5" Foreground="{DynamicResource TextMuted}"
                                                                        TextTrimming="CharacterEllipsis"/>
                                                         </StackPanel>
                                                     </DockPanel>
@@ -395,13 +393,14 @@
                     <Border Style="{StaticResource TableFrame}">
                         <DataGrid x:Name="BenchmarkRunsGrid" Style="{StaticResource BenchmarkAnalysisGrid}" SelectionMode="Single"
                                   SelectionChanged="SelectBenchmarkRun" PreviewMouseLeftButtonDown="ClickBenchmarkRunRow"
-                                  RowHeight="34" Cursor="Hand">
+                                  RowHeight="NaN" MinRowHeight="34" Cursor="Hand">
                             <DataGrid.Columns>
                                 <DataGridTextColumn Header="Fecha" local:Ui.HeaderIcon="{StaticResource IconCalendarGeo}" Binding="{Binding Date}" Width="1.05*" MinWidth="111"/>
                                 <DataGridTextColumn Header="Proveedor" Binding="{Binding Provider}" Width="0.72*" MinWidth="95"/>
                                 <DataGridTextColumn Header="Origen" Binding="{Binding Source}" Width="0.8*" MinWidth="108"/>
                                 <DataGridTextColumn Header="Tarea" local:Ui.HeaderIcon="{StaticResource IconTaskGeo}" Binding="{Binding Task}" Width="1.35*" MinWidth="132"/>
-                                <DataGridTextColumn Header="Modelo · esfuerzo" local:Ui.HeaderIcon="{StaticResource IconModelGeo}" Width="1.45*" MinWidth="154" Binding="{Binding Setup}" ElementStyle="{StaticResource ModelTextCell}"/>
+                                <DataGridTemplateColumn Header="Modelo · esfuerzo" local:Ui.HeaderIcon="{StaticResource IconModelGeo}" Width="1.45*" MinWidth="154"
+                                                        SortMemberPath="Setup" ClipboardContentBinding="{Binding Setup}" CellTemplate="{StaticResource ModelEffortCell}"/>
                                 <DataGridTextColumn Header="Skills" local:Ui.HeaderIcon="{StaticResource IconBoltGeo}" Binding="{Binding Skills}" Width="0.92*">
                                     <DataGridTextColumn.ElementStyle>
                                         <Style TargetType="TextBlock">

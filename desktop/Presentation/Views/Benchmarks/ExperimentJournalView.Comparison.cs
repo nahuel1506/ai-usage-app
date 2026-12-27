@@ -14,14 +14,16 @@ public partial class ExperimentJournalView
     {
         var single = Attempts.Items.Count == 1;
         ComparisonLink.Visibility = ReviewRail.Visibility = single ? Visibility.Collapsed : Visibility.Visible;
-        if (single)
+        if (single || requested)
         {
+            // A specific attempt was selected from the library or ranking. The user
+            // can still go back to the batch overview with the comparison link.
             Review.Visibility = Visibility.Visible;
             Comparison.Visibility = Visibility.Collapsed;
             Comparison.Children.Clear();
             if (requested || entry != shownEntry) DetailScroll.ScrollToTop();
         }
-        else if (requested || entry != shownEntry)
+        else if (entry != shownEntry)
         {
             Comparison.Visibility = Visibility.Visible;
             Review.Visibility = Visibility.Collapsed;
@@ -101,8 +103,10 @@ public partial class ExperimentJournalView
             Comparison.Children.Add(grid);
             grid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(PageBody.ActualWidth < 450 ? 86 : 132) });
             foreach (var row in batch) grid.ColumnDefinitions.Add(new ColumnDefinition());
-            void Line(string label, Func<JournalAttempt, FrameworkElement> content)
+            void Line(string label, Func<JournalAttempt, FrameworkElement> content, bool duration = false)
             {
+                FrameworkElement caption = Text(label, 12, true);
+                if (duration) caption = Ui.WithTimer(caption);
                 var r = grid.RowDefinitions.Count;
                 grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
                 for (int i = 0; i <= batch.Length; i++)
@@ -111,7 +115,7 @@ public partial class ExperimentJournalView
                     {
                         BorderThickness = new Thickness(0, r == 0 ? 2 : 1, 0, 0),
                         Padding = new Thickness(i == 0 ? 0 : 10, 10, 8, 10),
-                        Child = i == 0 ? Text(label, 12, true) : content(batch[i - 1])
+                        Child = i == 0 ? caption : content(batch[i - 1])
                     };
                     var current = i > 0 && ReferenceEquals(batch[i - 1], Attempts.SelectedItem);
                     cell.SetResourceReference(Border.BorderBrushProperty, current && r == 0 ? "AccentPrimary" : "BorderSubtle");
@@ -124,7 +128,11 @@ public partial class ExperimentJournalView
             Line("Configuración", row => new StackPanel
             {
                 ToolTip = row.Description,
-                Children = { Text($"{row.Letter} · {row.Model}", 15), Text($"{row.Run.Attempt.Provider} · {row.Condition}", 12, true) }
+                Children =
+                {
+                    ModelMetadata.Heading(row.Letter, row.Run.Attempt.Model, row.Run.Attempt.Effort, 15),
+                    Text($"{row.Run.Attempt.Provider} · {row.Condition}", 12, true)
+                }
             });
             Line(rows.All(r => r.Run.IsOptimization) ? "Calidad" : "Resultado", row => new StackPanel
             {
@@ -132,7 +140,7 @@ public partial class ExperimentJournalView
             });
             if (rows[0].Windows.HasFiveHours) Line("Uso 5 h", row => Text(row.Short, 15));
             if (rows[0].Windows.HasWeekly) Line("Uso semanal", row => Text(row.Weekly, 15));
-            Line("Duración", row => Text(row.Duration));
+            Line("Duración", row => Text(row.Duration), duration: true);
             if (rows.Any(r => r.Run.Attempt.TokensTotal.HasValue))
                 Line("Tokens", row => Text(row.Run.Attempt.TokensTotal is { } tokens ? Number(tokens) : "—"));
             Line("Revisión", row =>

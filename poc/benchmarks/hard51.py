@@ -149,7 +149,7 @@ def verify(image, files, patch, progress=print):
 
 def run(args, progress):
     from . import lab_agent
-    from .isolation import load_skills_bundle
+    from .skill_bundle import load_skills_bundle
 
     task = catalog()[args.task]
     candidate = {"provider": args.provider.capitalize(), "model": args.model, "effort": args.effort}
