@@ -36,6 +36,7 @@ internal static class AppSettings
         public string? SkillsFolder { get; set; }
         public int? NativeTimeoutSeconds { get; set; }
         public int? Rounds { get; set; }
+        public int Parallelism { get; set; } = 1;
         public bool QuotaPauseEnabled { get; set; }
         public int QuotaPauseThresholdPct { get; set; } = 15;
         public SavedVersusSlot[]? VersusSlots { get; set; }
@@ -52,6 +53,7 @@ internal static class AppSettings
             QueuedTaskIds = QueuedTaskIds is null ? null : [.. QueuedTaskIds],
             NativeTimeoutSeconds = NativeTimeoutSeconds,
             Rounds = Rounds,
+            Parallelism = Parallelism,
             QuotaPauseEnabled = QuotaPauseEnabled,
             QuotaPauseThresholdPct = QuotaPauseThresholdPct,
             SkillsFolder = SkillsFolder,
@@ -235,7 +237,8 @@ internal static class AppSettings
                             state.Benchmarks.QueuedTaskIds = ReadStrings(qArr);
                         }
                         if (TryInt(bm, "NativeTimeoutSeconds", 0, 21600, out var tSec) && (tSec == 0 || tSec >= 300)) state.Benchmarks.NativeTimeoutSeconds = tSec;
-                        if (TryInt(bm, "Rounds", 1, 20, out var rounds)) state.Benchmarks.Rounds = rounds;
+                        if (TryInt(bm, "Rounds", 1, int.MaxValue, out var rounds)) state.Benchmarks.Rounds = rounds;
+                        if (TryInt(bm, "Parallelism", 0, int.MaxValue, out var parallelism)) state.Benchmarks.Parallelism = parallelism;
                         if (TryBool(bm, "QuotaPauseEnabled", out var qp)) state.Benchmarks.QuotaPauseEnabled = qp;
                         if (TryInt(bm, "QuotaPauseThresholdPct", 5, 50, out var qpt)) state.Benchmarks.QuotaPauseThresholdPct = qpt;
                         if (TryString(bm, "SkillsFolder", out var skillsRoot) && Path.IsPathFullyQualified(skillsRoot))
@@ -255,7 +258,7 @@ internal static class AppSettings
                                     parsed.Add(new SavedVersusSlot(sp, smId, eff ?? "default", slotSkill, paths));
                                 }
                             }
-                            state.Benchmarks.VersusSlots = [.. parsed.Take(6)];
+                            state.Benchmarks.VersusSlots = parsed.ToArray();
                         }
                         if (TryString(bm, "LeaderboardTask", out var lbTask)) state.Benchmarks.LeaderboardTask = lbTask;
                         if (TryInt(bm, "LeaderboardSkillIndex", 0, 2, out var lbSkill)) state.Benchmarks.LeaderboardSkillIndex = lbSkill;
@@ -401,6 +404,7 @@ internal static class AppSettings
             if (bm.QueuedTaskIds is not null) bmPayload["QueuedTaskIds"] = bm.QueuedTaskIds;
             if (bm.NativeTimeoutSeconds is 0 or >= 300) bmPayload["NativeTimeoutSeconds"] = bm.NativeTimeoutSeconds.Value;
             if (bm.Rounds is >= 1) bmPayload["Rounds"] = bm.Rounds.Value;
+            bmPayload["Parallelism"] = bm.Parallelism < 0 ? 1 : bm.Parallelism;
             bmPayload["QuotaPauseEnabled"] = bm.QuotaPauseEnabled;
             bmPayload["QuotaPauseThresholdPct"] = Math.Clamp(bm.QuotaPauseThresholdPct, 5, 50);
             if (!string.IsNullOrWhiteSpace(bm.SkillsFolder)) bmPayload["SkillsFolder"] = bm.SkillsFolder;

@@ -1,5 +1,6 @@
 using System.IO;
 using System.Text.Json;
+using QuotaLab;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Modules.Benchmarks.Execution;
@@ -39,6 +40,7 @@ internal static class ProtocolChecks
                 BenchmarkReading.Unavailable, BenchmarkReading.Unavailable, "Suite");
             var legacy = new BenchmarkRun("native/test", null, attempt);
             CheckInterruption(legacy);
+            CheckParallelArtifacts(legacy);
             Require(!JsonSerializer.Serialize(legacy).Contains("\"Protocol\""), "Historial compatible.");
             var protocol = new BenchmarkProtocol(new string('1', 64), "exact-variant", 0, one.FullDigest, false);
             var pending = legacy with { Protocol = protocol };
@@ -122,10 +124,11 @@ internal static class ProtocolChecks
             "high", "Alto", "id", sample.Attempt.HasSkills, false, "pending");
         var queue = new PersistedBenchmarkQueue("serie", DateTimeOffset.UtcNow, 2, 60, false, 5, false, [],
             [item, item with { ItemId = "segunda", Round = 2 }]);
+        Task.Run(() => CheckLibraryParallelism(queue)).GetAwaiter().GetResult();
         Require(!File.Exists(BenchmarkQueueStore.QueueFilePath), "Las pruebas requieren una cola aislada.");
         try
         {
-            BenchmarkQueueStore.Create(queue);
+            BenchmarkQueueStore.Create(queue with { Parallelism = 3 });
             try
             {
                 BenchmarkQueueStore.Create(queue with { QueueId = "otra" });
@@ -146,10 +149,97 @@ internal static class ProtocolChecks
             Require(BenchmarkQueueStore.Reconcile([run])?.PendingCount == 1 &&
                 BenchmarkQueueStore.LoadPending()?.Items[0].Status == "failed",
                 "No hay que gastar cuota otra vez después de guardar un resultado.");
+            Require(BenchmarkQueueStore.LoadPending()?.Parallelism == 3,
+                "Reanudar debe mantener el límite de ejecuciones simultáneas de la cola aunque cambie la preferencia.");
             BenchmarkQueueStore.MarkItemStatus(queue.QueueId, "segunda", "completed");
             Require(!File.Exists(BenchmarkQueueStore.QueueFilePath), "La cola debe desaparecer cuando termina.");
         }
         finally { BenchmarkQueueStore.Clear(); }
+    }
+
+    private static async Task CheckLibraryParallelism(PersistedBenchmarkQueue original)
+    {
+        var native = new TaskTemplate("native/test", "Test", "", "", NativeTask: "test");
+        var items = Enumerable.Range(0, 6).Select(i => original.Items[0] with
+        {
+            ItemId = $"claude-{i}", Slot = i % 3, Round = i / 3 + 1,
+            Provider = "ClaudeCode", QuotaPool = "claude", AccountKey = "misma-cuenta"
+        }).ToArray();
+        var queue = original with { Items = items, Parallel = true, Parallelism = 2 };
+        var started = items.Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
+        var release = items.Select(_ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)).ToArray();
+        var running = MainWindow.RunLibraryTaskAsync(queue, native, items, i =>
+        {
+            started[i].SetResult();
+            return release[i].Task;
+        }, CancellationToken.None);
+        Require(started[0].Task.IsCompleted && started[1].Task.IsCompleted && !started[2].Task.IsCompleted,
+            "Dos configuraciones de Claude Code de la misma cuenta deben iniciar juntas y respetar el límite.");
+        release[0].SetResult();
+        await started[2].Task.WaitAsync(TimeSpan.FromSeconds(5));
+        release[2].SetResult();
+        Require(!started[3].Task.IsCompleted, "La próxima ronda debe esperar a todas las corridas de la anterior.");
+        release[1].SetResult();
+        foreach (var gate in release.Skip(3)) gate.SetResult();
+        await running.WaitAsync(TimeSpan.FromSeconds(5));
+        Require(started.All(s => s.Task.IsCompleted), "Se perdió una ejecución de la segunda ronda.");
+
+        async Task CheckWidth(TaskTemplate task, int? parallelism, int expected)
+        {
+            var gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            int active = 0;
+            var run = MainWindow.RunLibraryTaskAsync(queue with { Parallelism = parallelism }, task, items,
+                _ => { Interlocked.Increment(ref active); return gate.Task; }, CancellationToken.None);
+            Require(active == expected, $"Ancho incorrecto para {task.Id}, paralelo {parallelism}.");
+            gate.SetResult();
+            await run;
+            Require(active == items.Length, "Todas las corridas deben ejecutarse una sola vez.");
+        }
+        await CheckWidth(native, 1, 1);
+        await CheckWidth(native, 0, 3);
+        await CheckWidth(native, int.MaxValue, 3);
+        await CheckWidth(native, null, 1);
+        items[2] = items[2] with { Provider = "Codex", QuotaPool = "codex" };
+        await CheckWidth(native, null, 2);
+        await CheckWidth(native with { NativeTask = "hard51-task" }, 0, 3);
+        await CheckWidth(native with { NativeTask = null, HarborTask = "docker" }, 2, 2);
+
+        using var cancel = new CancellationTokenSource();
+        int attempts = 0, closed = 0;
+        var cancelling = MainWindow.RunLibraryTaskAsync(queue, native, items, async _ =>
+        {
+            Interlocked.Increment(ref attempts);
+            try { await Task.Delay(Timeout.Infinite, cancel.Token); }
+            finally { Interlocked.Increment(ref closed); }
+        }, cancel.Token);
+        cancel.Cancel();
+        try { await cancelling.WaitAsync(TimeSpan.FromSeconds(5)); throw new InvalidOperationException("No se canceló la tanda."); }
+        catch (OperationCanceledException) { }
+        Require(attempts == 2 && closed == attempts, "Cancelar debe cerrar todas las activas y dejar las pendientes sin iniciar.");
+    }
+
+    private static void CheckParallelArtifacts(BenchmarkRun sample)
+    {
+        var batch = $"bm-{Guid.NewGuid():N}";
+        var ids = Enumerable.Range(0, 8).Select(_ => $"quotalab-{Guid.NewGuid():N}").ToArray();
+        using var start = new Barrier(ids.Length);
+        var writes = ids.Select((id, index) => Task.Factory.StartNew(() =>
+        {
+            if (!start.SignalAndWait(TimeSpan.FromSeconds(10))) throw new TimeoutException();
+            var folder = BenchmarkStore.BuildGroupedArtifactsDir(sample.Task, batch, id, "claude", "model", "high", false,
+                timestamp: sample.Attempt.Sent.AddSeconds(index));
+            Directory.CreateDirectory(folder);
+            BenchmarkStore.WriteGroupedArtifactsMetadata(sample with { RunId = id, BatchId = batch,
+                Evaluation = new("Nativo", 1, 1, null, null, ArtifactsDir: folder) });
+            return folder;
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToArray();
+        var folders = Task.WhenAll(writes).GetAwaiter().GetResult();
+        var parents = folders.Select(Path.GetDirectoryName).Distinct().ToArray();
+        Require(parents.Length == 1 && folders.Distinct().Count() == ids.Length,
+            "El paralelo debe separar los artefactos de cada corrida dentro de una única carpeta de tanda.");
+        using var summary = JsonDocument.Parse(File.ReadAllText(Path.Combine(parents[0]!, "batch-summary.json")));
+        var saved = summary.RootElement.GetProperty("runs").EnumerateArray().Select(r => r.GetProperty("runId").GetString()!);
+        Require(ids.ToHashSet().SetEquals(saved), "El resumen de la tanda debe incluir todas las corridas simultáneas.");
     }
 
     private static void CheckQueuedSkills(SkillOption selected)
@@ -223,6 +313,87 @@ internal static class ProtocolChecks
         var delivery = (docker with { Provider = ProviderKind.Antigravity }).CreateProtocol();
         Require(agent?.TimeoutSeconds == 200 && delivery?.TimeoutSeconds == 100 && agent.Version == delivery.Version,
             "El presupuesto depende del adaptador y la rúbrica de la tarea fijada.");
+        Task.Run(() => CheckParallelStages(docker, ctx)).GetAwaiter().GetResult();
+    }
+
+    private static async Task CheckParallelStages(BenchmarkAttemptContext docker, BenchmarkAttemptContext native)
+    {
+        var root = docker.StagedRoot;
+        var task = Directory.CreateDirectory(Path.Combine(root, "t"));
+        File.WriteAllText(Path.Combine(task.FullName, "instruction.md"), "consigna");
+        File.WriteAllText(Path.Combine(task.CreateSubdirectory("tests").FullName, "docker-compose.yaml"), "aislado");
+        docker = docker with { Prereqs = docker.Prereqs with { Harbor = docker.Harbor with { TaskDirectory = task.FullName } } };
+        var sent = DateTimeOffset.UtcNow;
+        var sample = new BenchmarkCandidate(sent, sent, "Codex", null, "pool", "label", "high", 0, null,
+            BenchmarkReading.Unavailable, BenchmarkReading.Unavailable, "Suite");
+
+        async Task<string> SimulateHarbor(int reward)
+        {
+            var nonce = $"nonce-{reward}";
+            await using var stage = await LibraryAttemptStage.PrepareAsync(docker with { CacheNonce = nonce }, true, CancellationToken.None);
+            var attempt = stage.Context;
+            var dir = attempt.Harbor.TaskDirectory;
+            var runId = "quotalab-" + Guid.NewGuid().ToString("N");
+            var args = attempt.HarborCommand(runId, "isolation.py").Arguments;
+            string Argument(string flag) => args[Array.IndexOf(args, flag) + 1];
+            Require(dir != task.FullName && Path.GetFileName(dir) == "t" && Argument("--path") == dir &&
+                Argument("--extra-docker-compose") == Path.Combine(root, "sandbox-compose.json") &&
+                Argument("--job-name") == runId && attempt.CreateProtocol() == docker.CreateProtocol() &&
+                File.ReadAllText(Path.Combine(dir, "tests", "docker-compose.yaml")) == "aislado",
+                "Harbor debe conservar tarea, compose, límites y protocolo con un directorio por intento.");
+            var instruction = Path.Combine(dir, "instruction.md");
+            File.WriteAllText(instruction, $"[benchmark-run: {attempt.CacheNonce}]\n\nconsigna");
+            var result = Directory.CreateDirectory(Path.Combine(Argument("--jobs-dir"), runId, "trials", "t"));
+            File.WriteAllText(Path.Combine(result.FullName, "result.json"), JsonSerializer.Serialize(new
+            {
+                task_name = "t", verifier_result = new { rewards = new { reward } }
+            }));
+            var read = BenchmarkExecutionService.ReadHarborAttempt(new(docker.Template.Id, null, sample, RunId: runId),
+                "t", attempt.Harbor.TaskRef);
+            Require(read?.Passed == (reward == 1) && File.ReadAllText(instruction).Contains(nonce),
+                "Cada corrida debe conservar su propia consigna y su veredicto.");
+            return dir;
+        }
+        var dirs = await Task.WhenAll(SimulateHarbor(0), SimulateHarbor(1));
+        Require(dirs.Distinct().Count() == 2 && !dirs.Any(Directory.Exists) &&
+            File.ReadAllText(Path.Combine(task.FullName, "instruction.md")) == "consigna",
+            "Harbor no debe modificar la plantilla ni dejar copias privadas después de usarlas.");
+
+        string[] files = ["SHA256SUMS", "instruction.md", "config.json", "test.sh", "parser.py", "run_script.sh", "test_patch.patch"];
+        foreach (var file in files) File.WriteAllText(Path.Combine(root, file), file);
+        var hard = native with { Template = native.Template with { NativeTask = "hard51-01" } };
+        await using var first = await LibraryAttemptStage.PrepareAsync(hard, true, CancellationToken.None);
+        await using var second = await LibraryAttemptStage.PrepareAsync(hard, true, CancellationToken.None);
+        var one = first.Context.StagedRoot;
+        var two = second.Context.StagedRoot;
+        Require(one != root && two != root && one != two && files.ToHashSet().SetEquals(
+            Directory.EnumerateFileSystemEntries(one).Select(path => Path.GetFileName(path)!)),
+            "HARD-51 debe copiar solo el manifiesto, la consigna y los cinco archivos de verificación.");
+        File.WriteAllText(Path.Combine(one, "config.json"), "cambio local");
+        Require(File.ReadAllText(Path.Combine(two, "config.json")) == "config.json" &&
+            File.ReadAllText(Path.Combine(root, "config.json")) == "config.json", "HARD-51 comparte archivos modificables.");
+        File.Delete(Path.Combine(root, "test.sh"));
+        var staged = Directory.GetDirectories(root).ToHashSet();
+        try
+        {
+            await using var incomplete = await LibraryAttemptStage.PrepareAsync(hard, true, CancellationToken.None);
+            throw new InvalidOperationException("Una copia incompleta de HARD-51 no debe iniciar el agente.");
+        }
+        catch (InvalidDataException) { }
+        Require(staged.SetEquals(Directory.GetDirectories(root)), "Una preparación incompleta dejó una carpeta privada.");
+        await using var serial = await LibraryAttemptStage.PrepareAsync(docker, false, CancellationToken.None);
+        Require(serial.Context == docker, "La ejecución en serie no necesita clonar el directorio de Harbor.");
+        await using var cacheB = await LibraryAttemptStage.PrepareAsync(native, true, CancellationToken.None);
+        string cache;
+        await using (var cacheA = await LibraryAttemptStage.PrepareAsync(native, true, CancellationToken.None))
+        {
+            cache = cacheA.Context.Agent.HostSkillsCache!;
+            Require(cache != cacheB.Context.Agent.HostSkillsCache && native.Agent.HostSkillsCache == "host-cache.json",
+                "La detección de skills de Codex no debe escribir en la misma caché.");
+            Directory.CreateDirectory(Path.GetDirectoryName(cache)!);
+            File.WriteAllText(cache, "[]");
+        }
+        Require(!File.Exists(cache), "La caché temporal de Codex debe liberarse al terminar cada corrida.");
     }
 
     private static void CheckNativeCommands(BenchmarkAttemptContext ctx)

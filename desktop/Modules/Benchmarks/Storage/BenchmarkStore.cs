@@ -299,7 +299,7 @@ internal static partial class BenchmarkStore
             ? ev with { ArtifactsDir = null, EntryFile = null }
             : null;
         static BenchmarkReading Redact(BenchmarkReading? reading) =>
-            reading is null ? BenchmarkReading.Unavailable : reading.Available == null ? reading : reading with { Available = null };
+            reading is null ? BenchmarkReading.Unavailable : reading with { Available = null, Shared = null };
         var cleanAttempt = run.Attempt with
         {
             CacheNonce = null,

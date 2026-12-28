@@ -1,6 +1,6 @@
 """Native working-copy runner for Laboratory experiments (no Docker required).
 
-Each model runs sequentially in its own fresh temporary copy of the frozen base snapshot,
+Each attempt runs in its own fresh temporary copy of the frozen base snapshot,
 completely outside the original repository, outside the final copies output folder, and
 outside QuotaLab's data directory. Auditing checks reported tool calls. A separate
 working directory does not enforce OS-level filesystem isolation.

@@ -2,10 +2,10 @@ using QuotaLab.Modules.Benchmarks.Domain;
 
 namespace QuotaLab.Presentation.Views.Benchmarks;
 
-internal sealed record BenchmarkGuideSummary(int Total, string Formula)
+internal sealed record BenchmarkGuideSummary(Int128 Total, string Formula)
 {
-    internal static string RunsLabel(int count) => count == 1 ? "1 ejecución" : $"{count} ejecuciones";
-    internal static string StartLabel(int count) => count == 0 ? "Iniciar prueba" : $"Iniciar {RunsLabel(count)}";
+    internal static string RunsLabel(Int128 count) => count == 1 ? "1 ejecución" : $"{count} ejecuciones";
+    internal static string StartLabel(Int128 count) => count == 0 ? "Iniciar prueba" : $"Iniciar {RunsLabel(count)}";
 
     internal static string Participants((string Provider, string Model, string Effort)[] entries)
     {
@@ -19,13 +19,13 @@ internal sealed record BenchmarkGuideSummary(int Total, string Formula)
     internal static BenchmarkGuideSummary Create(TaskTemplate[] tasks, (VersusOption Option, BenchmarkSkillMode SkillMode)[] slots,
         int rounds)
     {
-        var count = VersusEngine.BuildSchedule(slots, 1).Length;
-        var total = tasks.Length * count * rounds;
+        if (rounds < 1) return new(0, BenchmarkRounds.InvalidMessage);
+        var count = slots.LongLength + slots.Count(s => s.SkillMode == BenchmarkSkillMode.Compare);
+        var total = (Int128)tasks.Length * count * rounds;
         var models = Participants(slots.Select(s => (s.Option.Provider.ToString(), s.Option.Model, s.Option.EffortRaw)).ToArray());
         var tests = tasks.Length == 1 ? "1 prueba" : $"{tasks.Length} pruebas";
-        var formula = rounds < 1 ? "Ingresá de 1 a 20 rondas"
-            : count == slots.Length ? $"{models} × {tests}"
-            : count == slots.Length * 2 ? $"{models} × {tests} × con y sin skills"
+        var formula = count == slots.Length ? $"{models} × {tests}"
+            : count == slots.LongLength * 2 ? $"{models} × {tests} × con y sin skills"
             : $"{count} configuraciones × {tests}";
         if (rounds > 1) formula += $" × {rounds} rondas";
         return new(total, formula);

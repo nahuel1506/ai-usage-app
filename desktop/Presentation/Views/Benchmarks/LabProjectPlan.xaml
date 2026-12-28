@@ -26,6 +26,16 @@
                 <TextBlock Text="Cada prueba crea una subcarpeta con las entregas disponibles." Style="{StaticResource Meta}" Margin="0,5,0,0"/>
             </StackPanel>
         </Border>
+        <DockPanel x:Name="RoundPicker" Margin="0,0,0,8" Visibility="Collapsed">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+                <Button x:Name="PreviousRound" Style="{StaticResource ReadingLink}" Content="‹  Anterior"
+                        AutomationProperties.Name="Ronda anterior" Margin="0,0,12,0"/>
+                <Button x:Name="NextRound" Style="{StaticResource ReadingLink}" Content="Siguiente  ›"
+                        AutomationProperties.Name="Ronda siguiente"/>
+            </StackPanel>
+            <TextBlock x:Name="RoundLabel" FontWeight="SemiBold" VerticalAlignment="Center"
+                       TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+        </DockPanel>
         <ItemsControl x:Name="PlanRows">
             <ItemsControl.ItemTemplate>
                 <DataTemplate>

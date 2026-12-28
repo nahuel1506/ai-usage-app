@@ -92,7 +92,7 @@ public partial class LabSelectionDialog
 
     internal static void PickSkills(Button anchor, IReadOnlyList<LabModelCard> cards, LabModelCard? focused,
         SkillOption[] available, string[] commonSkills, Action<string[], Action> apply,
-        int? runsPerLevel = null)
+        long runsPerLevel = 1)
     {
         var profiles = cards.SelectMany(card => SkillProfile.For(card,
             cards.Any(other => other != card && other.Label.Equals(card.Label, StringComparison.OrdinalIgnoreCase))
@@ -109,7 +109,6 @@ public partial class LabSelectionDialog
         dialog.ApplyButton.Content = "Listo";
         var catalog = available.DistinctBy(s => s.FilePath, StringComparer.OrdinalIgnoreCase)
             .ToDictionary(s => s.FilePath, StringComparer.OrdinalIgnoreCase);
-        var previousCount = cards.Sum(c => c.Count);
         var compare = dialog.CompareCheck;
         compare.Visibility = custom || cards.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
         compare.IsChecked = profiles.Any(p => p.Compared) ? profiles.All(p => p.Compared) ? true : null : false;
@@ -120,17 +119,15 @@ public partial class LabSelectionDialog
         {
             var common = Common().Length;
             var count = profiles.Sum(p => p.Levels.Count(l => l.Selected) * p.Selected(Comparison()).Length);
-            var exceeded = runsPerLevel == null && count > LabEditorController.MaxProposals && count > previousCount;
             var conflict = all.Where(c => !c.Removed)
                 .Select(c => (c.Name, Skill: SkillCategory.Conflict(c.Paths.Where(catalog.ContainsKey).Select(path => catalog[path]))))
                 .FirstOrDefault(pair => pair.Skill != null);
-            dialog.ApplyButton.IsEnabled = !exceeded && conflict.Skill == null;
+            dialog.ApplyButton.IsEnabled = conflict.Skill == null;
             compare.IsEnabled = all.Any(c => c.Paths.Count > 0) || compare.IsChecked == true;
-            dialog.Status.Text = exceeded ? $"El proyecto admite hasta {LabEditorController.MaxProposals} ejecuciones."
-                : conflict.Skill != null ? $"Elegí una sola versión de «{conflict.Skill}» para {conflict.Name}."
+            dialog.Status.Text = conflict.Skill != null ? $"Elegí una sola versión de «{conflict.Skill}» para {conflict.Name}."
                 : common switch { 0 => "Sin skills comunes", 1 => "1 skill común", _ => $"{common} skills comunes" };
             if (dialog.ApplyButton.IsEnabled && count > 0 && runsPerLevel != 0)
-                dialog.Status.Text += $" · {BenchmarkGuideSummary.RunsLabel(count * (runsPerLevel ?? 1))}";
+                dialog.Status.Text += $" · {BenchmarkGuideSummary.RunsLabel((Int128)count * runsPerLevel)}";
             dialog.Status.SetResourceReference(TextBlock.ForegroundProperty, dialog.ApplyButton.IsEnabled ? "TextMuted" : "AccentDanger");
         }
         compare.Click += (_, _) =>

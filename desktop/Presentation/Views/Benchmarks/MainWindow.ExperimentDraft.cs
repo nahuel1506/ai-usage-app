@@ -13,7 +13,7 @@ public partial class MainWindow
     private sealed record DraftSlot(string Provider, string Model, string Effort, SkillMode Mode, string? SkillsHash,
         string? Variant = null, string[]? Skills = null, string? Label = null);
 
-    private sealed record ExperimentDraft(string[] TaskIds, DraftSlot[] Slots, int Rounds, int? Timeout);
+    private sealed record ExperimentDraft(string[] TaskIds, DraftSlot[] Slots, int Rounds, int? Timeout, int Parallelism);
     private ExperimentDraft? preparedExperiment;
 
     private static DraftSlot RecoverSlot(BenchmarkRun run, bool compare)
@@ -45,12 +45,13 @@ public partial class MainWindow
                 return RecoverSlot(with ?? group.First(), compare);
             }).ToArray();
         var rounds = runs.Max(r => r.Trial?.Rounds ?? 1);
-        StartDraft(new(runs.Select(r => r.Task).Distinct().ToArray(), slots, rounds, runs[0].Protocol?.TimeoutSeconds));
+        StartDraft(new(runs.Select(r => r.Task).Distinct().ToArray(), slots, rounds, runs[0].Protocol?.TimeoutSeconds,
+            runs[0].Trial?.Parallelism ?? 1));
     }
 
     // Desde el ranking se completa solo la configuración que originó esa fila.
     private void PrepareHistoricConfiguration(BenchmarkRun run, string[] tasks) =>
-        StartDraft(new(tasks, [RecoverSlot(run, compare: false)], 1, run.Protocol?.TimeoutSeconds));
+        StartDraft(new(tasks, [RecoverSlot(run, compare: false)], 1, run.Protocol?.TimeoutSeconds, run.Trial?.Parallelism ?? 1));
 
     private bool unresolvedDraft;
 
@@ -88,7 +89,7 @@ public partial class MainWindow
                     ? string.Equals(o.VariantId, variant, StringComparison.OrdinalIgnoreCase)
                     : o.Model.Equals(slot.Model, StringComparison.OrdinalIgnoreCase) || string.Equals(o.VariantId, slot.Model, StringComparison.OrdinalIgnoreCase))
                 && o.EffortRaw == NormalizeEffortKey(slot.Effort));
-            if (option == null || restored.Count >= VersusEngine.SlotLetters.Length)
+            if (option == null)
             {
                 InvalidateDraft($"Revisá los modelos. No se pudo recuperar la configuración de {slot.Model} ({slot.Effort}).");
                 return;
@@ -113,7 +114,7 @@ public partial class MainWindow
         versusSlotsRestored = true;
         versusSlots.Clear();
         versusSlots.AddRange(restored);
-        benchmarkRoundsValue = Math.Clamp(draft.Rounds, 1, 20);
+        benchmarkRoundsValue = Math.Max(draft.Rounds, 1);
         RunUi.BenchmarkRoundsInput.Text = benchmarkRoundsValue.ToString(CultureInfo.InvariantCulture);
         if (native && draft.Timeout is int seconds && seconds is 0 or >= 300 and <= 21600 && seconds % 60 == 0)
         {
@@ -124,7 +125,7 @@ public partial class MainWindow
                 RunUi.BenchmarkTimeoutInput.Text = benchmarkTimeoutMinutesValue.ToString(CultureInfo.InvariantCulture);
             }
         }
-        RunUi.VersusParallelCheck.IsChecked = false;
+        RunUi.ExecutionPicker.Parallelism = draft.Parallelism;
         if (native && draft.Timeout is int limit && limit != SelectedNativeTimeoutSeconds())
             DraftNotice("El tiempo del intento anterior difiere del límite actual. Revisalo antes de ejecutar.");
         SaveBenchmarkPreferences();

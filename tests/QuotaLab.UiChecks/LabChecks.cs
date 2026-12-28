@@ -120,14 +120,23 @@ internal static class LabChecks
             Environment.SetEnvironmentVariable("DOCKER_CONTEXT", "remote");
             foreach (var host in new[] { "npipe:////./pipe/dockerDesktopLinuxEngine", "unix:///var/run/docker.sock" })
             {
-                var cleanup = LabWorker.CleanupCommand("docker.exe", host, [id]);
+                var cleanup = DockerCleanup.Command("docker.exe", host, [id]);
+                var hard = id.Replace("ql-lab-", "ql-hard-");
+                if (!DockerCleanup.Command("docker.exe", host, [hard], hard51: true).ArgumentList.SequenceEqual(new[] { "rm", "-f", hard }))
+                    throw new Exception("La cancelación de HARD-51 debe limpiar solo el intento asignado.");
+                try
+                {
+                    DockerCleanup.Command("docker.exe", host, [id], hard51: true);
+                    throw new Exception("HARD-51 aceptó el nombre del contenedor de otra clase de prueba.");
+                }
+                catch (System.IO.InvalidDataException) { }
                 if (cleanup.Environment.ContainsKey("DOCKER_CONTEXT") || cleanup.Environment["DOCKER_HOST"] != host ||
                     !cleanup.ArgumentList.SequenceEqual(new[] { "rm", "-f", id }) || cleanup.UseShellExecute)
                     throw new Exception("La limpieza no quedó fijada al motor que recibió la copia.");
             }
             foreach (var host in new[] { "ssh://remote", "unix:////server/socket", "npipe:////./pipe/", "npipe:////./pipe/a\nb" })
             {
-                try { LabWorker.CleanupCommand("docker.exe", host, [id]); }
+                try { DockerCleanup.Command("docker.exe", host, [id]); }
                 catch (System.IO.InvalidDataException) { continue; }
                 throw new Exception("Se aceptó un destino de limpieza sin verificar.");
             }

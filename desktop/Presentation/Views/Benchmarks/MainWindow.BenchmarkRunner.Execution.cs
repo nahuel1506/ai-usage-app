@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.IO;
 using System.Text.Json;
 using System.Windows;
-using QuotaLab.Core.Json;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Modules.Benchmarks.Execution;
@@ -122,7 +121,7 @@ public partial class MainWindow
     private async void RunBenchmarkSuite(object sender, RoutedEventArgs e)
     {
         var tasksToRun = SelectedExecutionTasks();
-        if (!RunUi.BenchmarkRunButton.IsEnabled || tasksToRun.Length == 0) return;
+        if (!RunUi.BenchmarkRunButton.IsEnabled || tasksToRun.Length == 0 || !TryReadRounds(out var rounds)) return;
 
         RunUi.BenchmarkSetupError.Visibility = Visibility.Collapsed;
         CustomBenchmarkSpec? customSpec = null;
@@ -138,31 +137,36 @@ public partial class MainWindow
             }
         }
 
-        SaveBenchmarkPreferences();
         var slotEntries = ConfiguredVersusSlotEntries();
         var slots = slotEntries.Select(e => (e.Option, e.Slot.SkillMode)).ToArray();
+        var total = BenchmarkGuideSummary.Create(tasksToRun, slots, rounds).Total;
+        if (!CanPrepareQueue(total, slotEntries, tasksToRun.Length, rounds))
+        {
+            QueueSetupError(QueueTooLarge);
+            return;
+        }
+        SaveBenchmarkPreferences();
         var skillsBySlot = slotEntries.Select(e => e.Slot.SkillPaths.ToArray()).ToArray();
         var digests = slotEntries.Select(e => e.Slot.SkillPaths.Count == 0 ? null :
             BenchmarkStore.SelectedSkillsDigest(ResolveSlotSkills(e.Slot))).ToArray();
-        var rounds = SelectedRounds();
         var nativeTimeoutSeconds = SelectedNativeTimeoutSeconds();
         var quotaPauseEnabled = RunUi.QuotaPausePanel.Visibility == Visibility.Visible && RunUi.BenchmarkQuotaPauseCheck.IsChecked == true;
         var quotaPauseThreshold = SelectedQuotaPauseThresholdPct();
         var schedule = VersusEngine.BuildSchedule(slots, rounds);
-        var parallel = RunUi.VersusParallelCheck.IsChecked == true &&
-            CanParallelizeBenchmark(tasksToRun, slots.Select(s => s.Option));
+        var parallelism = slots.Length == 1 && slots[0].SkillMode != SkillMode.Compare ? 1 : RunUi.ExecutionPicker.Parallelism;
 
         var queueId = "q-" + Guid.NewGuid().ToString("N");
-        var queueItems = new List<PersistedQueueItem>(schedule.Length * tasksToRun.Length);
+        var queueItems = new PersistedQueueItem[checked((int)total)];
+        var position = 0;
         foreach (var template in tasksToRun)
         {
             var batchId = "bm-" + Guid.NewGuid().ToString("N");
-            for (var idx = 0; idx < schedule.Length; idx++)
+            var idx = 0;
+            foreach (var trial in schedule)
             {
-                var trial = schedule[idx];
                 var itemSkillPaths = trial.WithSkills ? skillsBySlot[trial.Slot] : [];
-                queueItems.Add(new PersistedQueueItem(
-                    ItemId: $"{template.Id}|{idx}|{Guid.NewGuid():N}",
+                queueItems[position++] = new PersistedQueueItem(
+                    ItemId: $"{template.Id}|{idx++}|{Guid.NewGuid():N}",
                     TaskId: template.Id,
                     BatchId: batchId,
                     Slot: trial.Slot,
@@ -179,7 +183,7 @@ public partial class MainWindow
                     SkillPaths: itemSkillPaths,
                     SkillsDigest: trial.WithSkills ? digests[trial.Slot] : null,
                     AccountKey: BenchmarkRun.LocalKey(providers[trial.Option.Provider].AccountScope),
-                    Plan: CurrentBenchmarkPlan(trial.Option.Provider, trial.Option.QuotaPool)));
+                    Plan: CurrentBenchmarkPlan(trial.Option.Provider, trial.Option.QuotaPool));
             }
         }
 
@@ -190,9 +194,11 @@ public partial class MainWindow
             NativeTimeoutSeconds: nativeTimeoutSeconds,
             QuotaPauseEnabled: quotaPauseEnabled,
             QuotaPauseThresholdPct: quotaPauseThreshold,
-            Parallel: parallel,
+            // Older versions can only honor an unrestricted group limit. A numeric limit falls back to serial there.
+            Parallel: parallelism == 0,
             SelectedSkillPaths: skillsBySlot.SelectMany(paths => paths).Distinct(StringComparer.OrdinalIgnoreCase).ToArray(),
-            Items: queueItems.ToArray());
+            Items: queueItems,
+            Parallelism: parallelism);
 
         if (customSpec is null)
         {
@@ -228,10 +234,16 @@ public partial class MainWindow
         var pendingTasks = pending.Items
             .Where(i => string.Equals(i.Status, "pending", StringComparison.OrdinalIgnoreCase))
             .Select(i => i.TaskId)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .Count();
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
         RunUi.PendingQueueSummaryText.Text =
-            $"{pending.PendingCount} de {pending.Items.Length} corridas pendientes ({pendingTasks} {(pendingTasks == 1 ? "tarea" : "tareas")} · creada {LocalTime(pending.CreatedAt)}).";
+            $"{pending.PendingCount} de {pending.Items.Length} corridas pendientes ({pendingTasks.Count} {(pendingTasks.Count == 1 ? "tarea" : "tareas")} · creada {LocalTime(pending.CreatedAt)}). " +
+            ExecutionModeLabel(pending) + ".";
+        if (pending.Parallelism is 0 or > 1)
+        {
+            RunUi.PendingQueueSummaryText.Text += " Las corridas que comparten cuota se miden en conjunto.";
+            if (ContainerNotice(BenchmarkCatalog.Tasks.Where(t => pendingTasks.Contains(t.Id))) is { } notice)
+                RunUi.PendingQueueSummaryText.Text += " " + notice;
+        }
         RunUi.PendingQueueBanner.Visibility = Visibility.Visible;
     }
 
@@ -296,6 +308,41 @@ public partial class MainWindow
         }
     }
 
+    private static string ExecutionModeLabel(PersistedBenchmarkQueue queue) => queue.Parallelism switch
+    {
+        0 => "En paralelo, toda la ronda",
+        > 1 => $"En paralelo, hasta {queue.Parallelism} simultáneas por ronda",
+        null when queue.Parallel => "En paralelo entre grupos de cuota distintos",
+        _ => "En serie"
+    };
+
+    internal static async Task RunLibraryTaskAsync(PersistedBenchmarkQueue queue, TaskTemplate template,
+        PersistedQueueItem[] items, Func<int, Task> run, CancellationToken token, Func<bool>? stopped = null)
+    {
+        var limit = queue.Parallelism ?? (queue.Parallel && !UsesContainer(template) ? 0 : 1);
+        foreach (var round in Enumerable.Range(0, items.Length).GroupBy(index => items[index].Round).OrderBy(g => g.Key))
+        {
+            token.ThrowIfCancellationRequested();
+            if (stopped?.Invoke() == true) return;
+            if (limit == 0 && queue.Parallelism is null)
+            {
+                // Legacy opt-in only allowed one active attempt per independent quota pool.
+                var lanes = round.GroupBy(i => (items[i].Kind, items[i].QuotaPool.ToLowerInvariant())).ToArray();
+                await BenchmarkParallelism.RunRoundAsync(lanes, 0, async lane =>
+                {
+                    foreach (var i in lane)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        if (stopped?.Invoke() == true) return;
+                        await run(i);
+                    }
+                }, token);
+            }
+            else
+                await BenchmarkParallelism.RunRoundAsync(round.ToArray(), limit, run, token);
+        }
+    }
+
     private async Task ExecutePersistedQueueAsync(PersistedBenchmarkQueue queue, CustomBenchmarkSpec? customSpec)
     {
         var pendingItems = queue.Items
@@ -308,6 +355,7 @@ public partial class MainWindow
         pendingCompletion = false;
         var allCatalog = BenchmarkCatalog.Tasks;
         var hooks = CreateBenchmarkHooks();
+        if (queue.RunsInParallel) hooks = hooks with { ParallelQuota = new ParallelQuotaSession() };
         var persistUpdates = customSpec is null;
         var totalPlanned = pendingItems.Length;
 
@@ -386,111 +434,107 @@ public partial class MainWindow
                 var digest = !template.IsCustom && template.DigestKey is { } key ? versions?.GetValueOrDefault(key) : null;
                 var taskPrefix = taskGroups.Length > 1 ? $"Tarea {taskIdx + 1}/{taskGroups.Length} ({VersusEngine.ShortTaskName(template.Id)}) · " : "";
 
-                var indexedItems = itemsForTask.Select((it, idx) => (Item: it, Index: idx)).ToArray();
-                var lanes = indexedItems.GroupBy(x => (x.Item.Kind, x.Item.QuotaPool.ToLowerInvariant())).ToArray();
-                var parallel = !template.UsesDocker && !template.IsHard51 && queue.Parallel && lanes.Length > 1;
-
                 AppendBenchmarkLog($"{taskPrefix}{taskCustomSpec?.TaskId ?? template.Id} · {itemsForTask.Length} corridas · "
-                    + (parallel ? $"{lanes.Length} grupos de cuota en paralelo" : "Ejecución en serie"));
+                    + ExecutionModeLabel(queue));
 
                 var taskStage = Path.Combine(stagedRoot, $"task-{taskIdx}");
                 Directory.CreateDirectory(taskStage);
                 foreach (var tr in liveTrialTrackers)
                 {
-                    tr.SupportsMidRunPause = !template.UsesDocker && !template.IsHard51;
+                    tr.SupportsMidRunPause = !UsesContainer(template);
                     tr.PauseFlagPath = !tr.SupportsMidRunPause ? null : Path.Combine(taskStage, $"pause-{tr.Index}.flag");
                     SyncTrialPauseFlag(tr, benchmarkAllPaused || tr.PausedByUser);
                 }
                 var prereqs = await BenchmarkPrereqs.PrepareAsync(
                     requiredProviders, template, queueRoot: stagedRoot, stagedRoot: taskStage, hooks, token);
 
-                async Task RunLaneAsync(IEnumerable<(PersistedQueueItem Item, int Index)> lane)
+                async Task RunTrialAsync(int trialIndex)
                 {
                     try
                     {
-                        foreach (var (item, trialIndex) in lane)
-                        {
-                            token.ThrowIfCancellationRequested();
-                            if (stopBenchmarkSuite) return;
-                            var provKind = item.Kind;
-                            var tracker = liveTrialTrackers[trialIndex];
-                            var letter = VersusEngine.SlotLetters[Math.Clamp(item.Slot, 0, VersusEngine.SlotLetters.Length - 1)];
-                            var stepTag = $"{taskPrefix}Ronda {item.Round}/{queue.Rounds} · {letter} · {item.Model} ({item.EffortLabel})";
-                            var skillTag = item.WithSkills ? "Con skills" : "Sin skills";
-                            var logPrefix = $"[{letter} · {skillTag}]";
+                        var item = itemsForTask[trialIndex];
+                        token.ThrowIfCancellationRequested();
+                        if (stopBenchmarkSuite) return;
+                        var provKind = item.Kind;
+                        var tracker = liveTrialTrackers[trialIndex];
+                        var letter = tracker.Letter;
+                        var stepTag = $"{taskPrefix}Ronda {item.Round}/{queue.Rounds} · {letter} · {item.Model} ({item.EffortLabel})";
+                        var skillTag = item.WithSkills ? "Con skills" : "Sin skills";
+                        var logPrefix = $"[{letter} · {skillTag}]";
 
+                        await WaitWhileTrialPausedAsync(tracker, stepTag, token);
+                        token.ThrowIfCancellationRequested();
+                        if (stopBenchmarkSuite) return;
+
+                        if (queue.QuotaPauseEnabled)
+                        {
+                            await WaitForQuotaIfNeededAsync(provKind, item.QuotaPool, queue.QuotaPauseThresholdPct, stepTag, logPrefix, token);
                             await WaitWhileTrialPausedAsync(tracker, stepTag, token);
                             token.ThrowIfCancellationRequested();
                             if (stopBenchmarkSuite) return;
-
-                            if (queue.QuotaPauseEnabled)
-                            {
-                                await WaitForQuotaIfNeededAsync(provKind, item.QuotaPool, queue.QuotaPauseThresholdPct, stepTag, logPrefix, token);
-                                await WaitWhileTrialPausedAsync(tracker, stepTag, token);
-                                token.ThrowIfCancellationRequested();
-                                if (stopBenchmarkSuite) return;
-                            }
-
-                            tracker.State = "running";
-                            await Dispatcher.InvokeAsync(RenderLiveProgressStrip);
-
-                            var itemBundle = item.WithSkills ? bundlesByItem[item.ItemId] : default;
-                            var trial = new BenchmarkTrial(item.Slot, item.Round, queue.Rounds, item.SlotComparesSkills,
-                                queue.QueueId, itemBundle?.Names, queue.Items.Length);
-                            var ctx = new BenchmarkAttemptContext(
-                                Provider: provKind, Pool: item.QuotaPool, ModelLabel: item.Model,
-                                EffortRaw: item.EffortRaw, EffortLabel: item.EffortLabel, VariantId: item.VariantId,
-                                ScopeLabel: distinctModelCount == 1 ? "Suite" : "Versus", Template: template, Prereqs: prereqs,
-                                CacheNonce: $"bm-{Guid.NewGuid():N}", StepTag: $"{stepTag} · {skillTag}", StagedRoot: taskStage,
-                                BatchId: batchId, LogPrefix: logPrefix, Trial: trial, AgentTimeoutSeconds: queue.NativeTimeoutSeconds,
-                                CustomSpec: taskCustomSpec, Skills: itemBundle, PauseFlagPath: tracker.PauseFlagPath,
-                                ForecastBasis: digest is null ? null : new BenchmarkForecastBasis(previous[template.Id], digest, trials[trialIndex]));
-
-                            var result = await BenchmarkExecutionService.ExecuteSingleAttemptAsync(ctx, hooks, token);
-                            if (persistUpdates)
-                                BenchmarkQueueStore.MarkItemStatus(queue.QueueId, item.ItemId, result.Passed == true ? "completed" : "failed");
-
-                            Interlocked.Increment(ref benchmarkDoneCount);
-                            if (result.Passed == true) Interlocked.Increment(ref benchmarkPassedCount);
-                            else if (result.Passed == false) Interlocked.Increment(ref benchmarkFailedCount);
-
-                            var isTimeout = Ui.IsTimeoutRun(result);
-                            tracker.State = result.Passed == true ? "passed"
-                                : isTimeout ? "timeout"
-                                : result.Passed == false ? "failed"
-                                : "other";
-                            tracker.ScoreText = result.Evaluation is { Completed: { } completed, Total: > 0 }
-                                ? $"{completed}/{result.Evaluation.Total}"
-                                : isTimeout ? "tiempo" : "";
-
-                            var outcome = result.Passed switch
-                            {
-                                true => "Aprobada",
-                                false => isTimeout ? "Tiempo agotado" : "Falló",
-                                _ => result.RunStatus ?? "Sin evaluar",
-                            };
-                            var score = result.Evaluation is { Completed: { } comp, Total: > 0 }
-                                ? $" · {comp}/{result.Evaluation.Total} tests" : "";
-                            var usage = FormatBenchmarkQuota(result.Attempt);
-                            var failedTest = result.Passed == false ? BenchmarkChecks.ExtractFailedTests(result.Evaluation).FirstOrDefault() : null;
-                            QueueBenchmarkLog($"{stepTag} · {outcome}{score}" + (failedTest is null ? "" : $" · {failedTest}")
-                                + (usage.Length > 0 ? $" · {usage}" : ""), ctx.LogPrefix, failure: result.Passed == false || isTimeout);
-                            await Dispatcher.InvokeAsync(() =>
-                            {
-                                RenderLiveProgressStrip();
-                                RefreshVisibleJournal();
-                            });
                         }
+
+                        var itemBundle = item.WithSkills ? bundlesByItem[item.ItemId] : default;
+                        var trial = new BenchmarkTrial(item.Slot, item.Round, queue.Rounds, item.SlotComparesSkills,
+                            queue.QueueId, itemBundle?.Names, queue.Items.Length, queue.Parallelism);
+                        var ctx = new BenchmarkAttemptContext(
+                            Provider: provKind, Pool: item.QuotaPool, ModelLabel: item.Model,
+                            EffortRaw: item.EffortRaw, EffortLabel: item.EffortLabel, VariantId: item.VariantId,
+                            ScopeLabel: distinctModelCount == 1 ? "Suite" : "Versus", Template: template, Prereqs: prereqs,
+                            CacheNonce: $"bm-{Guid.NewGuid():N}", StepTag: $"{stepTag} · {skillTag}", StagedRoot: taskStage,
+                            BatchId: batchId, LogPrefix: logPrefix, Trial: trial, AgentTimeoutSeconds: queue.NativeTimeoutSeconds,
+                            CustomSpec: taskCustomSpec, Skills: itemBundle, PauseFlagPath: tracker.PauseFlagPath,
+                            ForecastBasis: digest is null ? null : new BenchmarkForecastBasis(previous[template.Id], digest, trials[trialIndex]));
+
+                        await using var stage = await LibraryAttemptStage.PrepareAsync(ctx, queue.RunsInParallel, token);
+                        await WaitWhileTrialPausedAsync(tracker, stepTag, token);
+                        token.ThrowIfCancellationRequested();
+                        if (stopBenchmarkSuite) return;
+                        tracker.State = "running";
+                        RenderLiveProgressStrip();
+                        var result = await BenchmarkExecutionService.ExecuteSingleAttemptAsync(stage.Context, hooks, token);
+                        if (persistUpdates)
+                            BenchmarkQueueStore.MarkItemStatus(queue.QueueId, item.ItemId, result.Passed == true ? "completed" : "failed");
+
+                        Interlocked.Increment(ref benchmarkDoneCount);
+                        if (result.Passed == true) Interlocked.Increment(ref benchmarkPassedCount);
+                        else if (result.Passed == false) Interlocked.Increment(ref benchmarkFailedCount);
+
+                        var isTimeout = Ui.IsTimeoutRun(result);
+                        tracker.State = result.Passed == true ? "passed"
+                            : isTimeout ? "timeout"
+                            : result.Passed == false ? "failed"
+                            : "other";
+                        tracker.ScoreText = result.Evaluation is { Completed: { } completed, Total: > 0 }
+                            ? $"{completed}/{result.Evaluation.Total}"
+                            : isTimeout ? "tiempo" : "";
+
+                        var outcome = result.Passed switch
+                        {
+                            true => "Aprobada",
+                            false => isTimeout ? "Tiempo agotado" : "Falló",
+                            _ => result.RunStatus ?? "Sin evaluar",
+                        };
+                        var score = result.Evaluation is { Completed: { } comp, Total: > 0 }
+                            ? $" · {comp}/{result.Evaluation.Total} tests" : "";
+                        var usage = FormatBenchmarkQuota(result.Attempt);
+                        var failedTest = result.Passed == false ? BenchmarkChecks.ExtractFailedTests(result.Evaluation).FirstOrDefault() : null;
+                        QueueBenchmarkLog($"{stepTag} · {outcome}{score}" + (failedTest is null ? "" : $" · {failedTest}")
+                            + (usage.Length > 0 ? $" · {usage}" : ""), ctx.LogPrefix, failure: result.Passed == false || isTimeout);
+                        await Dispatcher.InvokeAsync(() =>
+                        {
+                            RenderLiveProgressStrip();
+                            RefreshVisibleJournal();
+                        });
                     }
                     catch
                     {
-                        stopBenchmarkSuite = true;
+                        StopSchedulingTrials();
                         throw;
                     }
                 }
 
-                if (parallel) await Task.WhenAll(lanes.Select(RunLaneAsync));
-                else await RunLaneAsync(indexedItems);
+                await RunLibraryTaskAsync(queue, template, itemsForTask, RunTrialAsync, token, () => stopBenchmarkSuite);
             }
 
             StopBenchmarkClock();
@@ -553,18 +597,11 @@ public partial class MainWindow
         }
     }
 
-    private bool HasConcurrentLocalActivity(ProviderKind provider, DateTimeOffset from, DateTimeOffset to)
+    private bool HasConcurrentLocalActivity(ProviderKind provider, string pool, DateTimeOffset from, DateTimeOffset to)
     {
-        var state = providers[provider];
-        if (state.CurrentInteractions.ValueKind != JsonValueKind.Object) return false;
-        foreach (var turn in state.CurrentInteractions.Rows("turns"))
-        {
-            var start = turn.Date("sentAt") ?? turn.Date("startedAt") ?? turn.Date("firstRequestAt");
-            var end = turn.Date("endedAt") ?? turn.Date("lastRequestAt") ?? DateTimeOffset.UtcNow;
-            if (start is null) continue;
-            if (start.Value < to && end > from) return true;
-        }
-        return false;
+        var (interactions, analytics) = Dispatcher.Invoke(() =>
+            (providers[provider].CurrentInteractions, providers[provider].CurrentAnalytics));
+        return BenchmarkQuota.HasLocalActivity(interactions, analytics, pool, from, to);
     }
 
     private void SetBenchmarkRunnerState(bool running)
@@ -586,8 +623,7 @@ public partial class MainWindow
             FlushBenchmarkLogUi();
         }
         RunUi.BenchmarkFinishedButton.Visibility = VisibleWhen(!running && benchmarkDoneCount > 0);
-        RunUi.BenchmarkRoundsInput.IsEnabled = RunUi.BenchmarkRoundsDecBtn.IsEnabled =
-            RunUi.BenchmarkRoundsIncBtn.IsEnabled = RunUi.BenchmarkCustomPanel.IsEnabled = !running;
+        RunUi.BenchmarkRoundsInput.IsEnabled = RunUi.BenchmarkCustomPanel.IsEnabled = !running;
         RunUi.SourceSwitch.IsEnabled = RunUi.BenchmarkQueuePanel.IsEnabled = !running;
         if (RunUi.BenchmarkTimeoutPreset is not null)
             RunUi.BenchmarkTimeoutPreset.IsEnabled = !running && !SelectedExecutionTasks().All(t => t.UsesDocker);
@@ -601,22 +637,32 @@ public partial class MainWindow
         else UpdateBenchmarkControls();
     }
 
+    private void StopSchedulingTrials()
+    {
+        if (stopBenchmarkSuite) return;
+        stopBenchmarkSuite = true;
+        benchmarkAllPaused = false;
+        foreach (var tr in liveTrialTrackers.Where(t => t.PausedByUser || t.State == "paused"))
+        {
+            tr.PausedByUser = false;
+            if (tr.State == "paused") tr.State = "running";
+            SyncTrialPauseFlag(tr, false);
+        }
+        ResumeQuotaWaits();
+        RunUi.BenchmarkPauseAllButton.IsEnabled = RunUi.BenchmarkStopButton.IsEnabled = false;
+    }
+
     private void StopBenchmarkSuite(object sender, RoutedEventArgs e)
     {
-        stopBenchmarkSuite = true;
-        ResumeQuotaWaits();
-        RunUi.BenchmarkStopButton.IsEnabled = false;
-        SetBenchmarkLivePhase("La serie se detendrá al terminar y guardar el intento actual.");
+        StopSchedulingTrials();
+        SetBenchmarkLivePhase("La tanda se detendrá al terminar y guardar las corridas en curso.");
     }
 
     private void CancelBenchmarkAttempt(object sender, RoutedEventArgs e)
     {
-        stopBenchmarkSuite = true;
-        benchmarkAllPaused = false;
-        foreach (var tr in liveTrialTrackers) { tr.PausedByUser = false; SyncTrialPauseFlag(tr, false); }
-        ResumeQuotaWaits();
-        RunUi.BenchmarkPauseAllButton.IsEnabled = RunUi.BenchmarkStopButton.IsEnabled = RunUi.BenchmarkCancelButton.IsEnabled = false;
-        SetBenchmarkLivePhase("Cancelando intento en curso y cerrando subprocesos…");
+        StopSchedulingTrials();
+        RunUi.BenchmarkCancelButton.IsEnabled = false;
+        SetBenchmarkLivePhase("Cancelando las corridas en curso y cerrando sus subprocesos…");
         try { benchmarkCancelCts?.Cancel(); }
         catch (ObjectDisposedException) { }
     }

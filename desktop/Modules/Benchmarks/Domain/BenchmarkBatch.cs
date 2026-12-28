@@ -47,12 +47,16 @@ internal static class BenchmarkBatch
             : scores.Average(group => group.Average());
     }
 
-    internal static Usage Sum(BenchmarkRun[] runs, IReadOnlyDictionary<string, BenchmarkApiCost> costs)
+    internal static Usage Sum(BenchmarkRun[] runs, IReadOnlyDictionary<string, BenchmarkApiCost> costs,
+        bool accountTotal = false)
     {
         var comparable = runs.Length > 0 && runs.Select(Scope).Distinct().Count() == 1;
-        BenchmarkReading Reading(bool weekly) => comparable
-            ? BenchmarkReading.Combine(runs.Select(r => r.Attempt.Measurement(weekly)).ToArray(), false)
-            : BenchmarkReading.Unavailable;
+        BenchmarkReading Reading(bool weekly)
+        {
+            if (!comparable) return BenchmarkReading.Unavailable;
+            var readings = runs.Select(r => r.Attempt.Measurement(weekly)).ToArray();
+            return accountTotal ? BenchmarkQuotaSplit.AccountTotal(readings) : BenchmarkReading.Combine(readings, false);
+        }
 
         var api = BenchmarkApiCost.Sum(runs.Select(r => r.RunId != null ? costs.GetValueOrDefault(r.RunId) : null));
         double? duration = runs.Length > 0 && runs.All(r => r.Attempt.DurationMs > 0)

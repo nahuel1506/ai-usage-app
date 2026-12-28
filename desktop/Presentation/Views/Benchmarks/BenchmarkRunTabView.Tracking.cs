@@ -18,7 +18,7 @@ internal sealed class LiveTrialTracker(int index, PersistedQueueItem item, strin
     internal int Slot => item.Slot;
     internal bool ComparesSkills => item.SlotComparesSkills;
     internal string TaskName { get; } = taskName;
-    internal string Letter => VersusEngine.SlotLetters[Math.Clamp(item.Slot, 0, VersusEngine.SlotLetters.Length - 1)];
+    internal string Letter => BenchmarkSlot.Label(Math.Max(0, item.Slot));
     internal string Model => item.Model;
     internal string Effort => item.EffortLabel;
     internal int Round => item.Round;
@@ -28,6 +28,7 @@ internal sealed class LiveTrialTracker(int index, PersistedQueueItem item, strin
     internal volatile bool PausedByUser;
     internal string? PauseFlagPath { get; set; }
     internal bool SupportsMidRunPause { get; set; }
+    internal bool CanPause => State is "pending" or "paused" || State == "running" && SupportsMidRunPause;
 
     internal static LiveTrialTracker[] Create(IEnumerable<PersistedQueueItem> items, TaskTemplate[] tasks, string? customId)
     {
@@ -99,8 +100,7 @@ public partial class BenchmarkRunTabView
 
     private Border TrialRow(LiveTrialTracker t)
     {
-        var waiting = t.State is "running" or "pending" or "paused";
-        var isPaused = waiting && (t.State == "paused" || paused || t.PausedByUser);
+        var isPaused = t.CanPause && (t.State == "paused" || paused || t.PausedByUser);
         var (icon, state, color) = (isPaused ? "paused" : t.State) switch
         {
             "passed" => ("IconCheckGeo", "Aprobada", "AccentSuccess"),
@@ -118,7 +118,7 @@ public partial class BenchmarkRunTabView
         line.Children.Add(status);
         status.Children.Add(Ui.Icon(icon, color, 13, new Thickness(10, 0, 6, 0), 1.7));
         status.Children.Add(Text(t.ScoreText.Length == 0 ? state : $"{state} · {t.ScoreText}", 12, color));
-        if (waiting && (t.State != "running" || t.SupportsMidRunPause) && !paused)
+        if (t.CanPause && !paused)
         {
             var action = Link(Ui.Icon(isPaused ? "IconPlayGeo" : "IconPauseGeo", "TextMuted", 13, default, 1.7),
                 () => switchPause?.Invoke(t));

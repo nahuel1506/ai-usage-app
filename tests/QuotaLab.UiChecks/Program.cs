@@ -85,6 +85,7 @@ internal static class Program
         ProtocolChecks.Run();
         DecisionChecks.Run();
         CapturedQuotaChecks.Run();
+        ParallelBenchmarkChecks.Run();
         LabChecks.Run();
         InteractionChecks.Run();
         ActivityAccountChecks.Run();

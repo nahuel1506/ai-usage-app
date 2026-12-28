@@ -221,18 +221,26 @@ internal static class LabModelCardChecks
         Click(view.Models.RefreshButton);
         editor.BeginEditor(options.Take(8).Select(o => new BenchmarkChoice(o, [])).ToArray());
         Layout();
-        if (editor.ExecutionCount != 8 || Level("persistent").IsEnabled || view.Models.AddButton.IsEnabled || !Level("medium").IsEnabled)
-            throw new Exception("El límite de ocho ejecuciones debe dejar quitar niveles sin permitir agregar más.");
-        Toggle(Level("medium"));
-        if (!Level("persistent").IsEnabled || !view.Models.AddButton.IsEnabled)
-            throw new Exception("Quitar un nivel no liberó el cupo.");
+        if (editor.ExecutionCount != 8 || !Level("persistent").IsEnabled || !view.Models.AddButton.IsEnabled)
+            throw new Exception("Con ocho ejecuciones todavía se deben poder agregar modelos y esfuerzos.");
+        Toggle(Level("persistent"));
+        Click(view.Models.AddButton);
+        Select(gemini.Model);
+        Apply();
+        if (editor.ExecutionCount != 10 || editor.CandidateError != null)
+            throw new Exception("No se pudo iniciar una selección de diez ejecuciones distintas.");
+        Click(view.Models.SkillsButton);
+        Select("revisar · Todos");
+        Toggle(Dialog<CheckBox>("CompareCheck"));
+        if (!Dialog<Button>("ApplyButton").IsEnabled)
+            throw new Exception("La comparación con y sin skills debe admitir más de ocho copias.");
+        Apply();
+        if (editor.ExecutionCount != 20 || editor.CandidateError != null || editor.LibraryChoices()?.Length != 10)
+            throw new Exception("Al comparar las skills se perdieron ejecuciones o configuraciones.");
         editor.BeginEditor(options.Select(o => new BenchmarkChoice(o, [])).ToArray());
         Layout();
-        if (editor.ExecutionCount != 10 || editor.CandidateError?.Contains("8") != true)
-            throw new Exception("Una selección excedida de biblioteca debe poder reducirse sin truncarla.");
-        Toggle(Level("medium"));
-        Toggle(Level("persistent"));
-        if (editor.ReadCandidates().Length != 8) throw new Exception("No se pudo corregir una selección excedida.");
+        if (editor.ReadCandidates().Length != 10 || editor.CandidateError != null)
+            throw new Exception("Al recuperar la selección de Biblioteca se truncaron las ejecuciones.");
 
         editor.SetQuota(new QuotaSample(DateTimeOffset.Now, JsonSerializer.SerializeToElement(new
         {
@@ -247,5 +255,22 @@ internal static class LabModelCardChecks
         editor.SetQuota(null, ProviderKind.Antigravity);
         Layout();
         if (Descendants<ProgressBar>(Row(1)).Any()) throw new Exception("Quedó un saldo obsoleto al desconectar el proveedor.");
+
+        var plan = new LabProjectPlan(Enumerable.Range(1, 28)
+            .Select(i => new BenchmarkChoice(high with { Model = $"Modelo {i}" }, [])).ToArray(), false, null, rounds: 25);
+        Program.Layout(plan, 760, 2000);
+        var folders = Descendants<TextBlock>(plan).Select(t => t.Text).Where(t => t.EndsWith('\\')).ToArray();
+        if (folders.Length != 28 || folders[8] != @"I\" || folders[25] != @"Z\" ||
+            folders[26] != @"27\" || folders[27] != @"28\" || folders.Distinct().Count() != 28)
+            throw new Exception("Cada copia debe tener una carpeta distinta y válida después de la H y de la Z.");
+        Click(plan.NextRound);
+        Program.Layout(plan, 760, 2000);
+        var second = Descendants<TextBlock>(plan).Select(t => t.Text).Where(t => t.EndsWith('\\')).ToArray();
+        if (plan.RoundLabel.Text != "Ronda 2 de 25" || second.Length != 28 || second[0] != @"29\" || second[^1] != @"56\")
+            throw new Exception("El plan debe mostrar las carpetas de una sola ronda y respetar su numeración global.");
+        if (folders.Any(f => !BenchmarkSlot.IsValid(f[..^1])) ||
+            new[] { "", "a", "AA", "1", "26", "027", "+27", "27 ", "27.", "2147483648", @"..\A", "base", "Original" }
+                .Any(BenchmarkSlot.IsValid))
+            throw new Exception("El identificador de una copia debe ser canónico y nunca una ruta.");
     }
 }

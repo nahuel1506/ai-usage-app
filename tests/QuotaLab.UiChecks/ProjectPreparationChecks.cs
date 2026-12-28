@@ -24,8 +24,12 @@ internal static class ProjectPreparationChecks
             view.SaveButton.Content as string != "Guardar borrador")
             throw new Exception("Guardar y abrir borradores deben ser acciones con texto junto a la consigna.");
         var library = new BenchmarkRunTabView();
+        if (library.FindName("VersusParallelCheck") != null || library.FindName("ExecutionPicker") is not UserControl picker ||
+            view.FindName("ExecutionPicker") is not UserControl projectPicker || picker.GetType() != projectPicker.GetType())
+            throw new Exception("Biblioteca y Mi proyecto deben ofrecer el mismo selector de ejecución.");
+        CheckExecution(library.ExecutionPicker);
         var optionForCard = new VersusOption("one", ProviderKind.Codex, "gpt", "GPT", "Ejemplo", "high", "Alto", "modelo");
-        library.LibraryModels.Update([optionForCard], [new(optionForCard, [])], 6, false);
+        library.LibraryModels.Update([optionForCard], [new(optionForCard, [])], false);
         foreach (var width in new[] { 1490, 1024, 740, 560, 420 })
         {
             Program.Layout(view, width, 700);
@@ -49,14 +53,28 @@ internal static class ProjectPreparationChecks
                 throw new Exception("La ficha debe ordenar modelos, carpeta, consigna y reglas, con el inicio visible y bloqueado.");
         }
         var option = new VersusOption("a", ProviderKind.Codex, "gpt", "GPT", "Ejemplo", "low", "Bajo", "modelo");
+        var claude = new VersusOption("b", ProviderKind.ClaudeCode, "claude", "Claude", "Claude", "low", "Bajo", "claude");
+        var gemini = new VersusOption("c", ProviderKind.Antigravity, "gemini", "Gemini", "Gemini", "low", "Bajo", "gemini", "gemini");
+        var otherPool = new VersusOption("d", ProviderKind.Antigravity, "gpt", "GPT", "GPT", "low", "Bajo", "gpt", "claude_gpt");
         var skill = new SkillOption("Diseñar", "d/SKILL.md", "hash", "Local", "Diseño");
-        editor.LoadCatalog = (_, _) => Task.FromResult<(VersusOption[], SkillOption[], string)>(([option], [skill], ""));
+        editor.LoadCatalog = (_, _) => Task.FromResult<(VersusOption[], SkillOption[], string)>(([option, claude, gemini, otherPool], [skill], ""));
         view.Prompt.Text = "Borrador compartido";
         editor.BeginEditor([new(option, [skill.FilePath], true)]);
         view.Models.RefreshButton.RaiseEvent(new(Button.ClickEvent));
         if (editor.ExecutionCount != 2 ||
             editor.LibraryChoices() is not [{ Compare: true, Skills: [var path] }] || path != skill.FilePath)
             throw new Exception("Se perdió una variante al entrar desde Biblioteca antes de cargar el catálogo.");
+        view.ExecutionPicker.Mode.SelectedItem = view.ExecutionPicker.ParallelOption;
+        if (view.ExecutionPicker.Parallelism != 2 || !view.ExecutionPicker.Notice.Text.Contains("Cuota compartida") ||
+            !view.ExecutionPicker.Notice.Text.Contains("resultados") || !view.ExecutionPicker.Notice.Text.Contains("API"))
+            throw new Exception("Las variantes con y sin skills del mismo modelo comparten el consumo simultáneo.");
+        editor.BeginEditor([new(option, []), new(claude, []), new(gemini, []), new(otherPool, [])]);
+        view.ExecutionPicker.Limit.SelectedValue = 3;
+        if (view.ExecutionPicker.Notice.Text.Contains("Cuota compartida") || view.ExecutionPicker.Parallelism != 3 ||
+            !view.SummaryCount.Text.Contains("3 a la vez"))
+            throw new Exception("Cuatro grupos de cuota independientes deben admitir tres a la vez sin advertencias.");
+        CheckPickerLayout(view, view.ExecutionPicker, view.RoundsIncBtn);
+        CheckPickerLayout(library, library.ExecutionPicker, library.BenchmarkRoundsIncBtn);
         editor.BeginEditor([]);
         if (editor.LibraryChoices() is not [] || view.Prompt.Text != "Borrador compartido")
             throw new Exception("Limpiar los modelos no debe descartar la consigna ni restaurar opciones predeterminadas.");
@@ -77,6 +95,52 @@ internal static class ProjectPreparationChecks
         if (view.Blind.IsChecked == true) throw new Exception("Se cambió el modo de evaluación al restaurar el borrador.");
         CheckCopies();
         Console.WriteLine("OK · Mi proyecto agrupa los esfuerzos por modelo y mantiene el control de la ejecución y el voto.");
+    }
+
+    private static void CheckExecution(BenchmarkExecutionPicker picker)
+    {
+        picker.Update(1, editable: true, sharesQuota: false);
+        Program.Layout(picker, 310, 400);
+        if (picker.Parallelism != 1 || picker.Mode.SelectedItem != picker.SerialOption || picker.ParallelOption.IsEnabled)
+            throw new Exception("La ejecución inicial debe ser en serie y una sola configuración no admite simultaneidad.");
+        var changes = 0;
+        picker.Changed += () => changes++;
+        picker.Update(12, true, true);
+        picker.Mode.SelectedItem = picker.ParallelOption;
+        if (picker.Parallelism != 2 || !picker.Notice.Text.Contains("Cuota compartida") || changes != 1)
+            throw new Exception("El paralelo debe empezar con dos a la vez y advertir sobre la lectura compartida.");
+        picker.Limit.SelectedValue = 11;
+        picker.Update(2, true, false);
+        picker.Update(12, true, false);
+        if (picker.Parallelism != 11 || !Equals(picker.Limit.SelectedValue, 11) ||
+            picker.Notice.Text.Contains("Cuota compartida") || changes != 2)
+            throw new Exception("Cambiar la selección no debe borrar el límite elegido ni confundir cuotas independientes.");
+        picker.Limit.SelectedValue = 0;
+        picker.Update(1, true, true);
+        if (picker.Parallelism != 0 || picker.Mode.SelectedItem != picker.SerialOption || picker.ParallelOption.IsEnabled)
+            throw new Exception("Reducir a una configuración debe conservar la preferencia de ejecutar todas a la vez.");
+        picker.Update(4, false, true, "Cada tarea usa un contenedor independiente.");
+        if (picker.Mode.IsEnabled || picker.Limit.IsEnabled || picker.Mode.SelectedItem != picker.ParallelOption)
+            throw new Exception("Bloquear la edición debe conservar el modo de las pruebas compatibles.");
+        picker.Update(4, true, true);
+        if (picker.Parallelism != 0 || !Equals(picker.Limit.SelectedValue, 0) || changes != 3)
+            throw new Exception("Todas a la vez debe adaptarse a la cantidad actual de ejecuciones.");
+    }
+
+    private static void CheckPickerLayout(FrameworkElement view, BenchmarkExecutionPicker picker, Button rounds)
+    {
+        foreach (var width in new[] { 1490, 1024, 850, 740, 560, 420 })
+        {
+            Program.Layout(view, width, 700);
+            foreach (var control in new FrameworkElement[] { picker.ParallelOption, picker.Limit, picker.Notice, rounds })
+            {
+                if (control.Visibility != Visibility.Visible) continue;
+                var owner = control == rounds ? view : picker;
+                var left = control.TranslatePoint(new(), owner).X;
+                if (control.ActualWidth == 0 || left < -1 || left + control.ActualWidth > owner.ActualWidth + 1)
+                    throw new Exception($"Se recortó {control.Name} en {view.GetType().Name} a {width} px.");
+            }
+        }
     }
 
     private static void CheckCopies()

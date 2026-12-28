@@ -7,6 +7,38 @@ namespace QuotaLab.Modules.Benchmarks.Execution;
 
 internal static class BenchmarkQuota
 {
+    internal static bool HasLocalActivity(JsonElement interactions, JsonElement analytics,
+        string pool, DateTimeOffset from, DateTimeOffset to)
+    {
+        foreach (var turn in interactions.Rows("turns"))
+        {
+            var start = turn.Date("sentAt") ?? turn.Date("startedAt") ?? turn.Date("firstRequestAt");
+            var end = turn.Date("endedAt") ?? turn.Date("lastRequestAt") ?? DateTimeOffset.UtcNow;
+            if (start == null || start >= to || end <= from) continue;
+            var pools = turn.Rows("quotaPools");
+            if (!pools.Any() || pools.Any(p => p.ValueKind != JsonValueKind.String || SamePool(p.GetString()))) return true;
+        }
+
+        // Desktop streams only the selected chat in turns. The account hierarchy includes background chats.
+        var weeks = analytics.Get("periods").Get("30d").Rows("quotaHierarchy");
+        foreach (var week in weeks)
+        {
+            if (!SamePool(week.Text("pool"))) continue;
+            var projects = week.Rows("directProjects").Concat(week.Rows("blocks5h").SelectMany(b => b.Rows("projects")));
+            foreach (var project in projects)
+            foreach (var chat in project.Rows("chats"))
+            foreach (var item in chat.Rows("items"))
+            {
+                if (item.Date("at") is not { } at || at >= to) continue;
+                if (at > from || item.Count("durationMs") > (from - at).TotalMilliseconds) return true;
+            }
+        }
+        return false;
+
+        bool SamePool(string? other) => other is null or "" or "sin_grupo" or ProviderKindExtensions.UnknownPool ||
+            string.Equals(other, pool, StringComparison.OrdinalIgnoreCase);
+    }
+
     private static DateTimeOffset? ResetTime(JsonElement window) =>
         window.Date("resetsAt") is { Year: >= 2000 } valid ? valid : null;
 
@@ -28,7 +60,10 @@ internal static class BenchmarkQuota
             return Both(new BenchmarkReading("unverified", null, before.At, after.At, null));
 
         if (after.At <= sent || before.At >= ended) return Both(BenchmarkReading.Unavailable);
-        var status = concurrentLocal ? "shared" : before.At > sent || after.At < ended ? "partial" : "observed";
+        // Match captured turns and public measurements. A cached balance may predate the run.
+        var partial = before.At > sent || after.At < ended || before.ValidUntil <= sent || after.ValidUntil <= ended ||
+            sent - before.At > TimeSpan.FromMinutes(1) || after.At - ended > TimeSpan.FromMinutes(1);
+        var status = concurrentLocal ? "shared" : partial ? "partial" : "observed";
         var oldPlan = before.Quota.Text("plan");
         var newPlan = after.Quota.Text("plan");
         if (oldPlan != newPlan || BenchmarkCandidate.ObservedPlan(before, before.Provider, pool) != BenchmarkCandidate.ObservedPlan(after, after.Provider, pool)

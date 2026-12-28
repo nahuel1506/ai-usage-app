@@ -28,10 +28,11 @@ public partial class MainWindow
         if (!RunUi.BenchmarkRunProgress.IsIndeterminate)
             Motion.AnimateProgress(RunUi.BenchmarkRunProgress, done * 100.0 / total);
 
+        var pendingOnly = liveTrialTrackers.Any(t => t.State == "running" && !t.SupportsMidRunPause);
         RunUi.BenchmarkLiveHeadline.Text = !benchmarkSuiteRunning
             ? done == total ? "Prueba finalizada" : "Prueba interrumpida"
             : benchmarkAllPaused
-                ? $"En pausa · {done} de {total} completadas"
+                ? $"{(pendingOnly ? "Pendientes en pausa" : "En pausa")} · {done} de {total} completadas"
                 : $"En ejecución · {done} de {total} completadas";
         if (RunUi.BenchmarkLivePassed is not null)
         {
@@ -46,11 +47,13 @@ public partial class MainWindow
 
         if (RunUi.BenchmarkPauseAllButton is not null)
         {
-            RunUi.BenchmarkPauseAllButton.Content = benchmarkAllPaused ? "Reanudar todo" : "Pausar todo";
+            RunUi.BenchmarkPauseAllButton.Content = benchmarkAllPaused ? "Reanudar todo"
+                : pendingOnly ? "Pausar pendientes" : "Pausar todo";
             RunUi.BenchmarkPauseAllButton.SetResourceReference(Ui.HeaderIconProperty, benchmarkAllPaused ? "IconPlayGeo" : "IconPauseGeo");
             RunUi.BenchmarkPauseAllButton.Style = Ui.FindStyle(benchmarkAllPaused ? "SuccessButton" : "WarningButton");
             RunUi.BenchmarkPauseAllButton.ToolTip = benchmarkAllPaused
                 ? "Reanuda todas las corridas pausadas desde el estado guardado en disco."
+                : pendingOnly ? "Las corridas activas en Docker seguirán hasta terminar. Las pendientes esperarán hasta reanudar."
                 : "Pausa las corridas en curso guardando el avance en disco, y detiene el inicio de las pendientes hasta reanudar.";
         }
 
@@ -79,25 +82,26 @@ public partial class MainWindow
 
     private void TogglePauseAllBenchmarks(object sender, RoutedEventArgs e)
     {
-        if (!benchmarkSuiteRunning) return;
+        if (!benchmarkSuiteRunning || stopBenchmarkSuite) return;
         benchmarkAllPaused = !benchmarkAllPaused;
         foreach (var t in liveTrialTrackers)
         {
-            if (t.State is not ("running" or "pending" or "paused")) continue;
+            if (!t.CanPause) continue;
             t.PausedByUser = benchmarkAllPaused;
             SyncTrialPauseFlag(t, benchmarkAllPaused);
             if (benchmarkAllPaused && t.State == "running") t.State = "paused";
             else if (!benchmarkAllPaused && t.State == "paused") t.State = "running";
         }
-        AppendBenchmarkLog(benchmarkAllPaused
-            ? "[PAUSA] Se solicitó pausar todas las corridas (el avance en disco se conserva)."
-            : "[PAUSA] Reanudando todas las corridas pausadas…");
+        AppendBenchmarkLog(!benchmarkAllPaused ? "[PAUSA] Reanudando todas las corridas pausadas…"
+            : liveTrialTrackers.Any(t => t.State == "running" && !t.SupportsMidRunPause)
+                ? "[PAUSA] Las corridas en Docker siguen en curso. Las pendientes esperarán hasta reanudar."
+                : "[PAUSA] Se solicitó pausar todas las corridas (el avance en disco se conserva).");
         RenderLiveProgressStrip();
     }
 
     private void ToggleSingleTrialPause(LiveTrialTracker tracker)
     {
-        if (!benchmarkSuiteRunning || tracker.State is not ("running" or "pending" or "paused")) return;
+        if (!benchmarkSuiteRunning || stopBenchmarkSuite || !tracker.CanPause) return;
         var nextPaused = !(tracker.PausedByUser || benchmarkAllPaused);
         if (!nextPaused) benchmarkAllPaused = false;
         tracker.PausedByUser = nextPaused;
@@ -115,7 +119,6 @@ public partial class MainWindow
     private async Task WaitWhileTrialPausedAsync(LiveTrialTracker tracker, string stepTag, CancellationToken token)
     {
         if (!benchmarkAllPaused && !tracker.PausedByUser) return;
-        tracker.State = "paused";
         await Dispatcher.InvokeAsync(RenderLiveProgressStrip);
         SetBenchmarkLivePhase($"[PAUSA] En pausa ({stepTag}) · esperando reanudación…");
         while ((benchmarkAllPaused || tracker.PausedByUser) && !stopBenchmarkSuite && !token.IsCancellationRequested)

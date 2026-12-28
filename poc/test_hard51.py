@@ -51,6 +51,21 @@ class Hard51Tests(unittest.TestCase):
             self.assertFalse(set(flags) & {"-v", "--mount", "--privileged"})
             invoke.assert_called_once_with(["rm", "-f", work.name])
 
+    def test_cancel_marker_belongs_to_the_active_attempt_only(self):
+        host = "unix:///var/run/docker.sock"
+        with tempfile.TemporaryDirectory() as base, patch.dict(hard51.docker.ENV, DOCKER_HOST=host), \
+                patch.object(hard51.docker, "checked", return_value=b"/app\n"), \
+                patch.object(hard51.docker, "invoke", return_value=(0, b"", b"")):
+            first, second = Path(base) / "one", Path(base) / "two"
+            with hard51.container("image", first) as a:
+                with hard51.container("image", second) as b:
+                    self.assertNotEqual(a.name, b.name)
+                    self.assertEqual(first.read_text().splitlines(), [host, a.name])
+                    self.assertEqual(second.read_text().splitlines(), [host, b.name])
+                self.assertFalse(second.exists())
+                self.assertTrue(first.exists())
+            self.assertFalse(first.exists())
+
     @unittest.skipUnless(os.getenv("QUOTALAB_HARD51_SMOKE") == "1", "requires Docker and GitHub")
     def test_local_reference_without_provider(self):
         key = "hard51-01"

@@ -27,6 +27,26 @@
                     <bm:BenchmarkConfigurations x:Name="Models"/>
                     <TextBlock x:Name="CandidateWarning" Style="{StaticResource Meta}" Foreground="{DynamicResource AccentAmber}"
                                TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,6" AutomationProperties.LiveSetting="Polite"/>
+                    <Grid Margin="0,5,0,4">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition/></Grid.ColumnDefinitions>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <bm:BenchmarkExecutionPicker x:Name="ExecutionPicker" Grid.ColumnSpan="2"/>
+                        <StackPanel x:Name="RoundsPanel" Grid.Row="1" Grid.ColumnSpan="2" Margin="0,6,0,0">
+                            <DockPanel>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                                    <Button x:Name="RoundsDecBtn" Content="−" Width="36" Padding="0" MinHeight="30" FontSize="13"
+                                            FontWeight="SemiBold" AutomationProperties.Name="Restar una ronda"/>
+                                    <TextBox x:Name="RoundsInput" Text="1" MinWidth="70" MaxWidth="110" HorizontalContentAlignment="Center"
+                                             Margin="3,0" AutomationProperties.Name="Rondas por configuración"/>
+                                    <Button x:Name="RoundsIncBtn" Content="+" Width="36" Padding="0" MinHeight="30" FontSize="13"
+                                            FontWeight="SemiBold" AutomationProperties.Name="Sumar una ronda"/>
+                                </StackPanel>
+                                <ContentControl Style="{StaticResource SettingCaption}" Content="Rondas" local:Ui.HeaderIcon="{StaticResource IconRefreshGeo}"/>
+                            </DockPanel>
+                            <TextBlock x:Name="RoundsHint" Style="{StaticResource Meta}" Margin="0,8,0,4" TextWrapping="Wrap"
+                                       AutomationProperties.LiveSetting="Polite"/>
+                        </StackPanel>
+                    </Grid>
 
                     <Border Background="{DynamicResource BgCanvas}" Padding="14,12" Margin="0,8,0,0" CornerRadius="10">
                         <StackPanel>
@@ -130,12 +150,14 @@
                         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
                         <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                         <Button x:Name="CopiesButton" Style="{StaticResource ReadingLink}" VerticalAlignment="Center" MinHeight="30" HorizontalAlignment="Left">
-                            <WrapPanel>
+                            <DockPanel>
                                 <Path Style="{StaticResource BenchmarkGlyph}" Data="M8,1 L14,3 V7 Q14,12 8,15 Q2,12 2,7 V3 Z M5,8 L7,10 L11,6" Stroke="{DynamicResource AccentSecondary}"/>
+                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="11,0,0,0">
+                                    <TextBlock Text="Ver detalle" Margin="0,0,4,0" Foreground="{DynamicResource AccentPrimary}"/>
+                                    <Path Style="{StaticResource NavigationChevron}" Stroke="{DynamicResource AccentPrimary}"/>
+                                </StackPanel>
                                 <TextBlock x:Name="SummaryCount" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-                                <TextBlock Text="Ver detalle" Margin="11,0,4,0" Foreground="{DynamicResource AccentPrimary}"/>
-                                <Path Style="{StaticResource NavigationChevron}" Stroke="{DynamicResource AccentPrimary}"/>
-                            </WrapPanel>
+                            </DockPanel>
                         </Button>
                         <WrapPanel Grid.Column="1" x:Name="RunActions" HorizontalAlignment="Right" Orientation="Horizontal">
                             <Path Style="{StaticResource BenchmarkGlyph}" Data="{StaticResource IconTimerGeo}" Stroke="{DynamicResource AccentSecondary}" Margin="0"/>
@@ -171,10 +193,12 @@
             <Border Style="{StaticResource Section}" Margin="0,0,0,12">
                 <StackPanel>
                     <DockPanel>
-                        <Button x:Name="CancelButton" Content="Cancelar prueba" DockPanel.Dock="Right" Style="{StaticResource DangerButton}"/>
+                        <Button x:Name="CancelButton" Content="Cancelar prueba" DockPanel.Dock="Right" Style="{StaticResource DangerButton}"
+                                ToolTip="Cancela todas las ejecuciones en curso y evita que empiecen las pendientes."/>
                         <TextBlock x:Name="RunningName" Style="{StaticResource CardTitle}" TextWrapping="Wrap" VerticalAlignment="Center"/>
                     </DockPanel>
-                    <ProgressBar x:Name="Busy" IsIndeterminate="{Binding IsVisible, RelativeSource={RelativeSource Self}}" Height="5" Margin="0,12,0,10"/>
+                    <TextBlock x:Name="RunSummary" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                    <ProgressBar x:Name="Busy" Height="5" Margin="0,12,0,10" AutomationProperties.Name="Ejecuciones terminadas"/>
                     <TextBlock x:Name="Phase" Style="{StaticResource Meta}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                 </StackPanel>
             </Border>

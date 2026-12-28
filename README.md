@@ -86,12 +86,16 @@ En **Resumen**, el error por prompt compara la baja típica que se habría estim
 1. En **Benchmarks → Probar modelos**, elegí **Biblioteca** o **Mi proyecto**. Usá **Agregar modelo** y marcá uno o más esfuerzos en cada tarjeta. Los agentes muestran su saldo disponible de 5 horas y semanal cuando tienen esas ventanas.
 2. En **Biblioteca**, marcá las pruebas por categoría. Abrí la flecha de una prueba para consultar sus criterios. La búsqueda mantiene tu selección. **Elegidas** muestra también las pruebas que quedan fuera de la búsqueda al borrar el texto.
 3. En **Skills comunes**, desplegá cada origen para ver las subcarpetas, los prefijos compartidos (como `aws-`) y las skills **Sin categorizar**. Podés marcar un grupo entero o una skill por modelo. La columna **Todos** aplica la selección a todos los modelos. Al buscar, las casillas de grupo solo cambian las coincidencias. **Probar también sin skills** agrega una ejecución de referencia para cada esfuerzo con skills. En Biblioteca, **Variantes por esfuerzo** permite probar varios conjuntos de skills en un mismo nivel. Para repetir una misma configuración, aumentá las rondas.
-4. En **Ejecución**, ajustá las rondas, el tiempo y la pausa por cuota. Las pruebas nativas empiezan en **Ilimitado** salvo que ya tengas otro valor guardado. HARD-51 admite hasta 50 minutos por corrida y Harbor conserva su propio límite.
+4. Elegí **En serie** o **En paralelo** y ajustá las rondas. En paralelo podés usar varios modelos de la misma cuenta, elegir cuántos corren a la vez o seleccionar **Todas a la vez**. Cada vez que se libera un lugar, arranca otra ejecución de la misma ronda. La siguiente ronda espera a que termine la anterior. En Biblioteca se completa una prueba antes de empezar la siguiente.
 5. Revisá la cantidad de corridas al pie. Dos modelos, tres pruebas y una ronda generan seis corridas. Con y sin skills se ejecutan doce. Tocá **Iniciar prueba**.
 
 El seguimiento muestra cada modelo con la prueba que está ejecutando. Al detener una tanda del catálogo podés reanudarla o descartar lo pendiente. Las corridas guardadas quedan en tu historial. Si cerraste la app durante la ejecución, QuotaLab revisa los resultados registrados antes de volver a gastar cuota.
 
+Las pruebas nativas empiezan en **Ilimitado** salvo que ya tengas otro tiempo guardado. HARD-51 admite hasta 50 minutos por corrida y Harbor conserva su propio límite. La pausa por cuota de Biblioteca comprueba el saldo antes de iniciar cada ejecución. Varias ejecuciones simultáneas pueden agotar el saldo antes de la próxima comprobación. En Docker, cada ejecución necesita recursos propios.
+
 ### Resultados y ranking
+
+En el informe de Biblioteca y en los resultados de Mi proyecto, **Cuota de la cuenta** reúne el consumo de las ejecuciones que se superpusieron en el mismo grupo de cuota. **Estimar reparto** muestra con ≈ cuánto le correspondería a cada ejecución según su equivalente API. Podés ocultarlo cuando quieras. Si hubo otra actividad local, faltan lecturas comparables o falta algún precio, ese reparto queda sin estimar. Para medir cada ejecución por separado, elegí **En serie** y evitá usar la misma cuenta durante la prueba.
 
 En **Benchmarks → Resultados**, elegí **General** o una prueba en el selector. El ranking general compara la última corrida válida de cada configuración en tres pruebas de igual peso. Son Depuración de SQL, Recuperación de B+Tree y Reservas y despachos. **Completar** prepara solo las que faltan para que esa configuración entre al ranking. El ranking individual usa la última corrida comparable de la prueba elegida.
 
@@ -134,9 +138,9 @@ El intercambio es local y voluntario. Los archivos no están firmados. El identi
 
 ## Laboratorio de proyectos
 
-En **Benchmarks → Probar modelos → Mi proyecto** podés preparar hasta ocho ejecuciones.
+En **Benchmarks → Probar modelos → Mi proyecto** podés elegir todos los modelos y esfuerzos que quieras. Cada ejecución necesita espacio para su propia copia. Las carpetas se identifican de A a Z y continúan con 27, 28 y así sucesivamente.
 
-1. Elegí los modelos y marcá uno o más esfuerzos en cada tarjeta. Por ejemplo, dos esfuerzos de un modelo y uno de otro generan tres ejecuciones. Podés aplicar **Skills comunes**, ajustarlas por modelo o sumar una referencia sin skills. El contador muestra cuántas ejecuciones preparaste.
+1. Elegí los modelos y marcá uno o más esfuerzos en cada tarjeta. Podés aplicar **Skills comunes**, ajustarlas por modelo o sumar una referencia sin skills. En **Rondas** indicá cuántas veces repetir cada configuración. Dos esfuerzos de un modelo y uno de otro, con cuatro rondas, generan doce ejecuciones. **Ver detalle** muestra las copias de cada ronda. Todas parten de la misma base.
 2. Elegí la carpeta. **Archivos actuales** incluye trabajo sin confirmar. Si usás Git, también podés elegir **Último commit**. Podés empezar desde una carpeta vacía. Si solo contiene archivos excluidos, revisá el aviso antes de seguir.
 3. Escribí la **Consigna compartida**. Editá por separado las reglas para todos los proyectos y las de esa carpeta. **Plantillas** permite administrar las instrucciones reutilizables. **Traer reglas** copia las que elijas desde una plantilla u otra carpeta. **Ver mensaje completo** muestra lo que recibirán los modelos, con las reglas primero y la consigna al final.
 4. Indicá en la consigna o las reglas cómo compilar, qué pruebas usar y qué debería entregar cada modelo. Si querés puntuar las propuestas, agregá criterios privados. Cada modelo trabaja con la CLI local en su propia copia. **Mi proyecto** no requiere Docker.

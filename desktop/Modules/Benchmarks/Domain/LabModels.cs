@@ -43,7 +43,10 @@ internal sealed record LabSpec
     public string Preview { get; init; } = "";
     public int Port { get; init; } = 3000;
     public int Timeout { get; init; }
+    public int Rounds { get; init; } = 1;
+    public int Parallelism { get; init; } = 1;
     public LabCandidate[] Candidates { get; init; } = [];
+    internal long AttemptCount => (long)Rounds * Candidates.Length;
     public LabCriterion[] Criteria { get; init; } = [];
     public string ParentId { get; init; } = "";
     public string ParentSlot { get; init; } = "";
@@ -60,10 +63,13 @@ internal sealed record LabCheck(string Name, bool Passed, string Log, long Durat
 internal sealed record LabFile(string Path, string Status, string Patch);
 internal sealed record LabUsage(long Calls, long MeasuredCalls, long? MeasuredTokens, long DurationMs);
 internal sealed record LabMessage(string Kind, string Text, DateTimeOffset At);
-internal sealed record LabRunUpdate(string Status, string Slot = "", string Caption = "", LabMessage? Message = null);
+internal sealed record LabRunUpdate(string Status, string Slot = "", string Caption = "", LabMessage? Message = null,
+    bool Finished = false);
+internal readonly record struct LabAttempt(int Index, int Round, string Slot, string Label);
 internal sealed record LabResult
 {
     public string Slot { get; init; } = "";
+    public int Round { get; init; } = 1;
     public LabCandidate? Candidate { get; init; }
     public string Report { get; init; } = "";
     public LabMessage[] Conversation { get; init; } = [];

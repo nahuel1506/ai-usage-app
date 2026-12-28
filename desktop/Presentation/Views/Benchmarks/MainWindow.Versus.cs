@@ -103,7 +103,7 @@ public partial class MainWindow
 
     private void AddVersusContender(object sender, RoutedEventArgs e)
     {
-        if (benchmarkSuiteRunning || versusSlots.Count >= VersusEngine.SlotLetters.Length) return;
+        if (benchmarkSuiteRunning || LoadingVersusCatalogs) return;
         if (NextContender(RunnableOptions()) is not { } next) return;
         versusSlots.Add(new VersusSlotState { OptionKey = next.Key });
         CommitModelSelection();
@@ -111,7 +111,7 @@ public partial class MainWindow
 
     private void AddEffortVariant(int index)
     {
-        if (benchmarkSuiteRunning || versusSlots.Count >= VersusEngine.SlotLetters.Length) return;
+        if (benchmarkSuiteRunning || LoadingVersusCatalogs) return;
         if (index < 0 || index >= versusSlots.Count) return;
         var src = versusSlots[index];
         var clone = new VersusSlotState();
@@ -146,8 +146,7 @@ public partial class MainWindow
                 o.FamilyKey.Equals(main.FamilyKey, StringComparison.OrdinalIgnoreCase) &&
                 o.Model.Equals(main.Model, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(o => o.Key == main.Key)
-            .DistinctBy(o => o.EffortRaw, StringComparer.OrdinalIgnoreCase)
-            .Take(VersusEngine.SlotLetters.Length).ToArray();
+            .DistinctBy(o => o.EffortRaw, StringComparer.OrdinalIgnoreCase).ToArray();
     }
 
     private void SweepBaseModelEfforts(object sender, RoutedEventArgs e)

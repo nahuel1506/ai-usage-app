@@ -52,6 +52,11 @@ public partial class LabResultsView : UserControl
     private void ShowPreview(object sender, RoutedEventArgs e) => Review(PreviewTab);
     private void ShowFiles(object sender, RoutedEventArgs e) => Review(ChangesTab);
 
+    private void ShowSelectedCopy(object sender, RoutedEventArgs e)
+    {
+        if (sender is ListBox { SelectedItem: { } item } picker) picker.ScrollIntoView(item);
+    }
+
     internal void Review(TabItem tab)
     {
         DetailTabs.SelectedItem = tab;

@@ -53,20 +53,23 @@ internal static partial class BenchmarkStore
 
         var batchKey = ShortHexSuffix(batchId ?? runId, 6);
         string? batchDir = null;
-        try
+        // Parallel attempts can carry different timestamps. Reserve one folder per batch.
+        lock (StoreSync)
         {
-            batchDir = Directory.EnumerateDirectories(taskDir, $"*_{batchKey}")
-                .OrderByDescending(Directory.GetCreationTimeUtc)
-                .FirstOrDefault();
-        }
-        catch (IOException) { }
-        catch (UnauthorizedAccessException) { }
-
-        if (batchDir is null)
-        {
-            var stamp = (timestamp ?? DateTimeOffset.Now).ToLocalTime().ToString("yyyy-MM-dd_HHmmss", CultureInfo.InvariantCulture);
-            batchDir = Path.Combine(taskDir, $"{stamp}_{batchKey}");
-            Directory.CreateDirectory(batchDir);
+            try
+            {
+                batchDir = Directory.EnumerateDirectories(taskDir, $"*_{batchKey}")
+                    .OrderByDescending(Directory.GetCreationTimeUtc)
+                    .FirstOrDefault();
+            }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            if (batchDir is null)
+            {
+                var stamp = (timestamp ?? DateTimeOffset.Now).ToLocalTime().ToString("yyyy-MM-dd_HHmmss", CultureInfo.InvariantCulture);
+                batchDir = Path.Combine(taskDir, $"{stamp}_{batchKey}");
+                Directory.CreateDirectory(batchDir);
+            }
         }
 
         var provSlug = Slug(provider, "agent", 16);
@@ -190,8 +193,12 @@ internal static partial class BenchmarkStore
         try
         {
             var metaPath = Path.Combine(artDir, "run-meta.json");
-            File.WriteAllText(metaPath, JsonSerializer.Serialize(runMeta, PrettyJson));
-            UpdateBatchSummaryLocked(artDir, run.Task, run.BatchId);
+            var metadata = JsonSerializer.Serialize(runMeta, PrettyJson);
+            lock (StoreSync)
+            {
+                File.WriteAllText(metaPath, metadata);
+                UpdateBatchSummaryLocked(artDir, run.Task, run.BatchId);
+            }
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException) { }
     }

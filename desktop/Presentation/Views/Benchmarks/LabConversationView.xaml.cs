@@ -6,13 +6,13 @@ namespace QuotaLab.Presentation.Views.Benchmarks;
 
 public partial class LabConversationView : UserControl
 {
-    private sealed class Copy(string slot, string caption)
+    private sealed class Copy(string caption)
     {
-        internal string Slot { get; } = slot;
         public string Caption { get; } = caption;
         public ObservableCollection<LabConversationEntry> Messages { get; } = [];
     }
 
+    private readonly Dictionary<string, Copy> bySlot = [];
     private bool blind;
     private bool follow;
 
@@ -20,6 +20,7 @@ public partial class LabConversationView : UserControl
 
     internal void Clear()
     {
+        bySlot.Clear();
         Copies.Items.Clear();
         Copies.Visibility = Visibility.Collapsed;
         Messages.ItemsSource = null;
@@ -40,12 +41,12 @@ public partial class LabConversationView : UserControl
     internal void Append(string slot, string caption, LabConversationEntry? message)
     {
         if (blind || slot.Length == 0) return;
-        var current = Copies.Items.Count == 0 ? null : (Copy)Copies.Items[^1];
-        if (current?.Slot != slot)
+        if (!bySlot.TryGetValue(slot, out var current))
         {
-            // Follow the active copy unless the reader went back to another one.
-            var move = Copies.SelectedItem == current;
-            current = new Copy(slot, caption);
+            // Follow new copies unless the reader went back to an earlier one.
+            var move = Copies.SelectedIndex == Copies.Items.Count - 1;
+            current = new Copy(caption);
+            bySlot.Add(slot, current);
             Copies.Items.Add(current);
             Copies.Visibility = Visibility.Visible;
             if (move) Copies.SelectedItem = current;

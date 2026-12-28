@@ -104,15 +104,19 @@ class Workspace:
 
 
 @contextmanager
-def container(image):
+def container(image, marker=None):
     name = "ql-hard-" + uuid.uuid4().hex
+    if marker is not None:
+        marker.write_text(f"{docker.ENV['DOCKER_HOST']}\n{name}\n", encoding="utf-8")
     try:
         docker.checked(["run", "-d", "--rm", "--pull=never", "--network=none", "--cap-drop=ALL",
                         "--security-opt=no-new-privileges", "--memory=4g", "--cpus=1", "--pids-limit=512",
                         "--name", name, "--entrypoint", "/bin/sleep", image, "3600"], timeout=90)
         yield Workspace(name)
     finally:
-        docker.invoke(["rm", "-f", name])
+        removed = docker.invoke(["rm", "-f", name])
+        if marker is not None and removed[0] == 0:
+            marker.unlink(missing_ok=True)
 
 
 def verdict(code, output, reward):
@@ -127,8 +131,8 @@ def verdict(code, output, reward):
     raise RuntimeError("HARD-51 · Verificación inconclusa. Revisá Docker y las dependencias del caso.")
 
 
-def verify(image, files, patch, progress=print):
-    with container(image) as clean:
+def verify(image, files, patch, progress=print, marker=None):
+    with container(image, marker) as clean:
         if patch:
             docker.checked([*clean.cmd, "git", "apply", "--binary", "-"], data=patch, timeout=90)
         archive = io.BytesIO()
@@ -165,7 +169,8 @@ def run(args, progress):
             raise ValueError("No se encontraron las skills solicitadas.")
         prompt += "\n" + "\n".join(f"Skill {name}:\n{body}" for name, body in skills)
     started = time.monotonic()
-    with container(image) as work:
+    marker = Path(args.hard51_dir) / ".active-container" if args.hard51_dir else None
+    with container(image, marker) as work:
         result = lab_agent.solve(work, prompt, min(3000, args.timeout) if args.timeout > 0 else 3000,
                                  lambda p, t: lab_agent.provider_answer(candidate, args.binary, p, t),
                                  progress, workspace=work.cwd)
@@ -182,7 +187,7 @@ def run(args, progress):
                    usage={"calls": result["calls"], "total_tokens": result["tokens"]},
                    integrity_violations=[], audit_warnings=[], unexpected_skills=[])
     try:
-        ok, summary = verify(image, files, patch, progress)
+        ok, summary = verify(image, files, patch, progress, marker)
     except (RuntimeError, OSError, ValueError) as exc:
         return dict(payload, status="error", passed=None, error=str(exc), eval_summary=str(exc))
     return dict(payload, status="ok", passed=ok, tests_passed=int(ok), tests_total=1,

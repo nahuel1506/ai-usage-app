@@ -55,7 +55,7 @@ internal static class BenchmarkCatalog
             {
                 var key = $"hard51-{index + 1:00}";
                 var name = $"{item.Text("repo")} · {item.Text("title")}";
-                var checks = $"Docker local · {item.Get("mb")} MiB de descarga inicial. Hasta 50 min por modelo, en serie. " +
+                var checks = $"Docker local · {item.Get("mb")} MiB de descarga inicial. Hasta 50 min por ejecución. " +
                     "El caso pasa si se cumplen todas las verificaciones en una segunda copia limpia.";
                 var source = $"https://github.com/scaleapi/SWE-bench_Pro-os/blob/{manifest.RootElement.Text("revision")}/v2/tasks/{item.Text("id")}/instruction.md";
                 return new TaskTemplate($"native/{key}", name, source, checks, NativeTask: key,

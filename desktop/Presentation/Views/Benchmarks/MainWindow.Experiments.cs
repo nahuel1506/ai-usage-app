@@ -90,14 +90,11 @@ public partial class MainWindow
     private void ReturnFromProject()
     {
         if (benchmarkSuiteRunning) { OpenTracking(); return; }
-        var choices = labEditor.LibraryChoices();
-        keepProjectSelection = choices == null || choices.Length > VersusEngine.SlotLetters.Length;
-        pendingProjectChoices = keepProjectSelection ? null : choices;
+        pendingProjectChoices = labEditor.LibraryChoices();
+        keepProjectSelection = pendingProjectChoices == null;
         OpenCatalogPreparation();
         if (keepProjectSelection)
-            DraftNotice(choices == null
-                ? "Se conservó la selección anterior. Revisá los modelos disponibles en Mi proyecto."
-                : $"La biblioteca admite hasta {VersusEngine.SlotLetters.Length} configuraciones. Conservamos las copias en Mi proyecto.");
+            DraftNotice("Se conservó la selección anterior. Revisá los modelos disponibles en Mi proyecto.");
     }
 
     private void RestoreProjectChoices(VersusOption[] available)

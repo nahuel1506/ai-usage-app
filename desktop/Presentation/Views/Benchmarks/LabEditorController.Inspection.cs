@@ -10,7 +10,7 @@ internal sealed partial class LabEditorController
     private CancellationTokenSource? inspecting;
     private string inspectionError = "";
 
-    private bool CanStart => ready && !loading && !IsRunning && ExecutionCount > 0 && CandidateError == null &&
+    private bool CanStart => ready && !loading && !IsRunning && Configurations > 0 && RoundsError == null && CandidateError == null &&
         view.RulesPanel.CanApply && TryTimeLimit(out _) &&
         !string.IsNullOrWhiteSpace(view.Prompt.Text) && inspection is { Hash.Length: > 0 };
 

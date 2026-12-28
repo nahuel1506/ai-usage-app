@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.IO;
 using System.Text;
 using System.Text.Json;
-using System.Text.RegularExpressions;
 using QuotaLab.Core.Config;
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Modules.Collection;
@@ -15,12 +14,13 @@ internal sealed class LabWorker : IDisposable
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private readonly Process process;
     private readonly Task<string> errors;
+    private readonly DirectoryInfo? attemptTemp;
     private readonly string? docker;
     private readonly List<string> containers = [];
     private string? dockerHost;
     private int closed;
 
-    internal LabWorker(bool legacyPreview = false)
+    internal LabWorker(bool legacyPreview = false, bool nativeAttempt = false)
     {
         var python = RuntimeManager.InspectById("python").ExecutablePath ?? AppConfig.Current.ResolvePython();
         var script = Collector.FindScript("laboratory.py");
@@ -38,8 +38,22 @@ internal sealed class LabWorker : IDisposable
         if (!string.IsNullOrEmpty(docker)) start.Environment["QUOTALAB_LAB_DOCKER"] = docker;
         start.Environment["QUOTALAB_DATA_DIR"] = AppConfig.Current.DataDir;
         start.Environment["CODEX_HOME"] = AppConfig.Current.ResolveCodexHome();
-        process = Process.Start(start) ?? throw new InvalidOperationException("No se pudo iniciar Python.");
-        errors = process.StandardError.ReadToEndAsync();
+        if (nativeAttempt)
+        {
+            // Killing a worker skips Python's finally blocks. Own only this attempt's temporary files.
+            attemptTemp = Directory.CreateTempSubdirectory("ql-");
+            foreach (var key in new[] { "TMPDIR", "TEMP", "TMP" }) start.Environment[key] = attemptTemp.FullName;
+        }
+        try
+        {
+            process = Process.Start(start) ?? throw new InvalidOperationException("No se pudo iniciar Python.");
+            errors = process.StandardError.ReadToEndAsync();
+        }
+        catch
+        {
+            DeleteAttemptTemp();
+            throw;
+        }
     }
 
     internal async Task<JsonElement> SendAsync(object request, CancellationToken token,
@@ -54,7 +68,7 @@ internal sealed class LabWorker : IDisposable
             if (msg.TryGetProperty("container", out var name))
             {
                 var host = msg.GetProperty("dockerHost").GetString();
-                if (name.GetString() is not { } id || !IsContainer(id) || !IsLocalEngine(host) ||
+                if (name.GetString() is not { } id || !DockerCleanup.IsLabContainer(id) || !DockerCleanup.IsLocalEngine(host) ||
                     dockerHost is not null && dockerHost != host)
                     throw new InvalidDataException("El entorno cambió de motor o no confirmó un contenedor local.");
                 dockerHost = host;
@@ -94,26 +108,6 @@ internal sealed class LabWorker : IDisposable
         });
     }
 
-    private static bool IsContainer(string id) => Regex.IsMatch(id, @"\Aql-lab-[a-f0-9]{32}\z");
-
-    private static bool IsLocalEngine(string? host) => host is { Length: > 0 and <= 4096 } &&
-        Regex.IsMatch(host, @"\A(?:npipe:////\./pipe/|unix:///)[^/\\?#\x00-\x1f\x7f]+(?:/[^/\\?#\x00-\x1f\x7f]+)*\z");
-
-    internal static ProcessStartInfo CleanupCommand(string executable, string host, IReadOnlyList<string> names)
-    {
-        if (!IsLocalEngine(host) || names.Count == 0 || !names.All(IsContainer))
-            throw new InvalidDataException("No se pudo verificar el motor o los contenedores del Laboratorio.");
-        var start = new ProcessStartInfo(executable) { CreateNoWindow = true, UseShellExecute = false };
-        foreach (var key in start.Environment.Keys.Where(k => k.StartsWith("DOCKER_", StringComparison.OrdinalIgnoreCase)).ToArray())
-            start.Environment.Remove(key);
-        // The active Docker context may have changed while the worker was running.
-        start.Environment["DOCKER_HOST"] = host;
-        start.ArgumentList.Add("rm");
-        start.ArgumentList.Add("-f");
-        foreach (var id in names) start.ArgumentList.Add(id);
-        return start;
-    }
-
     public void Dispose()
     {
         if (Interlocked.Exchange(ref closed, 1) != 0) return;
@@ -130,11 +124,21 @@ internal sealed class LabWorker : IDisposable
             }
             catch (InvalidOperationException) { } // Worker exited between the check and Kill.
             if (containers.Count == 0 || docker is null || dockerHost is null) return;
-            using var cleanup = Process.Start(CleanupCommand(docker, dockerHost, containers));
+            using var cleanup = Process.Start(DockerCleanup.Command(docker, dockerHost, containers));
             if (cleanup is not null && !cleanup.WaitForExit(8000)) cleanup.Kill(entireProcessTree: true);
         }
         catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception) { }
-        finally { process.Dispose(); }
+        finally
+        {
+            process.Dispose();
+            DeleteAttemptTemp();
+        }
+    }
+
+    private void DeleteAttemptTemp()
+    {
+        try { attemptTemp?.Delete(recursive: true); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
     }
 }
 

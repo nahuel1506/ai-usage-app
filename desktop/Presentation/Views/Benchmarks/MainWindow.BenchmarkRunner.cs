@@ -52,7 +52,8 @@ public partial class MainWindow
         restoringBenchmarkPrefs = true;
         try
         {
-            if (bm.Rounds is >= 1 and <= 20) benchmarkRoundsValue = bm.Rounds.Value;
+            if (bm.Rounds is >= 1) benchmarkRoundsValue = bm.Rounds.Value;
+            RunUi.ExecutionPicker.Parallelism = bm.Parallelism;
             if (RunUi.BenchmarkRoundsInput is not null)
                 RunUi.BenchmarkRoundsInput.Text = benchmarkRoundsValue.ToString(CultureInfo.InvariantCulture);
 
@@ -104,7 +105,6 @@ public partial class MainWindow
         var taskId = tasks.Length == 1 ? tasks[0].Id : null;
         var queuedIds = tasks.Where(t => !t.IsCustom).Select(t => t.Id).ToArray();
         var timeoutSec = SelectedNativeTimeoutSeconds();
-        var rounds = SelectedRounds();
         var qpEnabled = RunUi.BenchmarkQuotaPauseCheck?.IsChecked == true;
         var qpThreshold = SelectedQuotaPauseThresholdPct();
         var savedSlots = ConfiguredVersusSlotEntries()
@@ -127,7 +127,8 @@ public partial class MainWindow
                 s.Benchmarks.QueuedTaskIds = RunUi.BenchmarkQueuePanel.CustomSelected ? null : queuedIds;
             }
             s.Benchmarks.NativeTimeoutSeconds = timeoutSec;
-            s.Benchmarks.Rounds = rounds;
+            s.Benchmarks.Rounds = benchmarkRoundsValue;
+            s.Benchmarks.Parallelism = RunUi.ExecutionPicker.Parallelism;
             s.Benchmarks.QuotaPauseEnabled = qpEnabled;
             s.Benchmarks.QuotaPauseThresholdPct = qpThreshold;
             if (versusSlotsRestored && !LoadingVersusCatalogs && savedSlots.Length == versusSlots.Count && !unresolvedDraft)
@@ -220,20 +221,13 @@ public partial class MainWindow
         }
     }
 
-    private int SelectedRounds()
-    {
-        if (int.TryParse(RunUi.BenchmarkRoundsInput?.Text?.Trim(), out var parsed))
-            return Math.Clamp(parsed, 1, 20);
-        return Math.Clamp(benchmarkRoundsValue, 1, 20);
-    }
-
     private bool TryReadRounds(out int value) =>
-        int.TryParse(RunUi.BenchmarkRoundsInput.Text.Trim(), out value) && value is >= 1 and <= 20;
+        BenchmarkRounds.TryParse(RunUi.BenchmarkRoundsInput.Text, out value);
 
     private void StepBenchmarkRounds(object sender, RoutedEventArgs e)
     {
         if (benchmarkSuiteRunning || sender is not Button { Tag: string raw } || !int.TryParse(raw, out var delta)) return;
-        benchmarkRoundsValue = Math.Clamp(SelectedRounds() + delta, 1, 20);
+        benchmarkRoundsValue = BenchmarkRounds.Step(TryReadRounds(out var value) ? value : 0, delta);
         RunUi.BenchmarkRoundsInput.Text = benchmarkRoundsValue.ToString(CultureInfo.InvariantCulture);
         UpdateBenchmarkControls();
         SaveBenchmarkPreferences();
@@ -248,8 +242,8 @@ public partial class MainWindow
 
     private void CommitBenchmarkRounds(object sender, RoutedEventArgs e)
     {
-        if (restoringBenchmarkPrefs || RunUi.BenchmarkRoundsInput is null) return;
-        benchmarkRoundsValue = SelectedRounds();
+        if (restoringBenchmarkPrefs || RunUi.BenchmarkRoundsInput is null || !TryReadRounds(out var rounds)) return;
+        benchmarkRoundsValue = rounds;
         RunUi.BenchmarkRoundsInput.Text = benchmarkRoundsValue.ToString(CultureInfo.InvariantCulture);
         UpdateBenchmarkControls();
         SaveBenchmarkPreferences();
@@ -318,15 +312,33 @@ public partial class MainWindow
         SaveBenchmarkPreferences();
     }
 
-    private void ToggleBenchmarkParallel(object sender, RoutedEventArgs e)
+    private void ChangeLibraryParallelism()
     {
+        if (restoringBenchmarkPrefs || benchmarkSuiteRunning) return;
         UpdateBenchmarkControls();
+        SaveBenchmarkPreferences();
     }
 
-    private static bool CanParallelizeBenchmark(TaskTemplate[] tasks, IEnumerable<VersusOption> options) =>
-        tasks.Length > 0 && !tasks.Any(t => t.UsesDocker || t.IsHard51) &&
-        !options.Any(o => o.QuotaPool == ProviderKindExtensions.UnknownPool) &&
-        options.Select(o => (o.Provider, o.QuotaPool.ToLowerInvariant())).Distinct().Skip(1).Any();
+    private static bool UsesContainer(TaskTemplate task) => task.UsesDocker || task.IsHard51;
+
+    private static string? ContainerNotice(IEnumerable<TaskTemplate> tasks) => tasks.Any(t => t.IsHard51)
+        ? "Cada corrida simultánea necesita recursos de Docker. En HARD-51 cada contenedor puede usar hasta 4 GiB y 1 CPU."
+        : tasks.Any(t => t.UsesDocker) ? "Cada corrida simultánea usa memoria y CPU adicionales en Docker." : null;
+
+    private const string QueueTooLarge = "La cola es demasiado grande para la memoria disponible. Reducí las rondas, las pruebas o las configuraciones.";
+
+    private static bool CanPrepareQueue(Int128 total, (VersusSlotState Slot, VersusOption Option)[] entries,
+        int tasks, int rounds)
+    {
+        if (total > Array.MaxLength) return false;
+        // The queue, live trackers and a second copy for atomic status updates coexist.
+        // Also account for skill paths read back from JSON on every repetition.
+        const int bytesPerTrial = 4096;
+        var paths = entries.SelectMany(e => e.Slot.SkillPaths).Sum(p => 32L + 2L * p.Length);
+        var estimated = total * bytesPerTrial + (Int128)tasks * rounds * paths;
+        var available = GC.GetGCMemoryInfo().TotalAvailableMemoryBytes - GC.GetTotalMemory(false);
+        return estimated <= available / 4;
+    }
 
     // Each enabled comparison includes a baseline without skills. Do not schedule that
     // baseline twice, even when the corresponding sets of skills are different.
@@ -336,7 +348,7 @@ public partial class MainWindow
         for (var i = 0; i < entries.Length; i++)
         {
             var (slot, option) = entries[i];
-            var letter = VersusEngine.SlotLetters[i];
+            var letter = BenchmarkSlot.Label(i);
             var baseline = $"{option.Key}|";
             if (slot.SkillMode != SkillMode.With && !firstRow.TryAdd(baseline, letter))
                 return $"{firstRow[baseline]} y {letter} repiten la corrida sin skills. Cambiá el esfuerzo o usá una sola comparación.";
@@ -370,6 +382,8 @@ public partial class MainWindow
             (!includesClaude || !t.UsesDocker));
         var validRounds = TryReadRounds(out var rounds);
         if (!validRounds) rounds = 0;
+        RunUi.BenchmarkRoundsDecBtn.IsEnabled = !benchmarkSuiteRunning && rounds > 1;
+        RunUi.BenchmarkRoundsIncBtn.IsEnabled = !benchmarkSuiteRunning && rounds < int.MaxValue;
 
         RunUi.Configurations.RefreshButton.IsEnabled = !LoadingVersusCatalogs && !benchmarkSuiteRunning;
         if (RunUi.BenchmarkTimeoutPreset is not null)
@@ -381,7 +395,12 @@ public partial class MainWindow
         }
         if (RunUi.BenchmarkTimeoutInput is not null)
             RunUi.BenchmarkTimeoutInput.IsEnabled = !benchmarkSuiteRunning && !allDocker;
-        var canParallel = CanParallelizeBenchmark(tasks, options);
+        var comparisons = slots.LongCount(slot => slot.SkillMode == SkillMode.Compare);
+        var sharesQuota = comparisons > 0 || BenchmarkExecutionPicker.SharesQuota(options);
+        var perRound = slots.LongLength + comparisons;
+        var parallel = perRound > 1 && RunUi.ExecutionPicker.Parallelism != 1;
+        RunUi.ExecutionPicker.Update(perRound, !benchmarkSuiteRunning, sharesQuota,
+            parallel ? ContainerNotice(tasks) : null);
         var notices = new List<string>();
         if (tasks.Any(t => t.IsHard51) && SelectedNativeTimeoutSeconds() is <= 0 or > 3000)
             notices.Add("HARD-51 admite hasta 50 min por corrida.");
@@ -389,11 +408,11 @@ public partial class MainWindow
             notices.Add($"Harbor usa {AppConfig.Current.Benchmarks.HarborAttemptTimeout.TotalHours:0.#} h por corrida.");
         RunUi.TimeoutNotice.Text = string.Join(" ", notices);
         RunUi.TimeoutNotice.Visibility = VisibleWhen(notices.Count > 0);
-        RunUi.UpdateGuide(BenchmarkGuideSummary.Create(tasks, slots, rounds));
+        var guide = BenchmarkGuideSummary.Create(tasks, slots, rounds);
+        var fitsQueue = CanPrepareQueue(guide.Total, slotEntries, tasks.Length, rounds);
+        RunUi.UpdateGuide(guide);
         var windows = CombineWindows(options.Select(option => providers[option.Provider].QuotaFor(
             option.QuotaPool == ProviderKindExtensions.UnknownPool ? null : option.QuotaPool)));
-        RunUi.VersusParallelCheck.Visibility = canParallel ? Visibility.Visible : Visibility.Collapsed;
-        RunUi.VersusParallelCheck.IsEnabled = !benchmarkSuiteRunning;
         var limit = windows.Both ? "5 h o semanal" : windows.WeeklyOnly ? "semanal" : "5 h";
         RunUi.QuotaPausePanel.Visibility = VisibleWhen(windows.Any);
         RunUi.BenchmarkQuotaPauseCheck.ToolTip = $"Se comprueba la cuota ({limit}) antes de cada corrida y se espera al próximo reinicio si hace falta.";
@@ -401,10 +420,10 @@ public partial class MainWindow
         if (RunUi.BenchmarkQuotaPausePct is not null)
             RunUi.BenchmarkQuotaPausePct.IsEnabled = !benchmarkSuiteRunning && windows.Any && RunUi.BenchmarkQuotaPauseCheck?.IsChecked == true;
 
-        RunUi.BenchmarkRunButton.IsEnabled = validRounds && !benchmarkSuiteRunning && !LoadingVersusCatalogs && !applyingUpdate && !closing
+        RunUi.BenchmarkRunButton.IsEnabled = validRounds && fitsQueue && !benchmarkSuiteRunning && !LoadingVersusCatalogs && !applyingUpdate && !closing
             && tasks.Length > 0 && tasks.All(t => t.CanRunIsolated) && ready && unique && supportsModels && !missingSkills && !queueBlocked;
         RunUi.NativeTimeLimit.Visibility = VisibleWhen(!allDocker);
-        var estimate = validRounds && ready && unique && supportsModels && !benchmarkSuiteRunning && !LoadingVersusCatalogs
+        var estimate = validRounds && fitsQueue && ready && unique && supportsModels && !benchmarkSuiteRunning && !LoadingVersusCatalogs
             ? EstimateBenchmarkUsage(slotEntries, tasks, rounds, windows)
             : null;
         RunUi.BenchmarkUsageEstimate.Text = estimate ?? "";
@@ -412,7 +431,8 @@ public partial class MainWindow
 
         UpdateBenchmarkDepsBanner(tasks, options);
 
-        RunUi.BenchmarkPlanText.Text = !validRounds ? "Ingresá de 1 a 20 rondas."
+        RunUi.BenchmarkPlanText.Text = !validRounds ? BenchmarkRounds.InvalidMessage
+            : !fitsQueue ? QueueTooLarge
             : LoadingVersusCatalogs ? "Buscando modelos disponibles…"
             : queueBlocked ? "Reanudá o descartá la tanda pendiente para iniciar otra."
             : missingSkills ? "Hay skills que ya no están disponibles. Revisá la selección."
@@ -466,7 +486,7 @@ public partial class MainWindow
     {
         if (slotEntries.Length == 0 || tasks.Length == 0) return null;
         if (slotEntries.Any(entry => entry.Option.QuotaPool == ProviderKindExtensions.UnknownPool))
-            return "Las corridas van en serie. Al modelo sin grupo identificado no se le asignará consumo de cuota.";
+            return "Al modelo sin grupo identificado no se le asignará consumo de cuota.";
         if (!windows.Any) return null;
         const string noBasis = "Sin estimación de cuota · faltan lecturas comparables.";
         if (tasks.Any(t => t.IsCustom)) return "Sin estimación previa para tareas personalizadas.";

@@ -74,7 +74,7 @@
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
                         <CheckBox Tag="{Binding Option}" IsChecked="{Binding Selected, Mode=OneWay}" IsEnabled="{Binding CanToggle}"
-                                  AutomationProperties.Name="{Binding AccessibleName}" AutomationProperties.HelpText="{Binding Hint, TargetNullValue=''}" ToolTip="{Binding Hint}"
+                                  AutomationProperties.Name="{Binding AccessibleName}"
                                   ToolTipService.ShowOnDisabled="True" MinHeight="29">
                             <TextBlock Text="{Binding Label}" VerticalAlignment="Center" TextWrapping="Wrap"
                                        FontSize="13">

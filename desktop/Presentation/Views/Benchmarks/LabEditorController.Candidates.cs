@@ -8,8 +8,6 @@ namespace QuotaLab.Presentation.Views.Benchmarks;
 
 internal sealed partial class LabEditorController
 {
-    internal const int MaxProposals = 8;
-    private static readonly string LimitHint = $"El proyecto admite hasta {MaxProposals} ejecuciones.";
     private ObservableCollection<LabModelCard> cards => view.Models.Cards;
     private LabModelChoice[] catalogModels = [];
     private SkillOption[] skills = [];
@@ -19,7 +17,8 @@ internal sealed partial class LabEditorController
     private string? skillsError;
 
     internal int ModelCount => cards.Count;
-    internal int ExecutionCount => cards.Sum(c => c.Count);
+    private int Configurations { get; set; }
+    internal long ExecutionCount => (long)Configurations * Rounds;
     internal int CommonSkillCount => commonSkills.Length;
     internal string? CandidateError { get; private set; }
 
@@ -109,6 +108,7 @@ internal sealed partial class LabEditorController
         view.Models.CatalogHint.Text = "Buscando modelos disponibles…";
         view.StartButton.IsEnabled = view.SaveButton.IsEnabled = view.Models.RefreshButton.IsEnabled = view.Models.AddButton.IsEnabled = false;
         view.Models.SkillsButton.IsEnabled = view.Models.CandidatesPanel.IsEnabled = view.LoadButton.IsEnabled = false;
+        UpdateExecutionPicker();
         try
         {
             // A provider sign-in or choosing a different folder can finish before the CLI responds.
@@ -208,7 +208,7 @@ internal sealed partial class LabEditorController
     {
         if (!CanEditModels || !anchor.IsEnabled) return;
         var revision = catalogRevision;
-        LabSelectionDialog.PickModels(anchor, catalogModels, cards, current, view.Models.Samples, MaxProposals - ExecutionCount, LimitHint, selected =>
+        LabSelectionDialog.PickModels(anchor, catalogModels, cards, current, view.Models.Samples, selected =>
         {
             if (revision != catalogRevision || !CanEditModels) return;
             if (current != null)
@@ -219,7 +219,6 @@ internal sealed partial class LabEditorController
             }
             else
             {
-                if (ExecutionCount + selected.Length > MaxProposals) return;
                 foreach (var model in selected)
                     if (!cards.Any(c => c.Model == model)) AddModel(model);
             }
@@ -237,15 +236,13 @@ internal sealed partial class LabEditorController
             apply();
             commonSkills = selection;
             UpdateParticipants();
-        });
+        }, runsPerLevel: Rounds);
     }
 
     private string? CandidateIssue()
     {
         if (refreshingSkills) return "Buscando las skills de esta carpeta…";
         if (ModelCount == 0) return "Elegí al menos un modelo.";
-        if (ExecutionCount > MaxProposals)
-            return $"El proyecto admite hasta {MaxProposals} ejecuciones. Quitá niveles o desactivá la comparación de skills.";
         foreach (var card in cards)
         {
             if (card.Empty) return $"Marcá al menos un nivel de esfuerzo para {card.Label} o quitá el modelo.";
@@ -255,27 +252,37 @@ internal sealed partial class LabEditorController
         if (ActiveLevels.SelectMany(l => l.Sets).SelectMany(paths => paths)
             .Except(skills.Select(s => s.FilePath), StringComparer.OrdinalIgnoreCase).Any())
             return "Hay skills que ya no están disponibles. Quitalas en Skills comunes o actualizá el catálogo.";
-        var seen = new List<LabCandidate>();
-        foreach (var candidate in ActiveLevels.SelectMany(l => l.Candidates))
+        var configurations = ActiveLevels.SelectMany(l => l.Candidates).GroupBy(c => (c.Provider, c.Model, c.Effort));
+        foreach (var variants in configurations.Where(group => group.Count() > 1))
         {
-            var paths = candidate.Skills!.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (seen.Any(c => c.Provider == candidate.Provider && c.Model == candidate.Model &&
-                    c.Effort == candidate.Effort && paths.SetEquals(c.Skills!)))
-                return "Hay dos configuraciones idénticas. Cambiá las skills de una variante o quitá la repetida.";
-            seen.Add(candidate);
+            var seen = new List<HashSet<string>>();
+            foreach (var variant in variants)
+            {
+                var paths = variant.Skills!.ToHashSet(StringComparer.OrdinalIgnoreCase);
+                if (seen.Any(paths.SetEquals))
+                    return "Hay dos configuraciones idénticas. Cambiá las skills de una variante o quitá la repetida.";
+                seen.Add(paths);
+            }
         }
         return null;
     }
 
+    private void UpdateExecutionPicker()
+    {
+        var sharesQuota = ActiveLevels.Any(level => level.Sets.Length > 1) ||
+            BenchmarkExecutionPicker.SharesQuota(ActiveLevels.Select(level => level.Option).OfType<VersusOption>());
+        view.ExecutionPicker.Update(Configurations, CanEditModels, sharesQuota);
+    }
+
     private void UpdateParticipants()
     {
-        var remaining = MaxProposals - ExecutionCount;
+        Configurations = cards.Sum(c => c.Count);
         if (ModelCount > 0)
             commonSkills = LabModelCard.Intersection(cards.SelectMany(c => c.EditableLevels).SelectMany(l => l.Selections));
-        view.Models.RefreshCards(skills, remaining, LimitHint);
+        view.Models.RefreshCards(skills);
         CandidateError = CandidateIssue();
-        view.Models.RefreshActions(catalogModels, remaining, CommonSkillCount, CanEditModels);
-        view.SaveButton.IsEnabled = CanEditModels && CandidateError == null;
+        UpdateExecutionPicker();
+        view.Models.RefreshActions(catalogModels, CommonSkillCount, CanEditModels);
         UpdateSummary();
     }
 }

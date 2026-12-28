@@ -155,6 +155,11 @@ internal sealed partial class LabEditorController
 
     private LabSpec ReadSpec()
     {
+        if (RoundsError is { } error)
+        {
+            Reveal(view.RoundsInput);
+            throw new InvalidOperationException(error);
+        }
         if (!TryTimeLimit(out var timeout))
         {
             Reveal(view.TimeoutBox);
@@ -174,7 +179,7 @@ internal sealed partial class LabEditorController
             CopiesDir = UsesDefaultCopiesDir ? "" : copiesDirectory,
             InspectedHash = inspection?.Hash ?? "",
             Name = ExperimentName, Category = category,
-            Prompt = prompt, Candidates = ReadCandidates(),
+            Prompt = prompt, Candidates = ReadCandidates(), Rounds = Rounds, Parallelism = view.ExecutionPicker.Parallelism,
             Blind = view.Blind.IsChecked == true,
             Criteria = criteria, Timeout = timeout
         });
@@ -201,6 +206,8 @@ internal sealed partial class LabEditorController
         copiesDirectory = !string.IsNullOrWhiteSpace(spec.CopiesDir) ? spec.CopiesDir : DefaultDestination;
         view.Prompt.Text = spec.Prompt;
         view.Blind.IsChecked = spec.Blind;
+        view.ExecutionPicker.Parallelism = spec.Parallelism;
+        view.RoundsInput.Text = spec.Rounds.ToString();
         criteria = spec.Criteria;
         ShowLegacyNotice(spec);
         view.TimeoutBox.Text = spec.Timeout.ToString();
@@ -239,17 +246,14 @@ internal sealed partial class LabEditorController
             });
             RunningChanged?.Invoke(true);
             InvalidateJournal();
-            view.RunningName.Text = spec.Name;
-            view.Conversation.Begin(spec.Message, spec.Blind);
-            view.Phase.Text = "Preparando las copias del proyecto…";
+            var tracker = new LabRunTracker(view, spec);
             view.CancelButton.IsEnabled = true;
             view.Editor.Visibility = Visibility.Collapsed;
             view.Running.Visibility = Visibility.Visible;
             var progress = new Progress<LabRunUpdate>(update =>
             {
                 if (cancellation != cts || cts.IsCancellationRequested) return;
-                view.Phase.Text = update.Status;
-                view.Conversation.Append(update.Slot, update.Caption, update.Message is { } message ? LabConversationEntry.From(message) : null);
+                tracker.Track(update);
             });
             completed = await service.RunAsync(spec, progress, cts.Token);
         }

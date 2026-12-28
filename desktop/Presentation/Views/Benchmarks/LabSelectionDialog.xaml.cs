@@ -51,7 +51,7 @@ public partial class LabSelectionDialog : UserControl
 
     internal static void PickModels(Button anchor, LabModelChoice[] catalog, IReadOnlyList<LabModelCard> cards,
         LabModelCard? current, IReadOnlyDictionary<ProviderKind, QuotaSample?> samples,
-        int remaining, string limitHint, Action<LabModelChoice[]> apply)
+        Action<LabModelChoice[]> apply)
     {
         var adding = current == null;
         var dialog = new LabSelectionDialog(anchor, adding ? "Agregar modelos" : "Cambiar modelo",
@@ -66,12 +66,9 @@ public partial class LabSelectionDialog : UserControl
         void Update()
         {
             var count = Picked().Length;
-            foreach (var (_, check) in checks)
-                check.IsEnabled = count < remaining || check.IsChecked == true;
-            dialog.ApplyButton.IsEnabled = count > 0 && count <= remaining;
+            dialog.ApplyButton.IsEnabled = count > 0;
             dialog.ApplyButton.Content = count switch { 0 => "Agregar", 1 => "Agregar 1 modelo", _ => $"Agregar {count} modelos" };
-            dialog.Status.Text = count == remaining ? limitHint
-                : "Podés marcar más niveles en cada modelo.";
+            dialog.Status.Text = "Podés marcar más niveles en cada modelo.";
         }
 
         void Choose(LabModelChoice[] selected)

@@ -35,20 +35,20 @@ public partial class BenchmarkConfigurations : UserControl
         foreach (var card in Cards.Where(c => c.Model.Kind == provider)) card.SetQuota(sample);
     }
 
-    internal void RefreshCards(SkillOption[] skills, int remaining, string limitHint, bool compareInOneSlot = false)
+    internal void RefreshCards(SkillOption[] skills)
     {
         foreach (var card in Cards)
         {
-            card.Refresh(skills, remaining, limitHint, compareInOneSlot);
+            card.Refresh(skills);
             card.SetQuota(card.Model.Kind is { } provider ? Samples.GetValueOrDefault(provider) : null);
         }
     }
 
-    internal void RefreshActions(LabModelChoice[] catalog, int remaining, int sharedSkills, bool editable)
+    internal void RefreshActions(LabModelChoice[] catalog, int sharedSkills, bool editable)
     {
         CandidatesPanel.IsEnabled = SkillsButton.IsEnabled = editable;
         SkillsButton.Content = sharedSkills == 0 ? "Skills comunes" : $"Skills comunes · {sharedSkills}";
-        AddButton.IsEnabled = editable && remaining > 0 && catalog.Any(m => !Cards.Any(c => c.Model == m));
+        AddButton.IsEnabled = editable && catalog.Any(m => !Cards.Any(c => c.Model == m));
     }
 
     private void OnLevelChanged(object sender, RoutedEventArgs e)

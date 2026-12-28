@@ -64,8 +64,9 @@ internal static class TaskResults
             _ => project.Status
         };
         var prompt = entry.Name.StartsWith(title + " · ", StringComparison.OrdinalIgnoreCase) ? entry.Name[(title.Length + 3)..] : "";
-        var summary = project == null ? entry.Summary : string.IsNullOrEmpty(prompt)
-            ? CountLabel(project.Proposals, "copia") : $"{prompt} · {CountLabel(project.Proposals, "copia")}";
+        var summary = project?.CountSummary("copia") ?? entry.Summary;
+        if (project != null && prompt.Length > 0)
+            summary = project.Rounds > 1 ? $"{summary} · {prompt}" : $"{prompt} · {summary}";
         var label = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
         label.Children.Add(Text(title, strong: true));
         if (summary.Length > 0)

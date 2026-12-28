@@ -125,9 +125,53 @@ internal static class BenchmarkGuideChecks
         Program.ClickAndLayout(layer, picked.ApplyButton);
         if (editor.BenchmarkRunButton.Content as string != "Iniciar 8 ejecuciones" || !editor.BenchmarkRunButton.IsEnabled)
             throw new Exception("La comparación común debe ejecutar cada esfuerzo con y sin las skills elegidas.");
+        var picker = editor.ExecutionPicker;
+        picker.Mode.SelectedItem = picker.ParallelOption;
+        picker.Limit.SelectedValue = 3;
+        if (picker.Parallelism != 3 || !picker.Notice.Text.Contains("Cuota compartida") || !editor.BenchmarkRunButton.IsEnabled)
+            throw new Exception("Cada variante con y sin skills cuenta para el límite simultáneo por ronda.");
+        var library = editor.BenchmarkQueuePanel;
+        var previous = library.SelectedTasks().Select(t => t.Id).ToArray();
+        foreach (var container in new[] { library.Catalog.First(t => t.UsesDocker), library.Catalog.First(t => t.IsHard51) })
+        {
+            if (!library.SelectTasks([container.Id]) || !picker.ParallelOption.IsEnabled || picker.Parallelism != 3 ||
+                picker.Restriction.Visibility != Visibility.Visible || !picker.Restriction.Text.Contains("Docker") ||
+                container.IsHard51 && !picker.Restriction.Text.Contains("4 GiB") || !editor.BenchmarkRunButton.IsEnabled)
+                throw new Exception("Con Docker se debe poder elegir el paralelo con aviso de recursos por contenedor.");
+        }
+        if (!library.SelectTasks(previous) || picker.Restriction.Visibility == Visibility.Visible)
+            throw new Exception("Cambiar de tarea debe actualizar el aviso de recursos del paralelo.");
         editor.BenchmarkRoundsInput.Text = "3";
         if (editor.BenchmarkRunButton.Content as string != "Iniciar 12 ejecuciones" || editor.BenchmarkSelectionSummary.Text != "2 esfuerzos × 1 prueba × con y sin skills × 3 rondas")
             throw new Exception("El resumen debe seguir la edición de las rondas con y sin skills.");
+        var rounds = editor.BenchmarkRoundsInput;
+        rounds.Text = "20";
+        Click(editor, "BenchmarkRoundsIncBtn");
+        if (rounds.Text != "21" || !editor.BenchmarkRunButton.IsEnabled || !Equals(editor.BenchmarkRunButton.Content, "Iniciar 84 ejecuciones"))
+            throw new Exception("Sumar una ronda a veinte debe preparar 21 rondas con y sin skills.");
+        rounds.Text = "123";
+        rounds.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent));
+        Click(editor, "BenchmarkRoundsDecBtn");
+        if (rounds.MaxLength is > 0 and < 10 || rounds.Text != "122" || !editor.BenchmarkSelectionSummary.Text.EndsWith("122 rondas"))
+            throw new Exception("El campo y los botones de rondas deben admitir cantidades de tres o más cifras.");
+        rounds.Text = "2147483647";
+        Click(editor, "BenchmarkRoundsIncBtn");
+        Layout(editor, 1040);
+        if (rounds.ExtentWidth > rounds.ViewportWidth + 1)
+            throw new Exception("La cantidad de rondas debe verse completa antes de iniciar una tanda.");
+        if (rounds.Text != "2147483647" || editor.BenchmarkRunButton.IsEnabled || editor.BenchmarkPlanText.Text.Length == 0)
+            throw new Exception("Una cola que no cabe en memoria debe bloquear el inicio sin desbordar al sumar una ronda.");
+        var large = OpenSkills();
+        if (!large.Status.Text.EndsWith("8589934588 ejecuciones"))
+            throw new Exception("El total de ejecuciones del selector de skills debe calcularse sin desbordar.");
+        Program.ClickAndLayout(layer, large.CancelButton);
+        foreach (var invalid in new[] { "0", "-1", "1,5", new string('9', 1000) })
+        {
+            rounds.Text = invalid;
+            rounds.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent));
+            if (editor.BenchmarkRunButton.IsEnabled || editor.BenchmarkSelectionSummary.Text.Contains("×"))
+                throw new Exception("Un valor de rondas inválido no debe iniciar otra cantidad de ejecuciones.");
+        }
         editor.BenchmarkRoundsInput.Clear();
         if (editor.BenchmarkRunButton.IsEnabled || editor.BenchmarkSelectionSummary.Text.Contains("×"))
             throw new Exception("Un número de rondas inválido no debe dejar un cálculo anterior listo para iniciar.");
@@ -137,6 +181,10 @@ internal static class BenchmarkGuideChecks
         Toggle(Level("low-id"));
         if (editor.BenchmarkRunButton.Content as string != "Iniciar 4 ejecuciones" || !selector.Cards.Single().Active.Single().Compared)
             throw new Exception("Desmarcar un esfuerzo no puede romper la comparación del restante.");
+        if (!picker.ParallelOption.IsEnabled || picker.Pair.Visibility != Visibility.Visible ||
+            !picker.Notice.Text.Contains("Cuota compartida"))
+            throw new Exception("Dos corridas con y sin skills del mismo modelo admiten paralelo con aviso de cuota.");
+        picker.Mode.SelectedItem = picker.SerialOption;
         var clear = OpenSkills();
         ChooseSkill(clear);
         Program.ClickAndLayout(layer, clear.ApplyButton);
@@ -236,6 +284,13 @@ internal static class BenchmarkGuideChecks
         if (view.BenchmarkRunButton.Content as string != "Iniciar 18 ejecuciones" || view.BenchmarkSelectionSummary.Text != "3 configuraciones × 2 pruebas × 3 rondas" ||
             view.BenchmarkSelectionSummary.Visibility != Visibility.Visible)
             throw new InvalidOperationException("El formulario debe resumir todas las tareas, condiciones A/B y ajustes del lote.");
+        var large = BenchmarkGuideSummary.Create([task, task], [(low, BenchmarkSkillMode.Compare), (medium, BenchmarkSkillMode.Without)], int.MaxValue);
+        if (large.Total != 12_884_901_882L)
+            throw new InvalidOperationException("El total de rondas, pruebas y variantes debe calcularse sin desbordar.");
+        var schedule = VersusEngine.BuildSchedule([(low, BenchmarkSkillMode.Compare), (medium, BenchmarkSkillMode.Without)], 22).ToArray();
+        if (schedule.Length != 66 || !schedule[^6..].Select(t => (t.Round, t.Slot, t.WithSkills)).SequenceEqual(
+            [(21, 0, false), (21, 0, true), (21, 1, false), (22, 1, false), (22, 0, true), (22, 0, false)]))
+            throw new InvalidOperationException("Después de 20 rondas se debe conservar la rotación y la alternancia con y sin skills.");
         var docker = new TaskTemplate("repo", "Repositorio", "", "Checks Harbor", HarborTask: "repo", RequiredRuntime: "docker");
         view.UpdateGuide(BenchmarkGuideSummary.Create([docker], [(medium, BenchmarkSkillMode.Without)], 1));
         if (view.BenchmarkRunButton.Content as string != "Iniciar 1 ejecución" || view.BenchmarkSelectionSummary.Text != "1 modelo × 1 prueba")

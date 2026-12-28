@@ -168,6 +168,9 @@ internal static class ExperimentChecks
             Evaluation = new BenchmarkEvaluation("native", 12, 12, "v1", "hash", QualityPct: 61.25)
         };
         var item = new JournalAttempt(run, 0, default);
+        if (new JournalAttempt(run with { Trial = new(26, 2, 2, false) }, 0, default).Letter != "27" ||
+            new JournalAttempt(run with { Trial = null }, 26, default).Letter != "27")
+            throw new InvalidOperationException("El historial debe identificar la configuración aunque cambie el orden de las rondas.");
         if (item.Score != "61,25 / 100" || item.Rate != "12/12 válidos")
             throw new InvalidOperationException("Doce salidas válidas no implican calidad perfecta.");
         var library = new BenchmarkLibraryView();
@@ -422,6 +425,46 @@ internal static class ExperimentChecks
             .Invoke(window, [run with { Protocol = run.Protocol! with { Variant = "faltante" } }, new[] { task.Id }]);
         if (editor.BenchmarkRunButton.IsEnabled || editor.BenchmarkSetupError.Visibility != Visibility.Visible)
             throw new InvalidOperationException("Si no se puede recuperar la variante, Repetir no debe usar una anterior.");
+
+        var models = Enumerable.Range(1, 28).Select(i =>
+            new BenchmarkModelOption($"modelo-{i}", $"Modelo {i}", "codex", [new("high", $"modelo-{i}")])).ToArray();
+        catalogs[ProviderKind.Codex] = models;
+        var runs = models[..27].Select((m, i) => run with
+        {
+            RunId = m.Id, Trial = new(i, 1, 25, false, Parallelism: 4), Protocol = run.Protocol! with { Variant = m.Id },
+            Attempt = run.Attempt with { Model = m.Label }
+        }).ToArray();
+        File.WriteAllText(file, JsonSerializer.Serialize(runs));
+        window.OpenBenchmarkResult(runs[0]);
+        ShellChecks.Navigate(window, "BenchmarksNav");
+        view.Journal.RepeatButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Program.Layout(editor, 1040, 740);
+        if (editor.ExecutionPicker.Parallelism != 4 || editor.ExecutionPicker.Note.Visibility != Visibility.Visible ||
+            !editor.ExecutionPicker.Notice.Text.Contains("Cuota compartida"))
+            throw new InvalidOperationException("Repetir debe recuperar el paralelo y avisar si las ejecuciones comparten cuota.");
+        if (editor.BenchmarkRoundsInput.Text != "25" || !editor.BenchmarkRunButton.IsEnabled ||
+            !Equals(editor.BenchmarkRunButton.Content, "Iniciar 675 ejecuciones") ||
+            editor.Configurations.Cards.Count != 27 || !editor.AddVersusContenderBtn.IsEnabled ||
+            !Program.Descendants<Button>(editor.VersusPickersGrid).Any(b => AutomationProperties.GetName(b) == "Otra variante de 27" && b.IsEnabled))
+            throw new InvalidOperationException("Repetir debe restaurar las 27 configuraciones y sus 25 rondas y permitir agregar variantes.");
+        Program.ClickAndLayout(editor, editor.AddVersusContenderBtn);
+        if (editor.AddVersusContenderBtn.IsEnabled || !Equals(editor.BenchmarkRunButton.Content, "Iniciar 700 ejecuciones"))
+            throw new InvalidOperationException("Agregar configuración debe seguir disponible hasta agotar el catálogo.");
+
+        var project = (LabEditorController)Field("labEditor").GetValue(window)!;
+        var options = VersusEngine.CollectOptions(new Dictionary<ProviderKind, JsonElement>(), [], catalogs);
+        project.LoadCatalog = (_, _) => Task.FromResult((options, Array.Empty<SkillOption>(), ""));
+        editor.SourceSwitch.ProjectButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        view.LabTab.Models.RefreshButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Program.Layout(view.LabTab, 1040, 740);
+        if (!view.BmLabTab.IsSelected || !project.CurrentChoices().Select(c => c.Option.VariantId).SequenceEqual(models.Select(m => m.Id)))
+            throw new InvalidOperationException("Al pasar a Mi proyecto deben aparecer todos los modelos de Biblioteca.");
+        Program.Descendants<LabCandidateRow>(view.LabTab.Models).First().RemoveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        view.LabTab.SourceSwitch.LibraryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        ShellChecks.Navigate(window, "BenchmarksNav");
+        if (!view.BmRunTab.IsSelected || !editor.Configurations.Cards.Select(c => c.Label).SequenceEqual(models.Skip(1).Select(m => m.Label)) ||
+            !Equals(editor.BenchmarkRunButton.Content, "Iniciar 675 ejecuciones"))
+            throw new InvalidOperationException("Al volver a Biblioteca deben respetarse los cambios de Mi proyecto y las rondas.");
     }
     private static void CheckProjectResult(MainWindow window, BenchmarksView view)
     {

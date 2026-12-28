@@ -85,7 +85,7 @@ public partial class MainWindow
         view.SelectBenchmarkTabRequested += SelectBenchmarkTab;
 
         view.RunTab.LibraryModels.Changed += ApplyConfigurations;
-        view.RunTab.LibraryModels.RunsPerLevel = () => TryReadRounds(out var rounds) ? SelectedExecutionTasks().Length * rounds : 0;
+        view.RunTab.LibraryModels.RunsPerLevel = () => TryReadRounds(out var rounds) ? SelectedExecutionTasks().LongLength * rounds : 0;
         view.RunTab.LibraryModels.LoadSkills = () => AvailableBenchmarkSkills().Values.ToArray();
         view.RunTab.AddVersusContenderRequested += AddVersusContender;
         view.RunTab.SweepBaseModelEffortsRequested += SweepBaseModelEfforts;
@@ -96,7 +96,7 @@ public partial class MainWindow
         view.RunTab.CommitBenchmarkRoundsRequested += CommitBenchmarkRounds;
         view.RunTab.EditBenchmarkTimeoutRequested += EditBenchmarkTimeout;
         view.RunTab.CommitBenchmarkTimeoutRequested += CommitBenchmarkTimeout;
-        view.RunTab.ToggleBenchmarkParallelRequested += ToggleBenchmarkParallel;
+        view.RunTab.ExecutionPicker.Changed += ChangeLibraryParallelism;
         view.RunTab.BrowseCustomBaseDirRequested += BrowseCustomBaseDir;
         view.RunTab.BrowseCustomEvalDirRequested += BrowseCustomEvalDir;
         view.RunTab.CancelBenchmarkAttemptRequested += CancelBenchmarkAttempt;

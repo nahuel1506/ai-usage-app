@@ -18,9 +18,12 @@ internal sealed record BenchmarkRunHooks(
     Action<string> OnPhase,
     Action OnAttemptStarted,
     Action<ProviderKind, QuotaSample> OnFreshQuota,
-    Func<ProviderKind, DateTimeOffset, DateTimeOffset, bool> HasConcurrentActivity,
+    Func<ProviderKind, string, DateTimeOffset, DateTimeOffset, bool> HasConcurrentActivity,
     Func<ProviderKind, Collector> GetCollector,
-    Func<ProviderKind, DateTimeOffset, DateTimeOffset, IReadOnlyList<QuotaSample>>? GetWindowSamples = null);
+    Func<ProviderKind, DateTimeOffset, DateTimeOffset, IReadOnlyList<QuotaSample>>? GetWindowSamples = null)
+{
+    internal ParallelQuotaSession? ParallelQuota { get; init; }
+}
 
 internal static class BenchmarkExecutionService
 {
@@ -55,6 +58,7 @@ internal static class BenchmarkExecutionService
         if (before is null && ctx.Provider != ProviderKind.ClaudeCode)
             throw new InvalidOperationException($"{ctx.Provider.DisplayName()} no devolvió la cuota de tu sesión. Revisá el inicio de sesión.");
 
+        using var participant = hooks.ParallelQuota?.Enter(ctx.Provider, ctx.Pool, before);
         var start = DateTimeOffset.UtcNow;
         var execMode = ctx.Template.UsesDocker && ctx.Provider == ProviderKind.Antigravity ? "One-shot" : "Agéntico";
         var detectedPlan = BenchmarkCandidate.ObservedPlan(before, ctx.Provider, ctx.Pool);
@@ -74,7 +78,7 @@ internal static class BenchmarkExecutionService
         BenchmarkStore.Store(pending);
         try
         {
-            return await RunStoredAttemptAsync(ctx, pending, before, hooks, token).ConfigureAwait(false);
+            return await RunStoredAttemptAsync(ctx, pending, before, hooks, participant, token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -93,6 +97,7 @@ internal static class BenchmarkExecutionService
         BenchmarkRun pending,
         QuotaSample? before,
         BenchmarkRunHooks hooks,
+        ParallelQuotaSession.Participant? participant,
         CancellationToken token)
     {
         var config = AppConfig.Current.Benchmarks;
@@ -130,11 +135,15 @@ internal static class BenchmarkExecutionService
 
         // HARD-51 verifies the patch offline. Close the usage interval at delivery, not at the verdict.
         DateTimeOffset? delivered = null;
-        Task<QuotaSample?>? finalProbe = null;
-        Task<QuotaSample?> Probe(DateTimeOffset at) => before is null
-            ? Task.FromResult<QuotaSample?>(null)
-            : ReadAfterQuotaWithRetryAsync(ctx.Provider, before, ctx.Pool, (long)(at - start).TotalMilliseconds,
-                harbor is null ? config.QuotaSettleNativeSeconds : config.QuotaSettleHarborSeconds, hooks, token);
+        Task<(BenchmarkReading Short, BenchmarkReading Week)>? finalProbe = null;
+        async Task<(BenchmarkReading Short, BenchmarkReading Week)> Probe(DateTimeOffset at)
+        {
+            var after = before is null ? null
+                : await ReadAfterQuotaWithRetryAsync(ctx.Provider, before, ctx.Pool, (long)(at - start).TotalMilliseconds,
+                    harbor is null ? config.QuotaSettleNativeSeconds : config.QuotaSettleHarborSeconds, hooks, token)
+                    .ConfigureAwait(false);
+            return participant?.Finish(after, hooks, start, at) ?? MeasureQuota(before, after, ctx.Pool, hooks, start, at);
+        }
 
         void OnLine(string line)
         {
@@ -148,11 +157,24 @@ internal static class BenchmarkExecutionService
             hooks.OnLog(line, ctx.LogPrefix);
         }
 
-        var exitCode = await command.StreamAsync(token, OnLine, TrackRunner, harbor is null ? null : logPath).ConfigureAwait(false);
+        int exitCode;
+        try
+        {
+            exitCode = await command.StreamAsync(token, OnLine, TrackRunner, harbor is null ? null : logPath).ConfigureAwait(false);
+        }
+        catch
+        {
+            // A canceled verifier may still have a quota probe in flight. Drain it before releasing the slot.
+            if (finalProbe != null) await ((Task)finalProbe).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            throw;
+        }
+        finally
+        {
+            if (ctx.Template.IsHard51) await DockerCleanup.FinishHard51Async(ctx.StagedRoot).ConfigureAwait(false);
+        }
         var ended = delivered ?? DateTimeOffset.UtcNow;
         if (finalProbe is null) hooks.OnPhase($"{ctx.StepTag} · midiendo cuota final…");
-        var after = await (finalProbe ?? Probe(ended)).ConfigureAwait(false);
-        var (shortReading, weekReading) = MeasureQuota(before, after, ctx.Pool, hooks, start, ended);
+        var (shortReading, weekReading) = await (finalProbe ?? Probe(ended)).ConfigureAwait(false);
         var measured = pending with
         {
             Attempt = pending.Attempt with
@@ -186,7 +208,7 @@ internal static class BenchmarkExecutionService
         DateTimeOffset? sent = null, DateTimeOffset? ended = null)
     {
         if (before is null || after is null) return (BenchmarkReading.Unavailable, BenchmarkReading.Unavailable);
-        var concurrent = hooks.HasConcurrentActivity(before.Provider, before.At, after.At);
+        var concurrent = hooks.HasConcurrentActivity(before.Provider, pool, before.At, after.At);
         var samples = hooks.GetWindowSamples?.Invoke(before.Provider, before.At, after.At);
         return BenchmarkQuota.Measure(before, after, pool, concurrent, samples, sent, ended);
     }

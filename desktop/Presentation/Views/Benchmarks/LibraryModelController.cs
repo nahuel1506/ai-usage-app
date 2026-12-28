@@ -13,15 +13,12 @@ internal sealed class LibraryModelController
     private VersusOption[] available = [];
     private Dictionary<string, LabModelChoice> byOption = new(StringComparer.OrdinalIgnoreCase);
     private BenchmarkChoice[] choices = [];
-    private int maximum;
     private bool locked = true;
     private string[] commonSkills = [];
     private bool compare;
-    private string LimitHint => $"La biblioteca admite hasta {maximum} configuraciones.";
-    private int Remaining => maximum - choices.Length;
 
     internal event Action<BenchmarkChoice[]>? Changed;
-    internal Func<int> RunsPerLevel { get; set; } = () => 0;
+    internal Func<long> RunsPerLevel { get; set; } = () => 0;
     internal Func<SkillOption[]> LoadSkills { get; set; } = () => [];
 
     internal LibraryModelController(BenchmarkConfigurations view, Expander variants)
@@ -34,10 +31,10 @@ internal sealed class LibraryModelController
         view.RemoveModel += Remove;
     }
 
-    internal void Update(VersusOption[] options, BenchmarkChoice[] selected, int limit, bool locked)
+    internal void Update(VersusOption[] options, BenchmarkChoice[] selected, bool locked)
     {
         var changed = !available.SequenceEqual(options);
-        if (!changed && this.locked == locked && maximum == limit && choices.Length == selected.Length &&
+        if (!changed && this.locked == locked && choices.Length == selected.Length &&
             choices.Zip(selected).All(p => p.First.Option == p.Second.Option && p.First.Compare == p.Second.Compare &&
                 p.First.Skills.SequenceEqual(p.Second.Skills, StringComparer.OrdinalIgnoreCase))) return;
         if (changed)
@@ -48,7 +45,6 @@ internal sealed class LibraryModelController
                 .ToDictionary(pair => pair.Key, pair => pair.Model, StringComparer.OrdinalIgnoreCase);
         }
         this.locked = locked;
-        maximum = limit;
         choices = selected;
         Refresh();
     }
@@ -82,8 +78,8 @@ internal sealed class LibraryModelController
             compare = false;
         }
         var skills = cards.Any(c => c.EditableLevels.Any(l => l.Sets.Any(set => set.Length > 0))) ? LoadSkills() : [];
-        view.RefreshCards(skills, Remaining, LimitHint, compareInOneSlot: true);
-        view.RefreshActions(catalog, Remaining, commonSkills.Length, !locked && catalog.Length > 0);
+        view.RefreshCards(skills);
+        view.RefreshActions(catalog, commonSkills.Length, !locked && catalog.Length > 0);
         if (cards.Count == 0) view.SkillsButton.IsEnabled = false;
     }
 
@@ -112,7 +108,7 @@ internal sealed class LibraryModelController
     {
         if (locked) return;
         var revision = choices;
-        LabSelectionDialog.PickModels(anchor, catalog, view.Cards, current, view.Samples, Remaining, LimitHint, picked =>
+        LabSelectionDialog.PickModels(anchor, catalog, view.Cards, current, view.Samples, picked =>
         {
             if (locked || revision != choices) return;
             if (current == null)
@@ -161,7 +157,7 @@ internal sealed class LibraryModelController
     private void Submit(BenchmarkChoice[] updated)
     {
         var previous = choices;
-        if (updated.Length <= maximum || updated.Length < previous.Length) Changed?.Invoke(updated);
+        Changed?.Invoke(updated);
         if (previous == choices) Refresh();
     }
 }

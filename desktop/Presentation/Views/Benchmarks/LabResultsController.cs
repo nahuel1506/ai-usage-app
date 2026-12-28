@@ -27,15 +27,17 @@ internal sealed partial class LabResultsController
         public bool CanShowPatch => Aligned && HasFiles;
     }
 
-    private sealed class Proposal(LabResult result, LabResult? original, bool blind, bool reviewOnly,
+    private sealed class Proposal(LabResult result, LabResult? original, bool blind, LabSpec spec,
         bool openCopies, bool voting, ProposalMetric[] metrics) : INotifyPropertyChanged
     {
+        private readonly bool reviewOnly = spec.ReviewOnly;
         public string Slot => result.Slot;
         public bool Original => Slot == "Original";
         public bool Failed => !string.IsNullOrWhiteSpace(result.Error);
         public bool CanVote => !Original && !Failed;
         public bool MayChoose => voting && CanVote;
         public bool ShowUsage => !blind;
+        public bool ShowShort { get; set; }
         public bool CanCompare => !reviewOnly && CanVote && original is not null && string.IsNullOrWhiteSpace(original.Error);
         public bool CanShare => !reviewOnly && CanVote && !blind;
         public string Report => string.IsNullOrWhiteSpace(result.Report)
@@ -48,11 +50,28 @@ internal sealed partial class LabResultsController
         public bool HasConversation => Conversation.Length > 0;
         public bool HasWarnings => Conversation.Any(m => m.Kind == "warning");
         public string TryLabel => $"{TryCaption} · {Name}";
-        public string Short => blind ? "" : UsageLabel(result.ShortReading, result.ShortQuota);
-        public string Week => blind ? "" : UsageLabel(result.WeekReading, result.WeekQuota);
+        private BenchmarkQuotaSplit? estimates;
+        public string Short => blind ? "" : estimates?.Get(Slot, false) is { } h ? "≈ " + Percent(h)
+            : UsageLabel(result.ShortReading, result.ShortQuota);
+        public string Week => blind ? "" : estimates?.Get(Slot, true) is { } w ? "≈ " + Percent(w)
+            : UsageLabel(result.WeekReading, result.WeekQuota);
         public string Time => blind ? "" : result.DurationMs > 0 ? PromptDuration(result.DurationMs) : "—";
         public string UsageValue { get; private set; } = blind ? "" : TokenSummary(result);
         public event PropertyChangedEventHandler? PropertyChanged;
+
+        public void ShowEstimates(BenchmarkQuotaSplit? split)
+        {
+            estimates = split;
+            Metrics = Metrics.Select(m => m.Label switch
+            {
+                ShortUsage => m with { Value = Short },
+                WeekUsage => m with { Value = Week },
+                _ => m
+            }).ToArray();
+            PropertyChanged?.Invoke(this, new(nameof(Short)));
+            PropertyChanged?.Invoke(this, new(nameof(Week)));
+            PropertyChanged?.Invoke(this, new(nameof(Metrics)));
+        }
 
         public void ShowPrice(BenchmarkApiCost? cost, System.Windows.Media.Geometry icon)
         {
@@ -62,16 +81,17 @@ internal sealed partial class LabResultsController
             PropertyChanged?.Invoke(this, new(nameof(UsageValue)));
             PropertyChanged?.Invoke(this, new(nameof(Metrics)));
         }
-        public string SelectionLabel => Original ? "Base" : Slot;
+        public string SelectionLabel { get; } = result.Slot == "Original" ? "Base" :
+            BenchmarkSlot.RoundLabel(result.Slot, result.Round, spec.Rounds);
         public bool HasFiles => result.Files.Length > 0;
         public bool CanOpenFolder => openCopies && CanVote;
-        public string FolderCaption => $"Abrir carpeta de la copia {Slot}";
+        public string FolderCaption => $"Abrir carpeta de la copia {SelectionLabel}";
         public string? Page => CanOpenFolder && result.Files is [var file] && FileStatus(file) != "Eliminado" &&
             file.Path.EndsWith(".html", StringComparison.OrdinalIgnoreCase) ? file.Path : null;
         public bool HasPage => Page is not null;
         public string PageCaption => $"Ver página {Slot}";
-        public string Label => Original ? "Original" : $"Propuesta {Slot}";
-        public string Name => reviewOnly ? $"Informe {Slot}" : CanOpenFolder ? $"Copia {Slot}" : Label;
+        public string Label => Original ? "Original" : $"Propuesta {SelectionLabel}";
+        public string Name => reviewOnly ? $"Informe {SelectionLabel}" : CanOpenFolder ? $"Copia {SelectionLabel}" : Label;
         public string ModelCaption => string.IsNullOrEmpty(Model) ? Name : $"{Name} · {ModelLabel(Model, Effort)}";
         public string RowLabel => string.IsNullOrEmpty(Model) ? Name : $"{Name} · {Summary}";
         public string FileSummary => HasFiles ? string.Join(Environment.NewLine, result.Files.Take(5)
@@ -171,6 +191,11 @@ internal sealed partial class LabResultsController
     internal LabResultsController(LabResultsView view)
     {
         this.view = view;
+        view.QuotaNotice.Changed += () =>
+        {
+            foreach (var proposal in view.Proposals.Items.OfType<Proposal>())
+                proposal.ShowEstimates(view.QuotaNotice.Estimates);
+        };
         view.ContinueRequested += ContinueFrom;
         view.ChooseRequested += (sender, _) => PrepareVote((sender as Button)?.DataContext);
         view.ExportRequested += Export;
@@ -246,16 +271,24 @@ internal sealed partial class LabResultsController
         var original = current.Results.FirstOrDefault(r => r.Slot == "Original");
         var manual = ManualEvaluation;
         var blind = Blind;
-        var entries = current.Results.Where(r => !current.Spec.ReviewOnly || r.Slot != "Original")
-            .OrderBy(r => r.Slot == "Original").ThenBy(r => r.Slot)
-            .Select(r => new Proposal(r, original, blind, current.Spec.ReviewOnly, CanSaveCopies, !Running && current.Review == null,
-                !blind && r.Slot != "Original" ? CopyMetrics(r) : [])).ToArray();
-        var proposals = entries.Where(x => !x.Original).ToArray();
+        var copies = current.Results.Where(r => r.Slot != "Original").OrderBy(r => BenchmarkSlot.Number(r.Slot)).ToArray();
+        var canSave = CanSaveCopies;
+        Proposal Describe(LabResult r) => new(r, original, blind, current.Spec, canSave, !Running && current.Review == null,
+            !blind && r.Slot != "Original" ? CopyMetrics(r) : []);
+        var proposals = copies.Select(Describe).ToArray();
+        var entries = original is null || current.Spec.ReviewOnly ? proposals : [.. proposals, Describe(original)];
         var available = proposals.Where(x => x.CanVote).ToArray();
-        foreach (var proposal in proposals) proposal.Chosen = proposal.Slot == current.Review?.Vote;
+        var showShort = !blind && copies.Any(r => !string.IsNullOrEmpty(r.ShortQuota));
+        view.ShortHeader.Visibility = showShort ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var proposal in proposals)
+        {
+            proposal.ShowShort = showShort;
+            proposal.Chosen = proposal.Slot == current.Review?.Vote;
+        }
         AlignMetrics(proposals);
         view.Proposals.ItemsSource = proposals;
         view.UsageHeader.Text = "Tokens";
+        UpdateQuotaNotice(blind || Running ? [] : copies);
         view.ProviderTotals.ItemsSource = blind ? null : UsageByProvider(current.Results).ToArray();
         if (!blind && !Running && current.Results.Any(r => r.Billing is { Length: > 0 }))
             _ = RefreshProjectCostsAsync(proposals);
@@ -268,11 +301,12 @@ internal sealed partial class LabResultsController
         view.RepeatButton.Visibility = blind || Running ? Visibility.Collapsed : Visibility.Visible;
         view.Subtitle.Text = string.Join(" · ", new[] {
             view.ProjectName != view.Title.Text ? view.ProjectName : null,
-            current.Created.LocalDateTime.ToString("dd/MM/yyyy HH:mm"), CountLabel(proposals.Length, "corrida"),
+            current.Created.LocalDateTime.ToString("dd/MM/yyyy HH:mm"),
+            LabJournalItem.CountSummary("corrida", current.Spec.AttemptCount, current.Spec.Rounds, proposals.Length),
             current.Status is "Finalizado" ? null : current.Status, current.Spec.Category,
         }.Where(x => !string.IsNullOrWhiteSpace(x)));
         view.EditReview.Visibility = current.Review != null && !Running && HasProposals ? Visibility.Visible : Visibility.Collapsed;
-        view.ComparisonDelta = manual && !blind ? Difference() : null;
+        view.ComparisonDelta = manual && !blind ? Difference(copies) : null;
         view.ReviewNote.Text = current.Review?.Notes ?? "";
         view.ReviewNote.Visibility = string.IsNullOrWhiteSpace(view.ReviewNote.Text) ? Visibility.Collapsed : Visibility.Visible;
         view.Verdict.Text = current.Review?.Vote switch
@@ -302,7 +336,7 @@ internal sealed partial class LabResultsController
 
         view.MetricsPanel.Visibility = !blind && !manual && proposals.Length > 0
             ? Visibility.Visible : Visibility.Collapsed;
-        if (view.MetricsPanel.Visibility == Visibility.Visible) RenderMetrics();
+        if (view.MetricsPanel.Visibility == Visibility.Visible) RenderMetrics(copies);
         else view.Metrics.ItemsSource = null;
 
         view.ChangesTab.Visibility = !current.Spec.ReviewOnly && available.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
@@ -397,9 +431,8 @@ internal sealed partial class LabResultsController
         return "—";
     }
 
-    private void RenderMetrics()
+    private void RenderMetrics(LabResult[] results)
     {
-        var results = current.Results.Where(r => r.Slot != "Original").OrderBy(r => r.Slot).ToArray();
         var original = current.Results.FirstOrDefault(r => r.Slot == "Original");
         var reference = original?.Checks.FirstOrDefault(c => c.Name == "Rendimiento");
         static Visibility When(bool present) => present ? Visibility.Visible : Visibility.Collapsed;
@@ -415,10 +448,15 @@ internal sealed partial class LabResultsController
         view.CallsColumn.Visibility = When(results.Any(r => (continuous ? r.Operations : r.Calls).HasValue));
         view.TokensColumn.Visibility = When(results.Any(r => r.Tokens.HasValue || r.MeasuredTokens.HasValue));
         view.PlanColumn.Visibility = When(!Blind && results.Any(r => !string.IsNullOrWhiteSpace(r.Plan)));
+        string Caption(LabResult result)
+        {
+            var slot = BenchmarkSlot.RoundLabel(result.Slot, result.Round, current.Spec.Rounds);
+            return string.IsNullOrWhiteSpace(result.Candidate?.Model) ? $"Propuesta {slot}" :
+                $"{slot} · {ModelLabel(result.Candidate.Model, result.Candidate.Effort)}";
+        }
         view.Metrics.ItemsSource = results.Select(r => new
         {
-            Label = string.IsNullOrWhiteSpace(r.Candidate?.Model) ? $"Propuesta {r.Slot}" :
-                $"{r.Slot} · {ModelLabel(r.Candidate.Model, r.Candidate.Effort)}",
+            Label = Caption(r),
             Plan = Blind || string.IsNullOrWhiteSpace(r.Plan) ? "—" : r.Plan,
             Short = string.IsNullOrWhiteSpace(r.ShortQuota) ? "—" : r.ShortQuota,
             Week = string.IsNullOrWhiteSpace(r.WeekQuota) ? "—" : r.WeekQuota,

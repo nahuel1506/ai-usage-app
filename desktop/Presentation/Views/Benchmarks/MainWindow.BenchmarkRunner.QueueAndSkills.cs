@@ -63,7 +63,7 @@ public partial class MainWindow
     {
         if (benchmarkSuiteRunning || slotIndex < 0 || slotIndex >= versusSlots.Count) return;
         var slot = versusSlots[slotIndex];
-        var letter = VersusEngine.SlotLetters[Math.Clamp(slotIndex, 0, VersusEngine.SlotLetters.Length - 1)];
+        var letter = BenchmarkSlot.Label(slotIndex);
         var available = AvailableBenchmarkSkills().Values.ToArray();
         var folder = benchmarkSkillsFolder;
         SkillOption[]? refreshed = null;

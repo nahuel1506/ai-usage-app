@@ -100,6 +100,77 @@ class Method(unittest.TestCase):
         self.assertEqual(list(source.iterdir()), [])
         self.assertEqual(list((self.folder/"base").iterdir()), [])
 
+    def test_native_proposals_beyond_eight_and_beyond_z_can_be_saved_and_continued(self):
+        slots = [*"ABCDEFGHIJKLMNOPQRSTUVWXYZ", "27", "28"]
+        binary = self.root/"claude.exe"
+        binary.touch()
+        binaries = {"Claude": str(binary)}
+        candidates = [dict(provider="Claude", model=f"demo-{n}") for n in range(1, 29)]
+        spec = dict(self.spec, mode="native", candidates=candidates)
+        prepare(self.folder, spec, binaries)
+
+        def edit(*, work_dir, model, **kwargs):
+            self.assertEqual((work_dir/"app.py").read_text(), "old")
+            (work_dir/"app.py").write_text(model)
+            return 0, {}, ""
+
+        with patch("benchmarks.drivers_claude.run_claude_native", side_effect=edit):
+            for index, slot in enumerate(slots):
+                result = attempt(self.folder, slot, index, str(binary), lambda _: None)
+                self.assertEqual((result["slot"], result["candidate"]), (slot, candidates[index]))
+
+        output = self.root/"copies"
+        export_copies(self.folder, slots, output)
+        self.assertEqual({p.name for p in output.iterdir()}, set(slots))
+        for slot, candidate in zip(slots, candidates):
+            self.assertEqual((output/slot/"app.py").read_text(), candidate["model"])
+        self.assertEqual((self.src/"app.py").read_text(), "old")
+
+        (output/"27/app.py").write_text("local edit")
+        export(self.folder, "28", self.root/"single", patch=False)
+        self.assertEqual((self.root/"single/app.py").read_text(), "demo-28")
+        child = self.folder.with_name("b"*32)
+        continued = prepare(child, dict(spec, parentId=self.folder.name, parentSlot="27"), binaries)
+        self.assertEqual(continued["revision"], "Propuesta 27")
+        self.assertEqual((child/"base/app.py").read_text(), "demo-27")
+
+    def test_only_canonical_proposal_names_are_allowed_as_folders(self):
+        binary = self.root/"claude.exe"
+        binary.touch()
+        spec = dict(self.spec, mode="native", candidates=[dict(provider="Claude", model="demo")])
+        prepare(self.folder, spec, {"Claude": str(binary)})
+        with patch("benchmarks.drivers_claude.run_claude_native", return_value=(0, {}, "")) as driver:
+            for name in ("", "Original", "a", "AA", "0", "26", "027", "+27", "２７", "27\n",
+                         "27.", "../27", r"27\A", "2147483648", "9"*5000, 27):
+                with self.subTest(name=str(name)[:20]), self.assertRaisesRegex(ValueError, "Propuesta desconocida"):
+                    attempt(self.folder, name, 0, str(binary), lambda _: None)
+            driver.assert_not_called()
+            attempt(self.folder, "2147483647", 0, str(binary), lambda _: None)
+        with materialize(self.folder, "2147483647") as saved:
+            self.assertEqual((saved/"app.py").read_text(), "old")
+        for slots in ([], ["2147483647"]*2, ["Original"], ["027"]):
+            with self.subTest(slots=slots), self.assertRaises(ValueError):
+                export_copies(self.folder, slots, self.root/"invalid")
+        self.assertFalse((self.root/"invalid").exists())
+
+    def test_rounds_reuse_the_candidate_and_frozen_project(self):
+        binary = self.root/"claude.exe"
+        binary.touch()
+        spec = dict(self.spec, mode="native", rounds=2, candidates=[dict(provider="Claude", model="demo")])
+        prepare(self.folder, spec, {"Claude": str(binary)})
+        saved = json.loads((self.folder/"experiment.json").read_text(encoding="utf-8"))["spec"]
+        self.assertEqual((saved["rounds"], saved["candidates"]), (2, spec["candidates"]))
+
+        def edit(*, work_dir, **kwargs):
+            self.assertEqual((work_dir/"app.py").read_text(), "old")
+            (work_dir/"app.py").write_text("edited")
+            return 0, {}, ""
+
+        with patch("benchmarks.drivers_claude.run_claude_native", side_effect=edit):
+            for slot in ("A", "B"):
+                attempt(self.folder, slot, 0, str(binary), lambda _: None)
+                self.assertEqual((self.folder/slot/"files/app.py").read_text(), "edited")
+
     def test_empty_hidden_suite_is_rejected_before_evaluation(self):
         hidden = self.root/"hidden"
         hidden.mkdir()
@@ -137,7 +208,10 @@ class Method(unittest.TestCase):
 
     def test_invalid_scope_rejected_before_prepare(self):
         (self.root/"hidden").mkdir()
-        for extra in [dict(maxSteps=0),dict(maxSteps=241),dict(maxSteps=True),dict(mode="unknown"),
+        for extra in [dict(candidates=[]),dict(maxSteps=0),dict(maxSteps=241),dict(maxSteps=True),dict(mode="unknown"),
+                      dict(rounds=0),dict(rounds=-1),dict(rounds=True),dict(rounds=1.5),
+                      dict(rounds=1_073_741_824,candidates=self.spec["candidates"]*2),
+                      dict(parallelism=-1),dict(parallelism=True),dict(parallelism=1.5),dict(parallelism=2_147_483_648),
                       dict(reviewOnly=True,tests="bad"),dict(reviewOnly=True,setup="touch bad"),
                       dict(hiddenDir=str(self.root/"hidden"),hiddenTests="python3 -m unittest discover"),
                       dict(reviewOnly=True,npm=True),dict(mode="session", candidates=[dict(provider="Claude",model="test")])]:

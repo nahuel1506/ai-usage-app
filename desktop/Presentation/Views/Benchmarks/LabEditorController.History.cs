@@ -1,22 +1,36 @@
 using System.IO;
 using System.Windows;
 using QuotaLab.Modules.Benchmarks.Domain;
+using static QuotaLab.Core.Formatting.Formatters;
 
 namespace QuotaLab.Presentation.Views.Benchmarks;
 
 // Blind and unfinished comparisons must not reveal models in search results.
 internal sealed record LabJournalItem(string Id, string Project, string Name, DateTimeOffset Created,
-    string Status, int Proposals, bool AwaitingReview, bool Blind, string? Category = null)
+    string Status, long Proposals, bool AwaitingReview, bool Blind, string? Category = null, int Rounds = 1)
 {
     internal IReadOnlyList<LabCandidate> Candidates { get; init; } = [];
+    private int? Recorded { get; init; }
+
+    internal string CountSummary(string singular) => CountSummary(singular, Proposals, Rounds, Recorded);
+
+    internal static string CountSummary(string singular, long total, int rounds, int? recorded)
+    {
+        if (rounds <= 1) return CountLabel(recorded ?? total, singular);
+        var progress = recorded < total ? $"{Number(recorded)} de " : "";
+        return $"{progress}{CountLabel(total, singular)} · {CountLabel(rounds, "ronda")}";
+    }
 
     internal static LabJournalItem From(LabExperiment e)
     {
         var project = Path.GetFileName(Path.TrimEndingDirectorySeparator(e.Spec.Source));
         var pending = e.Status != "En curso" && e.Review is null &&
             e.Results.Any(r => r.Slot != "Original" && string.IsNullOrWhiteSpace(r.Error));
-        return new(e.Id, project, e.Spec.Name, e.Created, e.Status, e.Spec.Candidates.Length, pending, e.Spec.Blind, e.Spec.Category)
+        return new(e.Id, project, e.Spec.Name, e.Created, e.Status, e.Spec.AttemptCount, pending,
+            e.Spec.Blind, e.Spec.Category, e.Spec.Rounds)
         {
+            Recorded = e.Spec.Rounds > 1 && e.Status is "Cancelado" or "Interrumpido"
+                ? e.Results.Count(r => r.Slot != "Original") : null,
             Candidates = e.Status == "En curso" || pending && e.Spec.Blind ? [] :
                 e.Spec.Candidates.Select(c => c with { Skills = c.Skills?.Select(SkillLabel).ToArray() }).ToArray()
         };

@@ -1,0 +1,46 @@
+<UserControl x:Class="QuotaLab.Presentation.Views.Benchmarks.BenchmarkExecutionPicker"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:bm="clr-namespace:QuotaLab.Presentation.Views.Benchmarks"
+             xmlns:local="clr-namespace:QuotaLab.Presentation.Shared">
+    <UserControl.Resources>
+        <Geometry x:Key="SharedQuotaIcon">M7,2 Q8,0.5 9,2 L15,13 Q15.5,14.5 14,14.5 H2 Q0.5,14.5 1,13 Z M8,6 V9 M8,11.5 V11.8</Geometry>
+    </UserControl.Resources>
+    <StackPanel>
+        <WrapPanel>
+            <ContentControl Content="Ejecución" Style="{StaticResource SectionHeading}" Margin="0,5,16,5"
+                            local:Ui.HeaderIcon="{StaticResource IconSettingsGeo}"/>
+            <WrapPanel VerticalAlignment="Center">
+                <bm:LabChoiceList x:Name="Mode" Style="{StaticResource InlineChoices}" SelectedIndex="0"
+                                  AutomationProperties.Name="Modo de ejecución" Margin="0,5,10,5">
+                    <ListBoxItem x:Name="SerialOption" AutomationProperties.Name="En serie">
+                        <DockPanel>
+                            <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconListGeo}" Margin="0,0,6,0"/>
+                            <TextBlock Text="En serie" VerticalAlignment="Center"/>
+                        </DockPanel>
+                    </ListBoxItem>
+                    <ListBoxItem x:Name="ParallelOption" AutomationProperties.Name="En paralelo">
+                        <DockPanel>
+                            <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconColumnsGeo}" Margin="0,0,6,0"/>
+                            <TextBlock Text="En paralelo" VerticalAlignment="Center"/>
+                        </DockPanel>
+                    </ListBoxItem>
+                </bm:LabChoiceList>
+                <TextBlock x:Name="Pair" Text="2 a la vez" Style="{StaticResource Meta}" Visibility="Collapsed"
+                           VerticalAlignment="Center" Margin="0,5,0,5"/>
+                <ComboBox x:Name="Limit" SelectedValuePath="Count" DisplayMemberPath="Label" Visibility="Collapsed"
+                          MinWidth="142" Margin="0,4,0,4" VerticalAlignment="Center" MaxDropDownHeight="280"
+                          AutomationProperties.Name="Ejecuciones simultáneas"/>
+            </WrapPanel>
+        </WrapPanel>
+        <TextBlock x:Name="Restriction" Style="{StaticResource Meta}" TextWrapping="Wrap" Foreground="{DynamicResource AccentAmber}"
+                   AutomationProperties.LiveSetting="Polite" Margin="0,4,0,4" Visibility="Collapsed"/>
+        <Border x:Name="Note" CornerRadius="8" Padding="10,8" Margin="0,4,0,4" Visibility="Collapsed">
+            <DockPanel>
+                <Path x:Name="NoticeIcon" Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconInfoGeo}"
+                      VerticalAlignment="Top" Margin="0,1,8,0"/>
+                <TextBlock x:Name="Notice" Style="{StaticResource Meta}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            </DockPanel>
+        </Border>
+    </StackPanel>
+</UserControl>

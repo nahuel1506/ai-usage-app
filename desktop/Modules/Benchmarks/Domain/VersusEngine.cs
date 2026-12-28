@@ -28,25 +28,23 @@ internal sealed record VersusRaceSummary(string BatchId, BenchmarkRun[] Runs);
 
 internal static class VersusEngine
 {
-    internal static readonly string[] SlotLetters = ["A", "B", "C", "D", "E", "F"];
-
-    internal static PlannedTrial[] BuildSchedule(IReadOnlyList<(VersusOption Option, BenchmarkSkillMode SkillMode)> slots, int rounds)
+    internal static IEnumerable<PlannedTrial> BuildSchedule(IReadOnlyList<(VersusOption Option, BenchmarkSkillMode SkillMode)> slots, int rounds)
     {
-        var schedule = new List<PlannedTrial>();
-        for (var round = 1; round <= rounds; round++)
+        if (slots.Count == 0) yield break;
+        for (var completed = 0; completed < rounds; completed++)
         {
+            var round = completed + 1;
             for (var step = 0; step < slots.Count; step++)
             {
-                var slot = (step + round - 1) % slots.Count;
+                var slot = (int)(((long)step + completed) % slots.Count);
                 var (option, mode) = slots[slot];
                 var withSkills = mode == BenchmarkSkillMode.With
-                    || mode == BenchmarkSkillMode.Compare && (round + slot) % 2 == 0;
-                schedule.Add(new PlannedTrial(option, slot, round, withSkills));
+                    || mode == BenchmarkSkillMode.Compare && round % 2 == slot % 2;
+                yield return new PlannedTrial(option, slot, round, withSkills);
                 if (mode == BenchmarkSkillMode.Compare)
-                    schedule.Add(new PlannedTrial(option, slot, round, !withSkills));
+                    yield return new PlannedTrial(option, slot, round, !withSkills);
             }
         }
-        return schedule.ToArray();
     }
 
     private static (string Label, int Order) FamilyGroup(string model) => ModelFamilies.Identify(model) switch

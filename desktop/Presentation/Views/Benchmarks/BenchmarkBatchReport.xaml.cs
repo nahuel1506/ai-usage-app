@@ -19,7 +19,11 @@ public partial class BenchmarkBatchReport : UserControl
 
     private bool partial;
 
-    public BenchmarkBatchReport() => InitializeComponent();
+    public BenchmarkBatchReport()
+    {
+        InitializeComponent();
+        QuotaNotice.Changed += RenderModels;
+    }
 
     internal void Clear()
     {
@@ -28,6 +32,7 @@ public partial class BenchmarkBatchReport : UserControl
         costs = new Dictionary<string, BenchmarkApiCost>();
         Models.Children.Clear();
         AccountTotals.Children.Clear();
+        QuotaNotice.Update([]);
         partial = false;
         Metadata.Text = Caption.Text = "";
     }
@@ -35,6 +40,7 @@ public partial class BenchmarkBatchReport : UserControl
     internal void Show(BenchmarkRun[] runs, IReadOnlyDictionary<string, BenchmarkApiCost> prices)
     {
         if (runs.Length == 0) return;
+        QuotaNotice.Update([]);
         Runs = runs = BenchmarkBatch.Latest(runs);
         var ids = runs.Select(r => r.Task).Distinct().ToArray();
         Tasks = BenchmarkCatalog.Tasks.Where(t => ids.Contains(t.Id)).ToArray();
@@ -61,9 +67,17 @@ public partial class BenchmarkBatchReport : UserControl
     {
         costs = prices;
         AccountTotals.Children.Clear();
-        Models.Children.Clear();
+        QuotaNotice.Update(Runs.Select(r => new BenchmarkQuotaSplit.Entry(r.RunId ?? "",
+            r.Attempt.Short, r.Attempt.Week, r.RunId != null && string.IsNullOrEmpty(r.RunStatus)
+                ? prices.GetValueOrDefault(r.RunId) : null)).ToArray());
         foreach (var scope in Runs.GroupBy(BenchmarkBatch.Scope))
             AccountTotals.Children.Add(UsageStrip(scope.ToArray(), prices));
+        RenderModels();
+    }
+
+    private void RenderModels()
+    {
+        Models.Children.Clear();
         foreach (var group in Runs.GroupBy(GeneralRanking.ConfigurationId))
             Models.Children.Add(ModelRow(group.ToArray()));
     }
@@ -87,8 +101,14 @@ public partial class BenchmarkBatchReport : UserControl
         name.Children.Add(model);
         if (attempt.HasSkills) name.Children.Add(Text(SkillSummary(runs[0]) + "   ", 12, "TextMuted"));
         var parts = new WrapPanel { VerticalAlignment = VerticalAlignment.Center, HorizontalAlignment = HorizontalAlignment.Right };
-        if (HasShort(runs)) parts.Children.Add(Text($"5 h   {Ui.FormatReading(values.Short)}      ", 12));
-        parts.Children.Add(Text($"Semanal   {Ui.FormatReading(values.Week)}      ", 12));
+        string Quota(BenchmarkReading reading, bool weekly)
+        {
+            if (runs.Length == 1 && runs[0].RunId is { } id && QuotaNotice.Estimates?.Get(id, weekly) is { } share)
+                return "≈ " + Percent(share);
+            return Ui.FormatReading(reading);
+        }
+        if (HasShort(runs)) parts.Children.Add(Text($"5 h   {Quota(values.Short, false)}      ", 12));
+        parts.Children.Add(Text($"Semanal   {Quota(values.Week, true)}      ", 12));
         parts.Children.Add(Text($"Equiv. API   {Api(values.Api?.Low, values.Api?.High)}", 12));
         var summary = new Grid();
         summary.ColumnDefinitions.Add(new());
@@ -118,7 +138,15 @@ public partial class BenchmarkBatchReport : UserControl
             content.Children.Add(Ui.Icon(GuideTask.Icon(task?.Category), "TextMuted", 13, new Thickness(0, 0, 6, 0)));
             var label = Text(title);
             label.Margin = new Thickness(0, 0, 7, 0);
-            content.Children.Add(label);
+            var details = new StackPanel { Children = { label } };
+            if (runs.Length > 1 && QuotaNotice.Estimates is { } estimates && run.RunId is { } runId)
+            {
+                var amounts = new List<string>();
+                if (estimates.Get(runId, false) is { } h) amounts.Add("5 h ≈ " + Percent(h));
+                if (estimates.Get(runId, true) is { } w) amounts.Add("Semanal ≈ " + Percent(w));
+                if (amounts.Count != 0) details.Children.Add(Text(string.Join(" · ", amounts), 12, "TextMuted"));
+            }
+            content.Children.Add(details);
             var link = Link(content, () => AttemptRequested?.Invoke(run));
             link.Padding = new Thickness(0, 8, 5, 8);
             link.Tag = run;
@@ -136,7 +164,7 @@ public partial class BenchmarkBatchReport : UserControl
 
     internal static Border UsageStrip(BenchmarkRun[] runs, IReadOnlyDictionary<string, BenchmarkApiCost> prices)
     {
-        var amount = BenchmarkBatch.Sum(runs, prices);
+        var amount = BenchmarkBatch.Sum(runs, prices, accountTotal: true);
         var attempt = runs[0].Attempt;
         var account = new StackPanel { MinWidth = 104, Margin = new Thickness(0, 2, 12, 2), VerticalAlignment = VerticalAlignment.Center };
         var title = new StackPanel { Orientation = Orientation.Horizontal };
@@ -159,7 +187,7 @@ public partial class BenchmarkBatchReport : UserControl
         });
         if (HasShort(runs)) Field("Cuota de 5 h", Ui.FormatReading(amount.Short));
         Field("Semanal", Ui.FormatReading(amount.Week));
-        Field("Duración", Duration(amount.DurationMs));
+        Field(runs.Any(r => r.Trial?.Parallelism is 0 or > 1) ? "Tiempo sumado" : "Duración", Duration(amount.DurationMs));
         Field("Equiv. API", Api(amount.Api?.Low, amount.Api?.High));
         grid.Children.Add(account);
         grid.Children.Add(amounts);

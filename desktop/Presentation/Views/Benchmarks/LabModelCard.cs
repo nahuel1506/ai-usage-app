@@ -32,8 +32,7 @@ internal sealed class LabModelLevel(LabCandidate original, VersusOption? option,
     public VersusOption? Option => option;
     public string Label => option?.EffortLabel ?? $"{Formatters.EffortLabel(original.Effort)} (no disponible)";
     public bool Selected { get; internal set; } = selected;
-    public bool CanToggle { get; private set; }
-    public string? Hint { get; private set; }
+    public bool CanToggle => Selected || Option != null;
     public string AccessibleName => option == null ? $"{original.Model} · {Label}" :
         $"{option.Provider.DisplayName()} · {option.Model} · {Label}";
     internal string Effort => original.Effort;
@@ -45,13 +44,7 @@ internal sealed class LabModelLevel(LabCandidate original, VersusOption? option,
     internal IEnumerable<LabCandidate> Candidates => Sets.Select(paths => option == null
         ? original with { Skills = paths } : LabModelChoice.Candidate(option, [.. paths]));
 
-    internal void Refresh(int remaining, string limitHint, bool compareInOneSlot)
-    {
-        var cost = compareInOneSlot && Compared ? 1 : Sets.Length;
-        CanToggle = Selected || option != null && cost <= remaining;
-        Hint = !CanToggle && Option != null ? limitHint : null;
-        PropertyChanged?.Invoke(this, new(string.Empty));
-    }
+    internal void Refresh() => PropertyChanged?.Invoke(this, new(string.Empty));
     public event PropertyChangedEventHandler? PropertyChanged;
 }
 
@@ -71,7 +64,7 @@ internal sealed class LabModelCard : INotifyPropertyChanged
     public string SkillsHint { get; private set; } = "";
     internal IEnumerable<LabModelLevel> Active => Levels.Where(l => l.Selected);
     internal int Count => Active.Sum(l => l.Sets.Length);
-    public string CountLabel => Empty ? "Elegí un nivel" : BenchmarkGuideSummary.RunsLabel(Count);
+    public string CountLabel => Empty ? "Elegí un nivel" : $"{BenchmarkGuideSummary.RunsLabel(Count)} por ronda";
     public bool Empty => Count == 0;
     internal LabModelLevel[] EditableLevels => Empty ? Levels : Active.ToArray();
 
@@ -135,9 +128,9 @@ internal sealed class LabModelCard : INotifyPropertyChanged
             SharedSets(EditableLevels).Select(paths => LabModelChoice.Candidate(next.Default, paths)).ToArray(), false);
     }
 
-    internal void Refresh(SkillOption[] skills, int remaining, string limitHint, bool compareInOneSlot)
+    internal void Refresh(SkillOption[] skills)
     {
-        foreach (var level in Levels) level.Refresh(remaining, limitHint, compareInOneSlot);
+        foreach (var level in Levels) level.Refresh();
         var editable = EditableLevels;
         var sets = editable.SelectMany(l => l.Selections).ToArray();
         var names = sets.SelectMany(paths => paths).Distinct(StringComparer.OrdinalIgnoreCase)

@@ -15,6 +15,22 @@
         <ControlTemplate x:Key="SingleDetail" TargetType="TabControl">
             <ContentPresenter x:Name="PART_SelectedContentHost" ContentSource="SelectedContent"/>
         </ControlTemplate>
+        <Style x:Key="CopyChoices" TargetType="ListBox" BasedOn="{StaticResource InlineChoices}">
+            <EventSetter Event="Loaded" Handler="ShowSelectedCopy"/>
+            <EventSetter Event="SelectionChanged" Handler="ShowSelectedCopy"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ListBox">
+                        <Border Style="{StaticResource SegmentedGroupBorder}">
+                            <ScrollViewer MaxHeight="144" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                          Focusable="False">
+                                <WrapPanel IsItemsHost="True"/>
+                            </ScrollViewer>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
         <Style x:Key="LabLog" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
             <Setter Property="IsReadOnly" Value="True"/>
             <Setter Property="FontFamily" Value="Cascadia Mono, Consolas"/>
@@ -201,10 +217,11 @@
                 <DockPanel>
                     <Grid DockPanel.Dock="Right" Visibility="{Binding ShowUsage, Converter={StaticResource ShowIf}}">
                         <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="75"/><ColumnDefinition Width="78"/>
+                            <ColumnDefinition Width="Auto"/><ColumnDefinition Width="84"/>
                             <ColumnDefinition Width="98"/><ColumnDefinition Width="92"/>
                         </Grid.ColumnDefinitions>
-                        <TextBlock Text="{Binding Short}" Style="{StaticResource CopyValue}"/>
+                        <TextBlock Text="{Binding Short}" Width="78" Style="{StaticResource CopyValue}"
+                                   Visibility="{Binding ShowShort, Converter={StaticResource ShowIf}}"/>
                         <TextBlock Grid.Column="1" Text="{Binding Week}" Style="{StaticResource CopyValue}"/>
                         <TextBlock Grid.Column="2" Text="{Binding Time}" Style="{StaticResource CopyValue}"/>
                         <TextBlock Grid.Column="3" Text="{Binding UsageValue}" Style="{StaticResource CopyValue}"/>
@@ -265,24 +282,24 @@
         <DataTemplate x:Key="ProviderUsage">
             <Border Background="{DynamicResource BgCanvas}" Margin="0,0,0,8" CornerRadius="7" Padding="14,11">
                 <DockPanel>
-                    <UniformGrid DockPanel.Dock="Right" Columns="4" Width="360" VerticalAlignment="Center" Margin="6,0,0,0">
-                        <StackPanel>
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                        <StackPanel Width="92" Visibility="{Binding ShowShort, Converter={StaticResource ShowIf}}">
                             <TextBlock Text="Cuota de 5 h" Style="{StaticResource Meta}" TextAlignment="Right"/>
                             <TextBlock Text="{Binding Short}" Style="{StaticResource CopyValue}" FontWeight="SemiBold" Margin="2,3,0,0"/>
                         </StackPanel>
-                        <StackPanel>
+                        <StackPanel Width="92">
                             <TextBlock Text="Semanal" Style="{StaticResource Meta}" TextAlignment="Right"/>
                             <TextBlock Text="{Binding Week}" Style="{StaticResource CopyValue}" FontWeight="SemiBold" Margin="2,3,0,0"/>
                         </StackPanel>
-                        <StackPanel>
-                            <TextBlock Text="Duración" Style="{StaticResource Meta}" TextAlignment="Right"/>
+                        <StackPanel Width="112">
+                            <TextBlock Text="{Binding TimeLabel}" Style="{StaticResource Meta}" TextAlignment="Right"/>
                             <TextBlock Text="{Binding Duration}" Style="{StaticResource CopyValue}" FontWeight="SemiBold" Margin="2,3,0,0"/>
                         </StackPanel>
-                        <StackPanel>
+                        <StackPanel Width="92">
                             <TextBlock Text="{Binding UsageLabel}" Style="{StaticResource Meta}" TextAlignment="Right"/>
                             <TextBlock Text="{Binding UsageValue}" Style="{StaticResource CopyValue}" FontWeight="SemiBold" Margin="2,3,0,0"/>
                         </StackPanel>
-                    </UniformGrid>
+                    </StackPanel>
                     <Path Style="{StaticResource ProviderMark}" Width="16" Height="16" Stretch="Uniform" Margin="0,0,8,0" VerticalAlignment="Center"/>
                     <StackPanel VerticalAlignment="Center">
                         <TextBlock Text="{Binding Label}" FontWeight="SemiBold" TextWrapping="Wrap"/>
@@ -427,6 +444,7 @@
             <TextBlock x:Name="Notice" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" Margin="0,0,0,10" Visibility="Collapsed"/>
             <StackPanel x:Name="Comparison">
                 <StackPanel x:Name="Overview">
+                    <bm:BenchmarkQuotaNotice x:Name="QuotaNotice"/>
                     <ItemsControl x:Name="ProviderTotals" ItemTemplate="{StaticResource ProviderUsage}" AutomationProperties.Name="Consumo de esta prueba por proveedor"/>
                     <DockPanel Margin="0,9,0,14">
                         <Button x:Name="SaveCopiesButton" Content="Guardar copias" DockPanel.Dock="Right" Margin="10,0,0,0"
@@ -442,12 +460,12 @@
                         <Grid>
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition/><ColumnDefinition Width="84"/>
-                                <ColumnDefinition Width="75"/><ColumnDefinition Width="78"/>
+                                <ColumnDefinition Width="Auto"/><ColumnDefinition Width="84"/>
                                 <ColumnDefinition Width="98"/><ColumnDefinition Width="92"/>
                             </Grid.ColumnDefinitions>
                             <TextBlock Text="Modelo y esfuerzo" Style="{StaticResource Meta}" TextTrimming="CharacterEllipsis"/>
                             <TextBlock Grid.Column="1" Text="Entrega" Style="{StaticResource Meta}" TextAlignment="Right"/>
-                            <TextBlock Grid.Column="2" Text="5 h" Style="{StaticResource Meta}" TextAlignment="Right"/>
+                            <TextBlock x:Name="ShortHeader" Grid.Column="2" Text="5 h" Width="84" Style="{StaticResource Meta}" TextAlignment="Right"/>
                             <TextBlock Grid.Column="3" Text="Semanal" Style="{StaticResource Meta}" TextAlignment="Right"/>
                             <TextBlock Grid.Column="4" Text="Tiempo" Style="{StaticResource Meta}" TextAlignment="Right"/>
                             <TextBlock x:Name="UsageHeader" Grid.Column="5" Text="Tokens" Style="{StaticResource Meta}" TextAlignment="Right"/>
@@ -524,9 +542,9 @@
                 <Expander Template="{StaticResource ReviewPane}" x:Name="TechnicalDetails" Header="Archivos y verificaciones" Margin="0,3,0,10">
                     <StackPanel>
                         <WrapPanel x:Name="ComparedVersions" Margin="0,2,0,8">
-                            <bm:LabChoiceList x:Name="LeftPicker" Style="{StaticResource InlineChoices}" DisplayMemberPath="SelectionLabel"
+                            <bm:LabChoiceList x:Name="LeftPicker" Style="{StaticResource CopyChoices}" DisplayMemberPath="SelectionLabel"
                                               AutomationProperties.Name="Versión de la izquierda" Margin="0,0,8,0"/>
-                            <bm:LabChoiceList x:Name="RightPicker" Style="{StaticResource InlineChoices}" DisplayMemberPath="SelectionLabel"
+                            <bm:LabChoiceList x:Name="RightPicker" Style="{StaticResource CopyChoices}" DisplayMemberPath="SelectionLabel"
                                               AutomationProperties.Name="Versión de la derecha"/>
                         </WrapPanel>
 
@@ -535,7 +553,7 @@
                             <DockPanel SizeChanged="FitWorkspace">
                                 <StackPanel x:Name="ReviewRail" DockPanel.Dock="Right" Width="240" Margin="18,0,0,0">
                                 <TextBlock Text="Copias" Style="{StaticResource CardTitle}" Margin="0,0,0,8"/>
-                                <bm:LabChoiceList x:Name="FileProposalPicker" Style="{StaticResource InlineChoices}" DisplayMemberPath="Name"
+                                <bm:LabChoiceList x:Name="FileProposalPicker" Style="{StaticResource CopyChoices}" DisplayMemberPath="Name"
                                                   AutomationProperties.Name="Propuesta para ver sus archivos" Margin="0,4,0,9"/>
                                 <TextBlock Text="{Binding SelectedItem.Summary,ElementName=FileProposalPicker}" TextWrapping="Wrap" Style="{StaticResource Meta}"/>
                                 <ItemsControl ItemsSource="{Binding SelectedItem.Metrics,ElementName=FileProposalPicker}" Margin="0,10">

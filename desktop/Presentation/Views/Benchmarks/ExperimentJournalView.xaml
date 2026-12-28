@@ -62,7 +62,7 @@
         <DataTemplate x:Key="CompactAttempt">
             <StackPanel ToolTip="{Binding Description}">
                 <DockPanel>
-                    <TextBlock Text="{Binding Letter}" Foreground="{DynamicResource AccentSecondary}" FontWeight="Bold" Width="24"/>
+                    <TextBlock Text="{Binding Letter}" Foreground="{DynamicResource AccentSecondary}" FontWeight="Bold" MinWidth="24"/>
                     <local:ModelMetadata Model="{Binding Run.Attempt.Model}" Effort="{Binding Run.Attempt.Effort}"
                                          Duration="{Binding Duration}" IsEmphasized="True"/>
                 </DockPanel>

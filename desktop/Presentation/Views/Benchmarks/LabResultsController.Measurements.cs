@@ -19,7 +19,14 @@ internal sealed partial class LabResultsController
     private const string ApiLabel = "Equiv. API";
     private Task<Dictionary<string, BenchmarkApiCost>>? projectCosts;
     private sealed record ProviderUsage(ProviderKind Provider, string Label, string Short, string Week, string Duration,
-        string UsageLabel, string UsageValue);
+        string UsageLabel, string UsageValue, string TimeLabel, bool ShowShort);
+
+    private void UpdateQuotaNotice(IEnumerable<LabResult> copies, IReadOnlyDictionary<string, BenchmarkApiCost>? costs = null)
+    {
+        view.QuotaNotice.Update(copies.Where(r => r.Slot != "Original")
+            .Select(r => new BenchmarkQuotaSplit.Entry(r.Slot, r.ShortReading, r.WeekReading,
+                string.IsNullOrWhiteSpace(r.Error) ? costs?.GetValueOrDefault(r.Slot) : null)).ToArray());
+    }
 
     private async Task RefreshProjectCostsAsync(Proposal[] proposals)
     {
@@ -37,6 +44,7 @@ internal sealed partial class LabResultsController
         }
         if (costs.Count == 0 || !ReferenceEquals(view.Proposals.ItemsSource, proposals) || Blind) return;
         view.UsageHeader.Text = ApiLabel;
+        UpdateQuotaNotice(experiment.Results, costs);
         view.ProviderTotals.ItemsSource = UsageByProvider(experiment.Results, costs).ToArray();
         var icon = (Geometry)view.FindResource("IconDollarGeo");
         foreach (var proposal in proposals)
@@ -56,7 +64,7 @@ internal sealed partial class LabResultsController
         };
     }
 
-    private static IEnumerable<ProviderUsage> UsageByProvider(IEnumerable<LabResult> results,
+    private IEnumerable<ProviderUsage> UsageByProvider(IEnumerable<LabResult> results,
         IReadOnlyDictionary<string, BenchmarkApiCost>? costs = null)
     {
         // The Gemini and Claude/GPT balances in Antigravity are independent.
@@ -68,14 +76,16 @@ internal sealed partial class LabResultsController
                 ? $"{provider.DisplayName()} · {Ui.PoolLabel(pool)}" : provider.DisplayName();
             var planChanged = group.Select(r => r.Plan).Distinct(StringComparer.OrdinalIgnoreCase).Skip(1).Any();
             string Usage(Func<LabResult, BenchmarkReading?> select) =>
-                UsageLabel(BenchmarkReading.Combine(
+                UsageLabel(BenchmarkQuotaSplit.AccountTotal(
                     group.Select(r => select(r) ?? BenchmarkReading.Unavailable).ToArray(), planChanged));
             var duration = group.All(r => r.DurationMs > 0) ? PromptDuration(group.Sum(r => r.DurationMs)) : "—";
             var value = costs is not null
                 ? BenchmarkApiCost.Sum(group.Select(r => costs.GetValueOrDefault(r.Slot)))?.FormatCompact() ?? "—"
                 : group.All(r => r.Tokens >= 0) ? ShortNumber(group.Sum(r => r.Tokens)) : "—";
             yield return new(provider, name, Usage(r => r.ShortReading), Usage(r => r.WeekReading),
-                duration, costs is null ? "Tokens" : ApiLabel, value);
+                duration, costs is null ? "Tokens" : ApiLabel, value,
+                current.Spec.Parallelism != 1 ? "Tiempo sumado" : "Duración",
+                group.Any(r => !string.IsNullOrEmpty(r.ShortQuota)));
         }
     }
 
@@ -96,9 +106,8 @@ internal sealed partial class LabResultsController
         }
     }
 
-    private string? Difference()
+    private string? Difference(LabResult[] copies)
     {
-        var copies = current.Results.Where(r => r.Slot != "Original").OrderBy(r => r.Slot).ToArray();
         if (copies is not [var a, var b] || Running || !string.IsNullOrWhiteSpace(a.Error) || !string.IsNullOrWhiteSpace(b.Error))
             return null;
         var parts = new List<string>();

@@ -60,7 +60,6 @@ public partial class BenchmarkRunTabView : UserControl
     internal event RoutedEventHandler? CommitBenchmarkRoundsRequested;
     internal event TextChangedEventHandler? EditBenchmarkTimeoutRequested;
     internal event RoutedEventHandler? CommitBenchmarkTimeoutRequested;
-    internal event RoutedEventHandler? ToggleBenchmarkParallelRequested;
     internal event RoutedEventHandler? BrowseCustomBaseDirRequested;
     internal event RoutedEventHandler? BrowseCustomEvalDirRequested;
     internal event RoutedEventHandler? CancelBenchmarkAttemptRequested;
@@ -108,7 +107,6 @@ public partial class BenchmarkRunTabView : UserControl
     private void CommitBenchmarkRounds(object sender, RoutedEventArgs e) => CommitBenchmarkRoundsRequested?.Invoke(sender, e);
     private void EditBenchmarkTimeout(object sender, TextChangedEventArgs e) => EditBenchmarkTimeoutRequested?.Invoke(sender, e);
     private void CommitBenchmarkTimeout(object sender, RoutedEventArgs e) => CommitBenchmarkTimeoutRequested?.Invoke(sender, e);
-    private void ToggleBenchmarkParallel(object sender, RoutedEventArgs e) => ToggleBenchmarkParallelRequested?.Invoke(sender, e);
     private void BrowseCustomBaseDir(object sender, RoutedEventArgs e) => BrowseCustomBaseDirRequested?.Invoke(sender, e);
     private void BrowseCustomEvalDir(object sender, RoutedEventArgs e) => BrowseCustomEvalDirRequested?.Invoke(sender, e);
     private void CancelBenchmarkAttempt(object sender, RoutedEventArgs e) => CancelBenchmarkAttemptRequested?.Invoke(sender, e);

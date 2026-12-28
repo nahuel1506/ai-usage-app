@@ -15,7 +15,7 @@ public partial class MainWindow
 {
     private void ApplyConfigurations(BenchmarkChoice[] choices)
     {
-        if (benchmarkSuiteRunning || LoadingVersusCatalogs || choices.Length > VersusEngine.SlotLetters.Length) return;
+        if (benchmarkSuiteRunning || LoadingVersusCatalogs) return;
         var available = RunnableOptions();
         if (choices.Any(c => !available.Contains(c.Option))) return;
         SetConfigurations(choices);
@@ -49,20 +49,17 @@ public partial class MainWindow
     {
         var choices = ConfiguredVersusSlotEntries()
             .Select(x => new BenchmarkChoice(x.Option, x.Slot.SkillPaths.ToArray(), x.Slot.CompareAB)).ToArray();
-        RunUi.LibraryModels.Update(options, choices, VersusEngine.SlotLetters.Length,
-            locked: benchmarkSuiteRunning || LoadingVersusCatalogs);
+        RunUi.LibraryModels.Update(options, choices, locked: benchmarkSuiteRunning || LoadingVersusCatalogs);
         if (!RunUi.AdvancedConfigurations.IsExpanded) return;
         var usedKeys = new HashSet<string>(versusSlots.Select(s => s.OptionKey ?? ""), StringComparer.OrdinalIgnoreCase);
-        var canAdd = !benchmarkSuiteRunning && !LoadingVersusCatalogs
-            && versusSlots.Count < VersusEngine.SlotLetters.Length
-            && NextContender(options) is not null;
+        var canAdd = !benchmarkSuiteRunning && !LoadingVersusCatalogs && NextContender(options) is not null;
         var baseModelEfforts = BaseEffortOptions();
         var allBaseEffortsLoaded = baseModelEfforts.Length > 1
             && baseModelEfforts.All(e => usedKeys.Contains(e.Key))
             && versusSlots.Count == baseModelEfforts.Length;
 
         if (RunUi.ModelsCountText is not null)
-            RunUi.ModelsCountText.Text = $"{choices.Length} de {VersusEngine.SlotLetters.Length}";
+            RunUi.ModelsCountText.Text = versusSlots.Count == 1 ? "1 configuración" : $"{versusSlots.Count} configuraciones";
         if (RunUi.AddVersusContenderBtn is not null)
             RunUi.AddVersusContenderBtn.IsEnabled = canAdd;
         if (RunUi.SweepAllEffortsBtn is not null)
@@ -116,7 +113,7 @@ public partial class MainWindow
         {
             var index = i;
             var slot = versusSlots[index];
-            var letter = VersusEngine.SlotLetters[index];
+            var letter = BenchmarkSlot.Label(index);
             var currentOpt = options.FirstOrDefault(o => o.Key.Equals(slot.OptionKey, StringComparison.OrdinalIgnoreCase));
 
             var selectedProvider = currentOpt is not null
@@ -229,7 +226,7 @@ public partial class MainWindow
                 NextEffort(slot, options) is { } next
                     ? $"Probar también en {next.EffortLabel} con las mismas skills"
                     : "Probar el mismo esfuerzo con otras skills",
-                !benchmarkSuiteRunning && currentOpt != null && versusSlots.Count < VersusEngine.SlotLetters.Length);
+                !benchmarkSuiteRunning && !LoadingVersusCatalogs && currentOpt != null);
             variantBtn.Click += (_, _) => AddEffortVariant(index);
 
             Button? removeBtn = null;
@@ -355,6 +352,9 @@ public partial class MainWindow
             };
 
             var badge = Ui.BuildBadge(letter, "BgSurfaceAlt", "TextMuted");
+            badge.Padding = new Thickness(0);
+            badge.Child.SetValue(FrameworkElement.HorizontalAlignmentProperty, HorizontalAlignment.Center);
+            badge.Child.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
             RunUi.AddModelRow(badge, providerPicker, modelPicker, effortPicker, variantBtn, removeBtn,
                 skillsBtn, chipsHost, copyFromABtn, abCheck);
         }

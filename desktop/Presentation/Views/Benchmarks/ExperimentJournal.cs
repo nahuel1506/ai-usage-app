@@ -30,8 +30,7 @@ internal sealed record JournalEntry(
 internal sealed record JournalAttempt(BenchmarkRun Run, int Index, QuotaAvailability Windows)
 {
     private BenchmarkCandidate Attempt => Run.Attempt;
-    public string Letter => Run.Trial is { Slot: >= 0 } trial && trial.Slot < VersusEngine.SlotLetters.Length
-        ? VersusEngine.SlotLetters[trial.Slot] : Index < 26 ? ((char)('A' + Index)).ToString() : (Index + 1).ToString();
+    public string Letter => BenchmarkSlot.Label(Run.Trial is { Slot: >= 0 } trial ? trial.Slot : Index);
     public string Model => string.IsNullOrWhiteSpace(Attempt.Effort) ? Attempt.Model : $"{Attempt.Model} · {EffortLabel(Attempt.Effort)}";
     public string Condition => (Run.Origin == BenchmarkRun.Capture ? "Captura" : Attempt.HasSkills ? "Con skills" : "Sin skills")
         + (Run.Trial is { Rounds: > 1 } trial ? $" · Ronda {trial.Round}/{trial.Rounds}" : "");
@@ -104,7 +103,7 @@ internal static class ExperimentJournal
     internal static JournalEntry Project(LabJournalItem item)
     {
         var state = item.AwaitingReview ? item.Blind ? "Revisión a ciegas" : "Por revisar" : item.Status;
-        var proposals = item.Proposals == 1 ? "1 propuesta" : $"{item.Proposals} propuestas";
+        var proposals = item.CountSummary("propuesta");
         var name = string.IsNullOrWhiteSpace(item.Name) || item.Name == item.Project ? item.Project
             : item.Name.StartsWith(item.Project + " · ", StringComparison.OrdinalIgnoreCase) ? item.Name : $"{item.Project} · {item.Name}";
         return new($"lab:{item.Id}", name, item.AwaitingReview || item.Status == "En curso" ? $"{state} · {proposals}" : $"{When(item.Created)} · Proyecto",

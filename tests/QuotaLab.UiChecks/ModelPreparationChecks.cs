@@ -51,18 +51,34 @@ internal static class ModelPreparationChecks
             AppSettings.Update(state =>
             {
                 state.Benchmarks.QueuedTaskIds = [];
+                state.Benchmarks.Rounds = 125;
+                state.Benchmarks.Parallelism = 3;
                 state.Benchmarks.VersusSlots = [new("Codex", "ejemplo", "high", (int)BenchmarkSkillMode.Compare, [path])];
             });
             File.AppendAllText(AppSettings.FilePath, " ");
             var stored = AppSettings.Load().Benchmarks;
+            if (stored.Parallelism != 3)
+                throw new InvalidOperationException("El límite de ejecuciones simultáneas debe sobrevivir al reinicio.");
+            if (stored.Rounds != 125)
+                throw new InvalidOperationException("Después de reabrir la app deben conservarse las 125 rondas elegidas.");
             if (stored.QueuedTaskIds is not { Length: 0 } ||
                 stored.VersusSlots?.Single().SkillPaths is not [var actual] || actual != path)
                 throw new InvalidOperationException("Se perdieron las skills o la selección vacía al volver a leer las preferencias.");
             stored.VersusSlots[0].SkillPaths![0] = "cambio";
             if (AppSettings.Load().Benchmarks.VersusSlots![0].SkillPaths![0] != path)
                 throw new InvalidOperationException("Una copia de las preferencias no debe modificar las skills guardadas.");
-            AppSettings.Update(s => s.Benchmarks.VersusSlots = []);
+            var models = Enumerable.Range(1, 28).Select(i => $"modelo-{i}").ToArray();
+            AppSettings.Update(s => s.Benchmarks.VersusSlots = models.Select(model =>
+                new AppSettings.SavedVersusSlot("Codex", model, "high", (int)BenchmarkSkillMode.Compare, [path])).ToArray());
             File.AppendAllText(AppSettings.FilePath, " ");
+            var reopened = AppSettings.Load().Benchmarks.VersusSlots!;
+            if (!reopened.Select(s => s.ModelId).SequenceEqual(models) || reopened.Any(s => s.SkillPaths is not [var p] || p != path))
+                throw new InvalidOperationException("Al reabrir la app deben recuperarse todos los modelos y sus skills en orden.");
+            AppSettings.Update(s => s.Benchmarks.VersusSlots = []);
+            AppSettings.Update(s => s.Benchmarks.Parallelism = 0);
+            File.AppendAllText(AppSettings.FilePath, " ");
+            if (AppSettings.Load().Benchmarks.Parallelism != 0)
+                throw new InvalidOperationException("La preferencia de ejecutar toda la ronda debe conservarse.");
             if (AppSettings.Load().Benchmarks.VersusSlots is not { Length: 0 })
                 throw new InvalidOperationException("Quitar el último modelo debe mantenerse al volver a abrir la app.");
         }
@@ -71,6 +87,8 @@ internal static class ModelPreparationChecks
             AppSettings.Update(s =>
             {
                 s.Benchmarks.QueuedTaskIds = before.QueuedTaskIds;
+                s.Benchmarks.Rounds = before.Rounds;
+                s.Benchmarks.Parallelism = before.Parallelism;
                 s.Benchmarks.VersusSlots = before.VersusSlots;
             });
         }
@@ -95,6 +113,9 @@ internal static class ModelPreparationChecks
             i.ToString(), tasks[i/2].Id, $"tarea-{i/2}", i%2, 1, "Codex", "codex",
             i%2 == 0 ? "GPT-6.3-Astra" : "GPT-6.2-Sol", "high", "Alto", "id", false, false, "pending")).ToArray();
         var efforts = new[] { items[0], items[0] with { Slot = 1, EffortRaw = "low", EffortLabel = "Bajo" } };
+        var late = LiveTrialTracker.Create(new[] { 5, 6, 25, 26, 27 }.Select(slot => items[0] with { Slot = slot }), tasks, null);
+        if (!late.Select(t => t.Letter).SequenceEqual(["F", "G", "Z", "27", "28"]))
+            throw new InvalidOperationException("Al reanudar la cola, cada configuración debe conservar su identificador.");
         run.BeginTracking(LiveTrialTracker.Create(efforts, tasks, null), 1, false, _ => { });
         if (run.TrackingTitle.Text != "Comparando 2 esfuerzos")
             throw new InvalidOperationException("El mismo modelo con dos esfuerzos no cuenta como dos modelos.");
@@ -119,6 +140,12 @@ internal static class ModelPreparationChecks
         if (run.BenchmarkLiveTrialsPanel.Children.Count != 2 ||
             !Program.Descendants<TextBlock>(run.BenchmarkLiveTrialsPanel).Any(t => t.Text.StartsWith(plan[4].TaskName)))
             throw new InvalidOperationException("La página visible no siguió el avance de la tanda.");
+        if (Program.Descendants<Button>(run.BenchmarkLiveTrialsPanel).Any(b => b.Tag == (object)plan[4]))
+            throw new InvalidOperationException("Los contenedores en ejecución no admiten pausa a mitad de la prueba.");
+        run.RenderTracking([plan[4], plan[5]], true);
+        if (!Program.Descendants<TextBlock>(run.BenchmarkLiveTrialsPanel).Any(t => t.Text == "En curso") ||
+            !Program.Descendants<TextBlock>(run.BenchmarkLiveTrialsPanel).Any(t => t.Text == "En pausa"))
+            throw new InvalidOperationException("En Docker, la pausa global debe indicar que las activas siguen y las pendientes esperan.");
         run.SetRunning(false);
         if (run.BenchmarkLiveTrialsPanel.Children.Count != 0)
             throw new InvalidOperationException("Se retuvo la cola visual al finalizar una tanda.");

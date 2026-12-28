@@ -1,5 +1,4 @@
 using System.IO;
-using System.Text;
 using System.Text.Json;
 using QuotaLab.Core.Config;
 using QuotaLab.Core.Models;
@@ -57,8 +56,11 @@ internal sealed record PersistedBenchmarkQueue(
     int QuotaPauseThresholdPct,
     bool Parallel,
     string[] SelectedSkillPaths,
-    PersistedQueueItem[] Items)
+    PersistedQueueItem[] Items,
+    int? Parallelism = null)
 {
+    // Legacy queues only authorized simultaneous runs in independent quota pools.
+    internal bool RunsInParallel => Parallelism is null ? Parallel : Parallelism != 1;
     internal int PendingCount => Items.Count(i => string.Equals(i.Status, "pending", StringComparison.OrdinalIgnoreCase));
 }
 
@@ -68,7 +70,6 @@ internal sealed record PersistedBenchmarkQueue(
 /// </summary>
 internal static class BenchmarkQueueStore
 {
-    private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
     private static readonly object SyncLock = new();
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -86,9 +87,10 @@ internal static class BenchmarkQueueStore
             if (!File.Exists(path)) return null;
             try
             {
-                var raw = File.ReadAllText(path, Encoding.UTF8);
-                var queue = JsonSerializer.Deserialize<PersistedBenchmarkQueue>(raw, JsonOptions);
+                using var input = File.OpenRead(path);
+                var queue = JsonSerializer.Deserialize<PersistedBenchmarkQueue>(input, JsonOptions);
                 if (queue is null || string.IsNullOrWhiteSpace(queue.QueueId) || queue.SelectedSkillPaths is null ||
+                    queue.Parallelism < 0 ||
                     queue.Items is not { Length: > 0 } || queue.Items.Any(i => i == null ||
                         string.IsNullOrWhiteSpace(i.ItemId) || string.IsNullOrWhiteSpace(i.BatchId) ||
                         string.IsNullOrWhiteSpace(i.TaskId) || string.IsNullOrWhiteSpace(i.Model) ||
@@ -117,7 +119,7 @@ internal static class BenchmarkQueueStore
         var tmp = $"{path}.{Guid.NewGuid():N}.tmp";
         try
         {
-            File.WriteAllText(tmp, JsonSerializer.Serialize(queue, JsonOptions), Utf8NoBom);
+            using (var output = File.Create(tmp)) JsonSerializer.Serialize(output, queue, JsonOptions);
             File.Move(tmp, path, overwrite: replace);
         }
         finally { File.Delete(tmp); }

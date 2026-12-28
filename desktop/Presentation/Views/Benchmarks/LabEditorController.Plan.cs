@@ -31,15 +31,16 @@ internal sealed partial class LabEditorController
     private void ShowCopies()
     {
         var blind = view.Blind.IsChecked == true;
-        var plan = new LabProjectPlan(CurrentChoices(), blind, CandidateError);
+        var plan = new LabProjectPlan(CurrentChoices(), blind, CandidateError, Rounds);
         var source = view.SourceBox.Text;
         plan.ProjectPath.Text = source.Length > 0 ? source : "Todavía no elegiste una carpeta.";
         plan.SourceType.Text = source.Length == 0 ? "" : parentId.Length > 0 ? $"Propuesta {parentSlot}" :
             view.BasePicker.SelectedIndex == 0 ? "Último commit" : inspection?.Files == 0 ? "Desde cero" : "Archivos actuales";
         var note = "Cada ejecución parte de los mismos archivos. Abrí cada copia y probala según las instrucciones del proyecto, la consigna o las reglas.";
-        if (blind) note += " El orden de las propuestas se sortea al iniciar.";
-        var sheet = new LabProjectSheet(view.CopiesButton, "IconCopyGeo",
-            $"{BenchmarkGuideSummary.RunsLabel(ExecutionCount)} · {CopiesLabel(ExecutionCount)}", note, plan);
+        if (blind) note += Rounds > 1 ? $" El orden se sortea en cada una de las {Rounds} rondas." : " El orden de las propuestas se sortea al iniciar.";
+        var copies = Rounds > 1 ? $"{Rounds} rondas · {CopiesLabel(ExecutionCount)}" : CopiesLabel(ExecutionCount);
+        var mode = BenchmarkExecutionPicker.Summary(view.ExecutionPicker.Parallelism, Configurations);
+        var sheet = new LabProjectSheet(view.CopiesButton, "IconCopyGeo", $"{copies} · {mode}", note, plan);
         Button? reset = null;
         sheet.AddAction("Cambiar destino", () => UpdateFolder(ChooseCopiesDirectory));
         reset = sheet.AddAction("Usar predeterminado", () => UpdateFolder(() => SetCopiesDirectory(service.DefaultCopiesBaseDir)));

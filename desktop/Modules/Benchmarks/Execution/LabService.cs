@@ -14,7 +14,9 @@ internal sealed partial class LabService(BenchmarkRunHooks hooks)
 {
     private readonly string root = Path.GetFullPath(Path.Combine(AppConfig.Current.DataDir, "laboratory"));
     private static readonly JsonSerializerOptions Json = LabWorker.Json;
-    private string? running;
+    // On Windows even a reader that shares delete access can block replacement of the destination.
+    private static readonly Lock RecordAccess = new();
+    private volatile string? running;
 
     private string Folder(string id) => Guid.TryParseExact(id, "N", out _)
         ? Path.Combine(root, id) : throw new ArgumentException("Experimento desconocido.");
@@ -72,8 +74,12 @@ internal sealed partial class LabService(BenchmarkRunHooks hooks)
                 spec.Source, spec.HiddenDir);
     }
 
-    private static T Load<T>(string file) =>
-        JsonSerializer.Deserialize<T>(File.ReadAllBytes(file), Json) ?? throw new InvalidDataException("Registro ilegible.");
+    private static T Load<T>(string file)
+    {
+        byte[] bytes;
+        lock (RecordAccess) bytes = File.ReadAllBytes(file);
+        return JsonSerializer.Deserialize<T>(bytes, Json) ?? throw new InvalidDataException("Registro ilegible.");
+    }
 
     private static void Write<T>(string file, T data)
     {
@@ -82,7 +88,7 @@ internal sealed partial class LabService(BenchmarkRunHooks hooks)
         {
             using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write))
                 JsonSerializer.Serialize(stream, data, Json);
-            File.Move(temp, file, true);
+            lock (RecordAccess) File.Move(temp, file, true);
         }
         finally { File.Delete(temp); }
     }
@@ -105,6 +111,7 @@ internal sealed partial class LabService(BenchmarkRunHooks hooks)
 
     internal void SaveTemplate(LabSpec spec, string? originalName = null)
     {
+        CheckSchedule(spec, draft: true);
         Check(spec);
         var all = Templates();
         if (!string.IsNullOrWhiteSpace(originalName))
@@ -135,9 +142,11 @@ internal sealed partial class LabService(BenchmarkRunHooks hooks)
         if (!Guid.TryParseExact(id, "N", out _)) return null;
         try
         {
+            // The final record can replace an in-progress snapshot while it is being deserialized.
+            var wasRunning = id == running;
             var e = Load<LabExperiment>(Record(id));
             if (e.Id != id) return null;
-            return e.Status == "En curso" && id != running ? e with { Status = "Interrumpido" } : e;
+            return e.Status == "En curso" && !wasRunning && id != running ? e with { Status = "Interrumpido" } : e;
         }
         catch (Exception ex) when (ex is IOException or JsonException or UnauthorizedAccessException or InvalidDataException)
         {
@@ -176,11 +185,13 @@ internal sealed partial class LabService(BenchmarkRunHooks hooks)
                 Discard(id);
                 return;
             }
+            var completed = e.Results.Where(CopyAvailable).Select(r => r.Slot).ToHashSet();
             foreach (var path in Directory.EnumerateDirectories(Folder(id)))
             {
                 var name = Path.GetFileName(path);
+                var number = BenchmarkSlot.Number(name);
                 if (name.StartsWith("delivery-", StringComparison.Ordinal) ||
-                    name.Length == 1 && name[0] is >= 'A' and <= 'H' && !e.Results.Any(r => r.Slot == name && r.Error.Length == 0))
+                    number > 0 && number <= e.Spec.AttemptCount && !completed.Contains(name))
                 {
                     Protect(path, e.Spec.Source);
                     Directory.Delete(path, true);
@@ -250,10 +261,8 @@ internal sealed partial class LabService(BenchmarkRunHooks hooks)
         return path;
     }
 
-    private static bool IsProposalSlot(string slot) => slot.Length == 1 && slot[0] is >= 'A' and <= 'H';
-
     private static bool CopyAvailable(LabResult result) =>
-        IsProposalSlot(result.Slot) && string.IsNullOrWhiteSpace(result.Error);
+        BenchmarkSlot.IsValid(result.Slot) && string.IsNullOrWhiteSpace(result.Error);
 
     internal string CopyFolder(LabExperiment experiment, string slot)
     {
@@ -270,7 +279,7 @@ internal sealed partial class LabService(BenchmarkRunHooks hooks)
 
     internal string PageInCopy(LabExperiment experiment, string slot, string file)
     {
-        if (!IsProposalSlot(slot) || Path.IsPathRooted(file) || file.Contains(':') ||
+        if (!BenchmarkSlot.IsValid(slot) || Path.IsPathRooted(file) || file.Contains(':') ||
             !string.Equals(Path.GetExtension(file), ".html", StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("Elegí un archivo HTML de la propuesta.");
         var directory = CopyFolder(experiment, slot);
@@ -340,10 +349,54 @@ internal sealed partial class LabService(BenchmarkRunHooks hooks)
     internal static object PrepareRequest(string root, string id, LabSpec spec, Dictionary<string, string?> binaries) =>
         new { action = "prepare", root, id, spec, message = spec.Message, binaries };
 
+    private static void CheckSchedule(LabSpec spec, bool draft = false)
+    {
+        if (BenchmarkRounds.ProjectError(spec.Rounds, spec.AttemptCount) is { } error)
+            throw new InvalidOperationException(error);
+        if (spec.Parallelism < 0)
+            throw new InvalidOperationException("Revisá la cantidad de ejecuciones simultáneas.");
+        if (!draft && spec.Candidates.Length == 0)
+            throw new InvalidOperationException("Elegí al menos un modelo.");
+    }
+
+    internal static IEnumerable<LabAttempt> PlanAttempts(LabSpec spec)
+    {
+        CheckSchedule(spec);
+        return Enumerate();
+
+        IEnumerable<LabAttempt> Enumerate()
+        {
+            var count = spec.Candidates.Length;
+            var order = spec.Blind ? Enumerable.Range(0, count).ToArray() : null;
+            var position = 0;
+            for (var round = 0; round < spec.Rounds; round++)
+            {
+                if (order is not null) RandomNumberGenerator.Shuffle(order.AsSpan());
+                var prefix = spec.Rounds > 1 ? $"Ronda {round + 1} de {spec.Rounds} · " : "";
+                for (var offset = 0; offset < count; offset++)
+                {
+                    var slot = BenchmarkSlot.Label(position++);
+                    yield return new(order?[offset] ?? offset, round + 1, slot,
+                        $"{prefix}Copia {slot} · {position} de {spec.AttemptCount}");
+                }
+            }
+        }
+    }
+
+    internal static async Task RunAttemptsAsync(LabSpec spec, Func<LabAttempt, Task> run, CancellationToken token)
+    {
+        foreach (var round in PlanAttempts(spec).Chunk(spec.Candidates.Length))
+        {
+            token.ThrowIfCancellationRequested();
+            await BenchmarkParallelism.RunRoundAsync(round, spec.Parallelism, run, token);
+        }
+    }
+
     private async Task<LabExperiment> RunCoreAsync(LabSpec spec, IProgress<LabRunUpdate> progress, CancellationToken token)
     {
         if (spec.Mode != "native" || spec.ReviewOnly || spec.HasLegacyCommands)
             throw new InvalidOperationException("Abrí la prueba en Mi proyecto para crear copias locales con las opciones actuales.");
+        CheckSchedule(spec);
         Check(spec);
         var id = Guid.NewGuid().ToString("N");
         var binaries = new Dictionary<string, string?>();
@@ -356,47 +409,47 @@ internal sealed partial class LabService(BenchmarkRunHooks hooks)
         }
         token.ThrowIfCancellationRequested();
         progress.Report(new("Preparando la base común del proyecto…"));
-        JsonElement prepared;
-        try
-        {
-            using var worker = new LabWorker();
-            prepared = await worker.SendAsync(PrepareRequest(root, id, spec, binaries), token);
-        }
-        catch
-        {
-            CleanInterrupted(id, preparing: true);
-            throw;
-        }
-        var experiment = new LabExperiment
-        {
-            Id = id, Created = DateTimeOffset.Now, Spec = spec, Status = "En curso",
-            Hash = prepared.GetProperty("hash").GetString()!, Revision = prepared.GetProperty("revision").GetString()!,
-            Results = [prepared.GetProperty("original").Deserialize<LabResult>(Json)!]
-        };
+        LabExperiment experiment;
         running = id;
         try
         {
+            using var worker = new LabWorker();
+            var prepared = await worker.SendAsync(PrepareRequest(root, id, spec, binaries), token);
+            experiment = new LabExperiment
+            {
+                Id = id, Created = DateTimeOffset.Now, Spec = spec, Status = "En curso",
+                Hash = prepared.GetProperty("hash").GetString()!, Revision = prepared.GetProperty("revision").GetString()!,
+                Results = [prepared.GetProperty("original").Deserialize<LabResult>(Json)!]
+            };
+        }
+        catch
+        {
+            running = null;
+            CleanInterrupted(id, preparing: true);
+            throw;
+        }
+        try
+        {
             Write(Record(id), experiment);
-            var order = Enumerable.Range(0, spec.Candidates.Length).ToArray();
-            if (spec.Blind) RandomNumberGenerator.Shuffle(order.AsSpan());
-            for (var position = 0; position < order.Length; position++)
+            var session = spec.Parallelism != 1 && spec.Candidates.Length > 1 ? new ParallelQuotaSession() : null;
+            var completed = new SortedDictionary<int, LabResult> { [0] = experiment.Results[0] };
+            await RunAttemptsAsync(spec, async attempt =>
             {
                 token.ThrowIfCancellationRequested();
-                var index = order[position];
+                var (index, round, slot, label) = attempt;
                 var candidate = spec.Candidates[index];
-                var slot = ((char)('A' + position)).ToString();
-                var label = $"Copia {slot} · {position + 1} de {order.Length}";
-                var caption = spec.Blind ? $"Copia {slot}" : $"Copia {slot} · {Formatters.ModelLabel(candidate.Model, candidate.Effort)}";
+                var caption = $"Copia {BenchmarkSlot.RoundLabel(slot, round, spec.Rounds)}";
+                if (!spec.Blind) caption += $" · {Formatters.ModelLabel(candidate.Model, candidate.Effort)}";
                 var conversation = new List<LabMessage>();
                 void Update(string status, LabMessage? message = null) =>
                     progress.Report(new($"{label} · {status}", slot, caption, spec.Blind ? null : message));
                 Update("Preparando la copia…");
-                var quota = new LabQuota(candidate, hooks, token);
+                using var quota = new LabQuota(candidate, hooks, token, session);
                 LabUsage? usage = null;
                 LabResult result;
                 try
                 {
-                    using var worker = new LabWorker();
+                    using var worker = new LabWorker(nativeAttempt: true);
                     var request = new { action = "attempt", root, id, slot, index, binary = binaries[candidate.Provider] };
                     var data = await worker.SendAsync(request, token, message =>
                     {
@@ -417,14 +470,21 @@ internal sealed partial class LabService(BenchmarkRunHooks hooks)
                         Calls = usage?.Calls, MeasuredCalls = usage?.MeasuredCalls, MeasuredTokens = usage?.MeasuredTokens,
                         DurationMs = usage?.DurationMs ?? 0
                     };
-                    if (!token.IsCancellationRequested) Update("Falló la ejecución");
                 }
-                result = result with { Conversation = [.. conversation], Short = quota.Short, Week = quota.Week, Plan = quota.Plan,
+                result = result with { Round = round, Conversation = [.. conversation], Short = quota.Short, Week = quota.Week, Plan = quota.Plan,
                     ShortReading = quota.ShortReading, WeekReading = quota.WeekReading };
-                experiment = experiment with { Results = [.. experiment.Results, result] };
-                Write(Record(id), experiment);
+                // Persist every finished copy immediately, in the planned order even if it arrived first.
+                lock (completed)
+                {
+                    completed.Add(BenchmarkSlot.Number(slot), result);
+                    experiment = experiment with { Results = [.. completed.Values] };
+                    Write(Record(id), experiment);
+                }
                 token.ThrowIfCancellationRequested();
-            }
+                var status = string.IsNullOrWhiteSpace(result.Error) ? "Terminó" : "Falló la ejecución";
+                progress.Report(new($"{label} · {status}", slot, caption, Finished: true));
+            }, token);
+            token.ThrowIfCancellationRequested();
             experiment = experiment with { Status = experiment.Results.Any(r => r.Error.Length > 0) ? "Con errores" : "Finalizado" };
             if (experiment.Results.Any(CopyAvailable))
             {
@@ -443,20 +503,26 @@ internal sealed partial class LabService(BenchmarkRunHooks hooks)
         }
         finally
         {
-            running = null;
-            if (experiment.Status == "En curso")
+            try
             {
-                experiment = experiment with { Status = token.IsCancellationRequested ? "Cancelado" : "Interrumpido" };
-                CleanInterrupted(id, preparing: false);
+                if (experiment.Status == "En curso")
+                {
+                    experiment = experiment with { Status = token.IsCancellationRequested ? "Cancelado" : "Interrumpido" };
+                    CleanInterrupted(id, preparing: false);
+                }
+                Write(Record(id), experiment);
             }
-            Write(Record(id), experiment);
+            finally { running = null; }
         }
     }
 
     // Account readings bracket inference only. Offline build, evaluation and previews are outside this interval.
-    private sealed class LabQuota(LabCandidate candidate, BenchmarkRunHooks hooks, CancellationToken token)
+    private sealed class LabQuota(LabCandidate candidate, BenchmarkRunHooks hooks, CancellationToken token,
+        ParallelQuotaSession? session = null) : IDisposable
     {
         private QuotaSample? before;
+        private DateTimeOffset sent;
+        private ParallelQuotaSession.Participant? member;
         private readonly (ProviderKind Provider, string Pool)? quota = candidate.QuotaGroup();
         internal string Short { get; private set; } = "";
         internal string Week { get; private set; } = "";
@@ -471,21 +537,35 @@ internal sealed partial class LabService(BenchmarkRunHooks hooks)
             {
                 if (start)
                 {
-                    before = await BenchmarkExecutionService.ReadQuotaAsync(provider, hooks.GetCollector).WaitAsync(token);
+                    try { before = await BenchmarkExecutionService.ReadQuotaAsync(provider, hooks.GetCollector).WaitAsync(token); }
+                    finally
+                    {
+                        member = session?.Enter(provider, pool, before);
+                        // A cached quota report can predate the actual request by hours.
+                        sent = DateTimeOffset.UtcNow;
+                    }
                     return;
                 }
-                if (before is null) return;
-                var after = await BenchmarkExecutionService.ReadAfterQuotaWithRetryAsync(provider, before, pool,
-                    (long)(DateTimeOffset.UtcNow - before.At).TotalMilliseconds, AppConfig.Current.Benchmarks.QuotaSettleNativeSeconds, hooks, token);
-                if (after is null) return;
-                var (shortReading, weekReading) = BenchmarkExecutionService.MeasureQuota(before, after, pool, hooks);
+                var ended = DateTimeOffset.UtcNow;
+                var after = before is null ? null : await BenchmarkExecutionService.ReadAfterQuotaWithRetryAsync(provider, before, pool,
+                    (long)(ended - sent).TotalMilliseconds, AppConfig.Current.Benchmarks.QuotaSettleNativeSeconds, hooks, token);
+                var (shortReading, weekReading) = member is not null
+                    ? member.Finish(after, hooks, sent, ended)
+                    : BenchmarkExecutionService.MeasureQuota(before, after, pool, hooks, sent, ended);
                 (string Text, BenchmarkReading? Reading) Display(int minutes, BenchmarkReading reading) =>
-                    before.Left(minutes, pool).HasValue || after.Left(minutes, pool).HasValue
+                    reading.Shared is not null || before?.Left(minutes, pool) is not null || after?.Left(minutes, pool) is not null
                         ? (LabResult.FormatQuota(reading), reading) : ("", null);
                 (Short, ShortReading) = Display(300, shortReading);
                 (Week, WeekReading) = Display(10080, weekReading);
             }
             catch (Exception) when (!token.IsCancellationRequested) { /* A missing measurement must never become zero. */ }
+            finally { if (!start) Dispose(); }
+        }
+
+        public void Dispose()
+        {
+            member?.Dispose();
+            member = null;
         }
     }
 }

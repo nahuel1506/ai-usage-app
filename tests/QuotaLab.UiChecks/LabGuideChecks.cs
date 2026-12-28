@@ -93,6 +93,8 @@ internal static class LabGuideChecks
         editor.SetCopiesDirectory(nativeCopiesDir);
         Click("SaveButton");
         var nativeSaved = service.Templates().Single();
+        if (nativeSaved.Parallelism != 1 || lab.ExecutionPicker.ParallelOption.IsEnabled)
+            throw new Exception("Una única configuración debe guardarse en serie.");
         if (nativeSaved.Category != "") throw new Exception("No asignes una categoría inventada a un proyecto nuevo.");
         service.SaveTemplate(nativeSaved with { Category = "Diseño y UX" }, nativeSaved.Name);
         OpenDraft();
@@ -130,6 +132,45 @@ internal static class LabGuideChecks
         if (!lab.SummaryCount.Text.Contains("1 copia")) throw new Exception("Quitar un nivel debe quitar una sola copia.");
         BenchmarkGuideChecks.Toggle(Low());
         if (!lab.SummaryCount.Text.Contains("2 copias")) throw new Exception("No se restauró el nivel en la tarjeta.");
+        var rounds = Find<TextBox>("RoundsInput");
+        if (rounds.Text != "1" || Find<Button>("RoundsDecBtn").IsEnabled)
+            throw new Exception("Los proyectos existentes deben empezar con una ronda.");
+        rounds.Text = "20";
+        Click("RoundsIncBtn");
+        if (rounds.Text != "21" || editor.ExecutionCount != 42 || editor.ReadCandidates().Length != 2 ||
+            !lab.SummaryCount.Text.Contains("21 rondas") || !lab.SummaryCount.Text.Contains("42 copias") ||
+            !Equals(lab.StartButton.Content, "Iniciar 42 ejecuciones"))
+            throw new Exception("Las rondas deben multiplicar las copias de cada esfuerzo, sin duplicar la selección.");
+        lab.ExecutionPicker.Mode.SelectedItem = lab.ExecutionPicker.ParallelOption;
+        if (lab.ExecutionPicker.Parallelism != 2 || !lab.ExecutionPicker.Notice.Text.Contains("Cuota compartida") ||
+            !lab.SummaryCount.Text.Contains("2 a la vez") || editor.ExecutionCount != 42)
+            throw new Exception("El paralelo limita las copias por ronda sin afectar la cantidad de ejecuciones.");
+        Click("CopiesButton");
+        Program.Layout(layer, 900, 700);
+        if (layer.CurrentContent is not { } plan || !Program.Descendants<TextBlock>(plan).Any(t => t.Text.Contains("2 a la vez")))
+            throw new Exception("El plan de copias debe identificar la simultaneidad de cada ronda.");
+        layer.Close();
+        Click("SaveButton");
+        lab.ExecutionPicker.Mode.SelectedItem = lab.ExecutionPicker.SerialOption;
+        Click("RoundsDecBtn");
+        if (editor.ExecutionCount != 40) throw new Exception("Restar una ronda no actualizó las copias.");
+        OpenDraft();
+        if (rounds.Text != "21" || editor.ExecutionCount != 42 || service.Templates().Single().Candidates.Length != 2)
+            throw new Exception("El borrador no conservó las rondas y la selección por separado.");
+        if (lab.ExecutionPicker.Parallelism != 2 || new LabService(null!).Templates().Single().Parallelism != 2)
+            throw new Exception("Abrir el borrador debe recuperar el modo y el límite de ejecuciones simultáneas.");
+        editor.ImportProject(service.Templates().Single() with { Parallelism = 0 });
+        if (lab.ExecutionPicker.Parallelism != 0)
+            throw new Exception("Repetir una prueba debe recuperar la elección de todas a la vez.");
+        foreach (var badRounds in new[] { "0", "-1", "2,5", "999999999999999999", int.MaxValue.ToString() })
+        {
+            rounds.Text = badRounds;
+            if (lab.StartButton.IsEnabled || lab.SaveButton.IsEnabled || lab.CopiesButton.IsEnabled)
+                throw new Exception($"Se aceptó una cantidad de rondas inválida o un total fuera de rango ({badRounds}).");
+        }
+        rounds.Text = "1";
+        if (editor.ExecutionCount != 2 || !lab.SaveButton.IsEnabled || !lab.CopiesButton.IsEnabled)
+            throw new Exception("No se recuperó el editor al corregir la cantidad de rondas.");
         File.Delete(Path.Combine(AppConfig.Current.DataDir, "laboratory", "templates.json"));
 
         lab.TimeoutBox.Text = "29";
@@ -154,6 +195,8 @@ internal static class LabGuideChecks
             };
             File.WriteAllBytes(templates, JsonSerializer.SerializeToUtf8Bytes(new[] { legacy }, LabWorker.Json));
             OpenDraft();
+            if (lab.ExecutionPicker.Parallelism != 1)
+                throw new Exception("Un borrador anterior debe volver a abrirse en serie.");
             if (!lab.Footer.IsAncestorOf(lab.LegacyNotice) || lab.LegacyNotice.Visibility != Visibility.Visible ||
                 !lab.LegacyNotice.Text.Contains("Docker") ||
                 lab.Blind.IsChecked != true || lab.CriteriaLabel.Text != "1 criterio" || !lab.SummaryCount.Text.Contains("2 copias"))

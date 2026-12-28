@@ -27,10 +27,9 @@ internal static class MatrixPickerChecks
         var controller = view.LibraryModels;
         var skill = new SkillOption("Probar", "probar/SKILL.md", "a", "Local", "Código");
         controller.LoadSkills = () => [skill];
-        var limit = 4;
         BenchmarkChoice[] selected = [new(low, [])];
         void Layout() => Program.Layout(layer, 920, 820);
-        void Update() { controller.Update(options, selected, limit, locked: false); Layout(); }
+        void Update() { controller.Update(options, selected, locked: false); Layout(); }
         controller.Changed += next => { selected = next; Update(); };
         void Press(Button b) { Click(b); Layout(); }
         T Dialog<T>(string name) where T : FrameworkElement =>
@@ -86,26 +85,31 @@ internal static class MatrixPickerChecks
         if (copies.Length != 4 || copies.Count(c => c.Skills.Length == 0) != 2 || copies.Any(c => c.Compare) ||
             !BenchmarkChoice.ForLibrary(copies).SequenceEqual(selected))
             throw new Exception("La comparación debe conservarse al cambiar de biblioteca a proyecto y volver.");
-        limit = 2;
         var medium = Option(low.Model, "medium");
-        options = [.. options, medium];
+        var extras = Enumerable.Range(1, 9).Select(i => Option($"extra-{i}", "high")).ToArray();
+        options = [.. options, medium, .. extras];
         Update();
-        if (Level(medium).IsEnabled || !AutomationProperties.GetHelpText(Level(medium)).Contains("2 configuraciones") ||
-            !models.SkillsButton.IsEnabled || models.AddButton.IsEnabled)
-            throw new Exception("El límite bloquea nuevos niveles, pero deja editar las skills.");
+        Press(models.AddButton);
+        foreach (var extra in extras) Select(extra.Model);
+        Apply();
+        if (!selected.Select(c => c.Option).SequenceEqual([low, high, .. extras]) ||
+            !models.SkillsButton.IsEnabled || !models.AddButton.IsEnabled || !Level(medium).IsEnabled)
+            throw new Exception("Agregar nueve modelos debe conservar las variantes y permitir seguir agregando niveles y modelos.");
+        Toggle(Level(medium));
+        if (selected.Length != 12 || selected.Any(c => !c.Compare || !c.Skills.SequenceEqual([skill.FilePath])) ||
+            models.Cards.Sum(c => c.Count) != 24)
+            throw new Exception("Todos los niveles deben heredar la comparación con y sin skills.");
 
         selected = copies;
-        limit = 1;
         Update();
         Toggle(Level(high));
         if (selected.Length != 2 || selected.Any(c => c.Option != low))
-            throw new Exception("Una selección importada debe poder reducirse aun si sigue superando el límite.");
-        controller.Update(options, selected, 3, locked: true);
+            throw new Exception("Desmarcar un esfuerzo importado debe conservar las dos variantes del otro.");
+        controller.Update(options, selected, locked: true);
         if (models.SkillsButton.IsEnabled || models.AddButton.IsEnabled || Level(low).IsEnabled)
             throw new Exception("El bloqueo de las tarjetas dejó acciones activas.");
 
         selected = [new(low, [skill.FilePath]), new(high, ["otra/SKILL.md"])];
-        limit = 3;
         Update();
         Press(models.AddButton);
         Select("gpt-b");
@@ -127,14 +131,13 @@ internal static class MatrixPickerChecks
         Apply();
         if (selected is not [{ Compare: false, Skills.Length: 0 }])
             throw new Exception("Al empezar de nuevo no pueden reaparecer skills ni comparaciones del último modelo eliminado.");
-        limit = 6;
         selected = [new(high, [skill.FilePath]), new(low, [skill.FilePath]), new(medium, [skill.FilePath]),
             new(gemini, [skill.FilePath]), new(claude, [skill.FilePath])];
         Update();
         Press(models.SkillsButton);
         Select("CompareCheck");
         if (!Dialog<Button>("ApplyButton").IsEnabled)
-            throw new Exception("El límite de copias de un proyecto no aplica a las comparaciones de Biblioteca.");
+            throw new Exception("La Biblioteca debe permitir comparar todos los modelos con y sin skills.");
         Apply();
         if (selected.Length != 5 || selected.Any(c => !c.Compare) || models.Cards.Sum(c => c.Count) != 10)
             throw new Exception("Se recortaron las corridas con y sin skills en Biblioteca.");

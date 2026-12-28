@@ -164,7 +164,8 @@ internal sealed record BenchmarkRun(
 internal sealed record BenchmarkTrial(int Slot, int Round, int Rounds, bool ComparesSkills,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SuiteId = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? SkillNames = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? SuiteSize = null);
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? SuiteSize = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Parallelism = null);
 
 internal sealed record BenchmarkEvaluation(
     string Method,
@@ -275,6 +276,8 @@ internal sealed record BenchmarkRollover(DateTimeOffset PreviousReset, DateTimeO
 // Account balances are only useful for an isolated interval. The detailed export removes them.
 internal sealed record BenchmarkBalance(double Before, double After);
 
+internal sealed record BenchmarkSharedQuota(string GroupId, int Count = 0, double? Total = null);
+
 internal sealed record BenchmarkReading(
     string Status,
     double? Drop,
@@ -285,6 +288,8 @@ internal sealed record BenchmarkReading(
     internal static BenchmarkReading Unavailable { get; } = new("unavailable", null, null, null, null);
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public BenchmarkBalance? Available { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public BenchmarkSharedQuota? Shared { get; init; }
 
     internal BenchmarkReading WithUsage(double? start, double? end) =>
         Status is "observed" or "partial" && Drop is { } drop && Rollover is null &&

@@ -75,9 +75,15 @@ internal sealed partial class LabEditorController
         var sheet = new LabProjectSheet(view.LoadButton, "IconOpenHistoryGeo", "Borradores",
             "Elegí uno para reemplazar la prueba en edición y cargar las reglas actuales de su carpeta.", list);
         var icon = (Geometry)view.FindResource("IconTaskGeo");
-        list.Entries.ItemsSource = saved.Select(spec => new LabSavedEntry(spec.Name, spec.Source,
-            $"{BenchmarkGuideSummary.RunsLabel(spec.Candidates.Length)} · {(spec.Timeout == 0 ? "Ilimitado" : $"{spec.Timeout:N0} s por ejecución")}",
-            icon, () => { sheet.Close(); Edit(spec, fromDraft: true); })).ToArray();
+        list.Entries.ItemsSource = saved.Select(spec =>
+        {
+            var runs = BenchmarkGuideSummary.RunsLabel(spec.AttemptCount);
+            if (spec.Rounds > 1) runs += $" en {spec.Rounds} rondas";
+            runs += $" · {BenchmarkExecutionPicker.Summary(spec.Parallelism, spec.Candidates.Length)}";
+            var timeout = spec.Timeout == 0 ? "Ilimitado" : $"{spec.Timeout:N0} s por ejecución";
+            return new LabSavedEntry(spec.Name, spec.Source, $"{runs} · {timeout}", icon,
+                () => { sheet.Close(); Edit(spec, fromDraft: true); });
+        }).ToArray();
         sheet.ConfirmButton.Visibility = Visibility.Collapsed;
         sheet.AddAction("Nueva prueba", () =>
         {
@@ -97,6 +103,8 @@ internal sealed partial class LabEditorController
         category = "";
         criteria = [];
         view.Blind.IsChecked = false;
+        view.ExecutionPicker.Parallelism = 1;
+        view.RoundsInput.Text = "1";
         view.LegacyNotice.Visibility = Visibility.Collapsed;
         view.TimeoutBox.Text = "0";
         view.Prompt.Text = prompt.Trim();

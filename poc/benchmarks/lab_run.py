@@ -22,6 +22,8 @@ from .lab_packages import stage_packages, install_packages
 from .lab_measurements import check_result, performance_result
 from .lab_inspection import inspect_tree
 
+_MAX_SLOT_NUMBER = 2_147_483_647
+
 
 def disjoint(left, right):
     left, right = left.resolve(), right.resolve()
@@ -75,9 +77,12 @@ def _info(folder, base=None):
 
 
 def _slot(name):
-    if not re.fullmatch("[A-H]", name):
-        raise ValueError("Propuesta desconocida.")
-    return name
+    if isinstance(name, str):
+        if re.fullmatch("[A-Z]", name):
+            return name
+        if re.fullmatch("[1-9][0-9]{1,9}", name) and 27 <= int(name) <= _MAX_SLOT_NUMBER:
+            return name
+    raise ValueError("Propuesta desconocida.")
 
 
 @contextmanager
@@ -140,7 +145,7 @@ def export(folder, slot, dest, patch, branch=False):
 
 def export_copies(folder, slots, dest):
     """Write the immutable deliveries to fresh, editable folders named by slot."""
-    if not isinstance(slots, list) or not 1 <= len(slots) <= 8 or any(not isinstance(s, str) for s in slots):
+    if not isinstance(slots, list) or not slots or any(not isinstance(s, str) for s in slots):
         raise ValueError("Elegí las propuestas para guardar.")
     names = sorted(_slot(s) for s in slots)
     if len(set(names)) != len(names):
@@ -332,9 +337,15 @@ def prepare(folder, spec, binaries, *, message=None):
     timeout = spec["timeout"]
     if type(timeout) is not int or not (timeout == 0 or 30 <= timeout <= 7200):
         raise ValueError("Elegí Ilimitado o un tiempo entre 30 y 7200 segundos por modelo.")
-    if not (1 <= len(spec["candidates"]) <= 8 and
+    if not (1 <= len(spec["candidates"]) and
             1 <= spec.get("port", 3000) <= 65535 and spec["prompt"].strip()):
         raise ValueError("Revisá los competidores, la consigna, el puerto y el tiempo.")
+    rounds = spec.get("rounds", 1)
+    if type(rounds) is not int or not 1 <= rounds * len(spec["candidates"]) <= _MAX_SLOT_NUMBER:
+        raise ValueError("Revisá la cantidad de rondas y el total de copias.")
+    parallelism = spec.get("parallelism", 1)
+    if type(parallelism) is not int or not 0 <= parallelism <= _MAX_SLOT_NUMBER:
+        raise ValueError("Revisá la cantidad de ejecuciones simultáneas.")
     has_rules = bool(spec.get("commonRules") or spec.get("projectRules"))
     if message is None and not has_rules:
         message = spec["prompt"]  # Requests from older versions have no rules.

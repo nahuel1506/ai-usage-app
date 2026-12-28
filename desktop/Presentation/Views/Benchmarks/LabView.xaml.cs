@@ -41,6 +41,12 @@ public partial class LabView : UserControl
         var compact = width < 505;
         var side = BenchmarkPreparationLayout.SideMargin(width);
         Preparation.Margin = new Thickness(side, 4, side, 14);
+        var alongside = width >= 850;
+        Grid.SetColumnSpan(ExecutionPicker, alongside ? 1 : 2);
+        Grid.SetRow(RoundsPanel, alongside ? 0 : 1);
+        Grid.SetColumn(RoundsPanel, alongside ? 1 : 0);
+        Grid.SetColumnSpan(RoundsPanel, alongside ? 1 : 2);
+        RoundsPanel.Margin = new Thickness(alongside ? 20 : 0, 6, 0, 0);
         Footer.Padding = new Thickness(side, 10, side, 14);
         Grid.SetRow(DraftActions, compact ? 1 : 0);
         DraftActions.HorizontalAlignment = compact ? HorizontalAlignment.Left : HorizontalAlignment.Right;

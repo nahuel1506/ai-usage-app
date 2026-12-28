@@ -1,0 +1,20 @@
+<UserControl x:Class="QuotaLab.Presentation.Views.Benchmarks.BenchmarkQuotaNotice"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:QuotaLab.Presentation.Shared"
+             Visibility="Collapsed" Margin="0,0,0,10">
+    <StackPanel>
+        <DockPanel>
+            <Button x:Name="Toggle" DockPanel.Dock="Right" Style="{StaticResource ReadingLink}"
+                    ContentTemplate="{StaticResource ActionCaption}" local:Ui.HeaderIcon="{StaticResource IconTrendGeo}"
+                    Click="ToggleEstimates"/>
+            <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconPieGeo}"
+                      Fill="{DynamicResource AccentPrimary}" Margin="0,0,8,0"/>
+                <TextBlock Text="Cuota de la cuenta" FontSize="15" FontWeight="SemiBold"/>
+            </StackPanel>
+        </DockPanel>
+        <TextBlock x:Name="Hint" Style="{StaticResource Meta}" Margin="0,4,0,0"
+                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+    </StackPanel>
+</UserControl>
