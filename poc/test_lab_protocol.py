@@ -79,6 +79,20 @@ class LaboratoryProtocol(unittest.TestCase):
                 solve(Mock(), "task", 10, answer, lambda _: None, **options)
             answer.assert_not_called()
 
+    def test_unlimited_model_can_finish_after_two_hours_but_steps_and_commands_stay_bounded(self):
+        box = Mock()
+        box.run.return_value = 0, ""
+        answer = Mock(return_value=({"command":"echo ok","done":True,"report":"Done"}, 17))
+        with patch("benchmarks.lab_agent.time.monotonic", side_effect=[0, 1, 8000, 8001, 8002]):
+            result = solve(box, "task", 0, answer, lambda _: None, max_steps=1)
+        self.assertIsNone(answer.call_args.args[1])
+        self.assertEqual(result["tokens"], 17)
+        self.assertEqual(box.run.call_args.kwargs["timeout"], 150)
+        answer.return_value = ({"command":"ls","done":False,"report":""}, 2)
+        with self.assertRaisesRegex(TimeoutError, "2 pasos"):
+            solve(box, "task", 0, answer, lambda _: None, max_steps=2)
+        self.assertEqual(answer.call_count, 3)
+
     def test_step_count_and_overall_deadline_include_the_final_action(self):
         box = Mock()
         box.run.return_value = 0, ""
@@ -96,6 +110,10 @@ class LaboratoryProtocol(unittest.TestCase):
         def reply(args, cwd, env, data="", timeout=20):
             if "agents" in args:
                 return [AGENT_NAME]
+            if limit is None:
+                self.assertIsNone(timeout)
+                if "--agent" in args:
+                    self.assertEqual(args[args.index("--print-timeout")+1], "0s")
             if "--output-schema" in args:
                 self.assertIn("--ephemeral", args)
                 self.assertIn("web_search=disabled", args)
@@ -129,9 +147,10 @@ class LaboratoryProtocol(unittest.TestCase):
         with patch("benchmarks.lab_agent._call", side_effect=reply), \
                 patch("benchmarks.lab_agent.detect_codex_windows_sandbox", return_value="unelevated"):
             for name in ("Codex", "Claude", "Antigravity"):
-                with self.subTest(provider=name):
-                    self.assertEqual(provider_answer(dict(provider=name, model="test"), sys.executable,
-                                                     "review", 30), (action, 3))
+                for limit in (30, None):
+                    with self.subTest(provider=name, limit=limit):
+                        self.assertEqual(provider_answer(dict(provider=name, model="test"), sys.executable,
+                                                         "review", limit), (action, 3))
 
     @unittest.skipUnless(os.environ.get("QUOTALAB_TEST_DOCKER"), "requiere Docker local")
     def test_one_turn_in_an_offline_box_preserves_shell_failures(self):

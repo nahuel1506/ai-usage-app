@@ -38,7 +38,9 @@ def run_codex_native(
     audit_warnings: list[str] | None = None,
     unexpected_skills: list[str] | None = None,
     should_pause=None,
+    isolated_lab: bool = False,
     final_text_out: list[str] | None = None,
+    conversation=None,
 ) -> tuple[int, dict, str]:
     app_cfg = load_app_config()
     bm_cfg = app_cfg["benchmarks"]
@@ -88,7 +90,7 @@ def run_codex_native(
         cmd.extend(["-c", f"model_reasoning_effort={effort}"])
     cmd.append("-")
 
-    env = native_agent_env(bm_cfg, cache_dir, python_bin=python_bin, node_bin=node_bin)
+    env = native_agent_env(bm_cfg, cache_dir, python_bin=python_bin, node_bin=node_bin, isolated_lab=isolated_lab)
     env[codex_home_var] = str(real_codex_home)
 
     cli_version = cli_version_hint or probe_cli_version([binary, "--version"], timeout_sec=cli_ver_timeout)
@@ -97,6 +99,7 @@ def run_codex_native(
     stream = NativeStream(
         work_dir, skills_loaded, integrity_violations=integrity_violations,
         audit_warnings=audit_warnings, unexpected_skills=unexpected_skills,
+        conversation=conversation if isolated_lab else None,
     )
     usage = CodexUsage()
     seen_items: set[str] = set()
@@ -116,8 +119,10 @@ def run_codex_native(
             started = ev_type == "item.started"
             if itype in {"command_execution", "file_change", "mcp_tool_call"}:
                 # A completion can be the only event for a step.
-                if started or not item_id or item_id not in seen_items:
+                if not item_id or item_id not in seen_items:
                     step_num += 1
+                    stream.publish("tool", {"command_execution": "Terminal", "file_change": "Edición de archivos",
+                                            "mcp_tool_call": "Herramienta MCP"}[itype])
                     if item_id:
                         seen_items.add(item_id)
             if itype == "command_execution":
@@ -140,7 +145,8 @@ def run_codex_native(
             elif not started and itype == "agent_message":
                 full_text = str(item.get("text") or "").strip()
                 if full_text:
-                    if final_text_out is not None:
+                    stream.reply(full_text)
+                    if final_text_out is not None and not isolated_lab:
                         final_text_out.append(full_text)
                     log_line(f"[CODEX] {full_text.splitlines()[0][:140]}")
         else:
@@ -153,8 +159,10 @@ def run_codex_native(
 
     rc = stream.run(
         "Codex", cmd, env=env, timeout_sec=timeout_sec,
-        on_event=on_event, should_pause=should_pause, stdin_text=prompt,
+        on_event=on_event, should_pause=should_pause, stdin_text=prompt, preserve_newlines=isolated_lab,
     )
+    if isolated_lab and final_text_out is not None and stream.last_reply:
+        final_text_out.append(stream.last_reply)
 
     summary = usage.summary(
         min_calls=step_num, cli_version=cli_version, mode="Agéntico",

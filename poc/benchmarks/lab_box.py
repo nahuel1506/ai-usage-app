@@ -21,6 +21,7 @@ DOCKER = os.environ.get("QUOTALAB_LAB_DOCKER") or "docker"
 MAX_TREE = 256 * 1024 * 1024
 MAX_FILES = 30000
 MAX_LOG = 64000
+LEASE_SECONDS = 600
 HIDDEN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 on_container = None
 ENV = {k: v for k, v in os.environ.items() if not k.upper().startswith(("DOCKER_", "COMPOSE_"))}
@@ -46,7 +47,7 @@ def capture_process(args, data, timeout, limit, *, env, cwd=None, stop=None):
         if stop is None:
             proc.wait(timeout=timeout)
         else:
-            deadline = time.monotonic() + timeout
+            deadline = time.monotonic() + timeout if timeout is not None else float("inf")
             while proc.poll() is None:
                 remaining = deadline - time.monotonic()
                 if remaining <= 0 or stop.is_set():
@@ -114,6 +115,16 @@ def image_id(name):
 
 
 def docker_args(image, name, lifetime):
+    # A detached, unlimited run still has to disappear if the worker dies.
+    # Docker's --init forwards SIGUSR1 to the guard, which renews its alarm.
+    if lifetime is None:
+        guard = ("import signal\n"
+                 f"signal.signal(signal.SIGUSR1, lambda *_: signal.alarm({LEASE_SECONDS}))\n"
+                 f"signal.alarm({LEASE_SECONDS})\n"
+                 "while True: signal.pause()")
+        wait = f"python3 -I -c '{guard}'"
+    else:
+        wait = f"sleep {int(lifetime)}"
     return ["run", "-d", "--rm", "--init", "--pull=never", "--name", name, "--label", "quotalab.laboratory=1",
             "--network=none", "--ipc=private", "--cap-drop=ALL", "--security-opt=no-new-privileges",
             "--read-only", "--user=1000:1000", "--pids-limit=256", "--memory=3g", "--cpus=2",
@@ -121,7 +132,7 @@ def docker_args(image, name, lifetime):
             "--tmpfs=/tmp:rw,exec,nosuid,nodev,size=1g,mode=1777", "--env=HOME=/tmp/home",
             "--env=CI=1", "--env=HTTP_PROXY=", "--env=HTTPS_PROXY=", "--env=ALL_PROXY=",
             "--env=http_proxy=", "--env=https_proxy=", "--env=all_proxy=", "--workdir=/lab",
-            "--entrypoint=/bin/sh", image, "-c", f"mkdir -p /tmp/home && exec sleep {int(lifetime)}"]
+            "--entrypoint=/bin/sh", image, "-c", f"mkdir -p /tmp/home && exec {wait}"]
 
 
 def safe_output(name):
@@ -147,8 +158,16 @@ class Box:
             raise ValueError("Falta identificar la imagen verificada.")
         self.name = "ql-lab-" + uuid.uuid4().hex
         self.image, self.lifetime = image, lifetime
+        self._closed = threading.Event()
         self.created = False
         self.review = False
+
+    def _renew_lease(self):
+        while not self._closed.wait(LEASE_SECONDS / 5):
+            try:
+                invoke(["kill", "--signal=SIGUSR1", self.name], timeout=12)
+            except (OSError, TimeoutError):
+                continue  # Retry next interval if the local engine was briefly unavailable.
 
     def __enter__(self):
         try:
@@ -168,18 +187,21 @@ class Box:
             except RuntimeError as exc:
                 raise RuntimeError("La imagen necesita python3 con su biblioteca estándar y tar. "
                                    "Elegí una imagen Linux que los incluya.") from exc
+            if self.lifetime is None:
+                threading.Thread(target=self._renew_lease, daemon=True).start()
             return self
         except BaseException:
             self.close()
             raise
 
     def close(self):
+        self._closed.set()
         if self.created:
             self.created = False
             try:
                 invoke(["rm", "-f", self.name], timeout=12)
             except (OSError, TimeoutError):
-                pass  # bounded sleep on PID 1 and --rm are the crash fallback
+                pass  # The container expires on its own with --rm.
 
     def __exit__(self, *args):
         self.close()

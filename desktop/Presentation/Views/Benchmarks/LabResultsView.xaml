@@ -101,6 +101,10 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
+                        <Button x:Name="TerminalButton" Click="OpenTerminal" Content="Abrir terminal en esta copia"
+                                Style="{StaticResource TextAction}" HorizontalAlignment="Left" Margin="0,6,0,0"
+                                Visibility="{Binding CanOpenFolder, Converter={StaticResource ShowIf}}"
+                                local:Ui.HeaderIcon="{StaticResource IconPromptGeo}" ContentTemplate="{StaticResource ActionCaption}"/>
                         <DockPanel Margin="0,7,0,2" Visibility="{Binding ShowsFiles, Converter={StaticResource ShowIf}}">
                             <Button x:Name="PageButton" Content="{Binding PageCaption}" Style="{StaticResource TextAction}" Click="OpenPage"
                                     DockPanel.Dock="Right" Padding="6,3" Visibility="{Binding HasPage, Converter={StaticResource ShowIf}}"
@@ -136,8 +140,11 @@
                 <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                     <StackPanel>
                         <TextBlock Text="{Binding Project}" FontWeight="SemiBold" Margin="0,8,8,4" TextTrimming="CharacterEllipsis"/>
-                        <TextBlock Text="{Binding Prompt}" TextWrapping="Wrap" TextTrimming="CharacterEllipsis" MaxHeight="64"
-                                   Style="{StaticResource Meta}" Margin="0,0,8,14"/>
+                        <Expander Header="Consigna y reglas" Margin="0,0,8,10">
+                            <TextBox Text="{Binding Prompt, Mode=OneWay}" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="150"
+                                     Style="{x:Null}" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource TextPrimary}"
+                                     VerticalScrollBarVisibility="Auto" Padding="0,6,0,0"/>
+                        </Expander>
                         <ItemsControl Grid.IsSharedSizeScope="True" ItemsSource="{Binding Entries}" Tag="1" AlternationCount="2"
                                       ItemTemplate="{StaticResource ProposalSummary}" SizeChanged="FitCopies">
                             <ItemsControl.Style>
@@ -229,6 +236,28 @@
                         </WrapPanel>
                         <TextBlock Text="{Binding ChecksTitle}" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,3,0,0"
                                    Visibility="{Binding HasChecks, Converter={StaticResource ShowIf}}"/>
+                        <WrapPanel>
+                            <Button x:Name="OpenCopyFolder" Click="OpenFolder" Content="Abrir carpeta" Style="{StaticResource OverviewLink}"
+                                    Visibility="{Binding CanOpenFolder, Converter={StaticResource ShowIf}}" AutomationProperties.Name="{Binding FolderCaption}"
+                                    local:Ui.HeaderIcon="{StaticResource IconFolderGeo}" ContentTemplate="{StaticResource ActionCaption}" Margin="0,3,15,0"/>
+                            <Button x:Name="ShowConversation" Click="OpenConversation" Content="Conversación"
+                                    Visibility="{Binding HasConversation, Converter={StaticResource ShowIf}}" Tag="{Binding Conversation}"
+                                    CommandParameter="{Binding ModelCaption}" AutomationProperties.Name="{Binding Name, StringFormat=Conversación de {0}}"
+                                    ContentTemplate="{StaticResource ActionCaption}" Margin="0,3,0,0">
+                                <Button.Style>
+                                    <Style TargetType="Button" BasedOn="{StaticResource OverviewLink}">
+                                        <Setter Property="local:Ui.HeaderIcon" Value="{StaticResource IconChatGeo}"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding HasWarnings}" Value="True">
+                                                <Setter Property="Foreground" Value="{DynamicResource AccentAmber}"/>
+                                                <Setter Property="local:Ui.HeaderIcon" Value="{StaticResource IconInfoGeo}"/>
+                                                <Setter Property="AutomationProperties.HelpText" Value="Hay avisos en la conversación"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </Button.Style>
+                            </Button>
+                        </WrapPanel>
                     </StackPanel>
                 </DockPanel>
             </Border>
@@ -503,7 +532,7 @@
 
                     <TabControl Style="{StaticResource ChatTabs}" x:Name="DetailTabs">
                         <TabItem x:Name="ChangesTab" Header="Archivos modificados" local:Ui.HeaderIcon="{StaticResource IconCompareGeo}">
-                            <DockPanel x:Name="FileWorkspace" SizeChanged="FitWorkspace">
+                            <DockPanel SizeChanged="FitWorkspace">
                                 <StackPanel x:Name="ReviewRail" DockPanel.Dock="Right" Width="240" Margin="18,0,0,0">
                                 <TextBlock Text="Copias" Style="{StaticResource CardTitle}" Margin="0,0,0,8"/>
                                 <bm:LabChoiceList x:Name="FileProposalPicker" Style="{StaticResource InlineChoices}" DisplayMemberPath="Name"
@@ -575,12 +604,12 @@
                     </StackPanel>
                 </Expander>
             </StackPanel>
-            <Expander Template="{StaticResource ReviewPane}" x:Name="PromptDetails" Header="Consigna" Margin="0,3,0,10">
+            <Expander Template="{StaticResource ReviewPane}" x:Name="PromptDetails" Header="Mensaje completo" Margin="0,3,0,10">
                 <StackPanel Margin="0,6,0,0">
                     <TextBlock x:Name="Revision" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,0,0,5"/>
                     <TextBox x:Name="Prompt" IsReadOnly="True" TextWrapping="Wrap" MaxHeight="220" VerticalScrollBarVisibility="Auto"
                              Style="{x:Null}" BorderThickness="0" Background="Transparent" Foreground="{DynamicResource TextPrimary}"
-                             FontSize="13" Padding="0" AutomationProperties.Name="Consigna compartida"/>
+                             FontSize="13" Padding="0" AutomationProperties.Name="Mensaje compartido con los modelos"/>
                 </StackPanel>
             </Expander>
             <DockPanel x:Name="Footer" Margin="0,12,0,0">

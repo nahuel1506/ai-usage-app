@@ -72,6 +72,7 @@ public partial class LabResultsView : UserControl
     internal event RoutedEventHandler? ChooseRequested;
     internal event RoutedEventHandler? PageRequested;
     internal event RoutedEventHandler? FolderRequested;
+    internal event RoutedEventHandler? TerminalRequested;
     internal event RoutedEventHandler? ChangesRequested;
     internal event RoutedEventHandler? ExportRequested;
     internal event RoutedEventHandler? SaveCopiesRequested;
@@ -86,6 +87,19 @@ public partial class LabResultsView : UserControl
     private void ContinueFrom(object sender, RoutedEventArgs e) => ContinueRequested?.Invoke(sender, e);
     private ActivityDialogLayer? copiesLayer;
     private FrameworkElement? copiesDialog;
+
+    private void OpenConversation(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button { Tag: LabConversationEntry[] messages, CommandParameter: string title } anchor ||
+            messages.Length == 0 || !Proposals.Items.Contains(anchor.DataContext)) return;
+        var dialog = new LabConversationView();
+        dialog.ShowSaved(title, Prompt.Text, messages);
+        dialog.Dismiss.Click += CloseComparison;
+        copiesLayer = ActivityDialogLayer.For(anchor);
+        copiesDialog = dialog;
+        dialog.Unloaded += CopiesClosed;
+        copiesLayer.Open(anchor, $"Conversación de {title}", 790, dialog, height: 680);
+    }
 
     private void ShowCopies(object sender, RoutedEventArgs e)
     {
@@ -138,6 +152,7 @@ public partial class LabResultsView : UserControl
     private void SaveFromComparison(object sender, RoutedEventArgs e) => DispatchCopyAction(SaveCopiesRequested, sender, e);
     private void OpenPage(object sender, RoutedEventArgs e) => DispatchCopyAction(PageRequested, sender, e);
     private void OpenFolder(object sender, RoutedEventArgs e) => DispatchCopyAction(FolderRequested, sender, e);
+    private void OpenTerminal(object sender, RoutedEventArgs e) => DispatchCopyAction(TerminalRequested, sender, e);
     private void OpenChanges(object sender, RoutedEventArgs e) => DispatchCopyAction(ChangesRequested, sender, e);
     private void Export(object sender, RoutedEventArgs e) => ExportRequested?.Invoke(sender, e);
 }

@@ -416,6 +416,26 @@
     <Style x:Key="MutedReadingLink" TargetType="Button" BasedOn="{StaticResource ReadingLink}">
         <Setter Property="Foreground" Value="{DynamicResource TextMuted}"/>
     </Style>
+    <Style x:Key="BenchmarkLink" BasedOn="{StaticResource ReadingLink}" TargetType="Button">
+        <Setter Property="Foreground" Value="{DynamicResource AccentPrimary}"/>
+        <Setter Property="FontSize" Value="13"/>
+        <Setter Property="MinHeight" Value="30"/>
+        <Setter Property="ContentTemplate" Value="{StaticResource ActionCaption}"/>
+    </Style>
+    <Style x:Key="BenchmarkTick" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource BorderSubtle}"/>
+        <Setter Property="Height" Value="16"/>
+        <Setter Property="Width" Value="1"/>
+        <Setter Property="Margin" Value="14,0"/>
+    </Style>
+    <Style x:Key="BenchmarkGlyph" TargetType="Path" BasedOn="{StaticResource MetadataGlyph}">
+        <Setter Property="Width" Value="15"/>
+        <Setter Property="Height" Value="15"/>
+        <Setter Property="Stroke" Value="{DynamicResource AccentPrimary}"/>
+        <Setter Property="Margin" Value="0,0,6,0"/>
+        <Setter Property="VerticalAlignment" Value="Center"/>
+    </Style>
+
     <Style x:Key="WorkspaceLink" TargetType="Button" BasedOn="{StaticResource MutedReadingLink}">
         <Setter Property="ContentTemplate" Value="{StaticResource ActionCaption}"/>
         <Setter Property="Padding" Value="0,4"/>
@@ -800,7 +820,7 @@
                                       IsChecked="{Binding IsDropDownOpen, Mode=TwoWay, RelativeSource={RelativeSource TemplatedParent}}">
                             <ToggleButton.Template>
                                 <ControlTemplate TargetType="ToggleButton">
-                                    <Border x:Name="ComboBorder" Background="{DynamicResource InputBg}"
+                                    <Border x:Name="ComboBorder" Background="{Binding Background, RelativeSource={RelativeSource AncestorType=ComboBox}}"
                                             BorderBrush="{Binding BorderBrush, RelativeSource={RelativeSource AncestorType=ComboBox}}" BorderThickness="1" CornerRadius="8">
                                         <Grid>
                                             <Grid.ColumnDefinitions>

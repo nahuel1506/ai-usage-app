@@ -1,125 +1,91 @@
+using System.Collections.ObjectModel;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
 
 namespace QuotaLab.Presentation.Views.Benchmarks;
 
-internal sealed record BenchmarkChoice(VersusOption Option, string[] Skills, bool Compare = false);
-
 public partial class BenchmarkConfigurations : UserControl
 {
-    private readonly BenchmarkSkillsPanel skills = new();
-    private BenchmarkChoice[] choices = [];
-    private VersusOption[] available = [];
-    private string[]? commonSkills = [];
-    private bool project;
-    private int maximum;
+    internal ObservableCollection<LabModelCard> Cards { get; } = [];
+    internal Dictionary<ProviderKind, QuotaSample?> Samples { get; } = [];
 
-    // Both hosts place this control below the task or project on the right.
-    public FrameworkElement SkillsPanel => skills;
-    internal Button ChooseSkills => skills.ChooseSkills;
-    internal bool Comparing { get; private set; }
-    internal event Action<BenchmarkChoice[]>? Changed;
-    internal Func<string[], bool, bool, (string[] Paths, bool Compare)?>? PickSkills { get; set; }
+    internal event Action<Button, LabModelCard?>? PickModels;
+    internal event Action<Button, LabModelCard?>? PickSkills;
+    internal event Action<LabModelCard>? RemoveModel;
+    internal event Action<LabModelLevel, bool>? ToggleLevel;
 
     public BenchmarkConfigurations()
     {
         InitializeComponent();
-        IsEnabledChanged += (_, _) => UpdateSkills();
-        ChooseSkills.Click += EditSkills;
+        CandidatesPanel.ItemsSource = Cards;
+        CandidatesPanel.AddHandler(ButtonBase.ClickEvent, new RoutedEventHandler(OnCardClick));
+        CandidatesPanel.AddHandler(ToggleButton.CheckedEvent, new RoutedEventHandler(OnLevelChanged));
+        CandidatesPanel.AddHandler(ToggleButton.UncheckedEvent, new RoutedEventHandler(OnLevelChanged));
+        AddButton.Click += (_, _) => PickModels?.Invoke(AddButton, null);
+        SkillsButton.Click += (_, _) => PickSkills?.Invoke(SkillsButton, null);
     }
 
-    internal void Update(VersusOption[] options, BenchmarkChoice[] selected, int limit, bool copies, bool locked)
+    internal void SetQuota(QuotaSample? sample, ProviderKind provider)
     {
-        choices = selected;
-        maximum = limit;
-        project = copies;
-        IsEnabled = !locked;
-        if (!available.SequenceEqual(options))
+        if (sample?.Provider != provider) sample = null;
+        Samples[provider] = sample;
+        foreach (var card in Cards.Where(c => c.Model.Kind == provider)) card.SetQuota(sample);
+    }
+
+    internal void RefreshCards(SkillOption[] skills, int remaining, string limitHint, bool compareInOneSlot = false)
+    {
+        foreach (var card in Cards)
         {
-            available = options;
-            BuildModels();
+            card.Refresh(skills, remaining, limitHint, compareInOneSlot);
+            card.SetQuota(card.Model.Kind is { } provider ? Samples.GetValueOrDefault(provider) : null);
         }
-        Refresh();
     }
 
-    // Library comparisons occupy one slot. A project needs a separate copy for each variant.
-    internal static BenchmarkChoice[] ForProject(BenchmarkChoice[] entries)
+    internal void RefreshActions(LabModelChoice[] catalog, int remaining, int sharedSkills, bool editable)
     {
-        var result = new List<BenchmarkChoice>();
-        foreach (var entry in entries)
+        CandidatesPanel.IsEnabled = SkillsButton.IsEnabled = editable;
+        SkillsButton.Content = sharedSkills == 0 ? "Skills comunes" : $"Skills comunes · {sharedSkills}";
+        AddButton.IsEnabled = editable && remaining > 0 && catalog.Any(m => !Cards.Any(c => c.Model == m));
+    }
+
+    private void OnLevelChanged(object sender, RoutedEventArgs e)
+    {
+        // Keyboard automation can change a check box without raising Click. Ignore binding updates.
+        if (e.OriginalSource is CheckBox { DataContext: LabModelLevel level, IsEnabled: true } check &&
+            level.CanToggle && check.IsChecked is bool selected && selected != level.Selected)
+            ToggleLevel?.Invoke(level, selected);
+    }
+
+    private void OnCardClick(object sender, RoutedEventArgs e)
+    {
+        if (e.OriginalSource is not Button { DataContext: LabModelCard card, IsEnabled: true } button || !Cards.Contains(card)) return;
+        switch (button.Name)
         {
-            if (entry.Compare && entry.Skills.Length > 0) result.Add(new(entry.Option, []));
-            result.Add(entry with { Compare = false });
+            case nameof(LabCandidateRow.ModelButton): PickModels?.Invoke(button, card); break;
+            case nameof(LabCandidateRow.PickSkillsButton): PickSkills?.Invoke(button, card); break;
+            case nameof(LabCandidateRow.RemoveButton): RemoveModel?.Invoke(card); break;
         }
-        return result.ToArray();
     }
 
-    internal static BenchmarkChoice[] ForLibrary(BenchmarkChoice[] entries)
+    private void FitActions(object sender, SizeChangedEventArgs e)
     {
-        var result = new List<BenchmarkChoice>();
-        foreach (var group in entries.GroupBy(c => c.Option.Key, StringComparer.OrdinalIgnoreCase))
-        {
-            if (group.Count() == 2 && !group.Any(c => c.Compare) && group.Count(c => c.Skills.Length == 0) == 1)
-                result.Add(group.Single(c => c.Skills.Length > 0) with { Compare = true });
-            else
-                result.AddRange(group);
-        }
-        return result.ToArray();
+        if (!e.WidthChanged) return;
+        var narrow = e.NewSize.Width < 600;
+        Grid.SetRow(ModelActions, narrow ? 1 : 0);
+        ModelActions.HorizontalAlignment = narrow ? HorizontalAlignment.Left : HorizontalAlignment.Right;
     }
+}
 
-    private void Refresh()
+// La cantidad de tarjetas y el ancho pueden cambiar sin que cambie la ventana.
+internal sealed class LabCardGrid : UniformGrid
+{
+    protected override Size MeasureOverride(Size availableSize)
     {
-        var normalized = ForLibrary(choices);
-        var keys = normalized.Select(c => c.Option.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var first = normalized.FirstOrDefault();
-        bool custom = normalized.Length != keys.Count;
-        if (first != null)
-        {
-            var paths = first.Skills.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            custom |= normalized.Any(c => c.Compare != first.Compare || !paths.SetEquals(c.Skills));
-        }
-        commonSkills = custom ? null : first?.Skills ?? [];
-        Comparing = !custom && first?.Compare == true;
-        RefreshLevels(keys, choices.Length + (project && Comparing ? 2 : 1) <= maximum);
-        UpdateSkills();
-    }
-
-    private void UpdateSkills() => skills.Update(commonSkills, Comparing, IsEnabled && choices.Length > 0);
-
-    private void ToggleLevel(object sender, RoutedEventArgs e)
-    {
-        if (sender is not CheckBox { Tag: VersusOption option, IsEnabled: true } level) return;
-        // Restoring a draft also raises Checked and Unchecked. Only forward user changes.
-        bool SameLevel(BenchmarkChoice c) => c.Option.Key.Equals(option.Key, StringComparison.OrdinalIgnoreCase);
-        if (level.IsChecked == choices.Any(SameLevel)) return;
-        var updated = choices.Where(c => !SameLevel(c)).ToList();
-        if (level.IsChecked == true)
-        {
-            BenchmarkChoice addition = new(option, commonSkills ?? [], Comparing);
-            if (project) updated.AddRange(ForProject([addition]));
-            else updated.Add(addition);
-        }
-        Submit(updated.ToArray());
-    }
-
-    private void EditSkills(object sender, RoutedEventArgs e)
-    {
-        if (commonSkills == null || !IsEnabled || !ChooseSkills.IsEnabled) return;
-        var distinct = choices.DistinctBy(c => c.Option.Key, StringComparer.OrdinalIgnoreCase).ToArray();
-        bool canCompare = !project || distinct.Length * 2 <= maximum;
-        if (PickSkills?.Invoke(commonSkills, Comparing, canCompare) is not { } picked) return;
-        bool compare = picked.Compare && picked.Paths.Length > 0;
-        if (compare && !canCompare) return;
-        var updated = distinct.Select(c => new BenchmarkChoice(c.Option, picked.Paths, compare)).ToArray();
-        Submit(project ? ForProject(updated) : updated);
-    }
-
-    private void Submit(BenchmarkChoice[] updated)
-    {
-        // A selection brought over from the library may need several removals to fit.
-        var previous = choices;
-        if (updated.Length <= maximum || updated.Length < previous.Length) Changed?.Invoke(updated);
-        if (ReferenceEquals(choices, previous)) Refresh(); // Restore controls if the host rejected the change.
+        var max = InternalChildren.Count == 4 ? 2 : Math.Clamp(InternalChildren.Count, 1, 3);
+        Columns = Math.Clamp((int)(availableSize.Width / 312), 1, max);
+        return base.MeasureOverride(availableSize);
     }
 }

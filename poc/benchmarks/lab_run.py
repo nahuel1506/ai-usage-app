@@ -1,4 +1,4 @@
-"""Laboratory orchestration. All user-supplied commands, even baseline tests, run only in Box."""
+"""Project working copies, archived container experiments and their exports."""
 from __future__ import annotations
 
 from contextlib import contextmanager
@@ -282,7 +282,9 @@ def _freeze(folder, spec, target):
         raise ValueError("Un informe no contiene una propuesta de código.")
     with _materialized(parent, spec["parentSlot"], previous_info) as (previous, modes):
         shutil.copytree(previous, target)
-    return {"hash":tree_hash(target, modes), "revision":"Propuesta " + spec["parentSlot"], "executables":modes}
+    manifest = _manifest(target)
+    return {"hash": _hash_manifest(manifest, modes), "files": len(manifest),
+            "revision": "Propuesta " + spec["parentSlot"], "executables": modes}
 
 
 def inspect_project(folder, spec):
@@ -294,6 +296,9 @@ def inspect_project(folder, spec):
     try:
         base = probe/"base"
         meta = _freeze(folder, spec, base)
+        if spec.get("mode") == "native":
+            # The local CLI follows the project itself. No environment or test detection is needed.
+            return dict(files=meta["files"], hash=meta["hash"], revision=meta["revision"], level="ready", warnings=[])
         return inspect_tree(base, meta, spec.get("reviewOnly", False))[0]
     finally:
         shutil.rmtree(probe)
@@ -309,7 +314,7 @@ def _validate_scope(spec):
         raise ValueError("La modalidad de sesión aislada requiere propuestas de Codex.")
     if mode == "native" and any(
             spec.get(key) for key in ("tests", "hiddenTests", "hiddenDir", "performance", "preview", "setup", "npm")):
-        raise ValueError("Las verificaciones automáticas en contenedor requieren activar Docker.")
+        raise ValueError("Volvé a guardar la prueba en Mi proyecto para usar copias locales sin comandos automáticos.")
     if type(spec.get("reviewOnly", False)) is not bool or spec.get("reviewOnly") and any(
             spec.get(key) for key in ("tests", "hiddenTests", "hiddenDir", "performance", "preview", "setup", "npm")):
         raise ValueError("La revisión de solo lectura admite informes, sin verificaciones de cambios.")
@@ -319,17 +324,23 @@ def _validate_scope(spec):
         raise ValueError("El comando se ejecuta desde /lab. Indicá la carpeta _hidden_eval o una prueba dentro de ella.")
 
 
-def prepare(folder, spec, binaries):
+def prepare(folder, spec, binaries, *, message=None):
     session_dir(folder.parent, folder.name, spec)
     native = spec.get("mode", "controlled") == "native"
     if "timeout" not in spec:
-        spec = {**spec, "timeout": 0 if native else 7200}
+        spec = {**spec, "timeout": 0}
     timeout = spec["timeout"]
-    if type(timeout) is not int or not (30 <= timeout <= 7200 or (native and timeout == 0)):
-        raise ValueError("Revisá el tiempo por modelo. Sin límite solo está disponible sin Docker.")
+    if type(timeout) is not int or not (timeout == 0 or 30 <= timeout <= 7200):
+        raise ValueError("Elegí Ilimitado o un tiempo entre 30 y 7200 segundos por modelo.")
     if not (1 <= len(spec["candidates"]) <= 8 and
             1 <= spec.get("port", 3000) <= 65535 and spec["prompt"].strip()):
         raise ValueError("Revisá los competidores, la consigna, el puerto y el tiempo.")
+    has_rules = bool(spec.get("commonRules") or spec.get("projectRules"))
+    if message is None and not has_rules:
+        message = spec["prompt"]  # Requests from older versions have no rules.
+    if (not isinstance(message, str) or not message.endswith(spec["prompt"])
+            or (message != spec["prompt"]) != has_rules or re.search(r"[\0\ud800-\udfff]", message)):
+        raise ValueError("El mensaje de la prueba está incompleto o contiene caracteres inválidos. Revisá las reglas y la consigna.")
     _validate_scope(spec)
     image = "" if native else image_id(spec["image"])
     skills = []
@@ -358,14 +369,17 @@ def prepare(folder, spec, binaries):
         meta = _freeze(folder, spec, folder/"base")
         if spec.get("inspectedHash") and spec["inspectedHash"] != meta["hash"]:
             raise ValueError("El proyecto cambió desde la inspección. Volvé a analizar la copia antes de ejecutar.")
-        _, context = inspect_tree(folder/"base", meta, spec.get("reviewOnly", False))
+        context = "" if native else inspect_tree(folder/"base", meta, spec.get("reviewOnly", False))[1]
         if spec.get("hiddenDir") and spec.get("hiddenTests"):
             hidden = snapshot(Path(spec["hiddenDir"]), folder/"hidden", True)
             if not hidden["files"]:
                 raise ValueError("La carpeta de pruebas ocultas está vacía.")
             meta["hiddenHash"] = hidden["hash"]
             meta["hiddenExecutables"] = hidden["executables"]
-        info = dict(meta, spec=spec, image=image, skills=skills, context=context)
+        # Keep the editable spec in experiment.json. All attempts consume the same frozen user message.
+        worker_spec = {k: v for k, v in spec.items() if k not in ("commonRules", "projectRules")}
+        worker_spec["prompt"] = message
+        info = dict(meta, spec=worker_spec, image=image, skills=skills, context=context)
         if native:
             info["baseline"] = {}
             _write(folder/"manifest.json", info)
@@ -425,7 +439,7 @@ def _clean_delivery(base, prepared, result, base_modes, prepared_modes, result_m
     return target, sorted(modes)
 
 
-def attempt(folder, slot, index, binary, progress, quota=lambda _:None, *, usage=None):
+def attempt(folder, slot, index, binary, progress, quota=lambda _:None, *, usage=None, conversation=None):
     info = _info(folder)
     spec = info["spec"]
     _slot(slot)
@@ -444,14 +458,15 @@ def attempt(folder, slot, index, binary, progress, quota=lambda _:None, *, usage
         if spec.get("mode", "controlled") == "native":
             from .lab_native import run_native_attempt
             metrics, modes = run_native_attempt(
-                folder, candidate, binary, info, result, progress, quota, usage=usage,
+                folder, candidate, binary, info, result, progress, quota, usage=usage, conversation=conversation,
             )
             files = tree_diff(folder/"base", result, base_executables=base_modes, executables=modes)
             _save_delta(folder, slot, result, files, modes)
             skill_text = info["skills"][index]
             skill_hash = hashlib.sha256(skill_text.encode()).hexdigest() if skill_text else ""
             return dict(slot=slot, candidate=candidate, checks=[], files=files, skillsHash=skill_hash, **metrics)
-        with Box(info["image"], spec["timeout"]+710) as box:
+        lifetime = spec["timeout"] + 710 if spec["timeout"] else None
+        with Box(info["image"], lifetime) as box:
             base_modes = info.get("executables", ())
             box.put(folder/"base", executables=base_modes)
             _setup(box, spec, folder)

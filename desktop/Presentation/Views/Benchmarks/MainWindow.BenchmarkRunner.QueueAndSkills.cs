@@ -64,25 +64,12 @@ public partial class MainWindow
         if (benchmarkSuiteRunning || slotIndex < 0 || slotIndex >= versusSlots.Count) return;
         var slot = versusSlots[slotIndex];
         var letter = VersusEngine.SlotLetters[Math.Clamp(slotIndex, 0, VersusEngine.SlotLetters.Length - 1)];
-        if (PickBenchmarkSkills($"Elegir skills para Modelo {letter}", slot.SkillPaths, versusSlots.Count > 1) is not { } result)
-            return;
-        if (result.ApplyToAll)
-        {
-            foreach (var target in versusSlots) target.SetSkills(result.Paths);
-        }
-        else slot.SetSkills(result.Paths);
-        CommitModelSelection();
-    }
-
-    private (string[] Paths, bool ApplyToAll, bool Compare)? PickBenchmarkSkills(string title,
-        IEnumerable<string> selected, bool allowAll, bool? compare = null, bool canCompare = true, int? runs = null)
-    {
         var available = AvailableBenchmarkSkills().Values.ToArray();
         var folder = benchmarkSkillsFolder;
         SkillOption[]? refreshed = null;
         SkillOption[] Refresh() => refreshed = DiscoverBenchmarkSkills(folder);
         var dialog = new SkillPickerDialog(
-            title, available, selected, allowApplyAll: allowAll,
+            $"Elegir skills para Modelo {letter}", available, slot.SkillPaths, allowApplyAll: versusSlots.Count > 1,
             onChangeFolder: () =>
             {
                 var folderDialog = new Microsoft.Win32.OpenFolderDialog
@@ -93,11 +80,11 @@ public partial class MainWindow
                 folder = folderDialog.FolderName;
                 return Refresh();
             },
-            onReload: Refresh, compare: compare, canCompare: canCompare, runs: runs)
+            onReload: Refresh)
         {
             Owner = this,
         };
-        if (dialog.ShowDialog() != true || benchmarkSuiteRunning) return null;
+        if (dialog.ShowDialog() != true || benchmarkSuiteRunning || !versusSlots.Contains(slot)) return;
         if (refreshed is not null)
         {
             benchmarkSkillsFolder = folder;
@@ -106,6 +93,12 @@ public partial class MainWindow
             renderedPickerSignatures = [];
             labEditor?.InvalidateCatalog();
         }
-        return (dialog.SelectedSkills.Select(s => s.FilePath).ToArray(), dialog.ApplyToAll, dialog.Compare);
+        var paths = dialog.SelectedSkills.Select(s => s.FilePath).ToArray();
+        if (dialog.ApplyToAll)
+        {
+            foreach (var target in versusSlots) target.SetSkills(paths);
+        }
+        else slot.SetSkills(paths);
+        CommitModelSelection();
     }
 }

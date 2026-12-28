@@ -92,12 +92,15 @@ internal static class ClaudeReadingChecks
             if (claude.FreshBalance(300, "claude", now) is not null || MiniViewData.For(claude, "claude", "Claude Code", now).Fresh)
                 throw new Exception("Un informe sin identidad de cuenta habilitó un pronóstico de saldo.");
             var earlier = now.AddMinutes(-10);
-            foreach (var source in new[] { "claude-statusline", "claude-jsonl", "claude-cache", "claude-desktop" })
+            foreach (var source in new[] { "claude-statusline", "claude-jsonl", "claude-cache", "claude-usage", "claude-desktop" })
             {
                 var desktop = source == "claude-desktop";
                 Observe(claude, earlier, source, accountComparable: !desktop);
                 var mini = MiniViewData.For(claude, "claude", "Claude Code", now);
                 var settings = AgentSourceRow.For(claude, now);
+                if (source == "claude-usage" &&
+                    (!MainWindow.DescribeSource(claude).Contains("/usage") || !window.AgentDiagnostic(claude).Contains("/usage")))
+                    throw new Exception("No se distingue la cuota consultada por la CLI de una lectura local.");
                 if (claude.LatestSample?.At != earlier || claude.FreshBalance(300, "claude", now) != null ||
                     mini.Fresh || !mini.Reading.StartsWith("Último informe · ") || mini.Short?.Available != 73 ||
                     window.SelectedOverviewBalance?.ReadingLabel.StartsWith("Último informe · ") != true ||
@@ -123,9 +126,10 @@ internal static class ClaudeReadingChecks
             claude.QuotaFailure = "claude-desktop-stale";
             if (!AgentSourceRow.For(claude, now).Message.Contains("Claude Desktop"))
                 throw new Exception("La lectura vencida de Desktop no identifica la fuente que hay que actualizar.");
-            void Failed(string reason, string expected, ProviderStatusLevel level, DateTimeOffset? lastReportAt = null)
+            void Failed(string reason, string expected, ProviderStatusLevel level, DateTimeOffset? lastReportAt = null,
+                string? usageStatus = null)
             {
-                var body = JsonSerializer.SerializeToElement(new { type = "collection-error", reason, accountScope = "demo", lastReportAt });
+                var body = JsonSerializer.SerializeToElement(new { type = "collection-error", reason, accountScope = "demo", lastReportAt, usageStatus });
                 var message = new MonitorEvent("collection-error", claude.QuotaRevision + 1, body);
                 ((Task)receive.Invoke(window, [claude, true, message])!).GetAwaiter().GetResult();
                 Program.Layout(window.TitleBar, 540, 40);
@@ -160,6 +164,41 @@ internal static class ClaudeReadingChecks
                 !settingsView.AgentInfo.Selected.Message.Contains("otra cuenta"))
                 throw new Exception("La barra no abrió el diagnóstico de la cuenta afectada.");
             var actions = settingsView.AgentInfo;
+            if (actions.FindName("AutoClaudeUsage") is not CheckBox { IsChecked: false } automatic ||
+                actions.FindName("ClaudeUsageOptions") is not FrameworkElement { Visibility: Visibility.Visible } options)
+                throw new Exception("La consulta automática de Claude debe ofrecerse desactivada.");
+            claude.Recording = false;
+            automatic.IsChecked = true;
+            automatic.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            actions.Sources.SelectedValue = ProviderKind.Codex;
+            if (options.Visibility != Visibility.Collapsed)
+                throw new Exception("Se ofreció la consulta de Claude al seleccionar otro proveedor.");
+            using (var saved = JsonDocument.Parse(File.ReadAllText(AppSettings.FilePath)))
+                if (!saved.RootElement.GetProperty("ClaudeAutoUsage").GetBoolean() || claude.Recording)
+                    throw new Exception("Activar la consulta debe guardar la preferencia y respetar la pausa.");
+            actions.Sources.SelectedValue = ProviderKind.ClaudeCode;
+            if (automatic.IsChecked != true || !window.AgentDiagnostic(claude).Contains("Automática"))
+                throw new Exception("Se perdió el estado de la consulta de cuota de Claude.");
+            if (actions.FindName("ClaudeUsageHint") is not TextBlock hint || !hint.Text.Contains("monitoreo"))
+                throw new Exception("La consulta automática no explica que quedó en pausa.");
+            claude.Recording = true;
+            Failed("claude-desktop-stale", "Iniciá sesión", ProviderStatusLevel.Warning, previous, "login");
+            if (!AgentSourceRow.For(claude, now).Message.Contains("iniciá sesión") ||
+                hint.Text.Contains("misma cuenta") || !automatic.Content.ToString()!.Contains("5 minutos"))
+                throw new Exception("El diagnóstico de inicio de sesión debe ser claro y no duplicarse.");
+            Failed("claude-statusline-required", "Esperando cuota", ProviderStatusLevel.Neutral, usageStatus: "unavailable");
+            if (!window.AgentDiagnostic(claude).Contains("5 minutos"))
+                throw new Exception("Un fallo de /usage no debe pedir que se instale statusLine.");
+            Failed("claude-desktop-stale", "Falta la CLI", ProviderStatusLevel.Warning, previous, "missing");
+            if (!AgentSourceRow.For(claude, now).Message.Contains("ejecutable"))
+                throw new Exception("Falta la indicación para ubicar la CLI.");
+            Failed("claude-account-mismatch", "Otra cuenta", ProviderStatusLevel.Warning);
+            automatic.IsChecked = false;
+            automatic.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            using (var saved = JsonDocument.Parse(File.ReadAllText(AppSettings.FilePath)))
+                if (saved.RootElement.TryGetProperty("ClaudeAutoUsage", out var setting) && setting.GetBoolean())
+                    throw new Exception("La consulta de cuota de Claude siguió habilitada.");
+            claude.Recording = true;
             if (actions.FindName("RefreshQuota") is not Button { IsEnabled: true } consult ||
                 actions.FindName("CopyDiagnostic") is not Button ||
                 consult == actions.RefreshPricing)

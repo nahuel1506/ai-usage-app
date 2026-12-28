@@ -2,6 +2,7 @@ using System.IO;
 using System.Security.Cryptography;
 using System.Text.Json;
 using QuotaLab.Core.Config;
+using QuotaLab.Core.Formatting;
 using QuotaLab.Core.Json;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
@@ -9,7 +10,7 @@ using QuotaLab.Modules.Collection;
 
 namespace QuotaLab.Modules.Benchmarks.Execution;
 
-internal sealed class LabService(BenchmarkRunHooks hooks)
+internal sealed partial class LabService(BenchmarkRunHooks hooks)
 {
     private readonly string root = Path.GetFullPath(Path.Combine(AppConfig.Current.DataDir, "laboratory"));
     private static readonly JsonSerializerOptions Json = LabWorker.Json;
@@ -21,7 +22,7 @@ internal sealed class LabService(BenchmarkRunHooks hooks)
     private string TemplatesPath => Path.Combine(root, "templates.json");
     private string RubricsPath => Path.Combine(root, "rubrics.json");
 
-    private static void Protect(string path, string source)
+    private static void Protect(string path, string source, bool allowSourceBelow = false)
     {
         if (string.IsNullOrWhiteSpace(source)) throw new InvalidDataException("Elegí la carpeta del proyecto.");
         static string Prefix(string folder)
@@ -31,12 +32,13 @@ internal sealed class LabService(BenchmarkRunHooks hooks)
         }
         var project = Prefix(source);
         var storage = Prefix(path);
-        if (storage.StartsWith(project, StringComparison.OrdinalIgnoreCase) || project.StartsWith(storage, StringComparison.OrdinalIgnoreCase))
+        if (storage.StartsWith(project, StringComparison.OrdinalIgnoreCase) ||
+            !allowSourceBelow && project.StartsWith(storage, StringComparison.OrdinalIgnoreCase))
             throw new InvalidOperationException("El proyecto y los datos del laboratorio requieren carpetas separadas.");
         // Junctions and symlinks can alias an ancestor of the data directory. Files On-Demand aren't links.
         for (var d = new DirectoryInfo(Path.TrimEndingDirectorySeparator(project)); d is not null; d = d.Parent)
             if (d.Exists && (d.Attributes & FileAttributes.ReparsePoint) != 0 && d.LinkTarget is not null)
-                throw new InvalidOperationException("El proyecto y las pruebas ocultas no pueden atravesar un enlace.");
+                throw new InvalidOperationException("La carpeta de origen no puede atravesar un enlace.");
         CheckStoragePath(path);
     }
 
@@ -49,16 +51,25 @@ internal sealed class LabService(BenchmarkRunHooks hooks)
 
     internal string DefaultCopiesBaseDir => Path.Combine(Path.GetDirectoryName(root)!, "Copias de pruebas");
 
+    internal void ValidateCopiesDirectory(string folder, string source, string hidden)
+    {
+        if (!Path.IsPathFullyQualified(folder) || File.Exists(folder))
+            throw new InvalidOperationException("Elegí una carpeta válida para las copias.");
+        Protect(root, folder);
+        // Each run creates a fresh subdirectory. A previous export may itself be the next project.
+        var isDefault = Path.TrimEndingDirectorySeparator(Path.GetFullPath(folder))
+            .Equals(DefaultCopiesBaseDir, StringComparison.OrdinalIgnoreCase);
+        if (source.Length > 0) Protect(folder, source, allowSourceBelow: isDefault);
+        if (hidden.Length > 0) Protect(folder, hidden, allowSourceBelow: isDefault);
+    }
+
     private void Check(LabSpec spec)
     {
         Protect(root, spec.Source);
         if (spec.HiddenDir.Length > 0) Protect(root, spec.HiddenDir);
-        if (!string.IsNullOrWhiteSpace(spec.CopiesDir))
-        {
-            Protect(spec.CopiesDir, spec.Source);
-            Protect(root, spec.CopiesDir);
-            if (spec.HiddenDir.Length > 0) Protect(spec.CopiesDir, spec.HiddenDir);
-        }
+        if (!spec.ReviewOnly)
+            ValidateCopiesDirectory(string.IsNullOrWhiteSpace(spec.CopiesDir) ? DefaultCopiesBaseDir : spec.CopiesDir,
+                spec.Source, spec.HiddenDir);
     }
 
     private static T Load<T>(string file) =>
@@ -92,11 +103,15 @@ internal sealed class LabService(BenchmarkRunHooks hooks)
         Write(RubricsPath, all);
     }
 
-    internal void SaveTemplate(LabSpec spec)
+    internal void SaveTemplate(LabSpec spec, string? originalName = null)
     {
         Check(spec);
         var all = Templates();
-        all.RemoveAll(x => x.Name.Equals(spec.Name, StringComparison.OrdinalIgnoreCase));
+        if (!string.IsNullOrWhiteSpace(originalName))
+            all.RemoveAll(x => x.Name.Equals(originalName, StringComparison.OrdinalIgnoreCase) &&
+                LabRules.FolderKey(x.Source).Equals(LabRules.FolderKey(spec.Source), StringComparison.OrdinalIgnoreCase));
+        if (all.Any(x => x.Name.Equals(spec.Name, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("Ya hay un borrador con ese nombre. Elegí otro en Borradores → Guardar como…");
         all.Insert(0, spec with { ParentId = "", ParentSlot = "", InspectedHash = "" });
         Directory.CreateDirectory(root);
         Write(TemplatesPath, all);
@@ -277,7 +292,7 @@ internal sealed class LabService(BenchmarkRunHooks hooks)
     internal Task<LabInspection> InspectAsync(LabSpec spec, CancellationToken token) => Task.Run(async () =>
     {
         // Nothing from the prompt, model settings, selected skills or evaluation is needed here.
-        var input = new { spec.Source, spec.Working, spec.ParentId, spec.ParentSlot, spec.ReviewOnly };
+        var input = new { spec.Source, spec.Working, spec.ParentId, spec.ParentSlot, mode = "native" };
         Protect(root, spec.Source);
         var id = Guid.NewGuid().ToString("N");
         var scratch = Path.Combine(root, "inspect-" + id);
@@ -299,17 +314,9 @@ internal sealed class LabService(BenchmarkRunHooks hooks)
         }
     }, token);
 
-    internal static Task CheckImageAsync(string image, CancellationToken token) => Task.Run(async () =>
-    {
-        using var worker = new LabWorker();
-        var reply = await worker.SendAsync(new { action = "preflight", image }, token);
-        if (reply.ValueKind != JsonValueKind.True)
-            throw new InvalidDataException("No se pudo comprobar la imagen local.");
-    }, token);
-
     internal Task<LabPreview> PreviewAsync(string id, string slot, CancellationToken token) => Task.Run(async () =>
     {
-        var worker = new LabWorker();
+        var worker = new LabWorker(legacyPreview: true);
         try
         {
             var reply = await worker.SendAsync(new { action = "preview", root, id, slot }, token, preview: true);
@@ -322,16 +329,21 @@ internal sealed class LabService(BenchmarkRunHooks hooks)
 
     internal Task<byte[]?> CaptureAsync(string id, string slot, int viewport, CancellationToken token) => Task.Run(async () =>
     {
-        using var worker = new LabWorker();
+        using var worker = new LabWorker(legacyPreview: true);
         var data = await worker.SendAsync(new { action = "capture", root, id, slot, viewport }, token);
         return data.ValueKind == JsonValueKind.Null ? null : data.GetBytesFromBase64();
     }, token);
 
-    internal Task<LabExperiment> RunAsync(LabSpec spec, IProgress<string> progress, CancellationToken token) =>
+    internal Task<LabExperiment> RunAsync(LabSpec spec, IProgress<LabRunUpdate> progress, CancellationToken token) =>
         Task.Run(() => RunCoreAsync(spec, progress, token), token);
 
-    private async Task<LabExperiment> RunCoreAsync(LabSpec spec, IProgress<string> progress, CancellationToken token)
+    internal static object PrepareRequest(string root, string id, LabSpec spec, Dictionary<string, string?> binaries) =>
+        new { action = "prepare", root, id, spec, message = spec.Message, binaries };
+
+    private async Task<LabExperiment> RunCoreAsync(LabSpec spec, IProgress<LabRunUpdate> progress, CancellationToken token)
     {
+        if (spec.Mode != "native" || spec.ReviewOnly || spec.HasLegacyCommands)
+            throw new InvalidOperationException("Abrí la prueba en Mi proyecto para crear copias locales con las opciones actuales.");
         Check(spec);
         var id = Guid.NewGuid().ToString("N");
         var binaries = new Dictionary<string, string?>();
@@ -343,15 +355,12 @@ internal sealed class LabService(BenchmarkRunHooks hooks)
             binaries[candidate.Provider] = await ProviderCli.For(provider).GetPathAsync();
         }
         token.ThrowIfCancellationRequested();
-        var isNative = string.Equals(spec.Mode, "native", StringComparison.OrdinalIgnoreCase);
-        progress.Report(isNative
-            ? "Preparando copia base inmutable del proyecto…"
-            : "Comprobando Docker y preparando la base común de las propuestas…");
+        progress.Report(new("Preparando la base común del proyecto…"));
         JsonElement prepared;
         try
         {
             using var worker = new LabWorker();
-            prepared = await worker.SendAsync(new { action = "prepare", root, id, spec, binaries }, token);
+            prepared = await worker.SendAsync(PrepareRequest(root, id, spec, binaries), token);
         }
         catch
         {
@@ -376,8 +385,12 @@ internal sealed class LabService(BenchmarkRunHooks hooks)
                 var index = order[position];
                 var candidate = spec.Candidates[index];
                 var slot = ((char)('A' + position)).ToString();
-                var label = $"Propuesta {slot} · {position + 1} de {order.Length}";
-                progress.Report(label + " · preparando el entorno");
+                var label = $"Copia {slot} · {position + 1} de {order.Length}";
+                var caption = spec.Blind ? $"Copia {slot}" : $"Copia {slot} · {Formatters.ModelLabel(candidate.Model, candidate.Effort)}";
+                var conversation = new List<LabMessage>();
+                void Update(string status, LabMessage? message = null) =>
+                    progress.Report(new($"{label} · {status}", slot, caption, spec.Blind ? null : message));
+                Update("Preparando la copia…");
                 var quota = new LabQuota(candidate, hooks, token);
                 LabUsage? usage = null;
                 LabResult result;
@@ -385,11 +398,18 @@ internal sealed class LabService(BenchmarkRunHooks hooks)
                 {
                     using var worker = new LabWorker();
                     var request = new { action = "attempt", root, id, slot, index, binary = binaries[candidate.Provider] };
-                    var data = await worker.SendAsync(request, token, new Progress<string>(s => progress.Report($"{label} · {s}")),
-                        quota.Measure, usage: sample => usage = sample);
+                    var data = await worker.SendAsync(request, token, message =>
+                    {
+                        conversation.Add(message);
+                        Update(message.Kind == "warning" ? "Aviso durante la ejecución" : "En curso", message);
+                    }, async start =>
+                    {
+                        Update(start ? "Iniciando la ejecución…" : "Revisando los archivos de la copia…");
+                        await quota.Measure(start);
+                    }, usage: sample => usage = sample);
                     result = data.Deserialize<LabResult>(Json) ?? throw new InvalidDataException("Falta la entrega.");
                 }
-                catch (Exception ex) when (!token.IsCancellationRequested || usage is not null)
+                catch (Exception ex) when (!token.IsCancellationRequested || usage is not null || conversation.Count > 0)
                 {
                     result = new LabResult
                     {
@@ -397,26 +417,26 @@ internal sealed class LabService(BenchmarkRunHooks hooks)
                         Calls = usage?.Calls, MeasuredCalls = usage?.MeasuredCalls, MeasuredTokens = usage?.MeasuredTokens,
                         DurationMs = usage?.DurationMs ?? 0
                     };
-                    if (!token.IsCancellationRequested) progress.Report(label + " · falló la ejecución");
+                    if (!token.IsCancellationRequested) Update("Falló la ejecución");
                 }
-                result = result with { Short = quota.Short, Week = quota.Week, Plan = quota.Plan,
+                result = result with { Conversation = [.. conversation], Short = quota.Short, Week = quota.Week, Plan = quota.Plan,
                     ShortReading = quota.ShortReading, WeekReading = quota.WeekReading };
                 experiment = experiment with { Results = [.. experiment.Results, result] };
                 Write(Record(id), experiment);
                 token.ThrowIfCancellationRequested();
             }
             experiment = experiment with { Status = experiment.Results.Any(r => r.Error.Length > 0) ? "Con errores" : "Finalizado" };
-            if (!spec.ReviewOnly && experiment.Results.Any(CopyAvailable))
+            if (experiment.Results.Any(CopyAvailable))
             {
                 try
                 {
-                    progress.Report("Guardando las copias separadas en la carpeta elegida…");
+                    progress.Report(new("Guardando las copias separadas en la carpeta elegida…"));
                     var savedDir = await SaveOrFindCopiesAsync(experiment);
-                    progress.Report($"Copias guardadas en: {savedDir}");
+                    progress.Report(new($"Copias guardadas en {savedDir}"));
                 }
                 catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
                 {
-                    progress.Report($"No se pudieron exportar automáticamente las copias ({ex.Message}). Podés abrirlas desde Resultados.");
+                    progress.Report(new($"No se pudieron exportar automáticamente las copias ({ex.Message}). Podés abrirlas desde Resultados."));
                 }
             }
             return experiment;

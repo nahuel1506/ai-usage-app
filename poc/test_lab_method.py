@@ -52,12 +52,21 @@ class Method(unittest.TestCase):
         self.assertNotEqual(self.inspect()["hash"], data["hash"])
 
     def test_invalid_project_deadlines_are_rejected_before_starting(self):
-        for mode, seconds in (("controlled", 0), ("session", 0), ("native", -1),
+        for mode, seconds in (("controlled", -1), ("session", 29), ("native", -1),
                               ("native", 1), ("native", 7201), ("native", False),
                               ("native", "0"), ("native", 60.5)):
             with self.subTest(mode=mode, seconds=seconds), self.assertRaisesRegex(ValueError, "tiempo"):
                 prepare(self.folder, dict(self.spec, mode=mode, timeout=seconds), {})
         self.assertFalse(self.folder.exists())
+
+    def test_unlimited_docker_drafts_preserve_the_time_and_step_budgets(self):
+        for mode, key in (("controlled", "b"), ("session", "c")):
+            folder = session_dir(self.folder.parent, key * 32, self.spec)
+            with self.subTest(mode=mode), patch("benchmarks.lab_run.image_id", return_value="image"), \
+                    patch("benchmarks.lab_run.preflight"), patch("benchmarks.lab_run.Box"):
+                prepare(folder, dict(self.spec, mode=mode, timeout=0, maxSteps=27), {"Codex":"fake"})
+                draft = json.loads((folder/"manifest.json").read_text(encoding="utf-8"))["spec"]
+                self.assertEqual((draft["timeout"], draft["maxSteps"]), (0, 27))
 
     def test_empty_project_starts_each_native_proposal_from_scratch(self):
         source = self.root/"juego"
@@ -99,6 +108,18 @@ class Method(unittest.TestCase):
                 self.start(hiddenDir=str(hidden), hiddenTests="node --test _hidden_eval/*.test.js")
             box.assert_not_called()
         self.assertFalse(self.folder.exists())
+
+    def test_native_inspection_does_not_suggest_an_environment_or_execute_project_code(self):
+        (self.src/"package.json").write_text('{"dependencies":{"react":"latest"},"scripts":{"test":"never"}}')
+        (self.src/"app.csproj").write_text("<Project><UseWPF>true</UseWPF></Project>")
+        (self.src/"requirements.txt").write_text("pytest")
+        profile = self.inspect(mode="native")
+        self.assertEqual(profile["files"], 5)
+        self.assertTrue(profile["hash"])
+        self.assertEqual(profile["warnings"], [])
+        self.assertNotIn("suggestedTests", profile)
+        self.assertNotIn("suggestedImage", profile)
+        self.assertNotIn("never", str(profile))
 
     def test_profile_does_not_execute_or_publish_scripts(self):
         (self.src/"package.json").write_text(json.dumps({"scripts":{"test":"echo never-show-script && exit 1",
@@ -145,6 +166,17 @@ class Method(unittest.TestCase):
         self.assertNotIn(str(self.src),prompt)
         self.assertNotIn("do-not-expose",prompt)
         return result
+
+    @unittest.skipUnless(os.environ.get("QUOTALAB_TEST_DOCKER"),"requiere Docker local")
+    def test_unlimited_docker_proposal_can_deliver_without_a_model_timeout(self):
+        self.start(mode="controlled", timeout=0, maxSteps=1)
+        def complete(candidate, binary, prompt, remaining, **kwargs):
+            self.assertIsNone(remaining)
+            return {"command":"echo fixed > app.py","done":True,"report":""}, 40
+        with patch("benchmarks.lab_run.provider_answer", side_effect=complete):
+            result = attempt(self.folder, "A", 0, "fake", lambda _: None)
+        self.assertEqual([f["path"] for f in result["files"]], ["app.py"])
+        self.assertEqual((self.src / "app.py").read_text(), "old")
 
     @unittest.skipUnless(os.environ.get("QUOTALAB_TEST_DOCKER"),"requiere Docker local")
     def test_setup_artifacts_are_not_authored_edits(self):

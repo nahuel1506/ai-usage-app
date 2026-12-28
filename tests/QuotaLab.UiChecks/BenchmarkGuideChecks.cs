@@ -7,6 +7,7 @@ using System.Windows.Media;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Modules.Collection;
+using QuotaLab.Presentation.Views.Activity;
 using QuotaLab.Presentation.Views.Benchmarks;
 
 internal static class BenchmarkGuideChecks
@@ -22,7 +23,7 @@ internal static class BenchmarkGuideChecks
         Layout(view, 940);
         if (!Shown(view, view.BenchmarkQueuePanel) || !Shown(view, view.SourceSwitch) ||
             !Shown(view, view.Configurations) || !Shown(view, view.BenchmarkRoundsInput) || !Shown(view, view.BenchmarkTimeoutPreset) ||
-            !Shown(view, view.BenchmarkRunButton) || !Equals(view.BenchmarkRunButton.Content, "Iniciar prueba") ||
+            !Shown(view, view.BenchmarkRunButton) || !Equals(view.BenchmarkRunButton.Content, "Iniciar 1 ejecución") ||
             !view.LibraryPanel.IsAncestorOf(view.BenchmarkRoundsInput) || !view.LibraryPanel.IsAncestorOf(view.BenchmarkTimeoutPreset) ||
             view.FindName("SettingsToggle") != null || view.BenchmarkSelectionSummary.Text != "1 modelo × 1 prueba")
             throw new InvalidOperationException("La preparación debe mostrar juntos modelos, origen, pruebas y resumen del lote.");
@@ -82,7 +83,6 @@ internal static class BenchmarkGuideChecks
     internal static void CheckModelEditing(BenchmarkRunTabView editor)
     {
         var selector = editor.Configurations;
-        var choose = selector.PickSkills;
         var owner = Window.GetWindow(editor)!;
         var flags = BindingFlags.NonPublic | BindingFlags.Instance;
         var loadSkills = owner.GetType().GetMethod("AvailableBenchmarkSkills", flags)!;
@@ -97,35 +97,53 @@ internal static class BenchmarkGuideChecks
             editor.AdvancedConfigurations.IsExpanded || !Shown(editor, Level("low-id")))
             throw new Exception("La selección común debe restaurar el esfuerzo del borrador sin desplegar variantes avanzadas.");
         Toggle(Level("low-id"));
-        if (editor.GuideTotal.Text != "4" || !editor.BenchmarkRunButton.IsEnabled)
+        if (editor.BenchmarkRunButton.Content as string != "Iniciar 4 ejecuciones" || !editor.BenchmarkRunButton.IsEnabled)
             throw new Exception("Elegir dos esfuerzos en dos rondas debe preparar cuatro ejecuciones.");
-        selector.PickSkills = (_, _, _) => null;
-        selector.ChooseSkills.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        if (selector.Comparing || editor.GuideTotal.Text != "4")
+        var layer = ActivityDialogLayer.For(editor);
+        LabSelectionDialog OpenSkills()
+        {
+            Program.ClickAndLayout(layer, selector.SkillsButton);
+            return layer.CurrentContent as LabSelectionDialog ?? throw new Exception("No se abrió la tabla de skills.");
+        }
+        void ChooseSkill(LabSelectionDialog dialog)
+        {
+            dialog.SearchBox.Text = skill.Name;
+            dialog.UpdateLayout();
+            Toggle(Program.Descendants<CheckBox>(dialog.Matrix)
+                .Single(c => AutomationProperties.GetName(c).EndsWith(" · Todos")));
+        }
+        var cancelled = OpenSkills();
+        ChooseSkill(cancelled);
+        Program.ClickAndLayout(layer, cancelled.CancelButton);
+        if (selector.Cards.Any(c => c.Active.Any(l => l.Compared)) || editor.BenchmarkRunButton.Content as string != "Iniciar 4 ejecuciones")
             throw new Exception("Cancelar las skills debe conservar las dos configuraciones.");
-        selector.PickSkills = (_, _, _) => ([skill.FilePath], true);
-        selector.ChooseSkills.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        if (editor.GuideTotal.Text != "8" || !editor.BenchmarkRunButton.IsEnabled)
+        var picked = OpenSkills();
+        ChooseSkill(picked);
+        Toggle(picked.CompareCheck);
+        if (!picked.Status.Text.EndsWith("8 ejecuciones"))
+            throw new Exception("El selector de skills debe anticipar el total de ejecuciones con todas las rondas.");
+        Program.ClickAndLayout(layer, picked.ApplyButton);
+        if (editor.BenchmarkRunButton.Content as string != "Iniciar 8 ejecuciones" || !editor.BenchmarkRunButton.IsEnabled)
             throw new Exception("La comparación común debe ejecutar cada esfuerzo con y sin las skills elegidas.");
         editor.BenchmarkRoundsInput.Text = "3";
-        if (editor.GuideTotal.Text != "12" || editor.BenchmarkSelectionSummary.Text != "2 esfuerzos × 1 prueba × con y sin skills × 3 rondas")
+        if (editor.BenchmarkRunButton.Content as string != "Iniciar 12 ejecuciones" || editor.BenchmarkSelectionSummary.Text != "2 esfuerzos × 1 prueba × con y sin skills × 3 rondas")
             throw new Exception("El resumen debe seguir la edición de las rondas con y sin skills.");
         editor.BenchmarkRoundsInput.Clear();
         if (editor.BenchmarkRunButton.IsEnabled || editor.BenchmarkSelectionSummary.Text.Contains("×"))
             throw new Exception("Un número de rondas inválido no debe dejar un cálculo anterior listo para iniciar.");
         editor.BenchmarkRoundsInput.Text = "2";
-        if (editor.GuideTotal.Text != "8" || !editor.BenchmarkRunButton.IsEnabled)
+        if (editor.BenchmarkRunButton.Content as string != "Iniciar 8 ejecuciones" || !editor.BenchmarkRunButton.IsEnabled)
             throw new Exception("Corregir las rondas debe actualizar la cantidad real de corridas.");
         Toggle(Level("low-id"));
-        if (editor.GuideTotal.Text != "4" || !selector.Comparing)
+        if (editor.BenchmarkRunButton.Content as string != "Iniciar 4 ejecuciones" || !selector.Cards.Single().Active.Single().Compared)
             throw new Exception("Desmarcar un esfuerzo no puede romper la comparación del restante.");
-        selector.PickSkills = (_, _, _) => ([], false);
-        selector.ChooseSkills.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        var clear = OpenSkills();
+        ChooseSkill(clear);
+        Program.ClickAndLayout(layer, clear.ApplyButton);
         Toggle(Level("high-id"));
-        if (editor.BenchmarkRunButton.IsEnabled || editor.GuideTotal.Text != "0")
+        if (editor.BenchmarkRunButton.IsEnabled || editor.BenchmarkRunButton.Content as string != "Iniciar prueba")
             throw new Exception("Una selección vacía debe bloquear el inicio y mostrar cero corridas.");
         Toggle(Level("high-id"));
-        selector.PickSkills = choose;
         editor.AdvancedConfigurations.IsExpanded = true;
         T Field<T>(string name) where T : Control
         {
@@ -136,7 +154,7 @@ internal static class BenchmarkGuideChecks
         if (Field<LabChoiceList>("Proveedor de A").SelectedItem == null)
             throw new InvalidOperationException("La fila debe indicar el proveedor activo antes de agregar otro modelo.");
         Click(editor, "AddVersusContenderBtn");
-        if (editor.GuideTotal.Text != "4" || Field<ListBox>("Esfuerzo de B").SelectedItem is not VersusOption { VariantId: "low-id" })
+        if (editor.BenchmarkRunButton.Content as string != "Iniciar 4 ejecuciones" || Field<ListBox>("Esfuerzo de B").SelectedItem is not VersusOption { VariantId: "low-id" })
             throw new InvalidOperationException("Agregar modelo debe conservar A y ofrecer otra configuración disponible.");
 
         // Sin skills, el checkbox A/B debe estar deshabilitado y el botón de catálogo visible por fila.
@@ -154,7 +172,7 @@ internal static class BenchmarkGuideChecks
         slotB.GetType().GetMethod("SetSkills")!.Invoke(slotB, [new[] { skill.FilePath }, (bool?)true]);
         renderVersus.Invoke(owner, null);
 
-        if (editor.GuideTotal.Text != "6" ||
+        if (editor.BenchmarkRunButton.Content as string != "Iniciar 6 ejecuciones" ||
             Field<CheckBox>("Comparar A/B de A").IsChecked == true ||
             Field<CheckBox>("Comparar A/B de B").IsChecked != true ||
             !Field<Button>("Elegir skills de B").Content!.ToString()!.Contains("(1)"))
@@ -163,7 +181,7 @@ internal static class BenchmarkGuideChecks
         // Quitar A conserva las skills y A/B de B (que pasa a ser A).
         Field<Button>("Quitar configuración A").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var effort = Field<ListBox>("Esfuerzo de A");
-        if (editor.GuideTotal.Text != "4" || effort.SelectedItem is not VersusOption { VariantId: "low-id" } ||
+        if (editor.BenchmarkRunButton.Content as string != "Iniciar 4 ejecuciones" || effort.SelectedItem is not VersusOption { VariantId: "low-id" } ||
             Field<CheckBox>("Comparar A/B de A").IsChecked != true)
             throw new InvalidOperationException("Quitar A debe conservar el esfuerzo y las skills de la configuración restante.");
 
@@ -171,9 +189,9 @@ internal static class BenchmarkGuideChecks
         Field<Button>("Otra variante de A").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var effortB = Field<ListBox>("Esfuerzo de B");
         if (effortB.SelectedItem is not VersusOption { VariantId: "high-id" } ||
-            !editor.BenchmarkRunButton.IsEnabled || editor.GuideTotal.Text != "8")
+            !editor.BenchmarkRunButton.IsEnabled || editor.BenchmarkRunButton.Content as string != "Iniciar 8 ejecuciones")
             throw new InvalidOperationException($"La variante debe usar un esfuerzo libre y conservar la comparación de skills. " +
-                $"Variante={(effortB.SelectedItem as VersusOption)?.VariantId}, total={editor.GuideTotal.Text}, " +
+                $"Variante={(effortB.SelectedItem as VersusOption)?.VariantId}, inicio={editor.BenchmarkRunButton.Content}, " +
                 $"plan={editor.BenchmarkPlanText.Text}, dependencia={editor.BenchmarkDepsTitle.Text}");
         var diagnostics = (RuntimeDiagnostic[])owner.GetType().GetField("cachedRuntimeDiagnostics", flags)!.GetValue(owner)!;
         var python = Array.FindIndex(diagnostics, d => d.Id == "python");
@@ -197,7 +215,7 @@ internal static class BenchmarkGuideChecks
         var compare = Field<CheckBox>("Comparar A/B de A");
         compare.IsChecked = false;
         compare.RaiseEvent(new RoutedEventArgs(CheckBox.ClickEvent));
-        if (!editor.BenchmarkRunButton.IsEnabled || editor.GuideTotal.Text != "4")
+        if (!editor.BenchmarkRunButton.IsEnabled || editor.BenchmarkRunButton.Content as string != "Iniciar 4 ejecuciones")
             throw new InvalidOperationException("Con y sin skills en filas diferentes deben ser válidas.");
 
         Field<Button>("Quitar configuración B").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
@@ -205,7 +223,7 @@ internal static class BenchmarkGuideChecks
         effort.SelectedItem = effort.Items.OfType<VersusOption>().Single(option => option.VariantId == "high-id");
         Field<Button>($"Quitar skill {skill.Name} de A").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (Field<ListBox>("Esfuerzo de A").SelectedItem is not VersusOption { VariantId: "high-id" } ||
-            editor.GuideTotal.Text != "2" || !editor.BenchmarkRunButton.IsEnabled)
+            editor.BenchmarkRunButton.Content as string != "Iniciar 2 ejecuciones" || !editor.BenchmarkRunButton.IsEnabled)
             throw new InvalidOperationException("Cambiar el esfuerzo y quitar las skills debe actualizar el plan de corridas.");
     }
 
@@ -215,12 +233,12 @@ internal static class BenchmarkGuideChecks
         var summary = BenchmarkGuideSummary.Create([task, task with { Id = "second", Label = "Pedidos" }],
             [(low, BenchmarkSkillMode.Compare), (medium, BenchmarkSkillMode.Without)], 3);
         view.UpdateGuide(summary);
-        if (view.GuideTotal.Text != "18" || view.BenchmarkSelectionSummary.Text != "3 configuraciones × 2 pruebas × 3 rondas" ||
+        if (view.BenchmarkRunButton.Content as string != "Iniciar 18 ejecuciones" || view.BenchmarkSelectionSummary.Text != "3 configuraciones × 2 pruebas × 3 rondas" ||
             view.BenchmarkSelectionSummary.Visibility != Visibility.Visible)
             throw new InvalidOperationException("El formulario debe resumir todas las tareas, condiciones A/B y ajustes del lote.");
         var docker = new TaskTemplate("repo", "Repositorio", "", "Checks Harbor", HarborTask: "repo", RequiredRuntime: "docker");
         view.UpdateGuide(BenchmarkGuideSummary.Create([docker], [(medium, BenchmarkSkillMode.Without)], 1));
-        if (view.GuideTotal.Text != "1" || view.BenchmarkSelectionSummary.Visibility != Visibility.Collapsed)
+        if (view.BenchmarkRunButton.Content as string != "Iniciar 1 ejecución" || view.BenchmarkSelectionSummary.Text != "1 modelo × 1 prueba")
             throw new InvalidOperationException("Cambiar a Docker dejó datos de la tarea o de los ajustes anteriores.");
     }
 

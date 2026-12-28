@@ -15,7 +15,6 @@
                     <RowDefinition Height="Auto"/>
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
-                    <RowDefinition Height="Auto"/>
                 </Grid.RowDefinitions>
                 <DockPanel Margin="22,14,16,12">
                     <Button DockPanel.Dock="Right" IsCancel="True" Style="{StaticResource TextAction}"
@@ -92,17 +91,9 @@
                     <TextBlock x:Name="EmptyStateText" Style="{StaticResource Meta}" TextAlignment="Center"
                                HorizontalAlignment="Center" VerticalAlignment="Center" Margin="20"/>
                 </Grid>
-                <Border Grid.Row="3" Padding="22,13" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderSubtle}"
-                        x:Name="ComparisonSection">
+                <Border Grid.Row="3" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderSubtle}" Padding="22,13">
                     <StackPanel>
-                        <CheckBox x:Name="CompareCheck" Content="Probar también sin skills" FontSize="13"
-                                  Checked="SelectionChanged" Unchecked="SelectionChanged"/>
-                        <TextBlock x:Name="ComparisonHint" Style="{StaticResource Meta}" Margin="0,6,0,0"/>
-                    </StackPanel>
-                </Border>
-                <Border Grid.Row="4" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderSubtle}" Padding="22,13">
-                    <StackPanel>
-                        <TextBlock x:Name="RepeatedHint" Text="Esta combinación ya existe. Elegí otras skills."
+                        <TextBlock x:Name="RepeatedHint"
                                    Foreground="{DynamicResource AccentAmber}" TextWrapping="Wrap" Margin="0,0,0,9"
                                    AutomationProperties.LiveSetting="Polite"/>
                         <DockPanel>

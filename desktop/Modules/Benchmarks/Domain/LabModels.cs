@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using QuotaLab.Core.Models;
 
 namespace QuotaLab.Modules.Benchmarks.Domain;
@@ -13,8 +15,7 @@ internal sealed record LabCandidate(string Provider, string Model, string Effort
 
 internal sealed record LabCriterion(string Name, double Weight);
 internal sealed record LabRubric(string Name, LabCriterion[] Criteria);
-internal sealed record LabInspection(string[] Technologies, string[] Services, string[] Warnings, string[] Checks,
-    string SuggestedTests, string SuggestedPreview, string SuggestedImage, string Level, int Files, string Revision, string Hash);
+internal sealed record LabInspection(int Files, string Hash);
 
 internal sealed record LabSpec
 {
@@ -23,6 +24,9 @@ internal sealed record LabSpec
     public string CopiesDir { get; init; } = "";
     public bool Working { get; init; }
     public string Prompt { get; init; } = "";
+    public string[] CommonRules { get; init => field = CheckedRules(value); } = [];
+    public string[] ProjectRules { get; init => field = CheckedRules(value); } = [];
+    [JsonIgnore] public string Message => LabRules.Compose(Source, CommonRules, ProjectRules, Prompt);
     public string Category { get; init; } = "";
     public bool ReviewOnly { get; init; }
     public string Mode { get; init; } = "native";
@@ -43,6 +47,11 @@ internal sealed record LabSpec
     public LabCriterion[] Criteria { get; init; } = [];
     public string ParentId { get; init; } = "";
     public string ParentSlot { get; init; } = "";
+    internal bool HasLegacyCommands => Npm || new[] { Setup, Tests, HiddenDir, HiddenTests, Performance, Preview }
+        .Any(value => !string.IsNullOrWhiteSpace(value));
+
+    private static string[] CheckedRules(string[]? rules) => rules is null || rules.Any(line => line is null)
+        ? throw new JsonException("Las reglas de esta prueba no se pudieron leer.") : rules;
 }
 
 internal sealed record LabCheck(string Name, bool Passed, string Log, long DurationMs, int? Completed = null, int? Total = null,
@@ -50,11 +59,14 @@ internal sealed record LabCheck(string Name, bool Passed, string Log, long Durat
     int? Skipped = null, int? Missing = null, string Status = "", long[]? SamplesMs = null, string Reason = "");
 internal sealed record LabFile(string Path, string Status, string Patch);
 internal sealed record LabUsage(long Calls, long MeasuredCalls, long? MeasuredTokens, long DurationMs);
+internal sealed record LabMessage(string Kind, string Text, DateTimeOffset At);
+internal sealed record LabRunUpdate(string Status, string Slot = "", string Caption = "", LabMessage? Message = null);
 internal sealed record LabResult
 {
     public string Slot { get; init; } = "";
     public LabCandidate? Candidate { get; init; }
     public string Report { get; init; } = "";
+    public LabMessage[] Conversation { get; init; } = [];
     public string Error { get; init; } = "";
     public long DurationMs { get; init; }
     public long? Tokens { get; init; }

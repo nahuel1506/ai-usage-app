@@ -6,6 +6,7 @@ import {
 } from './providers/claude/cli.mjs';
 import { recentClaudeHistory } from './providers/claude/sessions.mjs';
 import { readClaudeLocalUsage } from './providers/claude/local-usage.mjs';
+import { createUsagePoller } from './providers/claude/usage-command.mjs';
 import { runCollector, reportCollectorError } from './shared/collector.mjs';
 import { collectorOptions } from './shared/collector-options.mjs';
 import { resolveClaudeHome } from './shared/config.mjs';
@@ -24,6 +25,8 @@ async function main() {
   }
 
   const executable = await findClaudeExecutable(options.executable);
+  const pollUsage = options.desktopStream && options.watch && !options.quotaOnly
+    ? createUsagePoller(executable, dataFolder) : null;
   let cachedAuth = null;
   let lastAuthCheckMs = 0;
 
@@ -93,16 +96,25 @@ async function main() {
       readClaudeLocalUsage(claudeHome, auth, options.quotaOnly ? Infinity : lastOtherAccount, executable),
     ]);
     quotaOptions.desktopIntervals = accountScope ? local.intervals : [];
+    const usage = await pollUsage?.(auth, accountScope, local.reason === 'claude-account-mismatch');
+    if (usage?.status === 'changed') {
+      // Discard the whole in-flight sample, including files read before the switch.
+      cachedAuth = null;
+      quotaOptions.desktopIntervals = [];
+      const frame = quotaReadingFrame('claude', null, accountScope);
+      return { frame: { ...frame, reason: 'claude-account-changed', usageStatus: 'changed' }, points: [] };
+    }
     // Choose one report for display. Independent dated readings still belong to
     // their original intervals even when Desktop has posted a newer balance.
     const desktopCutoff = local.sameOrganization && (auth.accountUuid || auth.email)
       ? lastOtherDesktopAccount : lastOtherAccount;
-    const readings = [bridge, latestClaudeSnapshot(plan, history?.snapshots), ...local.readings]
+    const readings = [usage?.quota, bridge, latestClaudeSnapshot(plan, history?.snapshots), ...local.readings]
       .filter(q => q && Date.parse(q.observedAt) > (q.source === 'claude-desktop' ? desktopCutoff : lastOtherAccount))
       .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt));
     const quota = readings[0];
     if (quota) {
       const frame = quotaReadingFrame('claude', quota, accountScope);
+      if (usage?.status) frame.usageStatus = usage.status;
       const identified = Boolean(accountScope && auth.ok && (auth.accountUuid || auth.email));
       frame.accountComparable = quota.source !== 'claude-desktop' && identified;
       const points = identified ? claudeQuotaPoints(readings.map(q => ({ quota: q, recorded: options.watch && q === quota }))) : [];
@@ -121,6 +133,7 @@ async function main() {
     else if (reason === 'claude-statusline-required' && local.desktopCli)
       reason = 'claude-desktop-waiting';
     const frame = { ...quotaReadingFrame('claude', null, accountScope), reason, plan };
+    if (usage?.status) frame.usageStatus = usage.status;
     if (reason === 'claude-desktop-stale' && Date.parse(local.lastReportAt) > lastOtherAccount)
       frame.lastReportAt = local.lastReportAt;
     return { frame, points: [] };

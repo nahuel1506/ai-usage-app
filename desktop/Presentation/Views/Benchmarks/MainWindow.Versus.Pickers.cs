@@ -49,7 +49,7 @@ public partial class MainWindow
     {
         var choices = ConfiguredVersusSlotEntries()
             .Select(x => new BenchmarkChoice(x.Option, x.Slot.SkillPaths.ToArray(), x.Slot.CompareAB)).ToArray();
-        RunUi.Configurations.Update(options, choices, VersusEngine.SlotLetters.Length, copies: false,
+        RunUi.LibraryModels.Update(options, choices, VersusEngine.SlotLetters.Length,
             locked: benchmarkSuiteRunning || LoadingVersusCatalogs);
         if (!RunUi.AdvancedConfigurations.IsExpanded) return;
         var usedKeys = new HashSet<string>(versusSlots.Select(s => s.OptionKey ?? ""), StringComparer.OrdinalIgnoreCase);

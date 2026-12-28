@@ -195,7 +195,7 @@ public partial class MainWindow
             RestoreProjectChoices(available);
             ApplyPreparedExperiment(available);
         }
-        var hint = RunUi.ModelCatalogHint;
+        var hint = RunUi.Configurations.CatalogHint;
         hint.Text = LoadingVersusCatalogs ? "" : available.Length == 0
             ? (catalogNotice.Length == 0 ? "No hay modelos disponibles. Revisá la conexión de tus agentes y actualizá el catálogo." : catalogNotice)
             : versusSlots.Any(s => !available.Any(o => o.Key.Equals(s.OptionKey, StringComparison.OrdinalIgnoreCase)))

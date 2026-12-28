@@ -1,13 +1,44 @@
 <UserControl x:Class="QuotaLab.Presentation.Views.Benchmarks.BenchmarkConfigurations"
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-             Foreground="{DynamicResource TextPrimary}"
-             UseLayoutRounding="True" AutomationProperties.Name="Modelos y esfuerzo">
-    <UserControl.Resources>
-        <LinearGradientBrush x:Key="SelectionFade" StartPoint="0,0" EndPoint="1,0">
-            <GradientStop Color="#9A000000" Offset="0"/>
-            <GradientStop Color="#00000000" Offset="1"/>
-        </LinearGradientBrush>
-    </UserControl.Resources>
-    <StackPanel x:Name="Agents" SizeChanged="ResizeColumns"/>
+             xmlns:local="clr-namespace:QuotaLab.Presentation.Shared"
+             xmlns:bm="clr-namespace:QuotaLab.Presentation.Views.Benchmarks"
+             Foreground="{DynamicResource TextPrimary}" SizeChanged="FitActions"
+             AutomationProperties.Name="Modelos a comparar">
+    <StackPanel>
+        <Grid Margin="0,21,0,0">
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <TextBlock Text="Modelos a comparar" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            <WrapPanel x:Name="ModelActions" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                <Button x:Name="RefreshButton" Style="{StaticResource TitleIconButton}" AutomationProperties.Name="Actualizar modelos y skills"
+                        ToolTip="Actualizar modelos y skills" Margin="0,0,10,0">
+                    <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconRefreshGeo}"/>
+                </Button>
+                <Button x:Name="SkillsButton" Style="{StaticResource BenchmarkLink}" Content="Skills comunes" Foreground="{DynamicResource TextPrimary}">
+                    <Button.ContentTemplate>
+                        <DataTemplate>
+                            <DockPanel>
+                                <Path Style="{StaticResource BenchmarkGlyph}" Data="{StaticResource IconBoltGeo}" Stroke="{DynamicResource AccentPurple}"/>
+                                <TextBlock Text="{Binding}"/>
+                            </DockPanel>
+                        </DataTemplate>
+                    </Button.ContentTemplate>
+                </Button>
+                <Border Style="{StaticResource BenchmarkTick}"/>
+                <Button x:Name="AddButton" Content="Agregar modelo" Style="{StaticResource BenchmarkLink}" IsEnabled="False" local:Ui.HeaderIcon="M2,8 H14 M8,2 V14"/>
+            </WrapPanel>
+        </Grid>
+        <TextBlock x:Name="EffortHelp" Foreground="{DynamicResource TextMuted}" FontSize="13" TextWrapping="Wrap" Margin="0,5,0,18"
+                   Text="Cada nivel de esfuerzo que marques se ejecuta por separado en cada prueba y ronda."/>
+        <TextBlock x:Name="CatalogHint" Style="{StaticResource Meta}" Margin="0,0,0,8" TextWrapping="Wrap"
+                   Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
+        <ItemsControl x:Name="CandidatesPanel" Margin="-6,0,-6,0">
+            <ItemsControl.ItemsPanel>
+                <ItemsPanelTemplate><bm:LabCardGrid/></ItemsPanelTemplate>
+            </ItemsControl.ItemsPanel>
+            <ItemsControl.ItemTemplate>
+                <DataTemplate><bm:LabCandidateRow/></DataTemplate>
+            </ItemsControl.ItemTemplate>
+        </ItemsControl>
+    </StackPanel>
 </UserControl>

@@ -24,7 +24,7 @@ public sealed class ActivityDialogLayer : Grid
         throw new InvalidOperationException("Falta el contenedor de detalles de Chats.");
     }
 
-    internal void Open(FrameworkElement anchor, string title, double width, FrameworkElement content)
+    internal void Open(FrameworkElement anchor, string title, double width, FrameworkElement content, double? height = null)
     {
         if (overlay is null)
         {
@@ -49,9 +49,9 @@ public sealed class ActivityDialogLayer : Grid
 
         var card = new Border
         {
-            Name = "ActivityDialogCard", MaxWidth = width, MaxHeight = 720,
+            Name = "ActivityDialogCard", MaxWidth = width, MaxHeight = height ?? 720,
             Margin = new Thickness(22, 20, 22, 20), Padding = new Thickness(24, 14, 24, 22),
-            VerticalAlignment = VerticalAlignment.Center, BorderThickness = new(1),
+            VerticalAlignment = height.HasValue ? VerticalAlignment.Stretch : VerticalAlignment.Center, BorderThickness = new(1),
             CornerRadius = new(12), Child = content
         };
         card.SetResourceReference(Border.BackgroundProperty, "BgSurface");

@@ -222,7 +222,6 @@ def codex_args(command, model, effort, schema, env):
 
 def provider_answer(candidate, binary, prompt, remaining, *, profile=None, protected=(), billing=None):
     provider, model, effort = candidate["provider"], candidate["model"], candidate.get("effort", "")
-    deadline = time.monotonic() + remaining
     command = _command(candidate, binary, protected)
     env = _environment()
     with _profile() if profile is None else nullcontext(profile) as root:
@@ -240,13 +239,14 @@ def provider_answer(candidate, binary, prompt, remaining, *, profile=None, prote
                 raise RuntimeError("Codex devolvió una traza incompleta.") from None
 
         if provider == "Antigravity":
+            deadline = time.monotonic() + remaining if remaining is not None else None
             for key in ("USERPROFILE", "HOME", "APPDATA", "LOCALAPPDATA", "TEMP", "TMP"):
                 env[key] = str(root/"profile")
             definition = root/"profile"/".gemini"/"config"/"agents"/AGENT_NAME/"agent.md"
             if not definition.exists():
                 definition.parent.mkdir(parents=True, exist_ok=True)
                 definition.write_text(LAB_AGENT, encoding="utf-8")
-                agents = _call([*command, "agents"], work, env, timeout=min(remaining, 20))
+                agents = _call([*command, "agents"], work, env, timeout=min(remaining, 20) if remaining is not None else 20)
                 if [line.strip() for line in agents if line.strip()] != [AGENT_NAME]:
                     raise RuntimeError("No se pudo comprobar el perfil sin herramientas de Antigravity.")
             elif definition.read_text(encoding="utf-8") != LAB_AGENT:
@@ -254,11 +254,14 @@ def provider_answer(candidate, binary, prompt, remaining, *, profile=None, prote
             settings = {"allowNonWorkspaceAccess": False, "toolPermission":"request-review",
                         "useG1Credits":False, "permissions":{"deny":["command(*)","read_url(*)",
                          "execute_url(*)","mcp(*)","read_file(*)","write_file(*)"]}}
-            remaining = deadline - time.monotonic()
-            if remaining < 1:
-                raise TimeoutError("Se agotó el tiempo de Antigravity.")
+            cli_timeout = "0s"
+            if deadline is not None:
+                remaining = deadline - time.monotonic()
+                if remaining < 1:
+                    raise TimeoutError("Se agotó el tiempo de Antigravity.")
+                cli_timeout = f"{max(1, int(remaining)-1)}s"
             args = [*command, "--agent", AGENT_NAME, "--model", model, "--disable-slash-commands",
-                    "--print-timeout", f"{max(1, int(remaining)-1)}s",
+                    "--print-timeout", cli_timeout,
                     "--settings", json.dumps(settings), "--input-format", "stream-json",
                     "--output-format", "stream-json", "--json-schema", json.dumps(SCHEMA)]
             # The catalog's Antigravity variant id already encodes reasoning effort.
@@ -329,6 +332,7 @@ def solve(box, task, timeout, answer, progress, *, usage=None, context="", revie
     if not isinstance(context, str) or len(context) > MAX_CONTEXT or "\0" in context:
         raise ValueError("El contexto inicial del proyecto es inválido.")
     started = time.monotonic()
+    deadline = started + timeout if timeout else float("inf")
     history = deque()
     measured = total = 0
     failed_delivery = None
@@ -343,7 +347,7 @@ def solve(box, task, timeout, answer, progress, *, usage=None, context="", revie
                 "durationMs":round((time.monotonic()-started)*1000)}
 
     for step in range(1, max_steps + 1):
-        remaining = timeout - (time.monotonic() - started)
+        remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
         progress(f"Paso {step} de {max_steps} · analizando la copia")
@@ -352,7 +356,7 @@ def solve(box, task, timeout, answer, progress, *, usage=None, context="", revie
             prompt += f" Delivery failed (exit {failed_delivery}). Correct it with a successful command."
         prompt += "\nRecent tool history:\n" + "\n".join(history)
         try:
-            action, tokens = answer(prompt, remaining)
+            action, tokens = answer(prompt, remaining if timeout else None)
             if type(tokens) is int and tokens >= 0:
                 total += tokens
                 measured += 1
@@ -361,13 +365,13 @@ def solve(box, task, timeout, answer, progress, *, usage=None, context="", revie
             if usage is not None:
                 usage(subtotal(step))
         command, done, report = _instruction(action, review)
-        remaining = timeout - (time.monotonic()-started)
+        remaining = deadline - time.monotonic()
         if remaining <= 0:
             break
         if command:
             script = ("set -e\n" if done else "") + command + "\n"
             code, output = box.run(script, timeout=min(150, remaining))
-            if time.monotonic() - started >= timeout:
+            if time.monotonic() >= deadline:
                 break
             if code == 0:
                 failed_delivery = None

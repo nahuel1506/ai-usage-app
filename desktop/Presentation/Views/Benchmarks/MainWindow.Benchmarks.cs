@@ -76,28 +76,10 @@ public partial class MainWindow
 
     private void BrowseCustomBaseDir(object sender, RoutedEventArgs e)
     {
-        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Elegí un proyecto para el Laboratorio" };
-        if (dialog.ShowDialog(this) != true || benchmarkSuiteRunning) return;
-        var slotEntries = ConfiguredVersusSlotEntries();
-        var schedule = VersusEngine.BuildSchedule(slotEntries.Select(e => (e.Option, e.Slot.SkillMode)).ToArray(), 1);
-        var eval = RunUi.CustomEvalModePicker.SelectedIndex == 0;
-        var hidden = eval ? RunUi.CustomEvalDirBox.Text.Trim() : "";
-        var command = eval ? RunUi.CustomEvalCmdBox.Text.Trim() : "";
-        var spec = new LabSpec
-        {
-            Name = RunUi.CustomTaskIdBox.Text.Trim(),
-            Source = dialog.FolderName,
-            Prompt = RunUi.CustomPromptBox.Text.Trim(),
-            Tests = hidden.Length == 0 ? command : "",
-            HiddenDir = hidden,
-            HiddenTests = hidden.Length > 0 ? command : "",
-            Candidates = schedule.Select(t => new LabCandidate(
-                t.Option.Provider.CliName(),
-                t.Option.VariantId!, t.Option.EffortRaw, t.Option.QuotaPool,
-                t.WithSkills && t.Slot >= 0 && t.Slot < slotEntries.Length ? slotEntries[t.Slot].Slot.SkillPaths.ToArray() : [])).ToArray(),
-        };
-        labEditor.ImportProject(spec);
-        BenchmarksUi.BenchmarksTabControl.SelectedItem = BenchmarksUi.BmLabTab;
+        var dialog = new Microsoft.Win32.OpenFolderDialog { Title = "Elegí el proyecto o creá una carpeta vacía" };
+        if (dialog.ShowDialog(this) != true || benchmarkSuiteRunning || labEditor.IsRunning) return;
+        labEditor.NewProject(dialog.FolderName, RunUi.CustomTaskIdBox.Text, RunUi.CustomPromptBox.Text);
+        OpenProjectWithSelection();
     }
 
     private void BrowseCustomEvalDir(object sender, RoutedEventArgs e)

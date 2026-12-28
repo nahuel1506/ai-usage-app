@@ -504,7 +504,7 @@ internal static partial class BenchmarkStore
     }
 
     private static void TryAddSkillFile(
-        string rootPath, string filePath, string skillName, string groupDir, string sourceLabel,
+        string rootPath, string filePath, string skillName, string entryPath, string sourceLabel,
         List<SkillOption> found, HashSet<string> seenPaths, HashSet<string> seenIdentity)
     {
         if (found.Count >= MaxDiscoveredSkills) return;
@@ -517,7 +517,8 @@ internal static partial class BenchmarkStore
         var hash = Convert.ToHexString(SHA256.HashData(bytes));
         // Avoid duplicate entries when ~/.claude/skills/<x> symlinks directly to ~/.agents/skills/<x>
         if (!seenIdentity.Add($"{cleanName}\0{hash}")) return;
-        var rel = Path.GetRelativePath(rootPath, groupDir);
+        // A skill's entry is its directory, whereas a Markdown command is the file itself.
+        var rel = Path.GetRelativePath(rootPath, entryPath);
         var parts = rel.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
         var group = parts.Length > 1 && !string.IsNullOrWhiteSpace(parts[0]) && parts[0] != "."
             ? $"{sourceLabel} · {parts[0]}"
@@ -551,7 +552,7 @@ internal static partial class BenchmarkStore
                 {
                     var stem = Path.GetFileNameWithoutExtension(mdFile);
                     if (string.Equals(stem, "README", StringComparison.OrdinalIgnoreCase)) continue;
-                    TryAddSkillFile(rootPath, mdFile, stem, dir, sourceLabel, found, seenPaths, seenIdentity);
+                    TryAddSkillFile(rootPath, mdFile, stem, mdFile, sourceLabel, found, seenPaths, seenIdentity);
                     if (found.Count >= MaxDiscoveredSkills) return;
                 }
             }

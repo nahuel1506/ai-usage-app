@@ -5,16 +5,25 @@ namespace QuotaLab.Presentation.Views.Benchmarks;
 
 public partial class BenchmarkRunTabView : UserControl
 {
+    internal LibraryModelController LibraryModels { get; }
+
     public BenchmarkRunTabView()
     {
         InitializeComponent();
-        ModelsHeading.RefreshButton.Click += ReloadBenchmarkModels;
+        LibraryModels = new LibraryModelController(Configurations, AdvancedConfigurations);
+        Configurations.RefreshButton.Click += ReloadBenchmarkModels;
         ShowPreparation();
     }
 
     private void FitForm(object sender, SizeChangedEventArgs e)
     {
-        if (e.WidthChanged) BenchmarkPreparationLayout.Fit(e.NewSize.Width, ColumnGap, LibraryWidth, LibraryPanel);
+        if (e.WidthChanged)
+        {
+            var side = BenchmarkPreparationLayout.SideMargin(e.NewSize.Width);
+            Body.Margin = new Thickness(side, 4, side, 14);
+            BenchmarkLaunchFooter.Padding = new Thickness(side, 10, side, 14);
+            BenchmarkPreparationLayout.Fit(e.NewSize.Width, ColumnGap, LibraryWidth, LibraryPanel);
+        }
         if (e.HeightChanged) BenchmarkQueuePanel.FitRows(e.NewSize.Height - 440);
     }
 

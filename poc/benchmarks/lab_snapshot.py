@@ -22,13 +22,16 @@ from typing import Iterator
 _RESERVED = re.compile(r"(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³])", re.I)
 _INVALID = re.compile(r'[\x00-\x1f<>:"\\|?*\ud800-\udfff]')
 _PRIVATE_DIRS = {".git", ".svn", ".hg", ".ssh", ".aws", ".azure", ".kube", ".gnupg", ".docker", ".terraform"}
+_GENERATED_DIRS = {
+    "node_modules", ".pnpm-store", "__pycache__", ".venv", "venv", ".pytest_cache",
+    ".ruff_cache", ".mypy_cache", ".gradle", ".cache", ".next", ".nuxt", ".turbo",
+    "dist", "build", "target", "obj", "coverage",
+}
 _SKIP = {
     *_PRIVATE_DIRS, ".gitmodules", ".git-credentials", ".idea", ".vs", ".vscode", ".history",
     ".agents", ".codex", ".claude", ".gemini", ".antigravity", ".cursor", "_hidden_eval",
     ".config", ".firebase", ".dockerconfigjson", ".vault",
-    "node_modules", ".pnpm-store", "__pycache__", ".venv", "venv", ".pytest_cache",
-    ".ruff_cache", ".mypy_cache", ".gradle", ".cache", ".next", ".nuxt", ".turbo",
-    "dist", "build", "target", "obj", "coverage", ".npmrc", ".netrc", ".pypirc",
+    *_GENERATED_DIRS, ".npmrc", ".netrc", ".pypirc",
     ".yarnrc.yml", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "authorized_keys",
     "credentials", "credentials.json", "secrets", "secrets.json", "auth.json",
     "appsettings.development.json", "appsettings.production.json", "appsettings.local.json", "local.settings.json",
@@ -226,11 +229,16 @@ def _committed(git: _Git, dest: Path, executables: set[str]) -> tuple[str, int]:
     return rev, excluded
 
 
-def _walk(root: Path, relative: str = "") -> Iterator[str]:
+def _walk(root: Path, relative: str = "", *, skip_generated_dirs: bool = False) -> Iterator[str]:
     for entry in (root / relative).iterdir():
         name = entry.relative_to(root).as_posix()
+        leaf = entry.name.casefold()
+        if skip_generated_dirs and (leaf in _GENERATED_DIRS or leaf == ".git"):
+            info = entry.lstat()
+            if stat.S_ISDIR(info.st_mode) and not _link(info):
+                continue
         if allowed_file(name) and not _link(entry.lstat()) and entry.is_dir():
-            yield from _walk(root, name)
+            yield from _walk(root, name, skip_generated_dirs=skip_generated_dirs)
         else:
             yield name
 
@@ -309,10 +317,10 @@ def _digest(file: Path) -> bytes:
         return hashlib.file_digest(stream, "sha256").digest()
 
 
-def _manifest(root: Path) -> dict[str, bytes]:
+def _manifest(root: Path, *, skip_generated_dirs: bool = False) -> dict[str, bytes]:
     result = {}
     total = 0
-    for name in _walk(_path(root)):
+    for name in _walk(_path(root), skip_generated_dirs=skip_generated_dirs):
         if not allowed_file(name) or not _regular(root / name):
             raise ValueError("La copia contiene un enlace o un archivo no permitido.")
         size = (root / name).stat().st_size

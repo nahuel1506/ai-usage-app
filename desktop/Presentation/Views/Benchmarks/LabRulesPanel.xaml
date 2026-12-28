@@ -1,0 +1,82 @@
+<UserControl x:Class="QuotaLab.Presentation.Views.Benchmarks.LabRulesPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Foreground="{DynamicResource TextPrimary}">
+    <UserControl.Resources>
+        <Style x:Key="RuleAction" TargetType="Button" BasedOn="{StaticResource TextAction}">
+            <Setter Property="FontSize" Value="12.5"/>
+            <Setter Property="Padding" Value="3,4"/>
+        </Style>
+        <Style x:Key="RuleTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="13.5"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="Margin" Value="7,0,4,0"/>
+        </Style>
+        <DataTemplate x:Key="RuleBullet">
+            <DockPanel Margin="0,5,0,0">
+                <TextBlock Text="•" Width="21" Padding="4,0" Foreground="{DynamicResource TextMuted}"/>
+                <TextBlock Text="{Binding}" FontSize="13" Foreground="{DynamicResource TextMuted}" LineHeight="19" TextWrapping="Wrap"/>
+            </DockPanel>
+        </DataTemplate>
+    </UserControl.Resources>
+    <StackPanel Margin="0,14">
+        <DockPanel x:Name="ReadFailure" Visibility="Collapsed">
+            <Button DockPanel.Dock="Right" Content="Reintentar" Click="Retry" Style="{StaticResource RuleAction}"/>
+            <TextBlock x:Name="ErrorText" Style="{StaticResource Meta}" Foreground="{DynamicResource AccentDanger}"
+                       AutomationProperties.LiveSetting="Assertive" VerticalAlignment="Center" Margin="0,0,8,0"/>
+        </DockPanel>
+        <DockPanel x:Name="Snapshot" Visibility="Collapsed" Margin="0,0,0,6">
+            <Button DockPanel.Dock="Right" Content="Usar reglas actuales" Click="UseCurrent" Style="{StaticResource RuleAction}"/>
+            <TextBlock Style="{StaticResource Meta}" Text="Reglas de la prueba guardada" VerticalAlignment="Center"
+                       AutomationProperties.LiveSetting="Polite" Margin="0,0,8,0"/>
+        </DockPanel>
+        <Grid x:Name="Scopes" SizeChanged="FitScopes">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition/>
+                <ColumnDefinition x:Name="ProjectColumn"/>
+            </Grid.ColumnDefinitions>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <StackPanel x:Name="CommonGroup" Margin="0,0,16,0">
+                <DockPanel MinHeight="27">
+                    <Button x:Name="EditCommon" DockPanel.Dock="Right" Style="{StaticResource RuleAction}"
+                            Margin="0,0,-3,0" Click="Edit" Content="Agregar"/>
+                    <Button x:Name="TemplatesButton" DockPanel.Dock="Right" Style="{StaticResource RuleAction}"
+                            Click="ManageTemplates" Margin="0,0,6,0" Content="Plantillas"
+                            AutomationProperties.Name="Gestionar plantillas y reglas comunes"/>
+                    <Path x:Name="Globe" Style="{StaticResource MetadataGlyph}" Stroke="{DynamicResource AccentPrimary}"
+                          Data="M8,1.5 A6.5,6.5 0 1 0 8,14.5 A6.5,6.5 0 1 0 8,1.5 M1.5,8 H14.5 M8,1.5 C4.5,4.5 4.5,11.5 8,14.5 C11.5,11.5 11.5,4.5 8,1.5"/>
+                    <TextBlock Style="{StaticResource RuleTitle}" Text="Reglas para todos los proyectos"/>
+                </DockPanel>
+                <ItemsControl x:Name="CommonList" ItemTemplate="{StaticResource RuleBullet}"/>
+                <TextBlock x:Name="CommonEmpty" Style="{StaticResource Meta}" Margin="0,5,0,0" Text="Sin instrucciones comunes."/>
+            </StackPanel>
+            <Border x:Name="ProjectGroup" Grid.Column="1" BorderThickness="1,0,0,0" Padding="16,0,0,0"
+                    BorderBrush="{DynamicResource BorderSubtle}">
+                <StackPanel>
+                    <DockPanel MinHeight="27">
+                        <StackPanel x:Name="ProjectActions" DockPanel.Dock="Right" Orientation="Horizontal" Margin="0,0,-3,0">
+                            <Button x:Name="BringButton" Style="{StaticResource RuleAction}" Click="Import" Margin="0,0,6,0"
+                                    AutomationProperties.Name="Traer reglas" ToolTip="Traer reglas de una plantilla o de otro proyecto">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path x:Name="CopyIcon" Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconCopyGeo}" Margin="0,0,6,0"/>
+                                    <TextBlock Text="Traer reglas"/>
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="EditProject" Style="{StaticResource RuleAction}" Click="Edit" Content="Agregar"/>
+                        </StackPanel>
+                        <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconFolderGeo}" Stroke="{DynamicResource AccentPurple}"/>
+                        <TextBlock x:Name="ProjectTitle" Style="{StaticResource RuleTitle}" Text="Reglas del proyecto"
+                                   TextWrapping="NoWrap" TextTrimming="CharacterEllipsis"/>
+                    </DockPanel>
+                    <ItemsControl x:Name="ProjectList" ItemTemplate="{StaticResource RuleBullet}"/>
+                    <TextBlock x:Name="ProjectEmpty" Style="{StaticResource Meta}" Margin="0,5,0,0"/>
+                </StackPanel>
+            </Border>
+        </Grid>
+    </StackPanel>
+</UserControl>

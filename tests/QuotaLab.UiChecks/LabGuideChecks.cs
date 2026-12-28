@@ -2,8 +2,7 @@ using System.IO;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
-using System.Windows.Media;
+using QuotaLab.Presentation.Views.Activity;
 using QuotaLab.Core.Config;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
@@ -15,6 +14,7 @@ internal static class LabGuideChecks
     internal static void Run()
     {
         var lab = new LabView();
+        var layer = new ActivityDialogLayer { Children = { lab } };
         var service = new LabService(null!);
         var results = new LabResultsView();
         var editor = new LabEditorController(lab, service, results);
@@ -26,56 +26,38 @@ internal static class LabGuideChecks
         T Find<T>(string name) where T : FrameworkElement => lab.FindName(name) as T
             ?? throw new Exception($"Falta {name} en el asistente de proyectos.");
         void Click(string name) => Find<Button>(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        void OpenDraft()
+        {
+            Program.Layout(layer, 1000, 700);
+            Click("LoadButton");
+            Program.Layout(layer, 1000, 700);
+            var dialog = layer.CurrentContent ?? throw new Exception($"No se abrieron los borradores. {lab.Message.Text}");
+            if (Program.Descendants<ComboBox>(dialog).Any() || Program.Descendants<TextBox>(dialog).Any())
+                throw new Exception("Abrir un borrador no debe pedir un nombre ni un tipo de tarea.");
+            var draft = Program.Descendants<Button>(dialog).Single(b => b.DataContext is LabSavedEntry);
+            draft.RaiseEvent(new(Button.ClickEvent));
+        }
         if (lab.StartButton.Content as string != "Iniciar prueba" || lab.StartButton.Visibility != Visibility.Visible ||
             !lab.SourceSwitch.ProjectSelected || lab.StartButton.IsEnabled)
             throw new Exception("El formulario debe ofrecer iniciar la prueba y volver a la biblioteca desde la primera vista.");
-        foreach (var element in new FrameworkElement[] { lab.ProjectButton, lab.Prompt, lab.Delivery, lab.TimePreset, lab.SaveButton, lab.Configurations, lab.StartButton })
+        foreach (var element in new FrameworkElement[] { lab.ProjectButton, lab.Prompt, lab.RulesPanel, lab.TimePreset, lab.SaveButton, lab.Models.CandidatesPanel, lab.StartButton })
             for (FrameworkElement? parent = element; parent != null; parent = parent.Parent as FrameworkElement)
                 if (parent.Visibility != Visibility.Visible || parent is Expander { IsExpanded: false })
                     throw new Exception($"El formulario de proyecto oculta {element.Name} en otro paso.");
-        if (lab.UseDocker.IsChecked == true || lab.DockerPanel.Visibility == Visibility.Visible)
-            throw new Exception("El modo predeterminado debe trabajar con copias locales aisladas sin exigir Docker.");
         var time = Find<ComboBox>("TimePreset");
-        var budget = Find<ComboBox>("StepPreset");
-        if (time.SelectedValue as string != "0" || lab.TimeoutBox.Text != "0" || budget.SelectedValue as string != "60")
-            throw new Exception("Una propuesta nativa debe empezar sin límite de tiempo.");
-        lab.UseDocker.IsChecked = true;
-        if (time.SelectedValue as string != "7200" || lab.TimeoutBox.Text != "7200" ||
-            time.Items.Cast<ComboBoxItem>().Any(i => Equals(i.Tag, "0") && (i.IsEnabled || i.Visibility == Visibility.Visible)))
-            throw new Exception("Docker debe pasar a dos horas sin ofrecer un límite inválido.");
-        lab.UseDocker.IsChecked = false;
-        if (time.SelectedValue as string != "0")
-            throw new Exception("Volver a nativo debe recuperar la opción sin límite.");
+        if (time.SelectedValue as string != "0" || lab.TimeoutBox.Text != "0" ||
+            time.SelectedItem is not ComboBoxItem { IsEnabled: true, Visibility: Visibility.Visible, Content: "Ilimitado" })
+            throw new Exception("Cada ejecución debe empezar sin límite de tiempo.");
         time.SelectedValue = "300";
-        budget.SelectedValue = "120";
-        if (lab.TimeoutBox.Text != "300" || lab.MaxStepsBox.Text != "120")
-            throw new Exception("El selector de límites no actualizó la configuración efectiva.");
+        if (lab.TimeoutBox.Text != "300") throw new Exception("El selector no actualizó el límite de tiempo.");
         lab.TimeoutBox.Text = "95";
-        lab.MaxStepsBox.Text = "29";
-        lab.UseDocker.IsChecked = true;
-        if (time.SelectedValue as string != "custom" || lab.TimeoutBox.Text != "95" || budget.SelectedValue as string != "custom")
-            throw new Exception("Pasar a Docker perdió la precisión del tiempo personalizado.");
-        lab.TimeoutBox.Text = "240";
-        lab.UseDocker.IsChecked = false;
-        if (lab.TimeoutBox.Text != "95") throw new Exception("Cambiar el tiempo de Docker alteró la opción nativa.");
-        lab.UseDocker.IsChecked = true;
-        if (lab.TimeoutBox.Text != "240") throw new Exception("Cambiar de modo borró el tiempo personalizado de Docker.");
-        lab.UseDocker.IsChecked = false;
+        if (time.SelectedValue as string != "custom" || lab.TimeoutBox.Text != "95" || lab.CustomTimeout.Visibility != Visibility.Visible)
+            throw new Exception("El selector perdió el tiempo personalizado.");
         time.SelectedValue = "0";
-        budget.SelectedValue = "60";
-        if (lab.AutomatedChecks.IsExpanded || lab.ManualEvaluation.IsChecked != true)
-            throw new Exception("La evaluación manual debe ser la opción inicial.");
-        if (lab.Blind.IsChecked == true || lab.UseCriteria.IsChecked == true || lab.ProjectTests.IsChecked == true ||
-            lab.Timed.IsChecked == true || lab.Hidden.IsChecked == true || lab.Interactive.IsChecked == true || lab.Npm.IsChecked == true)
-            throw new Exception("Una prueba nueva debe mostrar los modelos y no activar notas, tests, descargas ni vistas previas.");
-        foreach (var profile in new[] { 1, 2, 3, 0 })
-        {
-            lab.Recipe.SelectedIndex = profile;
-            if (lab.ProjectTests.IsChecked == true || lab.Interactive.IsChecked == true || lab.Npm.IsChecked == true)
-                throw new Exception("El perfil de entorno activó verificaciones o descargas sin pedirlas.");
-        }
-        lab.ModelsHeading.RefreshButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        if (lab.CatalogHint.Visibility != Visibility.Visible || lab.CatalogHint.Text != "Modelo nuevo en Codex · Ejemplo")
+        if (lab.Blind.IsChecked == true || lab.CriteriaLabel.Text != "Agregar criterios")
+            throw new Exception("La votación a ciegas y los criterios deben ser opcionales.");
+        lab.Models.RefreshButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (lab.Models.CatalogHint.Visibility != Visibility.Visible || lab.Models.CatalogHint.Text != "Modelo nuevo en Codex · Ejemplo")
             throw new Exception("El formulario debe mostrar el cambio de catálogo sin abrir otro diálogo.");
         var read = editor.LoadCatalog;
         var attempts = 0;
@@ -88,144 +70,124 @@ internal static class LabGuideChecks
             }
             return read(reload, path);
         };
-        lab.ModelsHeading.RefreshButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        if (attempts != 2 || lab.CatalogHint.Text != "Modelo nuevo en Codex · Ejemplo" || lab.CandidatesPanel.Items.Count != 2)
+        lab.Models.RefreshButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        if (attempts != 2 || lab.Models.CatalogHint.Text != "Modelo nuevo en Codex · Ejemplo" || lab.Models.CandidatesPanel.Items.Count != 1)
             throw new Exception("Una lectura pendiente no puede reemplazar los modelos de la cuenta nueva.");
         editor.LoadCatalog = read;
         Click("SaveButton");
         if (lab.Message.Visibility != Visibility.Visible || !lab.Message.Text.Contains("carpeta"))
             throw new Exception("El formulario omitió la carpeta requerida.");
-        lab.SourceBox.Text = Directory.CreateDirectory(Path.Combine(AppConfig.Current.DataDir, "proyecto")).FullName;
+        editor.ChangeProject(Directory.CreateDirectory(Path.Combine(AppConfig.Current.DataDir, "proyecto")).FullName);
         Click("SaveButton");
         if (!lab.Message.Text.Contains("modelos")) throw new Exception("El formulario omitió la consigna requerida.");
         lab.Prompt.Text = new string('a', 50) + " " + new string('z', 40);
-        if (lab.ExperimentName.Text != new string('a', 50) + "…") throw new Exception("El título automático recortó una palabra por la mitad.");
+        if (editor.ExperimentName != new string('a', 50) + "…") throw new Exception("El título automático recortó una palabra por la mitad.");
         lab.Prompt.Text = "Reordenar los filtros";
         lab.BasePicker.SelectedIndex = 1;
-        if (lab.ExperimentName.Text != "Reordenar los filtros") throw new Exception("La consigna debe sugerir el nombre sin exigir otro campo.");
-        lab.ExperimentName.Text = "Ejemplo";
+        if (editor.ExperimentName != "Reordenar los filtros") throw new Exception("La consigna debe sugerir el nombre sin exigir otro campo.");
+        editor.ExperimentName = "Ejemplo";
         lab.Prompt.Text = "Ajustá el orden";
         lab.Prompt.Text = "Reordenar los filtros";
-        if (lab.ExperimentName.Text != "Ejemplo") throw new Exception("Una edición de la consigna pisó el nombre elegido.");
-        // Verify native mode saves cleanly without requiring Docker and preserves custom CopiesDir
+        if (editor.ExperimentName != "Ejemplo") throw new Exception("Una edición de la consigna pisó el nombre elegido.");
         var nativeCopiesDir = Path.Combine(Path.GetTempPath(), "quotalab-test-copies-" + Guid.NewGuid().ToString("N")[..8]);
-        lab.CopiesDirBox.Text = nativeCopiesDir;
+        editor.SetCopiesDirectory(nativeCopiesDir);
         Click("SaveButton");
         var nativeSaved = service.Templates().Single();
+        if (nativeSaved.Category != "") throw new Exception("No asignes una categoría inventada a un proyecto nuevo.");
+        service.SaveTemplate(nativeSaved with { Category = "Diseño y UX" }, nativeSaved.Name);
+        OpenDraft();
         if (nativeSaved.Mode != "native" || nativeSaved.Timeout != 0 || nativeSaved.Image.Length != 0 || nativeSaved.CopiesDir != nativeCopiesDir)
             throw new Exception("El borrador nativo debe usar mode='native', sin imagen Docker y conservar la carpeta de copias elegida.");
         lab.TimeoutBox.Text = "95";
         Click("SaveButton");
+        if (service.Templates().Single().Category != "Diseño y UX")
+            throw new Exception("Actualizar un borrador anterior debe conservar su categoría histórica.");
         time.SelectedValue = "900";
-        Click("LoadButton");
+        OpenDraft();
         if (lab.TimeoutBox.Text != "95" || time.SelectedValue as string != "custom")
             throw new Exception("El borrador debe restaurar el límite exacto, incluso si está fuera de la lista.");
         time.SelectedValue = "0";
-        var selector = lab.Configurations;
-        var chooseSkills = selector.PickSkills;
-        selector.PickSkills = (_, comparing, _) => ([skillA.FilePath, skillB.FilePath], !comparing);
-        selector.ChooseSkills.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        Click("SaveButton");
-        var compared = service.Templates().Single().Candidates;
-        if (!lab.SummaryCount.Text.Contains("4 copias") || compared.Length != 4 ||
-            compared.GroupBy(c => c.Effort).Count(g => g.Count() == 2 && g.Any(c => c.Skills?.Length == 0)
-                && g.Any(c => c.Skills?.SequenceEqual([skillA.FilePath, skillB.FilePath]) == true)) != 2)
-            throw new Exception("El proyecto debe guardar una copia sin skills y una con las dos skills por esfuerzo.");
-        Click("LoadButton");
         if (lab.BasePicker.SelectedIndex != 1 || lab.BasePicker.Visibility != Visibility.Collapsed)
             throw new Exception("Una carpeta sin Git debe usar sus archivos actuales sin ofrecer un commit.");
         Directory.CreateDirectory(Path.Combine(lab.SourceBox.Text, ".git"));
-        Click("LoadButton");
+        OpenDraft();
         if (lab.BasePicker.SelectedIndex != 1 || lab.BasePicker.Visibility != Visibility.Visible)
             throw new Exception("Al recuperar un borrador con Git debe conservarse la opción de cambiar de base.");
-        if (!selector.Comparing || lab.AdvancedConfigurations.IsExpanded)
-            throw new Exception("Restaurar el proyecto perdió la comparación común.");
-        Program.Layout(lab, 760, 670);
-        CheckBox Medium() => Program.Descendants<CheckBox>(selector).Single(c => c.Tag is VersusOption { EffortRaw: "medium" });
-        BenchmarkGuideChecks.Toggle(Medium());
-        if (!lab.SummaryCount.Text.Contains("2 copias")) throw new Exception("Quitar el esfuerzo debe quitar sus dos copias.");
-        Program.Layout(lab, 760, 670);
-        BenchmarkGuideChecks.Toggle(Medium());
-        if (!lab.SummaryCount.Text.Contains("4 copias")) throw new Exception("El nuevo esfuerzo perdió la comparación habilitada.");
-        selector.ChooseSkills.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        if (!lab.SummaryCount.Text.Contains("2 copias")) throw new Exception("Desmarcar skills debe dejar una copia por esfuerzo.");
-        selector.PickSkills = chooseSkills;
+        CheckBox Low()
+        {
+            Program.Layout(layer, 760, 670);
+            return Program.Descendants<CheckBox>(lab.Models.CandidatesPanel).Single(c => c.Tag is VersusOption { EffortRaw: "low" });
+        }
+        BenchmarkGuideChecks.Toggle(Low());
+        Click("SaveButton");
+        var compared = service.Templates().Single().Candidates;
+        if (!lab.SummaryCount.Text.Contains("2 copias") || compared is not [{ Effort: "low" }, { Effort: "medium" }])
+            throw new Exception("Cada esfuerzo del mismo modelo debe generar una ejecución.");
+        OpenDraft();
+        if (lab.Models.CandidatesPanel.Items.Count != 1 || !Low().IsChecked.GetValueOrDefault())
+            throw new Exception("El borrador no recuperó ambos niveles en la misma tarjeta.");
+        BenchmarkGuideChecks.Toggle(Low());
+        if (!lab.SummaryCount.Text.Contains("1 copia")) throw new Exception("Quitar un nivel debe quitar una sola copia.");
+        BenchmarkGuideChecks.Toggle(Low());
+        if (!lab.SummaryCount.Text.Contains("2 copias")) throw new Exception("No se restauró el nivel en la tarjeta.");
         File.Delete(Path.Combine(AppConfig.Current.DataDir, "laboratory", "templates.json"));
 
-        // Enable optional Docker mode and verify Docker-specific validations
-        lab.UseDocker.IsChecked = true;
-        lab.TimeoutBox.Text = "0";
+        lab.TimeoutBox.Text = "29";
+        if (lab.Message.Visibility != Visibility.Visible || !lab.Message.Text.Contains("7200"))
+            throw new Exception("Un tiempo inválido debe explicarse antes de guardar o iniciar.");
         Click("SaveButton");
         if (!lab.Message.Text.Contains("7200") || time.SelectedValue as string != "custom")
-            throw new Exception("El tiempo personalizado de Docker no debe aceptar cero segundos.");
+            throw new Exception("El tiempo personalizado debe estar entre 30 y 7200 segundos.");
         time.SelectedValue = "7200";
-        lab.Hidden.IsChecked = true;
-        lab.HiddenFolder.Text = "pruebas";
-        foreach (var command in new[] { "npm test", "pytest _hidden_eval_copia" })
-        {
-            lab.HiddenCommand.Text = command;
-            Click("SaveButton");
-            if (lab.StartButton.IsEnabled || !lab.Message.Text.Contains("_hidden_eval") || !lab.Message.Text.Contains("/lab"))
-                throw new Exception("El comando de pruebas ocultas debe indicar la ruta a la carpeta inyectada desde /lab.");
-        }
-        lab.HiddenCommand.Text = "python3 -m unittest discover -s _hidden_eval";
-        if (lab.StartButton.IsEnabled || !lab.SummaryCount.Text.Contains("2 copias"))
-            throw new Exception("Con Docker activo hace falta validar Docker y contar las propuestas del catálogo.");
-        var delivery = Find<ListBox>("Delivery");
-        var mode = Find<ListBox>("Protocol");
-        var steps = Find<TextBox>("MaxStepsBox");
-        if (delivery.SelectedIndex != 0 || mode.SelectedIndex != 0 || lab.ManualEvaluation.IsChecked != true)
-            throw new Exception("La comparación controlada debe estar disponible sin pruebas obligatorias.");
-        if (mode.Visibility != Visibility.Visible) throw new Exception("Falta elegir el protocolo para los modelos de Codex.");
-        mode.SelectedIndex = 1;
-        lab.ProjectTests.IsChecked = lab.Hidden.IsChecked = lab.Timed.IsChecked = lab.Interactive.IsChecked = true;
-        lab.Tests.Text = "deliberadamente sin usar";
-        lab.Performance.Text = "no ejecutar";
-        lab.Npm.IsChecked = true;
-        lab.Setup.Text = "no preparar";
-        delivery.SelectedIndex = 1;
-        if (lab.SummaryCount.Text != "2 informes" || lab.EvaluationMode.Visibility != Visibility.Collapsed ||
-            lab.AutomatedChecks.Visibility != Visibility.Collapsed)
-            throw new Exception("Un informe de solo lectura heredó la evaluación del código.");
+        if (lab.Message.Text.Contains("7200")) throw new Exception("El aviso siguió visible con un tiempo válido.");
+
         var templates = Path.Combine(AppConfig.Current.DataDir, "laboratory", "templates.json");
         if (File.Exists(templates)) throw new Exception("La prueba requiere un directorio de datos vacío.");
         try
         {
-            steps.Text = "241";
-            Click("SaveButton");
-            if (File.Exists(templates) || !lab.Message.Text.Contains("240"))
-                throw new Exception("El asistente debe validar el presupuesto de pasos.");
-            steps.Text = "128";
+            var legacy = nativeSaved with
+            {
+                Mode = "controlled", Candidates = compared, Timeout = 7200, Tests = "npm test", Image = "anterior",
+                Npm = true, Setup = "no preparar", HiddenDir = "privado", HiddenTests = "no evaluar",
+                Preview = "no iniciar", Performance = "no medir", MaxSteps = 121, Port = 8888,
+                Criteria = [new("Claridad", 100)], Blind = true
+            };
+            File.WriteAllBytes(templates, JsonSerializer.SerializeToUtf8Bytes(new[] { legacy }, LabWorker.Json));
+            OpenDraft();
+            if (!lab.Footer.IsAncestorOf(lab.LegacyNotice) || lab.LegacyNotice.Visibility != Visibility.Visible ||
+                !lab.LegacyNotice.Text.Contains("Docker") ||
+                lab.Blind.IsChecked != true || lab.CriteriaLabel.Text != "1 criterio" || !lab.SummaryCount.Text.Contains("2 copias"))
+                throw new Exception("El borrador debe avisar del cambio de entorno y conservar las opciones de revisión.");
+            if (service.Templates().Single().Mode != "controlled")
+                throw new Exception("Abrir un borrador no debe reescribirlo.");
             Click("SaveButton");
             var saved = service.Templates().Single();
-            var raw = JsonSerializer.SerializeToElement(saved, LabWorker.Json);
-            if (!raw.GetProperty("reviewOnly").GetBoolean() || raw.GetProperty("mode").GetString() != "session" ||
-                saved.Timeout != 7200 || raw.GetProperty("maxSteps").GetInt32() != 128 || saved.Tests.Length + saved.Performance.Length + saved.HiddenTests.Length +
-                saved.HiddenDir.Length + saved.Preview.Length + saved.Setup.Length + saved.Criteria.Length != 0 || saved.Npm)
-                throw new Exception("La revisión debe conservar sus límites sin ejecutar comandos de implementación.");
-            delivery.SelectedIndex = mode.SelectedIndex = 0;
-            steps.Text = "60";
-            Click("LoadButton");
-            if (delivery.SelectedIndex != 1 || mode.SelectedIndex != 1 || steps.Text != "128" || lab.UseCriteria.IsChecked == true)
-                throw new Exception("La plantilla no restauró el tipo de entrega y el protocolo.");
-            CheckCandidateRows(lab, editor, service, saved, skillA, skillB);
+            if (saved is not { Mode: "native", ReviewOnly: false, Timeout: 7200, Blind: true, Image: "", Npm: false,
+                    Tests: "", Setup: "", Performance: "", HiddenTests: "", HiddenDir: "", Preview: "" } ||
+                saved.Criteria is not [{ Name: "Claridad" }] || saved.Candidates.Length != 2 ||
+                saved.Message != legacy.Message || saved.CopiesDir != nativeCopiesDir)
+                throw new Exception("El borrador migrado debe conservar la prueba sin reutilizar comandos ni imágenes.");
+            OpenDraft();
+            if (lab.LegacyNotice.Visibility == Visibility.Visible)
+                throw new Exception("El aviso debe desaparecer al recuperar el borrador ya migrado.");
+            editor.ImportProject(legacy with { Mode = "session", ParentId = "anterior", ParentSlot = "B" });
+            if (lab.LegacyNotice.Visibility != Visibility.Visible || !lab.BaseHint.Text.Contains("B"))
+                throw new Exception("Continuar desde una propuesta debe conservar la base y avisar del cambio de entorno.");
+            editor.ImportProject(nativeSaved with { ReviewOnly = true });
+            if (lab.LegacyNotice.Visibility != Visibility.Visible || !lab.LegacyNotice.Text.Contains("informe") ||
+                !lab.SummaryCount.Text.Contains("copia"))
+                throw new Exception("Repetir un informe debe indicar que ahora se editan copias.");
+            editor.ImportProject(nativeSaved with { Setup = "no ejecutar", Tests = "no evaluar" });
+            if (lab.LegacyNotice.Visibility != Visibility.Visible || !lab.LegacyNotice.Text.Contains("comandos"))
+                throw new Exception("Incluso un proyecto nativo debe avisar si omite comandos de otra versión.");
+            CheckArchivedModels(lab, editor, service, saved, skillA, skillB);
+            editor.SetCopiesDirectory(service.DefaultCopiesBaseDir);
         }
         finally { File.Delete(templates); }
         lab.SourceSwitch.LibraryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         editor.BeginEditor();
         if (lab.Prompt.Text != "Reordenar los filtros" || lab.BasePicker.SelectedIndex != 1)
             throw new Exception("Volver a la biblioteca perdió los datos del proyecto.");
-        lab.Tests.Text = "npm run smoke";
-        lab.Preview.Text = "npm run preview";
-        lab.DockerImage.Text = "mi-imagen:local";
-        lab.Recipe.SelectedIndex = 3;
-        if (lab.Tests.Text != "npm run smoke" || lab.Preview.Text != "npm run preview" || lab.DockerImage.Text != "mi-imagen:local")
-            throw new Exception("El perfil reemplazó valores ingresados por el usuario.");
-        lab.ProjectTests.IsChecked = true;
-        lab.Tests.Clear();
-        lab.Recipe.SelectedIndex = 2;
-        if (lab.Tests.Text != "node --test" || lab.Npm.IsChecked == true)
-            throw new Exception("Falta sugerir el comando de un perfil sin activar instalaciones.");
         var example = new LabExperiment
         {
             Id = Guid.NewGuid().ToString("N"),
@@ -287,12 +249,17 @@ internal static class LabGuideChecks
             var agentsSkillDir = Path.Combine(tempProj, ".agents", "skills", "diseño-ui");
             Directory.CreateDirectory(claudeSkillDir);
             Directory.CreateDirectory(claudeCmdDir);
+            Directory.CreateDirectory(Path.Combine(claudeCmdDir, "Diseño"));
             Directory.CreateDirectory(agentsSkillDir);
             File.WriteAllText(Path.Combine(claudeSkillDir, "SKILL.md"), "# Landing Redesign\nUsar tipografía clara.");
             File.WriteAllText(Path.Combine(claudeCmdDir, "auditar-ux.md"), "# Auditar UX\nRevisar contraste.");
+            File.WriteAllText(Path.Combine(claudeCmdDir, "Diseño", "revisar-color.md"), "# Revisar color");
             File.WriteAllText(Path.Combine(agentsSkillDir, "SKILL.md"), "# Diseño UI\nMantener consistencia.");
 
             var discovered = QuotaLab.Modules.Benchmarks.Storage.BenchmarkStore.DiscoverSkills(projectFolder: tempProj);
+            if (!SkillCategory.From(discovered).Any(group => group.Source == "Proyecto · Comandos" &&
+                    group.Name == "Diseño" && group.Skills.Any(s => s.Name == "revisar-color")))
+                throw new Exception("Un comando Markdown debe conservar su subcarpeta dentro del proyecto.");
             if (!discovered.Any(s => s.Name == "landing-redesign" && s.SourceLabel.StartsWith("Proyecto", StringComparison.Ordinal)))
                 throw new Exception("DiscoverSkills no encontró .claude/skills del proyecto.");
             if (!discovered.Any(s => s.Name == "auditar-ux" && s.SourceLabel.StartsWith("Proyecto", StringComparison.Ordinal)))
@@ -306,104 +273,47 @@ internal static class LabGuideChecks
         }
     }
 
-    private static void CheckCandidateRows(LabView view, LabEditorController editor, LabService service, LabSpec saved,
+    private static void CheckArchivedModels(LabView view, LabEditorController editor, LabService service, LabSpec saved,
         SkillOption skillA, SkillOption skillB)
     {
         var baseline = new LabCandidate("Codex", "modelo", "low", "codex", []);
-        view.AdvancedConfigurations.IsExpanded = true;
         var candidates = new[] { baseline, baseline with { Skills = [skillA.FilePath] }, baseline with { Skills = [skillB.FilePath] } };
-        editor.ImportProject(saved with { Candidates = candidates });
+        editor.ImportProject(saved with { Candidates = candidates, Name = "Variantes guardadas" });
         void Click(Button button) => button.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        void AssertCandidates(LabCandidate[] expected)
+        void AssertCandidates()
         {
             Click(view.SaveButton);
-            var actual = service.Templates().Single().Candidates;
-            if (actual.Length != expected.Length || !actual.Zip(expected).All(pair =>
+            var actual = service.Templates().Single(t => t.Name == "Variantes guardadas").Candidates;
+            if (actual.Length != candidates.Length || !actual.Zip(candidates).All(pair =>
                 pair.First.Provider == pair.Second.Provider && pair.First.Model == pair.Second.Model &&
                 pair.First.Effort == pair.Second.Effort && (pair.First.Skills ?? []).SequenceEqual(pair.Second.Skills ?? [])))
-                throw new Exception($"El borrador mezcló configuraciones o skills de distintas filas. {view.Message.Text}");
+                throw new Exception($"El borrador mezcló variantes con distintas skills. {view.Message.Text}");
         }
-        AssertCandidates(candidates);
-        Click(view.LoadButton);
-        Click(view.ModelsHeading.RefreshButton);
-        AssertCandidates(candidates);
-        Click(view.AddButton);
-        if (view.CandidatesPanel.Items.Count != 4) throw new Exception("No se agregó una fila al proyecto.");
-        void Layout(double width)
-        {
-            view.Measure(new Size(width, 700));
-            view.Arrange(new Rect(0, 0, width, 700));
-            view.UpdateLayout();
-        }
-        LabCandidateRow Row(int i) => Descendants<LabCandidateRow>(view.CandidatesPanel).ElementAt(i);
-        foreach (var width in new[] { 450, 560, 850, 1040, 1240, 1440 })
-        {
-            Layout(width);
-            var first = Row(0);
-            var levels = first.EffortField.Children.OfType<ListBox>().Single();
-            var controls = new FrameworkElement[] { first.ProviderPicker, first.ModelPicker, levels, first.PickSkillsButton };
-            if (Grid.GetRow(first.EffortField) <= Grid.GetRow(first.ModelPicker) || levels.Items.Count != 2 ||
-                controls.Any(c => c.ActualWidth < 80 || c.TranslatePoint(new(c.ActualWidth, 0), first).X > first.ActualWidth + 1))
-                throw new Exception($"No se pueden configurar proveedor, modelo, esfuerzo y skills a {width}px.");
-        }
-        var firstRow = Row(0);
-        var firstParticipant = (LabParticipant)firstRow.DataContext;
-        // Verify shared SkillPickerDialog filters, multi-selects, and summarizes the selection
-        var picker = new SkillPickerDialog("Elegir skills", firstParticipant.AvailableSkills, [], allowApplyAll: true);
-        picker.SearchBox.Text = "Diseñar";
-        if (picker.SkillsGrid.Items.Count != 1 || picker.ClearAllSelectedButton.Visibility == Visibility.Visible)
-            throw new Exception("El modal de skills debe filtrar por texto y comenzar sin seleccionadas.");
-        picker.ToggleVisibleButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        if (picker.SelectedSkills.Length != 1 || picker.ClearAllSelectedButton.Visibility != Visibility.Visible ||
-            !picker.SelectionCount.Text.Contains("1 skill"))
-            throw new Exception("La selección debe actualizar de inmediato la cantidad y la opción de limpiar.");
-        firstParticipant.SetSkills(picker.SelectedSkills);
-        Click(view.SaveButton);
-        if (!view.Message.Text.Contains("idénticas")) throw new Exception("La skill seleccionada no se asignó a su configuración.");
-        Layout(1000);
-        Click(Descendants<Button>(firstRow).Single(b => System.Windows.Automation.AutomationProperties.GetName(b) == "Quitar skill Diseñar"));
-        AssertCandidates([..candidates, baseline with { Effort = "medium" }]);
-        Click(Row(1).RemoveButton);
-        if (view.CandidatesPanel.Items.Count != 3) throw new Exception("No se quitó la fila seleccionada.");
-        AssertCandidates([candidates[0], candidates[2], baseline with { Effort = "medium" }]);
-        editor.ImportProject(saved with { Candidates = [baseline, baseline] });
-        Click(view.SaveButton);
-        if (!view.Message.Text.Contains("idénticas") || service.Templates().Single().Candidates.Length != 3)
-            throw new Exception("Se aceptaron dos configuraciones idénticas.");
-        editor.ImportProject(saved with { Candidates = [baseline with { Model = "retirado" }] });
-        Click(view.SaveButton);
-        if (!view.Message.Text.Contains("disponible") || !view.AdvancedConfigurations.IsExpanded ||
-            service.Templates().Single().Candidates.Length != 3)
-            throw new Exception("Un modelo retirado no se puede reemplazar por otro al abrir el borrador.");
-        editor.ImportProject(saved with { Candidates = candidates });
+        AssertCandidates();
+        Click(view.Models.RefreshButton);
+        AssertCandidates();
+        if (view.Models.CandidatesPanel.Items.Count != 1)
+            throw new Exception("Las variantes heredadas no deben duplicar las tarjetas.");
         var catalog = editor.LoadCatalog;
         editor.LoadCatalog = async (reload, project) => ((await catalog(reload, project)).Options, [skillB], "");
-        Click(view.ModelsHeading.RefreshButton);
-        Click(view.SaveButton);
-        if (!view.Message.Text.Contains("no están disponibles"))
-            throw new Exception("Se perdió de forma silenciosa una skill del borrador al cambiar el catálogo.");
+        Click(view.Models.RefreshButton);
+        if (view.SaveButton.IsEnabled || !view.CandidateWarning.Text.Contains("no están disponibles"))
+            throw new Exception("Se perdió de forma silenciosa una skill al cambiar el catálogo.");
         editor.LoadCatalog = catalog;
-        Click(view.ModelsHeading.RefreshButton);
-        AssertCandidates(candidates);
-        while (view.CandidatesPanel.Items.Count > 0)
-        {
-            Layout(1000);
-            Click(Row(0).RemoveButton);
-        }
-        Click(view.ModelsHeading.RefreshButton);
-        if (view.StartButton.IsEnabled || view.CandidatesPanel.Items.Count != 0 || !view.AddButton.IsEnabled)
-            throw new Exception("Quitar la última configuración debe permitir elegir otra antes de iniciar.");
+        Click(view.Models.RefreshButton);
+        AssertCandidates();
+        editor.ImportProject(saved with { Candidates = [baseline, baseline] });
+        if (view.SaveButton.IsEnabled || !view.CandidateWarning.Text.Contains("idénticas"))
+            throw new Exception("Se aceptaron dos configuraciones idénticas.");
+        editor.ImportProject(saved with { Candidates = [baseline with { Model = "retirado" }] });
+        if (view.SaveButton.IsEnabled || !view.CandidateWarning.Text.Contains("disponible"))
+            throw new Exception("Un modelo retirado no se puede reemplazar por otro al abrir el borrador.");
+        Program.Layout(view, 1000, 700);
+        Click(Program.Descendants<LabCandidateRow>(view.Models.CandidatesPanel).Single().RemoveButton);
+        Click(view.Models.RefreshButton);
+        if (view.StartButton.IsEnabled || view.Models.CandidatesPanel.Items.Count != 0 || !view.Models.AddButton.IsEnabled)
+            throw new Exception("Eliminar la última tarjeta debe permitir elegir otra antes de iniciar.");
         editor.ImportProject(saved);
-    }
-
-    private static IEnumerable<T> Descendants<T>(DependencyObject element) where T : DependencyObject
-    {
-        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(element); index++)
-        {
-            var child = VisualTreeHelper.GetChild(element, index);
-            if (child is T item) yield return item;
-            foreach (var descendant in Descendants<T>(child)) yield return descendant;
-        }
     }
 
     private static void CheckManualReview(LabExperiment example)

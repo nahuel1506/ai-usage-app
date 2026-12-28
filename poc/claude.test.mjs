@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { appendFile, copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, appendFile, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -18,6 +18,7 @@ import {
   STATUSLINE_QUOTA_FILENAME,
 } from './providers/claude/cli.mjs';
 import { recentClaudeHistory } from './providers/claude/sessions.mjs';
+import { createUsagePoller } from './providers/claude/usage-command.mjs';
 import { priceRequest } from './analytics/pricing.mjs';
 import { priceBenchmarkTokens } from './analytics/benchmark-value.mjs';
 import { analyticsSummary, interactionDetail, interactionSummary, prepareQuotaReport } from './analytics/report.mjs';
@@ -299,6 +300,215 @@ async function claudeFixture(t) {
   }
   return { home, dir, profile, login, run, desktop, cli, command, options };
 }
+
+const monitorArgs = ['--desktop-stream', '--watch', '--samples', '1', '--details', '--session-view'];
+
+function cliReport(now = Date.now()) {
+  const limits = [
+    { kind: 'weekly_scoped', percent: 93, resets_at: new Date(now + 600_000).toISOString() },
+    { kind: 'weekly_all', percent: 46.25, resets_at: new Date(now + 86400_000).toISOString() },
+    { kind: 'session', percent: 0.8, resets_at: new Date(now + 3600_000).toISOString() },
+  ];
+  return [
+    { type: 'system', subtype: 'init', session_id: 'private-session' },
+    { type: 'assistant', local_command_run: { command: 'usage', args: '' }, message: { model: '<synthetic>' },
+      usage_report: { session: { total_cost_usd: 0, total_api_duration_ms: 0 }, rate_limits: { limits } } },
+    { type: 'result', subtype: 'success', local_command: 'usage', is_error: false, num_turns: 0, duration_api_ms: 0,
+      total_cost_usd: 0, result: 'private-output 99% used' },
+  ];
+}
+
+async function usageFixture(t) {
+  const fixture = await claudeFixture(t);
+  const { home, cli, run } = fixture;
+  const auth = { loggedIn: true, authMethod: 'claude.ai', subscriptionType: 'max', accountId: 'alice', orgId: 'org' };
+  const save = (name, value) => writeFile(join(home, name), value + '\n');
+  const signIn = details => save('auth.txt', JSON.stringify({ ...auth, ...details }));
+  const respond = frames => save('response.txt', frames.map(f => JSON.stringify(f)).join('\n'));
+  await signIn();
+  await respond(cliReport());
+  await save('calls.txt', '');
+  await save('version.txt', '2.1.358 (Claude Code)');
+  const program = process.platform === 'win32' ? [
+    '@echo off',
+    'if "%~1"=="auth" (type "%~dp0auth.txt" & exit /b 0)',
+    'if "%~1"=="--version" (type "%~dp0version.txt" & exit /b 0)',
+    'echo %*>>"%~dp0calls.txt"',
+    'cd >"%~dp0cwd.txt"',
+    'type "%~dp0response.txt"',
+  ].join('\r\n') + '\r\n' : [
+    '#!/bin/sh', 'd=$(dirname "$0")',
+    'if [ "$1" = auth ]; then cat "$d/auth.txt"; exit; fi',
+    'if [ "$1" = --version ]; then cat "$d/version.txt"; exit; fi',
+    'echo "$@" >> "$d/calls.txt"', 'pwd > "$d/cwd.txt"', 'cat "$d/response.txt"',
+  ].join('\n') + '\n';
+  await writeFile(cli, program, { mode: 0o700 });
+  const calls = async () => (await readFile(join(home, 'calls.txt'), 'utf8')).trim().split(/\r?\n/).filter(Boolean);
+  const enable = (value = true) => save('settings.json', JSON.stringify({ ClaudeAutoUsage: value }));
+  return { ...fixture, calls, enable, signIn, respond, save, monitor: () => run(...monitorArgs) };
+}
+
+test('Cuota automática de Claude requiere activación, sesión de suscripción y monitor de escritorio', async t => {
+  const f = await usageFixture(t);
+  await f.monitor();
+  await f.enable('true');
+  await f.monitor();
+  await f.enable();
+  await f.run('--quota-only');
+  await f.run('--desktop-stream', '--details');
+  await f.run('--watch', '--samples', '1');
+  await f.signIn({ authMethod: 'api_key', subscriptionType: 'api' });
+  assert.equal((await f.monitor()).usageStatus, 'login');
+  await f.signIn({ accountId: '' });
+  assert.equal((await f.monitor()).usageStatus, 'login');
+  await f.signIn();
+  await f.save('version.txt', '2.1.90 (Claude Code)');
+  assert.equal((await f.monitor()).usageStatus, 'unsupported');
+  await f.save('version.txt', '2.1.300 (Claude Code)');
+  await f.desktop([{ t: Date.now() - 1000, org: 'other', u: { sd: 13 } }]);
+  assert.equal((await f.monitor()).reason, 'claude-account-mismatch');
+  assert.deepEqual(await f.calls(), []);
+});
+
+test('Cuota automática de Claude obtiene ambos períodos sin abrir Uso, conserva la hora y responde al desactivar', async t => {
+  const f = await usageFixture(t);
+  const prior = Date.now() - 4 * 3600_000;
+  await f.desktop([{ t: prior, org: 'org', u: { sd: 11 } }]);
+  const monitor = spawn(process.execPath, [...f.command, '--watch', '--desktop-stream', '--stop-on-stdin-close',
+    '--details', '--session-view', '--interval', '120', '--samples', '4'], f.options);
+  t.after(() => { if (monitor.exitCode === null) monitor.kill(); });
+  const frames = [];
+  for await (const line of createInterface({ input: monitor.stdout })) {
+    const msg = JSON.parse(line);
+    if (!['sample', 'collection-error'].includes(msg.type)) continue;
+    frames.push(msg);
+    if (frames.length === 1) await f.enable();
+    if (frames.length === 3) await f.enable(false);
+    if (frames.length < 4) monitor.stdin.write('sample\n');
+    else monitor.stdin.end();
+  }
+  assert.equal(frames.length, 4);
+  assert.equal(frames[0].reason, 'claude-desktop-stale');
+  const { quota, accountComparable } = frames[1];
+  assert.equal(quota?.source, 'claude-usage');
+  assert.equal(accountComparable, true);
+  assert.deepEqual(quota.windows.map(w => [w.minutes, w.usedPercent]), [[300, 0.8], [10080, 46.25]]);
+  assert.ok(quota.windows.every(w => Date.parse(w.resetsAt) > Date.parse(quota.observedAt)));
+  assert.equal(frames[2].quota.observedAt, quota.observedAt);
+  assert.equal(frames[3].reason, 'claude-desktop-stale');
+  assert.equal(frames[3].usageStatus, undefined);
+  assert.doesNotMatch(JSON.stringify(frames), /private-|alice/);
+  const samples = await readClaudeRecordings(join(f.home, 'poc'));
+  assert.equal(samples.length, 1, 'Una consulta repetida no debe crear nuevas lecturas en el historial');
+  const calls = await f.calls();
+  assert.equal(calls.length, 1);
+  const args = calls[0].replaceAll('"', '');
+  assert.match(args, /^-p \/usage /);
+  for (const arg of ['--safe-mode', '--max-turns 0', '--setting-sources local', '--no-session-persistence',
+    '--strict-mcp-config', '--output-format stream-json', '--verbose', '--tools']) assert.ok(args.includes(arg), args);
+  const work = (await readFile(join(f.home, 'cwd.txt'), 'utf8')).trim();
+  assert.match(work, /quotalab-usage-/i);
+  await assert.rejects(access(work), { code: 'ENOENT' });
+});
+
+test('Cuota automática de Claude renueva a los 5 min y deja de usar la última lectura tras fallos', async t => {
+  const f = await usageFixture(t);
+  const now = Date.now();
+  t.mock.timers.enable({ apis: ['Date'], now });
+  await f.enable();
+  const auth = await readClaudeAuthStatus(f.cli);
+  const poll = createUsagePoller(f.cli, f.home);
+  const first = await poll(auth, 'scope', false);
+  assert.equal(first.status, 'ok');
+  assert.equal(Date.parse(first.quota.observedAt), now);
+  t.mock.timers.tick(299_999);
+  assert.deepEqual(await poll(auth, 'scope', false), first);
+  assert.equal((await f.calls()).length, 1);
+  t.mock.timers.tick(1);
+  const next = await poll(auth, 'scope', false);
+  assert.equal(Date.parse(next.quota.observedAt), now + 300_000);
+  assert.equal((await f.calls()).length, 2);
+  await f.respond([]);
+  t.mock.timers.tick(300_000);
+  const stale = await poll(auth, 'scope', false);
+  assert.equal(stale.status, 'unavailable');
+  assert.deepEqual(stale.quota, next.quota);
+  t.mock.timers.tick(600_000);
+  assert.equal((await poll(auth, 'scope', false)).quota, undefined);
+});
+
+test('Cuota automática de Claude descarta una respuesta si cambia la sesión y distingue un ejecutable faltante', async t => {
+  const f = await usageFixture(t);
+  await f.enable();
+  const auth = await readClaudeAuthStatus(f.cli);
+  const poll = createUsagePoller(f.cli, f.home);
+  await f.signIn({ accountId: 'bob' });
+  const changed = await poll(auth, 'first', false);
+  assert.equal(changed.status, 'changed');
+  assert.equal(changed.quota, undefined);
+  const bob = await readClaudeAuthStatus(f.cli);
+  assert.equal((await poll(bob, 'second', false)).status, 'ok');
+  assert.deepEqual(await poll(bob, 'second', true), {});
+  const missing = createUsagePoller('claude', f.home);
+  assert.equal((await missing({ ok: false, reason: 'claude-missing' }, 'first', false)).status, 'missing');
+  assert.equal((await f.calls()).length, 2);
+});
+
+test('Cuota automática de Claude muestra un saldo sin inventar la fecha de reinicio de una ventana inactiva', async t => {
+  const f = await usageFixture(t);
+  const report = cliReport();
+  report[1].usage_report.rate_limits.limits[2] = { kind: 'session', percent: 0, resets_at: null };
+  await f.respond(report);
+  await f.enable();
+  const { quota } = await f.monitor();
+  assert.equal(quota?.source, 'claude-usage');
+  assert.deepEqual(quota.windows.map(w => w.minutes), [300, 10080]);
+  assert.equal(quota.windows[0].usedPercent, 0);
+  assert.equal(quota.windows[0].resetsAt, undefined);
+  assert.equal(Date.parse(quota.validUntil) - Date.parse(quota.observedAt), 900_000);
+  assert.deepEqual(claudeQuotaPoints([{ quota }]).map(w => w.minutes), [10080]);
+});
+
+test('Cuota automática de Claude nunca reemplaza un informe válido con texto, errores o datos de otro medidor', async t => {
+  const f = await usageFixture(t);
+  await f.enable();
+  const at = Date.now() - 30_000;
+  await f.desktop([{ t: at, org: 'org', u: { sd: 37 } }]);
+  for (const mutate of [
+    frames => { frames[1].usage_report.rate_limits = null; },
+    frames => { frames[1].usage_report.rate_limits.limits = null; },
+    frames => { frames[1].local_command_run.command = 'other'; },
+    frames => { frames[2].num_turns = 1; },
+    frames => { frames[1].usage_report.session.total_cost_usd = 0.25; },
+    frames => { frames[2].is_error = true; },
+    frames => { frames[1].usage_report.rate_limits.limits.forEach(row => { row.scope = { model: {} }; }); },
+    frames => { frames[1].usage_report.rate_limits.limits.forEach(row => { row.scope = { futureMeter: {} }; }); },
+    frames => { frames[1].usage_report.rate_limits.limits.forEach(row => { row.resets_at = new Date(at).toISOString(); }); },
+  ]) {
+    const report = cliReport();
+    mutate(report);
+    await f.respond(report);
+    const result = await f.monitor();
+    assert.equal(result.usageStatus, 'unavailable');
+    assert.equal(result.quota.source, 'claude-desktop');
+    assert.equal(result.quota.observedAt, new Date(at).toISOString());
+    assert.equal(result.quota.windows[0].usedPercent, 37);
+    assert.doesNotMatch(JSON.stringify(result), /private-output|private-session/);
+  }
+});
+
+test('La caché de Claude con limits conserva la fecha original y descarta duplicados y cuotas particulares', async t => {
+  const { home, run } = await claudeFixture(t);
+  const { limits } = cliReport()[1].usage_report.rate_limits;
+  const fetchedAtMs = Date.now() - 360_000;
+  await writeFile(join(home, '.claude.json'), JSON.stringify({
+    cachedUsageUtilization: { fetchedAtMs, utilization: { limits: [...limits, { ...limits[1], percent: 28 }] } },
+  }));
+  const { quota } = await run('--quota-only');
+  assert.equal(quota?.source, 'claude-cache');
+  assert.equal(quota.observedAt, new Date(fetchedAtMs).toISOString());
+  assert.deepEqual(quota.windows.map(w => [w.minutes, w.usedPercent]), [[300, 0.8]]);
+});
 
 test('Consultar vuelve a verificar la cuenta de Claude sin esperar a que venza la caché de la CLI', async t => {
   const { command, options, login, desktop } = await claudeFixture(t);
@@ -1004,6 +1214,22 @@ test('readClaudeAuthStatus maneja .cmd con espacios, reintenta con CLAUDE_CONFIG
   }
 });
 
+test('los benchmarks distinguen Muy alto de Máximo según la familia y versión de Claude Code', async () => {
+  const levels = ['low', 'medium', 'high', 'xhigh', 'max'];
+  const models = readClaudeModels();
+  const efforts = id => models.find(model => model.id === id)?.efforts.map(e => e.id);
+  for (const id of ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-2', 'claude-haiku-5-5'])
+    assert.deepEqual(efforts(id), levels, id);
+  for (const id of ['claude-opus-4-6', 'claude-sonnet-4-6'])
+    assert.deepEqual(efforts(id), ['low', 'medium', 'high', 'max'], id);
+  assert.deepEqual(efforts('claude-haiku-4-5'), ['low', 'medium', 'high']);
+
+  for (const id of ['claude-opus-4-7', 'claude-sonnet-5']) {
+    const discovered = await discoverClaudeModels({ env: { ANTHROPIC_MODEL: id } });
+    assert.deepEqual(discovered.find(model => model.id === id)?.efforts.map(e => e.id), levels, id);
+  }
+});
+
 test('claude-poc.mjs --benchmark-models expone el catálogo actualizado y descubre modelos nuevos automáticamente', async () => {
   const models = readClaudeModels();
   assert.ok(models.some(m => m.id === 'claude-opus-5-5'));
@@ -1030,6 +1256,7 @@ test('claude-poc.mjs --benchmark-models expone el catálogo actualizado y descub
         'claude-opus-4-5-20251101': { standard: { input: 5, output: 25 } },
         'claude-opus-6-0': { standard: { input: 4, output: 20 } },
         'claude-opus-6-0@default': { standard: { input: 4, output: 20 } },
+        'claude-sonnet-5-6': { standard: { input: 3, output: 15 } },
         'claude-mythos-preview': { standard: { input: 8, output: 40 } },
       },
     }), 'utf8');
@@ -1039,6 +1266,7 @@ test('claude-poc.mjs --benchmark-models expone el catálogo actualizado y descub
       model: 'claude-sonnet-6-0-20270115',
     }), 'utf8');
     await writeFile(join(projDir, 'recent.jsonl'), [
+      JSON.stringify({ type: 'assistant', message: { model: 'claude-opus-5-6' } }),
       JSON.stringify({ type: 'assistant', message: { model: 'claude-haiku-6-0' } }),
       JSON.stringify({ type: 'assistant', message: { model: '<synthetic>' } }),
       JSON.stringify({ type: 'user', message: { model: 'claude-opus-95' } }),
@@ -1075,6 +1303,12 @@ test('claude-poc.mjs --benchmark-models expone el catálogo actualizado y descub
     const parsed = JSON.parse(stdout);
     assert.ok(Array.isArray(parsed.models) && parsed.models.some(m => m.id === 'claude-opus-6-0'));
     assert.ok(parsed.models.some(m => m.id === 'claude-sonnet-6-0'));
+    for (const [id, source] of [['claude-opus-5-6', 'local'], ['claude-sonnet-5-6', 'pricing']]) {
+      const model = parsed.models.find(m => m.id === id);
+      assert.equal(model.source, source);
+      assert.deepEqual(model.efforts.map(e => e.id), ['low', 'medium', 'high', 'xhigh', 'max'], id);
+      assert.ok(model.efforts.every(e => e.variant === id));
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

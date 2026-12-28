@@ -135,6 +135,17 @@ internal sealed partial class LabResultsController
 // independent profiles and a trusted executable path rather than a project command.
 internal static class LabExternalWindows
 {
+    // /d disables cmd's AutoRun. No text from the project or the model goes on the command line.
+    internal static ProcessStartInfo CopyTerminal(string folder)
+    {
+        if (folder.StartsWith(@"\\", StringComparison.Ordinal))
+            throw new InvalidOperationException("Para abrir una terminal, guardá las copias en una unidad con letra.");
+        return new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"))
+        {
+            UseShellExecute = true, WorkingDirectory = folder, Arguments = "/d"
+        };
+    }
+
     internal static Process Preview(Uri url, int viewport, int side, int count, string source, Action onExit)
     {
         if (!url.IsAbsoluteUri || url.Scheme != "http" || url.Host != "127.0.0.1" || url.Port < 1024

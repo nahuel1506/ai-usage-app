@@ -1,16 +1,14 @@
-"""Native isolated copy runner for Laboratory experiments (no Docker required).
+"""Native working-copy runner for Laboratory experiments (no Docker required).
 
 Each model runs sequentially in its own fresh temporary copy of the frozen base snapshot,
 completely outside the original repository, outside the final copies output folder, and
-outside QuotaLab's data directory. Integrity auditing blocks cross-copy peeking or reads
-of the original repo, credentials, or app internals.
+outside QuotaLab's data directory. Auditing checks reported tool calls. A separate
+working directory does not enforce OS-level filesystem isolation.
 """
 from __future__ import annotations
 
-import os
 from pathlib import Path
 import re
-import shutil
 import tempfile
 import time
 
@@ -23,12 +21,9 @@ from .skill_bundle import skill_directories
 from .usage import billing_tokens
 
 MAX_REPORT = 32_000
-TRANSIENT_NOISE_DIRS = {"__pycache__", ".pytest_cache", ".ruff_cache", ".mypy_cache"}
-NATIVE_ISOLATION_PREAMBLE = """Trabajás únicamente dentro de esta copia aislada del proyecto (directorio de trabajo actual).
-Reglas obligatorias:
-- No leas, escribas ni inspecciones carpetas fuera del directorio actual (ni el repositorio original, ni copias de otros modelos, ni archivos del sistema).
-- No menciones qué modelo, arquitectura ni proveedor sos.
-- Aplicá los cambios directamente sobre los archivos de esta copia y, al terminar, dejá un resumen breve en español de lo que hiciste.
+NATIVE_ISOLATION_PREAMBLE = """Trabajá únicamente en esta copia del proyecto, en el directorio actual. No accedas al original, a otras copias ni a datos privados.
+Seguí la consigna y las reglas del proyecto. Podés usar las herramientas instaladas para compilar o verificar desde esta copia, sin elevar permisos ni modificar el sistema. No dejes servidores en marcha.
+Al terminar resumí en español los cambios, qué verificaste, cualquier bloqueo y cómo probar esta copia con los pasos o comandos concretos. No menciones tu modelo ni proveedor.
 """
 NATIVE_REVIEW_PREAMBLE = """Trabajás en modo solo lectura dentro de esta copia aislada del proyecto (directorio de trabajo actual).
 Reglas obligatorias:
@@ -120,18 +115,6 @@ def _cleanup_staged_skills(work_dir: Path, created_files: list[Path], overwritte
             parent = parent.parent
 
 
-def _strip_transient_noise(work_dir: Path, base_paths: set[str]) -> None:
-    """Remove transient cache folders created during execution that were not in the base snapshot."""
-    for root, dirs, _ in os.walk(work_dir, topdown=True):
-        root_path = Path(root)
-        for name in list(dirs):
-            if name in TRANSIENT_NOISE_DIRS or name == ".git":
-                rel_prefix = (root_path / name).relative_to(work_dir).as_posix() + "/"
-                if not any(p.startswith(rel_prefix) for p in base_paths):
-                    shutil.rmtree(root_path / name, ignore_errors=True)
-                    dirs.remove(name)
-
-
 def run_native_attempt(
     folder: Path,
     candidate: dict,
@@ -142,6 +125,7 @@ def run_native_attempt(
     quota,
     *,
     usage=None,
+    conversation=None,
 ) -> tuple[dict, list[str]]:
     """Run one candidate natively on an isolated temp copy and write cleaned files to result_dir."""
     spec = info["spec"]
@@ -164,7 +148,7 @@ def run_native_attempt(
         forbidden_roots.append(("hidden_dir", Path(spec["hiddenDir"])))
 
     preamble = NATIVE_REVIEW_PREAMBLE if review else NATIVE_ISOLATION_PREAMBLE
-    full_prompt = f"{preamble}\nConsigna:\n{spec['prompt'].strip()}"
+    full_prompt = f"{preamble}\nInstrucciones del usuario:\n{spec['prompt']}"
 
     work_parent = Path(tempfile.gettempdir()) / "quotalab-lab-work"
     integrity_violations: list[str] = []
@@ -204,6 +188,7 @@ def run_native_attempt(
                     audit_warnings=audit_warnings,
                     isolated_lab=True,
                     final_text_out=final_texts,
+                    conversation=conversation,
                 )
         finally:
             quota("after")
@@ -220,7 +205,6 @@ def run_native_attempt(
             })
 
         _cleanup_staged_skills(work_dir, staged_created, staged_backups)
-        _strip_transient_noise(work_dir, set(base_manifest.keys()))
 
         if integrity_violations:
             sample = ", ".join(integrity_violations[:3])
@@ -233,7 +217,8 @@ def run_native_attempt(
             short = detail[-1][:220] if detail else f"código {rc}"
             raise RuntimeError(f"{provider} terminó con error ({short}).")
 
-        after_manifest = _manifest(work_dir)
+        # Leave build output in the temporary workspace. Read-only reviews stay strict.
+        after_manifest = _manifest(work_dir, skip_generated_dirs=not review)
         if review and after_manifest != base_manifest:
             raise RuntimeError("La revisión de solo lectura modificó archivos. Se descartó la entrega.")
 

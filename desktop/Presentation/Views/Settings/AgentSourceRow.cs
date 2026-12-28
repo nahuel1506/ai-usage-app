@@ -87,7 +87,8 @@ internal sealed record AgentSourceRow(ProviderKind Provider, AgentReading Quota,
         {
             title = $"Último informe de {name}";
             message = sample!.FromClaudeDesktop
-                ? $"Claude Desktop informó el saldo el {LocalTime(sample.At)}. El reparto por chat se estima entre informes cercanos. Para consultar los reinicios, abrí /usage en la terminal de Claude Code."
+                ? $"Claude Desktop informó el saldo el {LocalTime(sample.At)}. El reparto por chat se estima entre informes cercanos." +
+                  (state.ClaudeUsageStatus is null ? " Para consultar los reinicios, abrí /usage en la terminal de Claude Code." : "")
                 : sample.AccountComparable
                 ? $"Claude Code informó la cuota el {LocalTime(sample.At)}. Se actualizará cuando vuelva a responder."
                 : "Claude Code informó la cuota local. No se pudo confirmar la cuenta para estimar el saldo.";
@@ -99,7 +100,7 @@ internal sealed record AgentSourceRow(ProviderKind Provider, AgentReading Quota,
             message = lastRead is { } at && state.QuotaFailure != "claude-desktop-stale"
                 ? $"La lectura del {LocalTime(at)} ya no está vigente." : "";
             if (state.Kind == ProviderKind.ClaudeCode)
-                message = (message + " " + (state.QuotaFailure switch
+                message = (message + " " + (MainWindow.ClaudeUsageHelp(state.ClaudeUsageStatus) ?? state.QuotaFailure switch
                 {
                     "claude-sign-in-required" => "Iniciá sesión en la terminal de Claude Code y tocá Consultar.",
                     "claude-missing" => "Ubicá el ejecutable de Claude Code. Si usás Claude Desktop, abrí Uso y tocá Consultar.",

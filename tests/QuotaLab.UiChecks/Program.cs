@@ -62,9 +62,14 @@ internal static class Program
         BenchmarkGuideChecks.Run();
         MatrixPickerChecks.Run();
         ProjectPreparationChecks.Run();
+        ProjectWorkflowChecks.Run(dataDir);
         ModelPreparationChecks.Run();
         LabGuideChecks.Run();
+        LabModelCardChecks.Run();
+        LabRulesChecks.Run();
+        LabRulesEditorChecks.Run(dataDir);
         LabEvidenceChecks.Run();
+        LabConversationChecks.Run();
         MatrixChecks.Run();
         GeneralRankingChecks.Run();
         CheckTabs();

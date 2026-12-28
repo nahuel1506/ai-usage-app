@@ -25,10 +25,11 @@ def run_native_driver(
             effort=effort,
             auth_json=auth_json,
             host_skills_cache_file=host_skills_cache_file,
+            isolated_lab=isolated_lab,
             **common,
         )
     if provider == "claude":
         return drivers_claude.run_claude_native(effort=effort, isolated_lab=isolated_lab, **common)
     if provider == "antigravity":
-        return drivers_antigravity.run_antigravity_native(profile_dir=profile_dir, **common)
+        return drivers_antigravity.run_antigravity_native(profile_dir=profile_dir, isolated_lab=isolated_lab, **common)
     raise ValueError(f"Proveedor nativo no admitido: {provider}")

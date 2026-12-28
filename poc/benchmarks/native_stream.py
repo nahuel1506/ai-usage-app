@@ -30,6 +30,7 @@ class NativeStream:
         integrity_violations: list[str] | None,
         audit_warnings: list[str] | None,
         unexpected_skills: list[str] | None,
+        conversation: Callable[[str, str], None] | None = None,
     ) -> None:
         self.work_dir = work_dir
         self._app_root = _runner_app_root()
@@ -44,6 +45,31 @@ class NativeStream:
         self._warning_seen = set(self._warnings)
         self.activated: list[str] = []
         self.errors: list[str] = []
+        self.last_reply = ""
+        self._conversation = conversation
+        self._remaining_chars = 256_000
+        self._remaining_entries = 1_000
+
+    def publish(self, kind: str, text: str) -> None:
+        """Only public messages and short tool labels, separate from diagnostic logs."""
+        if self._conversation is None:
+            return
+        if self._remaining_entries and self._remaining_chars:
+            chunk = text[:self._remaining_chars]
+            self._conversation(kind, chunk)
+            self._remaining_chars -= len(chunk)
+            self._remaining_entries -= 1
+            if len(chunk) == len(text):
+                return
+        self._conversation("warning", "Conversación recortada por tamaño. El informe final se guarda aparte.")
+        self._conversation = None
+
+    def reply(self, text: object, *, final: bool = False) -> None:
+        if not isinstance(text, str) or not (text := text.strip()):
+            return
+        if not final or text != self.last_reply:
+            self.publish("assistant", text)
+        self.last_reply = text
 
     def inspect_skills(self, text: str, *, tool_name: str = "") -> None:
         detect_activated_skills(text, self._skills, self._activated_seen, self.activated, tool_name=tool_name)
@@ -67,6 +93,7 @@ class NativeStream:
         on_event: Callable[[dict], None],
         should_pause: Callable[[], bool] | None,
         stdin_text: str | None = None,
+        preserve_newlines: bool = False,
     ) -> int:
         def on_line(raw: str) -> None:
             line = raw.strip()
@@ -92,6 +119,9 @@ class NativeStream:
             text=True, encoding="utf-8", errors="replace", creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         try:
+            if preserve_newlines and proc.stdin is not None:
+                # Windows text mode otherwise turns CRLF from the WPF editor into CRCRLF.
+                proc.stdin.reconfigure(newline="")
             rc, stderr = stream_process_with_timeout(
                 proc, timeout_sec, label, on_line, should_pause=should_pause, stdin_text=stdin_text,
             )

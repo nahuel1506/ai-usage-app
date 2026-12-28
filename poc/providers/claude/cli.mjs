@@ -1,5 +1,4 @@
-// Official Claude Code CLI (`claude`) status, model catalog, and passive statusLine quota reader.
-// Strictly read-only & credential-free (never reads .credentials.json or OAuth tokens).
+// Use the official CLI for authentication. QuotaLab never reads .credentials.json or OAuth tokens.
 
 import { execFile } from 'node:child_process';
 import { access, open, readdir, readFile, stat } from 'node:fs/promises';
@@ -38,26 +37,19 @@ function quoteCmdToken(token) {
   return `"${String(token).replace(/"/g, '""')}"`;
 }
 
-function invokeClaude(executable, args, timeoutMs, envOverrides = null) {
+export function invokeClaude(executable, args, timeoutMs, envOverrides = null, cwd) {
   const env = { ...process.env, NO_COLOR: '1', ...(envOverrides || {}) };
   const isBatch = process.platform === 'win32' && /\.(?:cmd|bat)$/i.test(executable);
+  const options = { timeout: timeoutMs, windowsHide: true, maxBuffer: 1024 * 1024, env, cwd };
   if (isBatch) {
-    const comspec = process.env.ComSpec || 'cmd.exe';
     const cmdLine = `"${[executable, ...args].map(quoteCmdToken).join(' ')}"`;
-    return execFileAsync(comspec, ['/d', '/s', '/c', cmdLine], {
-      timeout: timeoutMs,
-      windowsHide: true,
-      windowsVerbatimArguments: true,
-      maxBuffer: 1024 * 1024,
-      env,
-    });
+    executable = process.env.ComSpec || 'cmd.exe';
+    args = ['/d', '/s', '/c', cmdLine];
+    options.windowsVerbatimArguments = true;
   }
-  return execFileAsync(executable, args, {
-    timeout: timeoutMs,
-    windowsHide: true,
-    maxBuffer: 1024 * 1024,
-    env,
-  });
+  const result = execFileAsync(executable, args, options);
+  result.child.stdin?.end();
+  return result;
 }
 
 function stripAnsi(text) {
@@ -275,12 +267,13 @@ export async function readClaudeAuthStatus(executable, timeoutMs = loadAppConfig
       try {
         await access(claudeHome);
         const homeAttempt = await probeClaudeAuthOnce(executable, ['auth', 'status'], timeoutMs, { CLAUDE_CONFIG_DIR: claudeHome });
-        if (homeAttempt.ok) return { ...homeAttempt, configDirectory: homeAttempt.configDirectory || claudeHome };
+        if (homeAttempt.ok) return { ...homeAttempt, configDirectory: homeAttempt.configDirectory || claudeHome,
+          homeOverride: claudeHome };
       } catch { /* home folder missing; keep original result */ }
     }
   }
 
-  return result;
+  return baseEnv ? { ...result, homeOverride: claudeHome } : result;
 }
 
 export async function hasLocalClaudeCredentials(claudeHome) {
@@ -301,12 +294,25 @@ export function claudeTimestamp(raw) {
 }
 
 const CLAUDE_WINDOWS = [
-  { key: 'five_hour', alt: 'fiveHour', minutes: 300, slot: 'primary' },
-  { key: 'seven_day', alt: 'sevenDay', minutes: 10080, slot: 'secondary' },
+  { key: 'five_hour', alt: 'fiveHour', kind: 'session', minutes: 300, slot: 'primary' },
+  { key: 'seven_day', alt: 'sevenDay', kind: 'weekly_all', minutes: 10080, slot: 'secondary' },
 ];
 
 function limitWindows(payload) {
   const limits = payload?.rate_limits ?? payload?.rateLimits;
+  // /usage and newer CLI caches can include separate model and surface caps.
+  // Account totals must be unambiguous and never come from a localized label.
+  const rows = (limits ?? payload)?.limits;
+  if (Array.isArray(rows)) {
+    const windows = {};
+    for (const { key, kind } of CLAUDE_WINDOWS) {
+      const matches = rows.filter(row => row?.kind === kind && (row.scope == null ||
+        (typeof row.scope === 'object' && !Array.isArray(row.scope) && Object.values(row.scope).every(v => v == null))));
+      if (matches.length === 1)
+        windows[key] = { used_percentage: matches[0].percent, resets_at: matches[0].resets_at };
+    }
+    return windows;
+  }
   if (limits || payload?.type !== 'rate_limit_event') return limits ?? payload;
   // The SDK emits one fraction for one named window. The cache and
   // statusLine instead store percentages. Scoped model limits are separate.
@@ -320,7 +326,7 @@ function limitWindows(payload) {
 // A captured payload is historical evidence even after its window has reset.
 // Only a caller processing a live payload may omit the capture time.
 export function parseClaudeRateLimits(payload, fallbackPlan = 'Claude',
-    capturedAt = payload?.observedAt ?? payload?.timestamp ?? Date.now()) {
+    capturedAt = payload?.observedAt ?? payload?.timestamp ?? Date.now(), { allowNullReset = false } = {}) {
   const limits = limitWindows(payload);
   const time = claudeTimestamp(capturedAt);
   if (!limits || !Number.isFinite(time) || time > Date.now()) return null;
@@ -332,10 +338,13 @@ export function parseClaudeRateLimits(payload, fallbackPlan = 'Claude',
     if (!Number.isFinite(pct) || pct < 0 || pct > 100) continue;
     const reset = entry.resets_at ?? entry.resetsAt ?? entry.reset_time;
     const end = claudeTimestamp(reset);
-    if (!Number.isFinite(end) || end <= time) continue;
+    // A live /usage row may explicitly report a balance without a reset.
+    // Never infer the start of a billing window from that observation.
+    const unknownReset = allowNullReset && entry.resets_at === null;
+    if (!unknownReset && (!Number.isFinite(end) || end <= time)) continue;
     windows.push({
       pool: 'claude', slot, minutes, usedPercent: Number(pct.toFixed(4)),
-      resetsAt: new Date(end).toISOString(),
+      ...(!unknownReset && { resetsAt: new Date(end).toISOString() }),
     });
   }
 
@@ -419,13 +428,25 @@ function parseClaudeModelId(rawId, { allowCustomTier = false } = {}) {
   const id = hasMinor ? `claude-${tier}-${major}-${minor}` : `claude-${tier}-${major}`;
   const tierLabel = tier.charAt(0).toUpperCase() + tier.slice(1);
   const label = hasMinor ? `Claude ${tierLabel} ${major}.${minor}` : `Claude ${tierLabel} ${major}`;
-  const efforts = tier === 'haiku' ? ['low', 'medium', 'high'] : ['low', 'medium', 'high', 'max'];
-  return { id, label, tier, major, minor, pool: 'claude', efforts };
+  return { id, label, tier, major, minor, pool: 'claude' };
 }
 
 function compareClaudeVersion(a, b) {
   if (a.major !== b.major) return a.major - b.major;
   return a.minor - b.minor;
+}
+
+// Claude Code silently lowers unsupported effort levels, which would skew comparisons.
+// https://code.claude.com/docs/en/model-config#adjust-effort-level
+function defaultClaudeEfforts(model) {
+  if (!model) return ['low', 'medium', 'high'];
+  const { tier, major, minor } = model;
+  const supportsXhigh = tier === 'fable'
+    || (tier === 'opus' && compareClaudeVersion(model, { major: 4, minor: 7 }) >= 0)
+    || (tier === 'sonnet' && major >= 5)
+    || (tier === 'haiku' && major === 5 && minor === 5);
+  if (supportsXhigh) return ['low', 'medium', 'high', 'xhigh', 'max'];
+  return tier === 'haiku' ? ['low', 'medium', 'high'] : ['low', 'medium', 'high', 'max'];
 }
 
 function normalizeModelEntry(entry) {
@@ -434,7 +455,7 @@ function normalizeModelEntry(entry) {
   const parsed = parseClaudeModelId(id, { allowCustomTier: true });
   const rawEfforts = Array.isArray(entry.efforts) && entry.efforts.length > 0
     ? entry.efforts
-    : (parsed?.efforts ?? ['low', 'medium', 'high']);
+    : defaultClaudeEfforts(parsed);
   const efforts = rawEfforts.map(e => (
     typeof e === 'string'
       ? { id: e, variant: id }
@@ -567,13 +588,13 @@ async function discoverLocalClaudeModels(claudeHome, env = process.env) {
 export function readClaudeModels() {
   const configured = loadAppConfig().tools?.claudeModels;
   const fallback = [
-    { id: 'claude-opus-5-5', label: 'Claude Opus 5.5', pool: 'claude', efforts: ['low', 'medium', 'high', 'max'] },
-    { id: 'claude-sonnet-5-5', label: 'Claude Sonnet 5.5', pool: 'claude', efforts: ['low', 'medium', 'high', 'max'] },
-    { id: 'claude-fable-5-2', label: 'Claude Fable 5.2', pool: 'claude', efforts: ['low', 'medium', 'high', 'max'] },
-    { id: 'claude-haiku-5-5', label: 'Claude Haiku 5.5', pool: 'claude', efforts: ['low', 'medium', 'high'] },
-    { id: 'claude-opus-4-6', label: 'Claude Opus 4.6', pool: 'claude', efforts: ['low', 'medium', 'high', 'max'] },
-    { id: 'claude-sonnet-4-6', label: 'Claude Sonnet 4.6', pool: 'claude', efforts: ['low', 'medium', 'high', 'max'] },
-    { id: 'claude-haiku-4-5', label: 'Claude Haiku 4.5', pool: 'claude', efforts: ['low', 'medium', 'high'] },
+    { id: 'claude-opus-5-5' },
+    { id: 'claude-sonnet-5-5' },
+    { id: 'claude-fable-5-2' },
+    { id: 'claude-haiku-5-5' },
+    { id: 'claude-opus-4-6' },
+    { id: 'claude-sonnet-4-6' },
+    { id: 'claude-haiku-4-5' },
   ];
   const source = Array.isArray(configured) && configured.length > 0 ? configured : fallback;
   return sortClaudeModels(source.map(normalizeModelEntry).filter(Boolean));

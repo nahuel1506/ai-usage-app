@@ -9,9 +9,10 @@ namespace QuotaLab.Presentation.Views.Benchmarks;
 
 public partial class SkillPickerDialog : Window
 {
-    private sealed class SkillItem(SkillOption skill, bool selected, Action changed) : INotifyPropertyChanged
+    private sealed class SkillItem(SkillOption skill, SkillCategory category, bool selected, Action changed) : INotifyPropertyChanged
     {
         public SkillOption Skill { get; } = skill;
+        public SkillCategory Category { get; } = category;
         public bool IsSelected
         {
             get => selected;
@@ -47,14 +48,11 @@ public partial class SkillPickerDialog : Window
     private readonly Func<SkillOption[]?>? changeFolderCallback;
     private readonly Func<SkillOption[]?>? reloadCallback;
     private readonly HashSet<string>[] existingSets;
-    private readonly bool canCompare;
-    private readonly int? runs;
     private SkillItem[] items = [];
     private SkillItem[] visibleItems = [];
     private SkillGroup[] groups = [];
 
     internal bool ApplyToAll { get; private set; }
-    internal bool Compare => CompareCheck.IsEnabled && CompareCheck.IsChecked == true;
     internal SkillOption[] SelectedSkills => items.Where(i => i.IsSelected).Select(i => i.Skill).ToArray();
 
     internal SkillPickerDialog(
@@ -64,24 +62,17 @@ public partial class SkillPickerDialog : Window
         bool allowApplyAll = false,
         Func<SkillOption[]?>? onChangeFolder = null,
         Func<SkillOption[]?>? onReload = null,
-        string[][]? existingSets = null,
-        bool? compare = null,
-        bool canCompare = true,
-        int? runs = null)
+        string[][]? existingSets = null)
     {
         InitializeComponent();
         Title = DialogTitle.Text = title;
-        this.canCompare = compare.HasValue && canCompare;
-        this.runs = runs;
         this.existingSets = (existingSets ?? []).Select(paths => paths.ToHashSet(StringComparer.OrdinalIgnoreCase)).ToArray();
         changeFolderCallback = onChangeFolder;
         reloadCallback = onReload;
         ApplyAllButton.Visibility = allowApplyAll ? Visibility.Visible : Visibility.Collapsed;
         ChangeFolderButton.Visibility = onChangeFolder != null ? Visibility.Visible : Visibility.Collapsed;
         ReloadButton.Visibility = onReload != null ? Visibility.Visible : Visibility.Collapsed;
-        ComparisonSection.Visibility = compare.HasValue ? Visibility.Visible : Visibility.Collapsed;
         LoadCatalog(available, selectedPaths);
-        CompareCheck.IsChecked = compare == true && CompareCheck.IsEnabled;
         Loaded += (_, _) =>
         {
             if (SearchBox.IsVisible) SearchBox.Focus();
@@ -119,8 +110,9 @@ public partial class SkillPickerDialog : Window
     private void LoadCatalog(IReadOnlyList<SkillOption> available, IEnumerable<string> paths)
     {
         var selected = paths.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        items = available.DistinctBy(s => s.FilePath, StringComparer.OrdinalIgnoreCase)
-            .Select(s => new SkillItem(s, selected.Contains(s.FilePath), RefreshSelection)).ToArray();
+        items = SkillCategory.From(available.DistinctBy(s => s.FilePath, StringComparer.OrdinalIgnoreCase))
+            .SelectMany(category => category.Skills.Select(skill =>
+                new SkillItem(skill, category, selected.Contains(skill.FilePath), RefreshSelection))).ToArray();
         bool folderTools = changeFolderCallback != null || reloadCallback != null;
         Card.MaxHeight = items.Length > 8 ? 640 : 534 + (folderTools ? 44 : 0);
         RefreshFilteredGrid();
@@ -134,13 +126,9 @@ public partial class SkillPickerDialog : Window
             ? Visibility.Visible : Visibility.Collapsed;
         SearchPlaceholder.Visibility = SearchBox.Text.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         ClearSearchButton.Visibility = ToggleVisibleButton.Visibility = filtering ? Visibility.Visible : Visibility.Collapsed;
-        visibleItems = items.Where(i => !filtering ||
-                i.Skill.Name.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                i.Skill.Group.Contains(query, StringComparison.OrdinalIgnoreCase) ||
-                i.Skill.SourceLabel.Contains(query, StringComparison.OrdinalIgnoreCase))
-            .ToArray();
-        groups = visibleItems.GroupBy(i => i.Skill.Group, StringComparer.OrdinalIgnoreCase)
-            .Select(g => new SkillGroup(g.Key, g.ToArray())).ToArray();
+        visibleItems = items.Where(i => !filtering || i.Category.Matches(i.Skill, query)).ToArray();
+        groups = visibleItems.GroupBy(i => i.Category)
+            .Select(g => new SkillGroup(g.Key.Label, g.ToArray())).ToArray();
         SkillsGrid.ItemsSource = groups;
         EmptyStateText.Visibility = groups.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
         EmptyStateText.Text = items.Length == 0 ? "No se encontraron skills." : "No hay skills que coincidan con tu búsqueda.";
@@ -157,21 +145,13 @@ public partial class SkillPickerDialog : Window
         var selected = SelectedSkills;
         int count = selected.Length;
         bool repeated = existingSets.Any(set => set.SetEquals(selected.Select(s => s.FilePath)));
-        RepeatedHint.Visibility = repeated ? Visibility.Visible : Visibility.Collapsed;
-        ApplyButton.IsEnabled = ApplyAllButton.IsEnabled = !repeated;
+        var conflict = SkillCategory.Conflict(selected);
+        RepeatedHint.Text = conflict != null ? $"Elegí una sola versión de «{conflict}»."
+            : "Esta combinación ya existe. Elegí otras skills.";
+        RepeatedHint.Visibility = repeated || conflict != null ? Visibility.Visible : Visibility.Collapsed;
+        ApplyButton.IsEnabled = ApplyAllButton.IsEnabled = !repeated && conflict == null;
         ClearAllSelectedButton.Visibility = count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        CompareCheck.IsEnabled = canCompare && count > 0;
-        if (!CompareCheck.IsEnabled) CompareCheck.IsChecked = false;
-        ComparisonHint.Text = !canCompare ? "Elegí menos niveles para comparar sin superar el límite de copias."
-            : count == 0 ? "Sin selección, todas las corridas se hacen sin skills."
-            : Compare ? "Cada configuración se prueba una vez con skills y otra sin ellas."
-            : "Las mismas skills se aplican a todas las configuraciones.";
         SelectionCount.Text = count == 1 ? "1 skill" : $"{count} skills";
-        if (runs is { } baseline)
-        {
-            int total = baseline * (Compare ? 2 : 1);
-            SelectionCount.Text += total == 1 ? " · 1 corrida" : $" · {total} corridas";
-        }
     }
 
     private void SearchChanged(object sender, TextChangedEventArgs e) => RefreshFilteredGrid();
@@ -181,8 +161,6 @@ public partial class SkillPickerDialog : Window
         SearchBox.Clear();
         SearchBox.Focus();
     }
-
-    private void SelectionChanged(object sender, RoutedEventArgs e) => RefreshSelection();
 
     private void ToggleGroup(object sender, RoutedEventArgs e)
     {

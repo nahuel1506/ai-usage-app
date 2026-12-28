@@ -1,249 +1,114 @@
 using System.Collections.ObjectModel;
-using System.ComponentModel;
 using System.Windows;
-using QuotaLab.Core.Formatting;
+using System.Windows.Controls;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Benchmarks.Domain;
-using QuotaLab.Presentation.Shared;
 
 namespace QuotaLab.Presentation.Views.Benchmarks;
 
-internal sealed record LabProviderChoice(ProviderKind Provider, string Label, string IconKey, LabModelChoice[] Models);
-internal sealed record LabModelChoice(ProviderKind Provider, string Label, string IconKey, VersusOption[] Efforts, VersusOption Default);
-
-internal sealed record LabAssignedSkill(string FilePath, SkillOption? Option)
-{
-    private string Label => Option?.Name ?? $"{FilePath} (no disponible)";
-    public string Caption => $"{Label} ×";
-    public string RemoveLabel => $"Quitar skill {Label}";
-    public string Hint => Option?.DetailHint ?? FilePath;
-}
-
-internal sealed class LabParticipant : INotifyPropertyChanged
-{
-    private readonly SkillOption[] available;
-    private readonly Action changed;
-    private readonly LabCandidate original;
-    private LabProviderChoice? selectedProvider;
-    private LabModelChoice? selected;
-    private VersusOption? effort;
-    private string slotLetter = "A";
-    private bool canCopyFromFirst;
-    private bool canDuplicate = true;
-
-    internal LabParticipant(LabProviderChoice[] providers, SkillOption[] available, LabCandidate candidate, Action changed)
-    {
-        Providers = providers;
-        this.available = available;
-        this.changed = changed;
-        original = candidate;
-        bool Matches(VersusOption o) => ProviderTag(o) == candidate.Provider && o.VariantId == candidate.Model && o.EffortRaw == candidate.Effort;
-        selectedProvider = providers.FirstOrDefault(p => p.Models.Any(m => m.Efforts.Any(Matches))) ?? providers.FirstOrDefault();
-        selected = selectedProvider?.Models.FirstOrDefault(m => m.Efforts.Any(Matches));
-        effort = selected?.Efforts.FirstOrDefault(Matches);
-        foreach (var path in (candidate.Skills ?? []).Distinct(StringComparer.OrdinalIgnoreCase))
-            AssignedSkills.Add(new(path, available.FirstOrDefault(s => string.Equals(s.FilePath, path, StringComparison.OrdinalIgnoreCase))));
-        AssignedSkills.CollectionChanged += (_, _) =>
-        {
-            PropertyChanged?.Invoke(this, new(nameof(HasSkills)));
-            PropertyChanged?.Invoke(this, new(nameof(SkillsButtonCaption)));
-            PropertyChanged?.Invoke(this, new(nameof(VisibleSkills)));
-        };
-    }
-
-    public event PropertyChangedEventHandler? PropertyChanged;
-    public LabProviderChoice[] Providers { get; }
-    public LabModelChoice[] Models => selectedProvider?.Models ?? [];
-    public SkillOption[] AvailableSkills => available;
-    public ObservableCollection<LabAssignedSkill> AssignedSkills { get; } = [];
-    public IEnumerable<LabAssignedSkill> VisibleSkills => AssignedSkills.Take(2);
-    public bool HasSkills => AssignedSkills.Count > 0;
-    public string SkillsButtonCaption => AssignedSkills.Count == 0
-        ? "Elegir skills"
-        : $"Skills ({AssignedSkills.Count})";
-
-    public string SlotLetter => slotLetter;
-    public bool CanCopyFromFirst => canCopyFromFirst;
-    public bool CanDuplicate => canDuplicate;
-    public string ProviderAutomationName => $"Proveedor de {slotLetter}";
-    public string ModelAutomationName => $"Modelo de {slotLetter}";
-    public string EffortAutomationName => $"Esfuerzo de {slotLetter}";
-    public string SkillsAutomationName => $"Elegir skills de {slotLetter}";
-    public string DuplicateAutomationName => $"Otra variante de {slotLetter}";
-    public string RemoveAutomationName => $"Quitar configuración {slotLetter}";
-
-    internal void SetSlotMeta(int index, bool allowCopyFromFirst, bool allowDuplicate)
-    {
-        var nextLetter = ((char)('A' + index)).ToString();
-        var nextCopy = allowCopyFromFirst && index > 0 && AssignedSkills.Count == 0;
-        if (slotLetter != nextLetter)
-        {
-            slotLetter = nextLetter;
-            PropertyChanged?.Invoke(this, new(nameof(SlotLetter)));
-            PropertyChanged?.Invoke(this, new(nameof(ProviderAutomationName)));
-            PropertyChanged?.Invoke(this, new(nameof(ModelAutomationName)));
-            PropertyChanged?.Invoke(this, new(nameof(EffortAutomationName)));
-            PropertyChanged?.Invoke(this, new(nameof(SkillsAutomationName)));
-            PropertyChanged?.Invoke(this, new(nameof(DuplicateAutomationName)));
-            PropertyChanged?.Invoke(this, new(nameof(RemoveAutomationName)));
-        }
-        if (canCopyFromFirst != nextCopy)
-        {
-            canCopyFromFirst = nextCopy;
-            PropertyChanged?.Invoke(this, new(nameof(CanCopyFromFirst)));
-        }
-        if (canDuplicate != allowDuplicate)
-        {
-            canDuplicate = allowDuplicate;
-            PropertyChanged?.Invoke(this, new(nameof(CanDuplicate)));
-        }
-    }
-
-    public LabProviderChoice? SelectedProvider
-    {
-        get => selectedProvider;
-        set
-        {
-            if (selectedProvider == value || value is null) return;
-            var priorEffort = Effort?.EffortRaw;
-            selectedProvider = value;
-            PropertyChanged?.Invoke(this, new(nameof(SelectedProvider)));
-            PropertyChanged?.Invoke(this, new(nameof(Models)));
-            var nextModel = value.Models.FirstOrDefault(m => m.Efforts.Any(o => o.EffortRaw == priorEffort))
-                ?? value.Models.FirstOrDefault();
-            selected = nextModel;
-            PropertyChanged?.Invoke(this, new(nameof(Selected)));
-            PropertyChanged?.Invoke(this, new(nameof(Efforts)));
-            effort = Efforts.FirstOrDefault(o => o.EffortRaw == priorEffort) ?? selected?.Default;
-            PropertyChanged?.Invoke(this, new(nameof(Effort)));
-            changed();
-        }
-    }
-
-    public VersusOption[] Efforts => selected?.Efforts ?? [];
-    public VersusOption? Effort
-    {
-        get => effort;
-        set
-        {
-            if (effort == value) return;
-            effort = value;
-            PropertyChanged?.Invoke(this, new(nameof(Effort)));
-            changed();
-        }
-    }
-
-    public LabModelChoice? Selected
-    {
-        get => selected;
-        set
-        {
-            if (selected == value) return;
-            var prior = Effort?.EffortRaw;
-            selected = value;
-            PropertyChanged?.Invoke(this, new(nameof(Selected)));
-            PropertyChanged?.Invoke(this, new(nameof(Efforts)));
-            Effort = Efforts.FirstOrDefault(o => o.EffortRaw == prior) ?? selected?.Default;
-        }
-    }
-
-    private static string ProviderTag(VersusOption option) =>
-        option.Provider.CliName();
-
-    internal static LabCandidate CandidateFor(VersusOption option) =>
-        new(ProviderTag(option), option.VariantId!, option.EffortRaw, option.QuotaPool);
-
-    internal LabCandidate Candidate => (Effort is { } option ? CandidateFor(option) : original) with
-        { Skills = AssignedSkills.Select(s => s.FilePath).ToArray() };
-
-    internal void SetSkills(IEnumerable<SkillOption> chosen)
-    {
-        AssignedSkills.Clear();
-        foreach (var skill in chosen.DistinctBy(s => s.FilePath, StringComparer.OrdinalIgnoreCase))
-            AssignedSkills.Add(new(skill.FilePath, skill));
-        changed();
-    }
-
-    internal void RemoveSkill(LabAssignedSkill skill)
-    {
-        if (AssignedSkills.Remove(skill)) changed();
-    }
-}
-
 internal sealed partial class LabEditorController
 {
-    private const int MaxProposals = 8;
-    private readonly ObservableCollection<LabParticipant> participants = [];
-    private LabProviderChoice[] providerChoices = [];
+    internal const int MaxProposals = 8;
+    private static readonly string LimitHint = $"El proyecto admite hasta {MaxProposals} ejecuciones.";
+    private ObservableCollection<LabModelCard> cards => view.Models.Cards;
+    private LabModelChoice[] catalogModels = [];
     private SkillOption[] skills = [];
-    private VersusOption[] options = [];
-    private bool loading, initializedRows;
+    private string[] commonSkills = [];
+    private bool loading, refreshingSkills, initializedRows;
     private int catalogRevision;
-    private string? candidateIssue;
-    private string? CandidateError => candidateIssue ?? (UseDockerMode && Session && !CodexOnly
-        ? "La sesión de Codex requiere propuestas de Codex. Elegí Controlado para mezclar proveedores." : null);
+    private string? skillsError;
 
-    private async void Reload(object sender, RoutedEventArgs e) => await RefreshCatalog(true);
+    internal int ModelCount => cards.Count;
+    internal int ExecutionCount => cards.Sum(c => c.Count);
+    internal int CommonSkillCount => commonSkills.Length;
+    internal string? CandidateError { get; private set; }
 
-    private (string[] Paths, bool Compare)? PickComparisonSkills(string[] selected, bool compare, bool canCompare)
+    private IEnumerable<LabModelLevel> ActiveLevels => cards.SelectMany(c => c.Active);
+    private bool CanEditModels => ready && !loading && !refreshingSkills && !IsRunning;
+
+    private void InitializeCandidates()
     {
-        var revision = catalogRevision;
-        var dialog = new SkillPickerDialog("Skills", skills, selected, compare: compare, canCompare: canCompare,
-            runs: participants.Select(p => p.Effort?.Key).Distinct(StringComparer.OrdinalIgnoreCase).Count());
-        if (Window.GetWindow(view) is { } owner) dialog.Owner = owner;
-        if (dialog.ShowDialog() != true || revision != catalogRevision || loading || IsRunning) return null;
-        return (dialog.SelectedSkills.Select(s => s.FilePath).ToArray(), dialog.Compare);
+        view.Models.PickModels += PickModels;
+        view.Models.PickSkills += PickSkills;
+        view.Models.RemoveModel += card =>
+        {
+            if (!CanEditModels) return;
+            cards.Remove(card);
+            UpdateParticipants();
+        };
+        view.Models.ToggleLevel += (level, selected) =>
+        {
+            if (!CanEditModels) return;
+            level.Selected = selected;
+            UpdateParticipants();
+        };
+        view.Models.RefreshButton.Click += async (_, _) => await RefreshCatalog(true);
+        view.Models.AddButton.IsEnabled = view.Models.SkillsButton.IsEnabled = false;
     }
 
-    private static LabCandidate[] AsCandidates(BenchmarkChoice[] choices) =>
-        choices.Select(c => LabParticipant.CandidateFor(c.Option) with { Skills = c.Skills }).ToArray();
+    internal void SetQuota(QuotaSample? sample, ProviderKind provider) => view.Models.SetQuota(sample, provider);
 
     private void UseLibraryChoices(BenchmarkChoice[] choices)
     {
-        var candidates = AsCandidates(BenchmarkConfigurations.ForProject(choices));
+        var candidates = BenchmarkChoice.ForProject(choices)
+            .Select(c => LabModelChoice.Candidate(c.Option, c.Skills)).ToArray();
         if (loading || !ready) pendingCandidates = candidates;
         else RestoreCandidates(candidates);
     }
 
     internal BenchmarkChoice[]? LibraryChoices() =>
-        !ready || loading || pendingCandidates != null || participants.Count > 0 && candidateIssue != null
-            ? null : BenchmarkConfigurations.ForLibrary(CurrentChoices());
+        !ready || loading || pendingCandidates != null || ModelCount > 0 && CandidateError != null
+            ? null : BenchmarkChoice.ForLibrary(CurrentChoices());
 
-    private BenchmarkChoice[] CurrentChoices() => participants.Where(p => p.Effort != null)
-        .Select(p => new BenchmarkChoice(p.Effort!, p.Candidate.Skills ?? [])).ToArray();
+    internal BenchmarkChoice[] CurrentChoices() => ActiveLevels.Where(l => l.Option != null)
+        .SelectMany(l => l.Sets.Select(paths => new BenchmarkChoice(l.Option!, [.. paths]))).ToArray();
 
-    private void ApplyConfigurations(BenchmarkChoice[] choices)
+    internal LabCandidate[] ReadCandidates()
     {
-        if (!ready || loading || IsRunning || choices.Length > MaxProposals && choices.Length >= participants.Count ||
-            choices.Any(c => !options.Contains(c.Option))) return;
-        RestoreCandidates(AsCandidates(choices));
+        if (CandidateError is { } error) throw new InvalidOperationException(error);
+        return ActiveLevels.SelectMany(l => l.Candidates).ToArray();
     }
 
     private async Task RefreshProjectSkillsAsync(string? projectFolder)
     {
         if (DiscoverProjectSkills is null || loading) return;
         var revision = ++catalogRevision;
+        refreshingSkills = true;
+        skillsError = null;
+        if (ready) UpdateParticipants();
         try
         {
             var refreshed = await DiscoverProjectSkills(string.IsNullOrWhiteSpace(projectFolder) ? null : projectFolder.Trim());
-            if (revision != catalogRevision ||
-                !string.Equals(view.SourceBox.Text.Trim(), (projectFolder ?? "").Trim(), StringComparison.OrdinalIgnoreCase))
-                return;
-            skills = refreshed;
-            if (ready && participants.Count > 0)
-                RestoreCandidates(participants.Select(p => p.Candidate).ToArray());
+            if (revision == catalogRevision) skills = refreshed;
         }
-        catch { /* non-blocking skill refresh */ }
+        catch (Exception ex)
+        {
+            if (revision != catalogRevision) return;
+            skills = [];
+            skillsError = $"No se pudieron cargar las skills de la carpeta. Actualizá el catálogo. {ex.Message}";
+            ShowMessage(skillsError, true);
+        }
+        finally
+        {
+            if (revision == catalogRevision)
+            {
+                refreshingSkills = false;
+                if (ready) UpdateParticipants();
+            }
+        }
     }
 
     private async Task RefreshCatalog(bool reload)
     {
         if (loading || IsRunning) return;
+        if (skillsError != null && view.Message.Text == skillsError) ShowMessage();
         loading = true;
-        view.CatalogHint.Visibility = Visibility.Visible;
-        view.CatalogHint.Text = "Buscando modelos disponibles…";
-        view.StartButton.IsEnabled = view.SaveButton.IsEnabled = view.ModelsHeading.RefreshButton.IsEnabled = view.AddButton.IsEnabled = false;
-        view.Configurations.IsEnabled = view.CandidatesPanel.IsEnabled = view.LoadButton.IsEnabled = false;
+        refreshingSkills = false;
+        skillsError = null;
+        view.Models.CatalogHint.Visibility = Visibility.Visible;
+        view.Models.CatalogHint.Text = "Buscando modelos disponibles…";
+        view.StartButton.IsEnabled = view.SaveButton.IsEnabled = view.Models.RefreshButton.IsEnabled = view.Models.AddButton.IsEnabled = false;
+        view.Models.SkillsButton.IsEnabled = view.Models.CandidatesPanel.IsEnabled = view.LoadButton.IsEnabled = false;
         try
         {
             // A provider sign-in or choosing a different folder can finish before the CLI responds.
@@ -257,26 +122,9 @@ internal sealed partial class LabEditorController
                     string.Equals(projectFolder, view.SourceBox.Text.Trim(), StringComparison.OrdinalIgnoreCase)) break;
                 reload = false;
             }
-            options = catalog.Options;
-            providerChoices = options
-                .GroupBy(o => o.Provider)
-                .OrderBy(g => g.Key switch { ProviderKind.Codex => 0, ProviderKind.ClaudeCode => 1, ProviderKind.Antigravity => 2, _ => 3 })
-                .Select(pg =>
-                {
-                    var providerModels = pg
-                        .GroupBy(o => o.Model, StringComparer.OrdinalIgnoreCase)
-                        .Select(mg =>
-                        {
-                            var efforts = mg.OrderBy(o => Formatters.EffortRank(o.EffortRaw)).ToArray();
-                            return new LabModelChoice(pg.Key, mg.First().Model, Ui.ModelMarkKey(mg.First().Model, pg.Key), efforts, mg.First());
-                        })
-                        .ToArray();
-                    return new LabProviderChoice(pg.Key, pg.Key.DisplayName(), Ui.ProviderMarkKey(pg.Key), providerModels);
-                })
-                .ToArray();
+            catalogModels = LabModelChoice.Catalog(catalog.Options);
             skills = catalog.Skills;
-            ready = options.Length > 0;
-            view.CandidatesPanel.ItemsSource = participants;
+            ready = catalogModels.Length > 0;
             if (pendingCandidates is { } imported && ready)
             {
                 pendingCandidates = null;
@@ -284,140 +132,150 @@ internal sealed partial class LabEditorController
             }
             else if (!initializedRows && ready)
             {
-                AddParticipant();
-                if (options.Length > 1) AddParticipant();
+                var first = catalogModels.OrderBy(m => m.Default.PriceOnly).First();
+                var second = catalogModels.Where(m => m != first)
+                    .OrderBy(m => m.Default.PriceOnly).ThenBy(m => m.Provider == first.Provider).FirstOrDefault();
+                AddModel(first);
+                if (second != null) AddModel(second);
             }
-            else RestoreCandidates(participants.Select(p => p.Candidate).ToArray());
+            else RefreshCards();
             initializedRows |= ready;
-            view.CatalogHint.Text = !ready && catalog.Notice.Length == 0
+            view.Models.CatalogHint.Text = !ready && catalog.Notice.Length == 0
                 ? "No hay modelos disponibles. Revisá la conexión del proveedor y actualizá los modelos." : catalog.Notice;
-            view.CatalogHint.Visibility = view.CatalogHint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+            view.Models.CatalogHint.Visibility = view.Models.CatalogHint.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         }
         catch (Exception ex)
         {
             ready = false;
-            view.CatalogHint.Text = $"No se pudo cargar el catálogo. {ex.Message}";
+            view.Models.CatalogHint.Text = $"No se pudo cargar el catálogo. {ex.Message}";
         }
         finally
         {
             loading = false;
-            view.CandidatesPanel.IsEnabled = view.ModelsHeading.RefreshButton.IsEnabled = view.LoadButton.IsEnabled = true;
+            view.Models.RefreshButton.IsEnabled = view.LoadButton.IsEnabled = true;
             UpdateParticipants();
         }
     }
 
+    private LabModelChoice? FindModel(LabCandidate candidate)
+    {
+        if (!ProviderKindExtensions.TryParseName(candidate.Provider, out var kind)) return null;
+        var provider = catalogModels.Where(m => m.Kind == kind);
+        return provider.FirstOrDefault(m => m.Options.Any(o => o.VariantId == candidate.Model && o.EffortRaw == candidate.Effort))
+            ?? provider.FirstOrDefault(m => m.Options.Any(o => o.VariantId == candidate.Model));
+    }
+
     private void RestoreCandidates(LabCandidate[] candidates)
     {
-        participants.Clear();
-        foreach (var candidate in candidates) participants.Add(new(providerChoices, skills, candidate, UpdateParticipants));
-        UpdateParticipants();
-    }
-
-    private void AddCandidate(object sender, RoutedEventArgs e) => AddParticipant();
-
-    private VersusOption? NextParticipant() => options
-        .Where(o => !participants.Any(p => p.Effort == o && !p.HasSkills))
-        .OrderBy(o => o.PriceOnly)
-        .ThenBy(o => participants.Any(p => p.Effort?.Provider == o.Provider && p.Effort.Model == o.Model))
-        .ThenBy(o => participants.Any(p => p.Effort == o))
-        .FirstOrDefault();
-
-    private void AddParticipant()
-    {
-        if (participants.Count >= MaxProposals || NextParticipant() is not { } next) return;
-        participants.Add(new(providerChoices, skills, LabParticipant.CandidateFor(next), UpdateParticipants));
-        UpdateParticipants();
-    }
-
-    private VersusOption? NextEffort(LabParticipant row) => row.Efforts.FirstOrDefault(o =>
-        o != row.Effort && !participants.Any(p => p.Effort == o && p.AssignedSkills.Select(s => s.FilePath)
-            .ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(row.AssignedSkills.Select(s => s.FilePath))));
-
-    private void DuplicateCandidate(object sender, RoutedEventArgs e)
-    {
-        if (participants.Count >= MaxProposals || sender is not FrameworkElement { DataContext: LabParticipant row }) return;
-        var idx = participants.IndexOf(row);
-        if (idx < 0 || row.Effort == null) return;
-        LabCandidate variant;
-        if (NextEffort(row) is { } effort)
-            variant = LabParticipant.CandidateFor(effort) with { Skills = row.Candidate.Skills };
-        else
+        cards.Clear();
+        commonSkills = [];
+        var missing = new Dictionary<(string, string), LabModelChoice>();
+        LabModelChoice Resolve(LabCandidate c)
         {
-            var sets = participants.Where(p => p.Effort == row.Effort).Select(p => p.Candidate.Skills ?? []).ToArray();
-            var paths = SkillPickerDialog.PickVariant(Window.GetWindow(view), row.Effort.Model, skills, sets);
-            if (paths == null) return;
-            variant = row.Candidate with { Skills = paths };
+            if (FindModel(c) is { } found) return found;
+            var key = (c.Provider, c.Model);
+            if (!missing.TryGetValue(key, out var model)) missing[key] = model = new(c.Provider, c.Model, []);
+            return model;
         }
-        participants.Insert(idx + 1, new(providerChoices, skills, variant, UpdateParticipants));
-        UpdateParticipants();
+        foreach (var group in candidates.GroupBy(Resolve)) cards.Add(new(group.Key, group.ToArray()));
+        if (!loading) UpdateParticipants();
     }
 
-    private void CopySkillsFromFirst(object sender, RoutedEventArgs e)
+    private void RefreshCards()
     {
-        if (participants.Count == 0 || sender is not FrameworkElement { DataContext: LabParticipant row }) return;
-        var firstSkills = participants[0].AssignedSkills.Select(s => s.Option).OfType<SkillOption>().ToArray();
-        if (firstSkills.Length == 0) return;
-        row.SetSkills(firstSkills);
-        UpdateParticipants();
+        // One unavailable provider may have left several distinct CLI ids ungrouped.
+        // Rejoin them when the catalog knows their model again, without reactivating empty cards.
+        var previous = cards.Select(card =>
+        {
+            var saved = card.EditableLevels.SelectMany(l => l.Candidates).ToArray();
+            var model = saved.Select(FindModel).FirstOrDefault(m => m != null)
+                ?? card.Model with { Options = [] };
+            return (Model: model, Saved: saved, card.Empty);
+        }).ToArray();
+        cards.Clear();
+        foreach (var group in previous.GroupBy(entry => entry.Model))
+        {
+            bool empty = group.All(entry => entry.Empty);
+            var saved = group.Where(entry => entry.Empty == empty).SelectMany(entry => entry.Saved).ToArray();
+            cards.Add(new(group.Key, saved, !empty));
+        }
     }
 
-    private void RemoveCandidate(object sender, RoutedEventArgs e)
+    private void AddModel(LabModelChoice model) =>
+        cards.Add(new(model, [LabModelChoice.Candidate(model.Default, commonSkills)]));
+
+    private void PickModels(Button anchor, LabModelCard? current = null)
     {
-        if (sender is not FrameworkElement { DataContext: LabParticipant row }) return;
-        participants.Remove(row);
-        UpdateParticipants();
+        if (!CanEditModels || !anchor.IsEnabled) return;
+        var revision = catalogRevision;
+        LabSelectionDialog.PickModels(anchor, catalogModels, cards, current, view.Models.Samples, MaxProposals - ExecutionCount, LimitHint, selected =>
+        {
+            if (revision != catalogRevision || !CanEditModels) return;
+            if (current != null)
+            {
+                if (!cards.Contains(current) || selected.Length != 1 || cards.Any(c => c.Model == selected[0]) ||
+                    !current.Compatible(selected[0])) return;
+                cards[cards.IndexOf(current)] = current.Replace(selected[0]);
+            }
+            else
+            {
+                if (ExecutionCount + selected.Length > MaxProposals) return;
+                foreach (var model in selected)
+                    if (!cards.Any(c => c.Model == model)) AddModel(model);
+            }
+            UpdateParticipants();
+        });
     }
 
-    private void ApplySkillsToAll(string[] skillPaths)
+    private void PickSkills(Button anchor, LabModelCard? focused = null)
     {
-        var chosen = skillPaths
-            .Select(p => skills.FirstOrDefault(s => string.Equals(s.FilePath, p, StringComparison.OrdinalIgnoreCase)))
-            .OfType<SkillOption>()
-            .ToArray();
-        foreach (var participant in participants)
-            participant.SetSkills(chosen);
-        UpdateParticipants();
+        if (!CanEditModels) return;
+        var revision = catalogRevision;
+        LabSelectionDialog.PickSkills(anchor, cards, focused, skills, commonSkills, (selection, apply) =>
+        {
+            if (revision != catalogRevision || !CanEditModels) return;
+            apply();
+            commonSkills = selection;
+            UpdateParticipants();
+        });
     }
 
     private string? CandidateIssue()
     {
-        if (participants.Count == 0) return "Marcá un nivel para elegir un modelo.";
-        if (participants.Count > MaxProposals) return $"El proyecto admite hasta {MaxProposals} copias. Quitá una combinación o desactivá la comparación de skills.";
-        if (participants.FirstOrDefault(p => p.Effort is null) is { } missing)
-            return $"La configuración {missing.SlotLetter} no está disponible. Elegí otro modelo y esfuerzo en las opciones avanzadas.";
-        if (participants.Any(p => p.AssignedSkills.Any(s => s.Option is null)))
-            return "Hay skills que ya no están disponibles. Quitalas de sus filas o actualizá el catálogo.";
-        var candidates = participants.Select(p => p.Candidate).ToArray();
-        for (var i = 1; i < candidates.Length; i++)
+        if (refreshingSkills) return "Buscando las skills de esta carpeta…";
+        if (ModelCount == 0) return "Elegí al menos un modelo.";
+        if (ExecutionCount > MaxProposals)
+            return $"El proyecto admite hasta {MaxProposals} ejecuciones. Quitá niveles o desactivá la comparación de skills.";
+        foreach (var card in cards)
         {
-            var candidate = candidates[i];
+            if (card.Empty) return $"Marcá al menos un nivel de esfuerzo para {card.Label} o quitá el modelo.";
+            if (card.Active.Any(l => l.Option == null))
+                return $"{card.Label} tiene un nivel que ya no está disponible. Cambiá el modelo o desmarcá ese nivel.";
+        }
+        if (ActiveLevels.SelectMany(l => l.Sets).SelectMany(paths => paths)
+            .Except(skills.Select(s => s.FilePath), StringComparer.OrdinalIgnoreCase).Any())
+            return "Hay skills que ya no están disponibles. Quitalas en Skills comunes o actualizá el catálogo.";
+        var seen = new List<LabCandidate>();
+        foreach (var candidate in ActiveLevels.SelectMany(l => l.Candidates))
+        {
             var paths = candidate.Skills!.ToHashSet(StringComparer.OrdinalIgnoreCase);
-            if (candidates.Take(i).Any(c => c.Provider == candidate.Provider && c.Model == candidate.Model &&
+            if (seen.Any(c => c.Provider == candidate.Provider && c.Model == candidate.Model &&
                     c.Effort == candidate.Effort && paths.SetEquals(c.Skills!)))
-                return "Hay dos configuraciones idénticas. Cambiá el modelo, el esfuerzo o las skills.";
+                return "Hay dos configuraciones idénticas. Cambiá las skills de una variante o quitá la repetida.";
+            seen.Add(candidate);
         }
         return null;
     }
 
     private void UpdateParticipants()
     {
-        var choices = CurrentChoices();
-        view.Configurations.Update(options, choices, MaxProposals, copies: true,
-            locked: !ready || loading || IsRunning || choices.Length != participants.Count);
-        var firstHasSkills = participants.Count > 0 && participants[0].HasSkills;
-        var canDup = ready && !loading && participants.Count < MaxProposals;
-        for (var i = 0; i < participants.Count; i++)
-            participants[i].SetSlotMeta(i, firstHasSkills, canDup && (skills.Length > 0 || NextEffort(participants[i]) is not null));
-        candidateIssue = CandidateIssue();
-        if (ready && participants.Count > 0 && candidateIssue != null) view.AdvancedConfigurations.IsExpanded = true;
-        view.AddButton.IsEnabled = canDup && NextParticipant() is not null;
-        view.SaveButton.IsEnabled = ready && !loading && participants.Count is > 0 and <= MaxProposals;
+        var remaining = MaxProposals - ExecutionCount;
+        if (ModelCount > 0)
+            commonSkills = LabModelCard.Intersection(cards.SelectMany(c => c.EditableLevels).SelectMany(l => l.Selections));
+        view.Models.RefreshCards(skills, remaining, LimitHint);
+        CandidateError = CandidateIssue();
+        view.Models.RefreshActions(catalogModels, remaining, CommonSkillCount, CanEditModels);
+        view.SaveButton.IsEnabled = CanEditModels && CandidateError == null;
         UpdateSummary();
-    }
-
-    private LabCandidate[] ReadCandidates()
-    {
-        if (CandidateError is { } error) throw new InvalidOperationException(error);
-        return participants.Select(p => p.Candidate).ToArray();
     }
 }

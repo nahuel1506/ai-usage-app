@@ -79,9 +79,17 @@ export async function runCollector(options, source, services = {}) {
     stream.publishChats(chatIndex(snapshot, requested, true), { history, prepared: snapshot.prepared, provider });
   }
 
-  // Persist only the quota frame and aggregate evidence. Chat text stays in memory.
+  // A monitor can refresh chats more frequently than the provider publishes a
+  // balance. Record each observation once, keeping per-attempt reconciliation intact.
+  let lastObservation;
   async function record(frame) {
-    if (output) await appendFile(output, JSON.stringify(frame) + '\n', { mode: 0o600 });
+    if (!output) return;
+    const quota = frame.quota;
+    const key = !source.recordFailures && quota?.observedAt
+      ? JSON.stringify([frame.accountScope, frame.accountComparable, quota.source, quota.observedAt]) : null;
+    if (key && key === lastObservation) return;
+    await appendFile(output, JSON.stringify(frame) + '\n', { mode: 0o600 });
+    lastObservation = key;
   }
 
   function render(frame) {

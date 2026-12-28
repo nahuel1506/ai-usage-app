@@ -24,10 +24,10 @@ public partial class MainWindow
             providers[ProviderKind.Antigravity].Detected, providers[ProviderKind.ClaudeCode].Detected);
     }
 
-    private static void SetBenchmarkQuota(BenchmarksView view, ProviderKind kind, QuotaSample? sample)
+    private void SetBenchmarkQuota(BenchmarksView view, ProviderKind kind, QuotaSample? sample)
     {
         view.RunTab.Configurations.SetQuota(sample, kind);
-        view.LabTab.Configurations.SetQuota(sample, kind);
+        labEditor.SetQuota(sample, kind);
     }
 
     private enum BenchmarkChange { Reading, Scope, Analytics }
@@ -76,21 +76,17 @@ public partial class MainWindow
 
     private void WireBenchmarkViews(BenchmarksView view)
     {
-        SyncBenchmarkProviders(view);
         InitializeLaboratory(view);
+        SyncBenchmarkProviders(view);
         view.Library.CommunityCreated += panel =>
             community = new CommunityController(panel, new CommunityStore(AppConfig.Current.DataDir),
                 () => providers.ToDictionary(p => p.Key, p => p.Value.AccountScope), view.Library.ReturnToCatalog);
         WireExperimentJournal(view);
         view.SelectBenchmarkTabRequested += SelectBenchmarkTab;
 
-        view.RunTab.Configurations.Changed += ApplyConfigurations;
-        view.RunTab.Configurations.PickSkills = (paths, compare, canCompare) =>
-        {
-            var runs = versusSlots.Count * SelectedExecutionTasks().Length * SelectedRounds();
-            var selection = PickBenchmarkSkills("Skills", paths, false, compare, canCompare, runs);
-            return selection is { } chosen ? (chosen.Paths, chosen.Compare) : null;
-        };
+        view.RunTab.LibraryModels.Changed += ApplyConfigurations;
+        view.RunTab.LibraryModels.RunsPerLevel = () => TryReadRounds(out var rounds) ? SelectedExecutionTasks().Length * rounds : 0;
+        view.RunTab.LibraryModels.LoadSkills = () => AvailableBenchmarkSkills().Values.ToArray();
         view.RunTab.AddVersusContenderRequested += AddVersusContender;
         view.RunTab.SweepBaseModelEffortsRequested += SweepBaseModelEfforts;
         view.RunTab.ResetVersusSlotsRequested += ResetVersusSlots;

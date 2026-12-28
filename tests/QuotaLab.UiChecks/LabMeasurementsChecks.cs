@@ -133,46 +133,42 @@ internal static class LabMeasurementsChecks
         var service = new LabService(null!);
         var view = new LabView();
         _ = new LabEditorController(view, service, new LabResultsView());
-        view.Recipe.SelectedIndex = 3;
-        if (!view.Tests.Text.Split(' ').Contains("-v") || !view.HiddenCommand.Text.Split(' ').Contains("-v"))
-            throw new Exception("La receta de Python no permite identificar los casos del proyecto y los ocultos.");
         view.Prompt.Text = "consigna que no debe guardarse";
         view.Blind.IsChecked = false;
-        view.UseCriteria.IsChecked = true;
-        view.RubricTools.IsExpanded = true;
-        view.ApplyRubric.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        TextBox Name() => ((DockPanel)view.CriteriaRows.Children[0]).Children.OfType<TextBox>().Last();
+        var editor = new LabCriteriaEditor(service, "", []);
+        editor.RubricTools.IsExpanded = true;
+        editor.ApplyRubric.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        TextBox Name() => ((DockPanel)editor.CriteriaRows.Children[0]).Children.OfType<TextBox>().Last();
         Name().Text = "Resiliencia";
-        view.RubricName.Text = "Prueba";
-        view.SaveRubric.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        editor.RubricName.Text = "Prueba";
+        editor.SaveRubric.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         var saved = new LabService(null!).Rubrics().Single();
         if (saved.Name != "Prueba" || saved.Criteria[0] != new LabCriterion("Resiliencia", 30) ||
             service.Templates().Count != 0 || File.ReadAllText(Path.Combine(AppConfig.Current.DataDir, "laboratory", "rubrics.json"))
                 .Contains("consigna"))
             throw new Exception("Guardar criterios requirió datos del experimento o guardó la consigna.");
         Name().Text = "Otros";
-        view.ApplyRubric.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        editor.ApplyRubric.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (Name().Text != "Resiliencia" || view.Prompt.Text != "consigna que no debe guardarse" || view.Blind.IsChecked != false)
             throw new Exception("Usar criterios modificó la consigna o la modalidad de evaluación.");
         Name().Text = "Accesibilidad";
-        view.SaveRubric.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        editor.SaveRubric.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (service.Rubrics().Single().Criteria[0].Name != "Resiliencia")
             throw new Exception("Una rúbrica con criterios duplicados reemplazó la guardada.");
         service.SaveTemplate(new() { Name = "Modelo", Prompt = "otra consigna", Source = Path.Combine(AppConfig.Current.DataDir, "sample"),
             Criteria = [new("Estabilidad", 100)] });
-        view.TemplatePicker.ItemsSource = service.Templates();
-        view.RubricTools.IsExpanded = false;
-        view.RubricTools.IsExpanded = true;
-        view.RubricPicker.SelectedItem = view.RubricPicker.Items.Cast<object>().Single(c => Read(c, "Title") == "Plantilla · Modelo");
-        view.ApplyRubric.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        editor.RubricTools.IsExpanded = false;
+        editor.RubricTools.IsExpanded = true;
+        editor.RubricPicker.SelectedItem = editor.RubricPicker.Items.Cast<object>().Single(c => Read(c, "Title") == "Plantilla · Modelo");
+        editor.ApplyRubric.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         if (Name().Text != "Estabilidad" || view.Prompt.Text != "consigna que no debe guardarse" || view.SourceBox.Text.Length != 0)
             throw new Exception("No se pudieron aplicar solo los criterios de una plantilla.");
         foreach (var source in new[] { AppConfig.Current.DataDir, Path.GetPathRoot(AppConfig.Current.DataDir)! })
         {
-            view.SourceBox.Text = source;
-            view.RubricName.Text = "No guardar";
-            view.SaveRubric.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-            if (service.Rubrics().Count != 1 || !view.Message.Text.Contains("carpetas separadas"))
+            editor = new LabCriteriaEditor(service, source, [new("Control", 1)]);
+            editor.RubricName.Text = "No guardar";
+            editor.SaveRubric.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (service.Rubrics().Count != 1 || !editor.Status.Text.Contains("carpetas separadas"))
                 throw new Exception("Se escribieron criterios dentro del proyecto.");
         }
     }

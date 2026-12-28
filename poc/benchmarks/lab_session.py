@@ -77,11 +77,12 @@ Project metadata:
 {context}"""
     commands = []
     start = time.monotonic()
+    deadline = start + timeout if timeout else float("inf")
     progress("Sesión de Codex · conectando con la copia")
     stop = Event()
     fatal = None
     with ThreadPoolExecutor(max_workers=1) as pool:
-        future = pool.submit(_call, args, work, env, prompt, timeout, stop=stop)
+        future = pool.submit(_call, args, work, env, prompt, timeout or None, stop=stop)
         try:
             while not future.done():
                 request = bridge/"request"
@@ -90,7 +91,7 @@ Project metadata:
                     continue
                 command = request.read_bytes().decode("utf-8")
                 request.unlink()
-                remaining = timeout - (time.monotonic()-start)
+                remaining = deadline - time.monotonic()
                 if remaining <= 0 or len(commands) >= max_steps:
                     raise TimeoutError("Se agotó el presupuesto de la sesión.")
                 if not command.strip() or "\0" in command or len(command)>200000:

@@ -76,6 +76,7 @@ internal static class AppSettings
         public string? CodexExecutablePath { get; set; }
         public string? AgyExecutablePath { get; set; }
         public string? ClaudeExecutablePath { get; set; }
+        public bool ClaudeAutoUsage { get; set; }
         public string? PythonExecutablePath { get; set; }
         public string? NodeExecutablePath { get; set; }
         public string? UvxExecutablePath { get; set; }
@@ -106,6 +107,7 @@ internal static class AppSettings
                 CodexExecutablePath = CodexExecutablePath,
                 AgyExecutablePath = AgyExecutablePath,
                 ClaudeExecutablePath = ClaudeExecutablePath,
+                ClaudeAutoUsage = ClaudeAutoUsage,
                 PythonExecutablePath = PythonExecutablePath,
                 NodeExecutablePath = NodeExecutablePath,
                 UvxExecutablePath = UvxExecutablePath,
@@ -195,6 +197,7 @@ internal static class AppSettings
                     if (TryString(root, "CodexExecutablePath", out var codexBin)) state.CodexExecutablePath = codexBin;
                     if (TryString(root, "AgyExecutablePath", out var agyBin)) state.AgyExecutablePath = agyBin;
                     if (TryString(root, "ClaudeExecutablePath", out var claudeBin)) state.ClaudeExecutablePath = claudeBin;
+                    if (TryBool(root, "ClaudeAutoUsage", out var autoUsage)) state.ClaudeAutoUsage = autoUsage;
                     if (TryString(root, "PythonExecutablePath", out var pyBin)) state.PythonExecutablePath = pyBin;
                     if (TryString(root, "NodeExecutablePath", out var nodeBin)) state.NodeExecutablePath = nodeBin;
                     if (TryString(root, "UvxExecutablePath", out var uvxBin)) state.UvxExecutablePath = uvxBin;
@@ -363,6 +366,7 @@ internal static class AppSettings
             if (!string.IsNullOrWhiteSpace(state.CodexExecutablePath)) payload["CodexExecutablePath"] = state.CodexExecutablePath;
             if (!string.IsNullOrWhiteSpace(state.AgyExecutablePath)) payload["AgyExecutablePath"] = state.AgyExecutablePath;
             if (!string.IsNullOrWhiteSpace(state.ClaudeExecutablePath)) payload["ClaudeExecutablePath"] = state.ClaudeExecutablePath;
+            if (state.ClaudeAutoUsage) payload["ClaudeAutoUsage"] = true;
             if (!string.IsNullOrWhiteSpace(state.PythonExecutablePath)) payload["PythonExecutablePath"] = state.PythonExecutablePath;
             if (!string.IsNullOrWhiteSpace(state.NodeExecutablePath)) payload["NodeExecutablePath"] = state.NodeExecutablePath;
             if (!string.IsNullOrWhiteSpace(state.UvxExecutablePath)) payload["UvxExecutablePath"] = state.UvxExecutablePath;

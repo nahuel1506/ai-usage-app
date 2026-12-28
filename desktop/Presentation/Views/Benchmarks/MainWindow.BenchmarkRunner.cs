@@ -206,6 +206,8 @@ public partial class MainWindow
     private async void ReloadBenchmarkModels(object sender, RoutedEventArgs e)
     {
         digestRuntime = null;
+        benchmarkSkillsByPath = null;
+        renderedPickerSignatures = [];
         try
         {
             await EnsureVersusCatalogsAsync(reload: true);
@@ -369,7 +371,7 @@ public partial class MainWindow
         var validRounds = TryReadRounds(out var rounds);
         if (!validRounds) rounds = 0;
 
-        RunUi.ModelsHeading.RefreshButton.IsEnabled = !LoadingVersusCatalogs && !benchmarkSuiteRunning;
+        RunUi.Configurations.RefreshButton.IsEnabled = !LoadingVersusCatalogs && !benchmarkSuiteRunning;
         if (RunUi.BenchmarkTimeoutPreset is not null)
         {
             RunUi.BenchmarkTimeoutPreset.IsEnabled = !benchmarkSuiteRunning && !allDocker;

@@ -259,47 +259,38 @@ internal static class ExperimentChecks
         _ = new LabEditorController(lab, new LabService(null!), new LabResultsView());
         lab.Prompt.Text = "Borrador sin guardar";
         Layout();
-        if (lab.FindName("SettingsToggle") != null || !lab.ProjectPanel.IsAncestorOf(lab.Delivery) ||
-            !lab.ProjectPanel.IsAncestorOf(lab.TimePreset) || !lab.TimePreset.IsVisible || !lab.Delivery.IsVisible)
-            throw new Exception("Entrega y tiempo deben estar visibles en la configuración del proyecto.");
-        if (lab.AdvancedConfigurations.TranslatePoint(new(), lab.Configurations).Y - lab.Configurations.ActualHeight > 24)
-            throw new Exception("La personalización de cada modelo debe quedar junto a la matriz de esfuerzos.");
+        if (lab.FindName("SettingsToggle") != null || lab.FindName("Delivery") != null ||
+            !lab.Footer.IsAncestorOf(lab.TimePreset) || !lab.TimePreset.IsVisible || !lab.RulesPanel.IsVisible)
+            throw new Exception("La consigna, reglas y tiempo deben estar a la vista.");
+        lab.PreviewMessageButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        Layout();
+        if (!layer.IsOpen) throw new Exception("No se abrió el mensaje completo.");
+        Escape(layer.CurrentContent!);
+        Layout();
+        if (layer.IsOpen || !view.BmLabTab.IsSelected || lab.Prompt.Text != "Borrador sin guardar")
+            throw new Exception("Escape en una vista previa cambió el borrador.");
         lab.TimeoutBox.Text = "95";
         Escape(lab.TimeoutBox);
         if (layer.IsOpen || view.TryDismissEditor() || !view.BmLabTab.IsSelected || lab.Prompt.Text != "Borrador sin guardar")
             throw new Exception("Escape debe mantener la preparación y conservar el borrador.");
-        lab.ProjectTests.IsChecked = lab.Interactive.IsChecked = lab.Hidden.IsChecked = lab.Timed.IsChecked = true;
-        lab.AutomatedChecks.IsExpanded = true;
-        lab.Tests.Text = "npm run smoke";
-        Layout();
-        if (!lab.Tests.IsVisible || !lab.DockerImage.IsVisible || !lab.ProjectPanel.IsAncestorOf(lab.DockerStatus) ||
-            lab.FindName("DockerTests") != null || lab.FindName("CheckImage") != null || lab.TimeoutBox.Text != "95")
-            throw new Exception("Los tests deben mostrar un único comando y estado de Docker dentro del proyecto.");
-        lab.HiddenCommand.Text = "python -m unittest discover -s _hidden_eval";
-        lab.Preview.Text = "npm run preview";
-        lab.DockerImage.Text = "mi-imagen:local";
-        lab.UseDocker.IsChecked = false;
-        lab.ProjectTests.IsChecked = true;
-        Layout();
-        if (!lab.HiddenCommand.IsVisible || !lab.Preview.IsVisible || !lab.StepPreset.IsVisible ||
-            lab.Tests.Text != "npm run smoke" || lab.DockerImage.Text != "mi-imagen:local" ||
-            lab.HiddenCommand.Text != "python -m unittest discover -s _hidden_eval" || lab.Preview.Text != "npm run preview")
-            throw new Exception("Volver a Docker perdió los campos técnicos del proyecto.");
+        if (!lab.CriteriaButton.IsVisible || !lab.Blind.IsVisible || lab.TimeoutBox.Text != "95")
+            throw new Exception("Los criterios y la votación deben estar a la vista sin perder el tiempo elegido.");
+        lab.Blind.IsChecked = true;
         lab.EditorScroll.ScrollToEnd();
         Layout();
         lab.TimeoutBox.Text = "1";
         lab.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Layout();
-        var top = lab.TimeoutBox.TranslatePoint(new(), lab.EditorScroll).Y;
+        var top = lab.TimeoutBox.TranslatePoint(new(), lab.Footer).Y;
         if (!lab.TimeoutBox.IsKeyboardFocused || !lab.Message.Text.Contains("7200") || top < 0 ||
-            top + lab.TimeoutBox.ActualHeight > lab.EditorScroll.ViewportHeight || layer.IsOpen)
-            throw new Exception("La validación debe desplazar el formulario al campo con error y darle el foco.");
+            top + lab.TimeoutBox.ActualHeight > lab.Footer.ActualHeight || layer.IsOpen)
+            throw new Exception("La validación debe enfocar el tiempo de ejecución y mantenerlo en pantalla.");
         view.BmRunTab.IsSelected = true;
         Layout();
         view.RunTab.BenchmarkRoundsInput.Text = "3";
         view.BmLabTab.IsSelected = true;
         Layout();
-        if (lab.Tests.Text != "npm run smoke" || lab.TimeoutBox.Text != "1" || lab.Prompt.Text != "Borrador sin guardar")
+        if (lab.Blind.IsChecked != true || lab.TimeoutBox.Text != "1" || lab.Prompt.Text != "Borrador sin guardar")
             throw new Exception("Cambiar de origen perdió los campos del proyecto.");
         view.BmRunTab.IsSelected = true;
         Layout();
@@ -415,7 +406,7 @@ internal static class ExperimentChecks
         var effort = Program.Descendants<CheckBox>(editor.Configurations)
             .SingleOrDefault(level => level.Tag is VersusOption && level.IsChecked == true)?.Tag as VersusOption;
         if (!view.BmRunTab.IsSelected || editor.BenchmarkSetup.Visibility != Visibility.Visible
-            || editor.GuideTotal.Text != "2" || editor.BenchmarkRoundsInput.Text != "2" || editor.BenchmarkQueuePanel.Search.Text != ""
+            || editor.BenchmarkRunButton.Content as string != "Iniciar 2 ejecuciones" || editor.BenchmarkRoundsInput.Text != "2" || editor.BenchmarkQueuePanel.Search.Text != ""
             || !window.SelectedExecutionTasks().Select(t => t.Id).SequenceEqual([task.Id])
             || effort?.VariantId != "high-id" || editor.TrackingPanel.Visibility != Visibility.Collapsed
             || BenchmarkStore.ReadResultScopes().Local.Length != 1)

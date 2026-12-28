@@ -39,12 +39,13 @@ def run_claude_native(
     should_pause=None,
     isolated_lab: bool = False,
     final_text_out: list[str] | None = None,
+    conversation=None,
 ) -> tuple[int, dict, str]:
     bm_cfg = load_app_config()["benchmarks"]
     cli_ver_timeout = int(bm_cfg.get("cliVersionTimeoutSeconds") or 15)
 
     cli_args = [
-        "-p", prompt,
+        "-p", *([] if isolated_lab else [prompt]),
         "--output-format", "stream-json",
         "--verbose",
         "--model", model,
@@ -58,7 +59,7 @@ def run_claude_native(
     if explicit_effort(effort):
         cli_args.extend(["--effort", effort])
 
-    env = native_agent_env(bm_cfg, cache_dir, python_bin=python_bin, node_bin=node_bin)
+    env = native_agent_env(bm_cfg, cache_dir, python_bin=python_bin, node_bin=node_bin, isolated_lab=isolated_lab)
 
     cli_version = cli_version_hint or probe_cli_version(_claude_command(binary, ["--version"]), timeout_sec=cli_ver_timeout)
 
@@ -66,31 +67,57 @@ def run_claude_native(
     stream = NativeStream(
         work_dir, skills_loaded, integrity_violations=integrity_violations,
         audit_warnings=audit_warnings, unexpected_skills=unexpected_skills,
+        conversation=conversation if isolated_lab else None,
     )
     step_num = 0
-    seen_tool_ids: set[str] = set()
+    tools: dict[str, str] = {}
+    denied: set[str] = set()
+    failed = False
     msg_usage: dict[str, dict[str, int]] = {}
     result_usage: dict | None = None
     result_turns = 0
 
+    def denied_tool(tool_id: str, name: str = "") -> None:
+        label = tools.get(tool_id) or name or "Herramienta"
+        key = tool_id or label
+        if key not in denied:
+            denied.add(key)
+            stream.publish("warning", f"{label} · Faltó permiso para una operación. Revisá el acceso a la copia y a sus dependencias.")
+
     def on_event(ev: dict) -> None:
-        nonlocal step_num, result_usage, result_turns
+        nonlocal step_num, result_usage, result_turns, failed
         kind = ev.get("type") or ""
-        if kind == "assistant":
+        if kind in ("assistant", "user"):
             msg = ev.get("message") if isinstance(ev.get("message"), dict) else {}
             content = msg.get("content")
+            if kind == "assistant" and isinstance(content, str):
+                stream.reply(content)
             for block in content if isinstance(content, list) else ():
-                if not isinstance(block, dict) or block.get("type") != "tool_use":
+                if not isinstance(block, dict):
+                    continue
+                if kind == "user":
+                    if block.get("type") == "tool_result" and block.get("is_error"):
+                        error = str(block.get("content") or "").casefold()
+                        if any(key in error for key in ("eacces", "eperm", "permission denied", "access is denied",
+                                                        "access denied", "acceso denegado", "permiso denegado")):
+                            denied_tool(str(block.get("tool_use_id") or ""))
+                    continue
+                if block.get("type") == "text":
+                    stream.reply(block.get("text"))
+                if block.get("type") != "tool_use":
                     continue
                 tool_name = str(block.get("name") or "tool")
                 tool_id = str(block.get("id") or f"{step_num}:{tool_name}")
                 tool_input = json.dumps(block.get("input") or {}, ensure_ascii=False)
                 stream.inspect_skills(tool_input, tool_name=tool_name)
                 stream.inspect_integrity(tool_input)
-                if tool_id not in seen_tool_ids:
-                    seen_tool_ids.add(tool_id)
+                if tool_id not in tools:
+                    tools[tool_id] = tool_name
                     step_num += 1
+                    stream.publish("tool", tool_name)
                     log_line(f"[PASO {step_num}] Herramienta: {tool_name}")
+            if kind == "user":
+                return
             usage_obj = msg.get("usage")
             if isinstance(usage_obj, dict):
                 mid = str(msg.get("id") or f"msg-{len(msg_usage) + 1}")
@@ -108,15 +135,27 @@ def run_claude_native(
                 result_usage = ev["usage"]
             if isinstance(ev.get("num_turns"), int):
                 result_turns = ev["num_turns"]
-            if ev.get("is_error") and ev.get("result"):
-                stream.errors.append(str(ev["result"])[:240])
-            elif final_text_out is not None and isinstance(ev.get("result"), str) and ev["result"].strip():
-                final_text_out.append(ev["result"].strip())
+            for denial in ev.get("permission_denials") or []:
+                if isinstance(denial, dict):
+                    denied_tool(str(denial.get("tool_use_id") or ""), str(denial.get("tool_name") or ""))
+            if ev.get("is_error") or str(ev.get("subtype") or "").startswith("error_"):
+                failed = True
+                errors = ev.get("errors")
+                detail = next((s for s in errors if isinstance(s, str) and s.strip()), "") if isinstance(errors, list) else ""
+                stream.errors.append(str(detail or ev.get("result") or ev.get("subtype") or "Error de Claude Code")[:240])
+            else:
+                stream.reply(ev.get("result"), final=True)
 
     rc = stream.run(
         "Claude Code", _claude_command(binary, cli_args), env=env, timeout_sec=timeout_sec,
         on_event=on_event, should_pause=should_pause,
+        stdin_text=prompt if isolated_lab else None, preserve_newlines=isolated_lab,
     )
+
+    if failed:
+        rc = rc or 1
+    elif final_text_out is not None and stream.last_reply:
+        final_text_out.append(stream.last_reply)
 
     if msg_usage:
         in_tok = sum(u["input"] for u in msg_usage.values())

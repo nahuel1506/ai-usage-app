@@ -286,15 +286,28 @@ public partial class MainWindow
         _ => null,
     };
 
+    internal static string? ClaudeUsageHelp(string? status) => status switch
+    {
+        "missing" => "Ubicá el ejecutable de Claude Code para activar la consulta automática.",
+        "login" => "Para consultar /usage, iniciá sesión en Claude Code con la misma suscripción que en Claude Desktop.",
+        "unsupported" => "Actualizá Claude Code a la versión 2.1.300 o posterior para consultar /usage.",
+        "changed" => "Cambió la cuenta durante la consulta. Verificá la sesión de Claude Code.",
+        "unavailable" => "Claude Code no devolvió una cuota actual. QuotaLab volverá a intentarlo en 5 minutos.",
+        _ => null,
+    };
+
     private void UpdateClaudeSetup()
     {
         var state = providers[ProviderKind.ClaudeCode];
         if (OverviewUi.ClaudeSetupRow is null) return;
         var detected = state.Detected;
-        var desktopHelp = ClaudeDesktopHelp(state.QuotaFailure);
-        var missing = state.NeedsReader && desktopHelp is null && !state.LatestSucceeded;
-        var signIn = state.QuotaFailure == "claude-sign-in-required";
-        var statusLinePending = state.QuotaFailure == "claude-statusline-required";
+        var usageHelp = state.LatestSucceeded ? null : ClaudeUsageHelp(state.ClaudeUsageStatus);
+        var desktopHelp = usageHelp ?? ClaudeDesktopHelp(state.QuotaFailure);
+        var missing = !state.LatestSucceeded &&
+            (state.ClaudeUsageStatus == "missing" || state.NeedsReader && desktopHelp is null);
+        var signIn = !state.LatestSucceeded &&
+            (state.QuotaFailure == "claude-sign-in-required" || state.ClaudeUsageStatus == "login");
+        var statusLinePending = usageHelp is null && state.QuotaFailure == "claude-statusline-required";
         var needsBridge = statusLinePending && !claudeStatusLineBridgeInstalled;
         var waitingFirstTurn = statusLinePending && claudeStatusLineBridgeInstalled;
         var offer = detected && (missing || signIn || statusLinePending || desktopHelp is not null || state.SetupError is not null);
@@ -314,8 +327,14 @@ public partial class MainWindow
     private async void SetupClaude(object sender, RoutedEventArgs e)
     {
         var state = providers[ProviderKind.ClaudeCode];
-        if (state.QuotaFailure == "claude-sign-in-required" && await ProviderCli.For(ProviderKind.ClaudeCode).GetPathAsync() is { } cli)
+        if (state.QuotaFailure == "claude-sign-in-required" || state.ClaudeUsageStatus == "login")
         {
+            if (await ProviderCli.For(ProviderKind.ClaudeCode).GetPathAsync() is not { } cli)
+            {
+                state.SetupError = "Ubicá el ejecutable de Claude Code para iniciar sesión.";
+                UpdateClaudeSetup();
+                return;
+            }
             state.SetupError = null;
             try
             {

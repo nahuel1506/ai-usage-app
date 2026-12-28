@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Windows;
 using System.Windows.Input;
+using QuotaLab.Core.Config;
 using QuotaLab.Core.Json;
 using QuotaLab.Core.Models;
 using QuotaLab.Modules.Collection;
@@ -42,6 +43,7 @@ public partial class MainWindow
             RenderProviderDiagnostics();
         };
         SettingsUi.AgentInfo.RefreshQuota.Click += RefreshSelectedQuota;
+        SettingsUi.AgentInfo.AutoClaudeUsage.Click += ChangeClaudeUsage;
         SettingsUi.AgentInfo.CopyDiagnostic.Click += CopyAgentDiagnostic;
         SettingsUi.AgentInfo.RefreshPricing.Click += RefreshPricingClicked;
         SettingsUi.RuntimeTools.Expanded += (_, _) => _ = RefreshRuntimeDiagnosticsAsync(forceRefresh: false);
@@ -119,6 +121,26 @@ public partial class MainWindow
         }
     }
 
+    private void ChangeClaudeUsage(object sender, RoutedEventArgs e)
+    {
+        if (SettingsUi.AgentInfo.Selected?.Provider != ProviderKind.ClaudeCode) return;
+        var state = providers[ProviderKind.ClaudeCode];
+        var view = SettingsUi.AgentInfo;
+        var enabled = view.AutoClaudeUsage.IsChecked == true;
+        AppSettings.Update(settings => settings.ClaudeAutoUsage = enabled);
+        if (AppSettings.Load().ClaudeAutoUsage != enabled)
+        {
+            view.AutoClaudeUsage.IsChecked = !enabled;
+            view.ClaudeUsageHint.Text = "No se pudo guardar el cambio. Revisá los permisos de la carpeta de datos.";
+            return;
+        }
+        view.CopyDiagnostic.Content = "Copiar diagnóstico";
+        state.ClaudeUsageStatus = null;
+        RefreshSourceCards();
+        UpdateClaudeSetup();
+        if (enabled && state.Recording && state.Active is not null) RefreshSelectedQuota(sender, e);
+    }
+
     private void CopyAgentDiagnostic(object sender, RoutedEventArgs e)
     {
         var view = SettingsUi.AgentInfo;
@@ -143,15 +165,19 @@ public partial class MainWindow
             $"CLI · {(state.CliPath is null ? "Sin detectar" : "Detectada")}",
         };
         if (state.Kind == ProviderKind.ClaudeCode)
+        {
             lines.Add($"statusLine · {(claudeStatusLineBridgeInstalled ? "Configurado" : "Sin configurar")}");
+            if (AppSettings.Load().ClaudeAutoUsage)
+                lines.Add("Consulta /usage · Automática · " + (ClaudeUsageHelp(state.ClaudeUsageStatus) ?? "Activada"));
+        }
         if (state.QuotaFailure is { } reason)
         {
-            var label = reason switch
+            var label = state.ClaudeUsageStatus is not null ? QuotaNotice(state).Label : reason switch
             {
                 "claude-desktop-waiting" => "Claude Desktop aún sin informe",
                 "claude-account-changed" => "Cambio de cuenta",
                 "claude-statusline-required" => "Sin informe de la terminal",
-                _ => QuotaNotice(reason).Label,
+                _ => QuotaNotice(state).Label,
             };
             lines.Add($"Motivo · {label}");
         }
@@ -160,6 +186,7 @@ public partial class MainWindow
             var source = state.StaleDesktopAt is not null ? "Claude Desktop" : state.AccountBalance?.Quota.Text("source") switch
             {
                 "claude-desktop" => "Claude Desktop",
+                "claude-usage" => "Claude Code /usage",
                 "claude-cache" => "Caché de la CLI",
                 "claude-jsonl" => "Registro de sesión",
                 "claude-statusline" => "statusLine",
@@ -223,6 +250,17 @@ public partial class MainWindow
         var view = SettingsUi.AgentInfo;
         if (view.Selected is not { } selected) return;
         var state = providers[selected.Provider];
+        var showUsage = selected.Provider == ProviderKind.ClaudeCode && state.Detected;
+        view.ClaudeUsageOptions.Visibility = VisibleWhen(showUsage);
+        if (showUsage)
+        {
+            var enabled = AppSettings.Load().ClaudeAutoUsage;
+            view.AutoClaudeUsage.IsChecked = enabled;
+            view.ClaudeUsageHint.Text = enabled && !state.Recording ? "La consulta se reanuda con el monitoreo."
+                : enabled && ClaudeUsageHelp(state.ClaudeUsageStatus) is { } hint && state.LatestSucceeded ? hint
+                : enabled ? "Usa /usage de Claude Code sin enviar una consigna al modelo."
+                : "Usa /usage de la terminal. Iniciá sesión con la misma cuenta que en Claude Desktop.";
+        }
         view.RefreshQuota.Visibility = VisibleWhen(state.Detected);
         view.RefreshQuota.IsEnabled = CanRefreshQuota(state);
         view.RefreshQuota.Content = state.ManualRefreshPending ? "Consultando…" : "Consultar cuota";
@@ -264,6 +302,7 @@ public partial class MainWindow
                 ProviderKind.ClaudeCode => plan + " · " + (sample.Quota.Text("source") switch
                 {
                     "claude-desktop" => "Informe local de Claude Desktop · Sin horario de reinicio",
+                    "claude-usage" => "Cuota vía Claude Code /usage" + latency,
                     "claude-cache" => "Cuota guardada por Claude Code",
                     "claude-jsonl" => "Cuota informada en el chat",
                     "claude-statusline" => "Cuota vía statusLine",

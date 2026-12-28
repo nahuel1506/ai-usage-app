@@ -242,8 +242,8 @@ def _strip_sensitive_agent_env(env: dict[str, str], bm_cfg: dict) -> None:
         env.pop(k, None)
 
 
-def configure_isolated_tool_caches(env: dict[str, str], cache_root: Path) -> Path:
-    """Direct uv/pip/Python/linter/npm caches to an ephemeral per-run directory outside work_dir."""
+def configure_isolated_tool_caches(env: dict[str, str], cache_root: Path, *, isolated_lab: bool = False) -> Path:
+    """Keep transient tool output outside the workspace without relocating installed packages."""
     root = cache_root.resolve()
     targets = {
         "UV_CACHE_DIR": root / "uv",
@@ -254,6 +254,17 @@ def configure_isolated_tool_caches(env: dict[str, str], cache_root: Path) -> Pat
         "npm_config_cache": root / "npm",
         "XDG_CACHE_HOME": root / "xdg",
     }
+    if isolated_lab:
+        # Changing DOTNET_CLI_HOME also moves NuGet's implicit global packages folder.
+        targets.update({
+            "TEMP": root / "tmp",
+            "TMP": root / "tmp",
+            "TMPDIR": root / "tmp",
+            "NUGET_HTTP_CACHE_PATH": root / "nuget-http",
+            "GOCACHE": root / "go-build",
+        })
+    # Windows can pass both spellings to npm when the host has an uppercase override.
+    env.pop("NPM_CONFIG_CACHE", None)
     for var, target in targets.items():
         target.mkdir(parents=True, exist_ok=True)
         env[var] = str(target)
@@ -315,12 +326,13 @@ def native_agent_env(
     *,
     python_bin: str | None,
     node_bin: str | None,
+    isolated_lab: bool = False,
 ) -> dict[str, str]:
     """Apply the same isolation and runtime search path to all native CLIs."""
     env = dict(os.environ)
     _strip_sensitive_agent_env(env, bm_cfg)
     if cache_dir is not None:
-        configure_isolated_tool_caches(env, cache_dir)
+        configure_isolated_tool_caches(env, cache_dir, isolated_lab=isolated_lab)
     prepend_runtime_paths(env, python_bin=python_bin, node_bin=node_bin)
     return env
 

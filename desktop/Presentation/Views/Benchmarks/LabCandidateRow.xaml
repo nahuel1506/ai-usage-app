@@ -2,81 +2,122 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:QuotaLab.Presentation.Shared"
-             xmlns:bm="clr-namespace:QuotaLab.Presentation.Views.Benchmarks">
+             Margin="6,0,6,12" AutomationProperties.Name="{Binding Label}">
     <UserControl.Resources>
-        <BooleanToVisibilityConverter x:Key="VisibleIf"/>
+        <Style x:Key="DownArrow" TargetType="Path" BasedOn="{StaticResource NavigationChevron}">
+            <Setter Property="Margin" Value="9,0,3,0"/>
+            <Setter Property="RenderTransformOrigin" Value="0.5,0.5"/>
+            <Setter Property="RenderTransform"><Setter.Value><RotateTransform Angle="90"/></Setter.Value></Setter>
+        </Style>
     </UserControl.Resources>
-    <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0">
-        <bm:BenchmarkModelRow x:Name="ModelRow">
-            <Border x:Name="Badge" CornerRadius="6" Background="{DynamicResource BgSurfaceAlt}">
-                <TextBlock Text="{Binding SlotLetter}" FontWeight="SemiBold" FontSize="12"
-                           HorizontalAlignment="Center" VerticalAlignment="Center" Foreground="{DynamicResource TextMuted}"/>
-            </Border>
-            <bm:LabChoiceList Style="{StaticResource InlineChoices}" x:Name="ProviderPicker" Margin="0,0,8,0" VerticalAlignment="Center"
-                      MinHeight="30" Padding="8,4" FontSize="12.5"
-                      ItemsSource="{Binding Providers}" SelectedItem="{Binding SelectedProvider, Mode=TwoWay}"
-                      ItemTemplate="{StaticResource BenchmarkProviderChoice}" TextSearch.TextPath="Label"
-                      AutomationProperties.Name="{Binding ProviderAutomationName}"/>
-
-            <ComboBox x:Name="ModelPicker" Margin="0,0,10,0" VerticalAlignment="Center"
-                      MinHeight="30" Padding="8,4" FontSize="12.5"
-                      ItemsSource="{Binding Models}" SelectedItem="{Binding Selected, Mode=TwoWay}"
-                      ItemTemplate="{StaticResource BrandedChoiceTemplate}" TextSearch.TextPath="Label"
-                      AutomationProperties.Name="{Binding ModelAutomationName}" ToolTip="{Binding Selected.Label}"/>
-
-            <StackPanel x:Name="EffortField" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,10,0">
-                <bm:LabChoiceList x:Name="EffortList" ItemsSource="{Binding Efforts}" SelectedItem="{Binding Effort, Mode=TwoWay}"
-                                  Style="{StaticResource InlineChoices}" DisplayMemberPath="EffortLabel"
-                                  AutomationProperties.Name="{Binding EffortAutomationName}"/>
-            </StackPanel>
-
-            <StackPanel x:Name="Actions" Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
-                <Button x:Name="DuplicateButton" Style="{StaticResource TitleIconButton}" Width="28" Height="28" Padding="0"
-                        IsEnabled="{Binding CanDuplicate}" Click="DuplicateRow"
-                        ToolTip="Probar otro esfuerzo o, si ya están todos, otra combinación de skills"
-                        AutomationProperties.Name="{Binding DuplicateAutomationName}">
-                    <Path Data="{StaticResource IconCopyGeo}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                          StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                          Width="14.5" Height="14.5" Stretch="Uniform"/>
+    <Border BorderThickness="1" CornerRadius="14" BorderBrush="{DynamicResource BorderTint}"
+            Background="{DynamicResource BgSurface}" Padding="16,15,16,15">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <DockPanel>
+                <Button x:Name="RemoveButton" DockPanel.Dock="Right" Width="28" Height="28" Padding="0" Margin="5,0,-4,0"
+                        Style="{StaticResource TitleIconButton}" AutomationProperties.Name="{Binding RemoveName}"
+                        ToolTip="{Binding RemoveName}">
+                    <Path Style="{StaticResource MetadataGlyph}" Data="M4,4 L12,12 M4,12 L12,4"/>
                 </Button>
-                <Button x:Name="RemoveButton" Style="{StaticResource TitleIconButton}" Width="28" Height="28" Padding="0" Margin="2,0,0,0"
-                        ToolTip="Quitar esta configuración" AutomationProperties.Name="{Binding RemoveAutomationName}" Click="RemoveRow">
-                    <Path Data="{StaticResource IconTrashGeo}" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}"
-                          StrokeThickness="1.5" StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
-                          Width="14.5" Height="14.5" Stretch="Uniform"/>
+                <Button x:Name="ModelButton" HorizontalAlignment="Left" Style="{StaticResource ReadingLink}"
+                        AutomationProperties.Name="{Binding ModelName}" ToolTip="{Binding ModelName}" MinHeight="28">
+                    <DockPanel>
+                        <Image Width="23" Height="23" local:Ui.BrandMarkKey="{Binding IconKey}"
+                               RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,10,0"/>
+                        <Path DockPanel.Dock="Right" Style="{StaticResource DownArrow}"/>
+                        <TextBlock Text="{Binding Label}" VerticalAlignment="Center" FontSize="17.5"
+                                   TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+                    </DockPanel>
                 </Button>
-            </StackPanel>
-
-            <WrapPanel x:Name="SkillsField">
-                <Button x:Name="PickSkillsButton" Content="{Binding SkillsButtonCaption}" Click="OpenSkillPicker"
-                        Padding="10,4" FontSize="12" Margin="0,0,6,0" VerticalAlignment="Center" MinWidth="85"
-                        local:Ui.HeaderIcon="{StaticResource IconBoltGeo}" ContentTemplate="{StaticResource ActionCaption}"
-                        AutomationProperties.Name="{Binding SkillsAutomationName}" ToolTip="Elegí skills para esta fila o para todas">
-                    <Button.Style>
-                        <Style TargetType="Button" BasedOn="{StaticResource SegmentButton}">
+            </DockPanel>
+            <DockPanel Grid.Row="1" Margin="33,1,0,0">
+                <TextBlock Text="{Binding Provider}" Style="{StaticResource Meta}" FontSize="12.5"
+                           Margin="0,0,8,0" VerticalAlignment="Center"/>
+                <Button x:Name="PickSkillsButton" Style="{StaticResource ReadingLink}" HorizontalAlignment="Right"
+                        AutomationProperties.Name="{Binding SkillsName}" ToolTip="{Binding SkillsHint}" MinHeight="24">
+                    <DockPanel>
+                        <Path Style="{StaticResource MetadataGlyph}" Stroke="{DynamicResource AccentPurple}"
+                              Data="{StaticResource IconBoltGeo}" Margin="0,0,5,0"/>
+                        <Path DockPanel.Dock="Right" Style="{StaticResource DownArrow}"/>
+                        <TextBlock Text="{Binding SkillsCaption}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                    </DockPanel>
+                </Button>
+            </DockPanel>
+            <DockPanel Grid.Row="2" Margin="0,13,0,5">
+                <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconEffortGeo}" Margin="0,0,6,0"/>
+                <TextBlock Text="Esfuerzo" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                <TextBlock Text="{Binding CountLabel}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                           FontSize="13" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap">
+                    <TextBlock.Style>
+                        <Style TargetType="TextBlock">
+                            <Setter Property="Foreground" Value="{DynamicResource AccentPrimary}"/>
                             <Style.Triggers>
-                                <DataTrigger Binding="{Binding HasSkills}" Value="True">
-                                    <Setter Property="Foreground" Value="{DynamicResource AccentPrimary}"/>
-                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                <DataTrigger Binding="{Binding Empty}" Value="True">
+                                    <Setter Property="Foreground" Value="{DynamicResource AccentDanger}"/>
                                 </DataTrigger>
                             </Style.Triggers>
                         </Style>
-                    </Button.Style>
-                </Button>
-                <ItemsControl ItemsSource="{Binding VisibleSkills}" VerticalAlignment="Center">
-                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                    <ItemsControl.ItemTemplate>
-                        <DataTemplate>
-                            <Button ToolTip="{Binding Hint}" Click="RemoveSkill" Margin="0,2,5,2" Padding="7,2" FontSize="11.5"
-                                    Content="{Binding Caption}" Style="{StaticResource SegmentButton}" AutomationProperties.Name="{Binding RemoveLabel}"/>
-                        </DataTemplate>
-                    </ItemsControl.ItemTemplate>
-                </ItemsControl>
-                <Button Content="Copiar de A" Style="{StaticResource SegmentButton}" Padding="7,2" FontSize="11.5"
-                        VerticalAlignment="Center" Click="CopyFromFirst"
-                        Visibility="{Binding CanCopyFromFirst, Converter={StaticResource VisibleIf}}"
-                        ToolTip="Copiar las skills de A"/>
-            </WrapPanel>
-        </bm:BenchmarkModelRow>
+                    </TextBlock.Style>
+                </TextBlock>
+            </DockPanel>
+            <ItemsControl Grid.Row="3" ItemsSource="{Binding Levels}" VerticalAlignment="Top">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate><WrapPanel SizeChanged="FitLevels"/></ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <CheckBox Tag="{Binding Option}" IsChecked="{Binding Selected, Mode=OneWay}" IsEnabled="{Binding CanToggle}"
+                                  AutomationProperties.Name="{Binding AccessibleName}" AutomationProperties.HelpText="{Binding Hint, TargetNullValue=''}" ToolTip="{Binding Hint}"
+                                  ToolTipService.ShowOnDisabled="True" MinHeight="29">
+                            <TextBlock Text="{Binding Label}" VerticalAlignment="Center" TextWrapping="Wrap"
+                                       FontSize="13">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock">
+                                        <Setter Property="Margin" Value="0,0,4,0"/>
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding ItemWidth, RelativeSource={RelativeSource AncestorType=WrapPanel}}" Value="NaN">
+                                                <Setter Property="Margin" Value="0,0,17,0"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Selected}" Value="True">
+                                                <Setter Property="FontWeight" Value="SemiBold"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding Option}" Value="{x:Null}">
+                                                <Setter Property="Foreground" Value="{DynamicResource AccentDanger}"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
+                        </CheckBox>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <Border Grid.Row="4" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderSubtle}"
+                    Margin="0,13,0,0" Padding="0,11,0,0">
+                <DockPanel>
+                    <TextBlock Text="{Binding QuotaCaption}" Style="{StaticResource Meta}" VerticalAlignment="Center" FontSize="11.5"/>
+                    <ItemsControl ItemsSource="{Binding Quota}">
+                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="9,0,0,0" ToolTip="{Binding Hint}">
+                                    <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMuted}" Text="{Binding Label}"/>
+                                    <TextBlock DockPanel.Dock="Right" FontSize="11.5" FontWeight="SemiBold" Text="{Binding Percent}"/>
+                                    <ProgressBar Value="{Binding Left, Mode=OneWay}" Margin="5,0" Height="5" VerticalAlignment="Center"
+                                                 Foreground="{DynamicResource AccentSecondary}" AutomationProperties.Name="{Binding Hint}"/>
+                                </DockPanel>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </DockPanel>
+            </Border>
+        </Grid>
     </Border>
 </UserControl>

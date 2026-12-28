@@ -237,6 +237,8 @@ public partial class MainWindow
                 if (state.AccountScope != scope) return;
             }
             state.LatestSucceeded = sample is not null;
+            if (state.Kind == ProviderKind.ClaudeCode)
+                state.ClaudeUsageStatus = body.Text("usageStatus");
             state.RecordReaderResult(state.LatestSucceeded, body.Text("reason"), body.Date("lastReportAt"));
             UpdateProviderSetup(state.Kind);
             if (sample is not null)
@@ -255,7 +257,7 @@ public partial class MainWindow
             }
             else if (!state.Stopping)
             {
-                var (label, level) = QuotaNotice(state.QuotaFailure);
+                var (label, level) = QuotaNotice(state);
                 SetProviderStatus(state, label, level);
                 RefreshTrayTooltip();
             }
@@ -523,8 +525,12 @@ public partial class MainWindow
         }
     }
 
-    private (string Label, ProviderStatusLevel Level) QuotaNotice(string? reason) => reason switch
+    private (string Label, ProviderStatusLevel Level) QuotaNotice(ProviderState state) => state.QuotaFailure switch
     {
+        _ when state.ClaudeUsageStatus == "missing" => ("Falta la CLI", ProviderStatusLevel.Warning),
+        _ when state.ClaudeUsageStatus == "login" => ("Iniciá sesión", ProviderStatusLevel.Warning),
+        _ when state.ClaudeUsageStatus == "unsupported" => ("Actualizá Claude Code", ProviderStatusLevel.Warning),
+        _ when state.ClaudeUsageStatus is "unavailable" or "changed" => ("Esperando cuota", ProviderStatusLevel.Neutral),
         "claude-statusline-required" when !claudeStatusLineBridgeInstalled => ("Falta el lector", ProviderStatusLevel.Warning),
         "claude-statusline-required" or "claude-desktop-waiting" or "claude-account-changed"
             => ("Esperando cuota", ProviderStatusLevel.Neutral),

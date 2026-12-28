@@ -507,8 +507,13 @@ class Isolation(unittest.TestCase):
             if args[0] == "inspect":
                 return 0, json.dumps(["none", [], "1000:1000", True]).encode(), b""
             return 0, b"", b""
-        request = io.StringIO(json.dumps(dict(action="preflight", image="test")) + "\n")
+        # An archived preview can still own a container even though new runs are native.
+        def legacy_capture(folder, slot, viewport):
+            with Box(image_id("test"), 90):
+                return b"png"
+        request = io.StringIO(json.dumps(dict(action="capture", root="runs", id="a"*32, slot="A", viewport=800)) + "\n")
         with patch.dict("benchmarks.lab_box.ENV",clear=True), patch("benchmarks.lab_box.on_container",None), \
+                patch("laboratory.session_dir"), patch("laboratory.capture", side_effect=legacy_capture), \
                 patch("benchmarks.lab_box.invoke", side_effect=docker), patch("sys.stdin",request), redirect_stdout(events):
             laboratory.main()
         self.assertTrue(json.loads(events.getvalue().splitlines()[-1])["value"])
@@ -537,6 +542,23 @@ class Isolation(unittest.TestCase):
             with Box(image_id("node:22-bookworm"), 90) as box:
                 box.run("sleep 60", timeout=.5)
         self.assertNotEqual(invoke(["inspect", box.name])[0], 0)
+
+    @unittest.skipUnless(os.environ.get("QUOTALAB_TEST_DOCKER"), "requiere Docker local")
+    def test_unlimited_model_keeps_a_live_box_but_an_abandoned_one_expires(self):
+        image = image_id("node:22-bookworm")
+        with patch("benchmarks.lab_box.LEASE_SECONDS", 5):
+            with Box(image, None) as box:
+                code, output = box.run("sleep 6 && echo alive", timeout=12)
+                self.assertEqual(code, 0)
+                self.assertIn("alive", output)
+            self.assertNotEqual(invoke(["inspect", box.name])[0], 0)
+
+            abandoned = Box(image, None)
+            try:
+                self.assertEqual(invoke(docker_args(image, abandoned.name, None))[0], 0)
+                self.assertEqual(invoke(["wait", abandoned.name], timeout=12)[0], 0)
+            finally:
+                invoke(["rm", "-f", abandoned.name])
 
     def test_missing_python_detected_before_project_transfer_and_container_removed(self):
         image = "sha256:" + "b"*64

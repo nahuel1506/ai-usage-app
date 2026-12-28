@@ -4,136 +4,147 @@
              xmlns:local="clr-namespace:QuotaLab.Presentation.Shared"
              xmlns:bm="clr-namespace:QuotaLab.Presentation.Views.Benchmarks">
     <UserControl.Resources>
-        <Style x:Key="LabLabel" TargetType="TextBlock" BasedOn="{StaticResource Meta}">
-            <Setter Property="Margin" Value="0,8,0,4"/>
-        </Style>
-        <Style TargetType="RadioButton">
-            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+        <Style x:Key="LabSelector" TargetType="ComboBox" BasedOn="{StaticResource {x:Type ComboBox}}">
+            <Setter Property="BorderBrush" Value="Transparent"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="MinHeight" Value="30"/>
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
             <Setter Property="Cursor" Value="Hand"/>
-            <Setter Property="Template">
-                <Setter.Value>
-                    <ControlTemplate TargetType="RadioButton">
-                        <DockPanel Background="Transparent">
-                            <Border x:Name="Circle" Width="16" Height="16" CornerRadius="8" BorderThickness="1.3"
-                                    BorderBrush="{DynamicResource ControlBorder}" Margin="0,0,8,0" VerticalAlignment="Center">
-                                <Ellipse x:Name="Dot" Width="9" Height="9" Fill="{DynamicResource AccentPrimary}" Visibility="Collapsed"/>
-                            </Border>
-                            <ContentPresenter VerticalAlignment="Center" RecognizesAccessKey="True"/>
-                        </DockPanel>
-                        <ControlTemplate.Triggers>
-                            <Trigger Property="IsChecked" Value="True">
-                                <Setter TargetName="Dot" Property="Visibility" Value="Visible"/>
-                                <Setter TargetName="Circle" Property="BorderBrush" Value="{DynamicResource AccentPrimary}"/>
-                            </Trigger>
-                            <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Circle" Property="BorderBrush" Value="{DynamicResource AccentPrimary}"/>
-                            </Trigger>
-                        </ControlTemplate.Triggers>
-                    </ControlTemplate>
-                </Setter.Value>
-            </Setter>
+            <Style.Triggers>
+                <Trigger Property="IsKeyboardFocusWithin" Value="True">
+                    <Setter Property="BorderBrush" Value="{DynamicResource AccentPrimary}"/>
+                </Trigger>
+            </Style.Triggers>
         </Style>
-        <BooleanToVisibilityConverter x:Key="VisibleIf"/>
     </UserControl.Resources>
     <Grid TextElement.Foreground="{DynamicResource TextPrimary}" TextElement.FontWeight="Normal" Background="{DynamicResource BgSurface}">
         <Grid x:Name="Editor" SizeChanged="FitForm">
             <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <ScrollViewer x:Name="EditorScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <Grid x:Name="Preparation" Margin="22,18,22,16" MaxWidth="1440">
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="58*"/>
-                        <ColumnDefinition x:Name="ColumnGap" Width="20"/>
-                        <ColumnDefinition x:Name="ProjectWidth" Width="42*"/>
-                    </Grid.ColumnDefinitions>
-                    <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto"/>
-                        <RowDefinition Height="Auto"/>
-                    </Grid.RowDefinitions>
+                <StackPanel x:Name="Preparation" Margin="24,4,24,14" MaxWidth="1220">
+                    <bm:BenchmarkSourceSwitch x:Name="SourceSwitch" ProjectSelected="True"/>
+                    <bm:BenchmarkConfigurations x:Name="Models"/>
+                    <TextBlock x:Name="CandidateWarning" Style="{StaticResource Meta}" Foreground="{DynamicResource AccentAmber}"
+                               TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,6" AutomationProperties.LiveSetting="Polite"/>
 
-                    <StackPanel>
-                        <bm:BenchmarkModelsHeading x:Name="ModelsHeading"/>
-                        <TextBlock x:Name="CatalogHint" Style="{StaticResource Meta}" Margin="0,8" TextWrapping="Wrap"
-                                   Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
-                        <bm:BenchmarkConfigurations x:Name="Configurations"/>
-                        <TextBlock x:Name="CandidateWarning" Style="{StaticResource Meta}" Foreground="{DynamicResource AccentAmber}"
-                                   TextWrapping="Wrap" Visibility="Collapsed" Margin="0,6" AutomationProperties.LiveSetting="Polite"/>
-                        <Expander x:Name="AdvancedConfigurations" Header="Personalizar por modelo" Margin="0,14,0,0">
-                            <StackPanel>
-                                <WrapPanel Margin="0,8">
-                                    <Button x:Name="AddButton" Content="Agregar modelo" Style="{StaticResource SubtleAccentButton}"
-                                    Padding="12,6" IsEnabled="False"
-                                    local:Ui.HeaderIcon="M2,8 H14 M8,2 V14" ContentTemplate="{StaticResource ActionCaption}"/>
-                                </WrapPanel>
-                                <bm:BenchmarkModelHeader/>
-                                <ItemsControl x:Name="CandidatesPanel">
-                                    <ItemsControl.ItemTemplate>
-                                        <DataTemplate>
-                                            <bm:LabCandidateRow RemoveRequested="RemoveCandidate"
-                                                                DuplicateRequested="DuplicateCandidate"
-                                                                CopyFromFirstRequested="CopyCandidateSkillsFromFirst"
-                                                                ApplySkillsToAllRequested="ApplyCandidateSkillsToAll"/>
-                                        </DataTemplate>
-                                    </ItemsControl.ItemTemplate>
-                                </ItemsControl>
-                            </StackPanel>
-                        </Expander>
-                    </StackPanel>
-
-                    <Border x:Name="ProjectPanel" Grid.Column="2" BorderBrush="{DynamicResource BorderSubtle}"
-                            BorderThickness="1,0,0,0" Padding="20,0,0,0">
+                    <Border Background="{DynamicResource BgCanvas}" Padding="14,12" Margin="0,8,0,0" CornerRadius="10">
                         <StackPanel>
-                            <bm:BenchmarkSourceSwitch x:Name="SourceSwitch" ProjectSelected="True"/>
-                            <DockPanel Visibility="{Binding Visibility, ElementName=TemplatePicker}" Margin="0,10,0,0">
-                                <Button x:Name="LoadButton" DockPanel.Dock="Right" Content="Cargar borrador" Margin="6,0,0,0" Style="{StaticResource TextAction}"/>
-                                <ComboBox x:Name="TemplatePicker" DisplayMemberPath="Name" AutomationProperties.Name="Borradores guardados" Visibility="Collapsed"/>
-                            </DockPanel>
-                            <DockPanel Margin="0,14,0,0">
-                                <Button DockPanel.Dock="Right" x:Name="ProjectButton" Content="Elegir carpeta"
-                                        Style="{StaticResource TextAction}" Margin="6,0,0,0" VerticalAlignment="Center"/>
-                                <Path Data="{StaticResource IconFolderGeo}" Width="14" Height="14" Stretch="Uniform" StrokeThickness="1.4"
-                                      Stroke="{DynamicResource AccentPrimary}" VerticalAlignment="Center" Margin="0,0,9,0"/>
-                                <StackPanel VerticalAlignment="Center">
-                                    <TextBlock x:Name="ProjectNameLabel" TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
-                                    <TextBox x:Name="SourceBox" IsReadOnly="True" Style="{x:Null}" AutomationProperties.Name="Carpeta del proyecto"
-                                             Background="Transparent" Foreground="{DynamicResource TextMuted}" FontSize="12"
-                                             BorderThickness="0" Padding="0" Margin="0,2,0,0" MinHeight="0"
-                                             ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
-                                </StackPanel>
-                            </DockPanel>
-                            <StackPanel x:Name="InspectionPanel" Orientation="Horizontal" Visibility="Collapsed" Margin="0,3,0,0">
-                                <TextBlock x:Name="InspectionLine" Style="{StaticResource Meta}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
-                                <Button x:Name="InspectAgain" Style="{StaticResource TitleIconButton}" ToolTip="Volver a analizar la base"
-                                        AutomationProperties.Name="Volver a analizar la base" Width="24" Height="24" Margin="4,0,0,0">
-                                    <Path Data="{StaticResource IconRefreshGeo}" Width="12" Height="12" Stretch="Uniform" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.5"/>
-                                </Button>
-                            </StackPanel>
-                            <TextBlock x:Name="BaseHint" Style="{StaticResource Meta}" Visibility="Collapsed" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                            <Grid>
+                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                <DockPanel VerticalAlignment="Center" x:Name="SourceIdentity">
+                                    <Path Style="{StaticResource BenchmarkGlyph}" Data="{StaticResource IconFolderGeo}" Margin="0,0,12,0"/>
+                                    <StackPanel>
+                                        <WrapPanel>
+                                            <TextBlock x:Name="ProjectNameLabel" Margin="0,0,10,0" FontWeight="SemiBold" FontSize="15" TextWrapping="Wrap"/>
+                                            <StackPanel x:Name="InspectionPanel" Orientation="Horizontal" Visibility="Collapsed">
+                                                <TextBlock x:Name="InspectionLine" Style="{StaticResource Meta}" VerticalAlignment="Center" AutomationProperties.LiveSetting="Polite"/>
+                                                <Button x:Name="InspectAgain" Style="{StaticResource TitleIconButton}" ToolTip="Volver a analizar la base"
+                                                        AutomationProperties.Name="Volver a analizar la base" Width="22" Height="22" Margin="3,0,0,0">
+                                                    <Path Data="{StaticResource IconRefreshGeo}" Width="12" Height="12" Stretch="Uniform" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.5"/>
+                                                </Button>
+                                            </StackPanel>
+                                        </WrapPanel>
+                                        <TextBox x:Name="SourceBox" IsReadOnly="True" Style="{x:Null}" AutomationProperties.Name="Carpeta del proyecto"
+                                                 Background="Transparent" Foreground="{DynamicResource TextPrimary}" FontSize="13"
+                                                 TextWrapping="Wrap" BorderThickness="0" Padding="0" Margin="-2,2,8,0" MinHeight="0"
+                                                 FontFamily="Cascadia Mono, Consolas"/>
+                                        <TextBlock x:Name="BaseHint" Style="{StaticResource Meta}" Visibility="Collapsed" TextWrapping="Wrap"/>
+                                    </StackPanel>
+                                </DockPanel>
+                                <WrapPanel Grid.Column="1" x:Name="SourceActions" Orientation="Horizontal" VerticalAlignment="Center">
+                                    <StackPanel Orientation="Horizontal" Visibility="{Binding Visibility, ElementName=BasePicker}">
+                                        <Path Style="{StaticResource BenchmarkGlyph}" Data="{StaticResource IconCopyGeo}" Stroke="{DynamicResource TextMuted}" Margin="0"/>
+                                        <ComboBox x:Name="BasePicker" Style="{StaticResource LabSelector}" Visibility="Collapsed" SelectedIndex="1"
+                                                  FontWeight="Normal" AutomationProperties.Name="Archivos de origen">
+                                            <ComboBoxItem Content="Último commit"/>
+                                            <ComboBoxItem Content="Archivos actuales"/>
+                                        </ComboBox>
+                                        <Border Style="{StaticResource BenchmarkTick}"/>
+                                    </StackPanel>
+                                    <Button x:Name="ProjectButton" Content="Elegir carpeta" Style="{StaticResource ReadingLink}"
+                                            Foreground="{DynamicResource AccentPrimary}" VerticalAlignment="Center"/>
+                                </WrapPanel>
+                            </Grid>
                             <TextBlock x:Name="InspectionWarnings" TextWrapping="Wrap" Foreground="{DynamicResource AccentAmber}"
-                                       Visibility="Collapsed" Margin="0,4,0,0" FontSize="12"/>
-                            <TextBlock x:Name="ReviewWarnings" TextWrapping="Wrap" Foreground="{DynamicResource AccentAmber}" Margin="0,4,0,0" FontSize="12"/>
-                            <bm:LabChoiceList Style="{StaticResource InlineChoices}" x:Name="BasePicker" Visibility="Collapsed" SelectedIndex="0"
-                                              HorizontalAlignment="Left" Margin="0,5,0,0" AutomationProperties.Name="Versión del proyecto">
-                                <ListBoxItem Content="Último commit"/>
-                                <ListBoxItem Content="Archivos actuales" ToolTip="Incluye los cambios sin commit en las copias"/>
-                            </bm:LabChoiceList>
+                                       Visibility="Collapsed" Margin="27,4,0,0" FontSize="12"/>
+                        </StackPanel>
+                    </Border>
 
-                            <ContentControl Style="{StaticResource SettingCaption}" Content="Consigna" Margin="0,14,0,6"
-                                            local:Ui.HeaderIcon="{StaticResource IconPromptGeo}" Foreground="{DynamicResource AccentSecondary}"/>
-                            <TextBox x:Name="Prompt" MinHeight="76" MaxHeight="220" AcceptsReturn="True" TextWrapping="Wrap"
-                                     VerticalScrollBarVisibility="Auto" VerticalContentAlignment="Top" AutomationProperties.Name="Consigna compartida"/>
-
-                            <DockPanel Margin="0,12,0,0">
-                                <bm:LabChoiceList Style="{StaticResource InlineChoices}" x:Name="Delivery" SelectedIndex="0"
-                                                  DockPanel.Dock="Right" Margin="8,0,0,0" AutomationProperties.Name="Tipo de entrega">
-                                    <ListBoxItem Content="Editar copia" ToolTip="Cada modelo modifica una copia independiente. El original queda intacto."/>
-                                    <ListBoxItem Content="Solo informe" ToolTip="Cada modelo entrega su análisis sin editar archivos."/>
-                                </bm:LabChoiceList>
-                                <ContentControl Style="{StaticResource SettingCaption}" Content="Entrega" local:Ui.HeaderIcon="{StaticResource IconCopyGeo}"/>
-                            </DockPanel>
-                            <DockPanel Margin="0,8,0,0">
-                                <ComboBox x:Name="TimePreset" DockPanel.Dock="Right" SelectedValuePath="Tag" Width="148" Margin="8,0,0,0"
-                                          AutomationProperties.Name="Tiempo por modelo">
-                                    <ComboBoxItem x:Name="UnlimitedTime" Content="Sin límite" Tag="0"/>
+                    <Grid Margin="0,12,0,5">
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <TextBlock Text="Consigna compartida" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center"/>
+                        <WrapPanel x:Name="DraftActions" HorizontalAlignment="Right">
+                            <Button x:Name="SaveButton" Style="{StaticResource BenchmarkLink}" Content="Guardar borrador"
+                                    Foreground="{DynamicResource TextMuted}" IsEnabled="False"
+                                    local:Ui.HeaderIcon="M2,2 H11 L14,5 V14 H2 Z M5,2 V6 H10 V2 M5,14 V9 H11 V14"/>
+                            <Button x:Name="LoadButton" Style="{StaticResource BenchmarkLink}" Content="Borradores" Margin="18,0,0,0" Visibility="Collapsed"
+                                    Foreground="{DynamicResource TextMuted}" local:Ui.HeaderIcon="M3,2 H13 V14 L8,11 L3,14 Z"/>
+                        </WrapPanel>
+                    </Grid>
+                    <Grid>
+                        <TextBox x:Name="Prompt" MinHeight="68" MaxHeight="225" AcceptsReturn="True" TextWrapping="Wrap" FontSize="14"
+                                 VerticalScrollBarVisibility="Auto" Padding="11,10" VerticalContentAlignment="Top" AutomationProperties.Name="Consigna compartida"/>
+                        <TextBlock Text="Describí la tarea. Si hace falta, indicá cómo preparar o probar el proyecto acá o en las reglas."
+                                   IsHitTestVisible="False" Foreground="{DynamicResource TextMuted}"
+                                   Margin="13,11,13,0" TextWrapping="Wrap">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock">
+                                    <Setter Property="Visibility" Value="Collapsed"/>
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Text, ElementName=Prompt}" Value="">
+                                            <Setter Property="Visibility" Value="Visible"/>
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </Grid>
+                    <Button x:Name="PreviewMessageButton" HorizontalAlignment="Right" Style="{StaticResource BenchmarkLink}"
+                            local:Ui.HeaderIcon="{StaticResource IconTaskGeo}" Content="Ver mensaje completo"/>
+                    <bm:LabRulesPanel x:Name="RulesPanel" Margin="0,0,0,2"/>
+                    <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="0,10,0,0">
+                        <Grid>
+                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                            <Button x:Name="CriteriaButton" Style="{StaticResource ReadingLink}" HorizontalAlignment="Left"
+                                    MinHeight="30" Foreground="{DynamicResource TextMuted}">
+                                <StackPanel Orientation="Horizontal">
+                                    <Path Style="{StaticResource BenchmarkGlyph}" Data="{StaticResource IconListGeo}" Stroke="{DynamicResource AccentSecondary}"/>
+                                    <TextBlock x:Name="CriteriaLabel" VerticalAlignment="Center" Text="Agregar criterios"/>
+                                    <Path Style="{StaticResource NavigationChevron}" Margin="7,0,0,0"/>
+                                </StackPanel>
+                            </Button>
+                            <CheckBox x:Name="Blind" Content="Ocultar modelos y conversaciones hasta votar" Foreground="{DynamicResource TextMuted}"
+                                      HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                        </Grid>
+                    </Border>
+                </StackPanel>
+            </ScrollViewer>
+            <Border Grid.Row="1" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="24,10,24,14" x:Name="Footer">
+                <StackPanel MaxWidth="1220">
+                    <TextBlock x:Name="LegacyNotice" TextWrapping="Wrap" Foreground="{DynamicResource AccentAmber}"
+                               Visibility="Collapsed" Margin="0,0,0,6" FontSize="13" AutomationProperties.LiveSetting="Polite"/>
+                    <TextBlock x:Name="Message" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,0,0,6" AutomationProperties.LiveSetting="Polite"/>
+                    <Grid>
+                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                        <Button x:Name="CopiesButton" Style="{StaticResource ReadingLink}" VerticalAlignment="Center" MinHeight="30" HorizontalAlignment="Left">
+                            <WrapPanel>
+                                <Path Style="{StaticResource BenchmarkGlyph}" Data="M8,1 L14,3 V7 Q14,12 8,15 Q2,12 2,7 V3 Z M5,8 L7,10 L11,6" Stroke="{DynamicResource AccentSecondary}"/>
+                                <TextBlock x:Name="SummaryCount" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                                <TextBlock Text="Ver detalle" Margin="11,0,4,0" Foreground="{DynamicResource AccentPrimary}"/>
+                                <Path Style="{StaticResource NavigationChevron}" Stroke="{DynamicResource AccentPrimary}"/>
+                            </WrapPanel>
+                        </Button>
+                        <WrapPanel Grid.Column="1" x:Name="RunActions" HorizontalAlignment="Right" Orientation="Horizontal">
+                            <Path Style="{StaticResource BenchmarkGlyph}" Data="{StaticResource IconTimerGeo}" Stroke="{DynamicResource AccentSecondary}" Margin="0"/>
+                            <TextBlock x:Name="TimeLabel" Text="Tiempo por ejecución" Foreground="{DynamicResource TextMuted}" FontSize="12"
+                                       VerticalAlignment="Center" Margin="6,0,0,0"/>
+                            <StackPanel VerticalAlignment="Center" Margin="0,0,15,0">
+                                <ComboBox x:Name="TimePreset" SelectedValuePath="Tag" Style="{StaticResource LabSelector}" MinWidth="131"
+                                          AutomationProperties.Name="Tiempo por ejecución">
+                                    <ComboBoxItem Content="Ilimitado" Tag="0"/>
                                     <ComboBoxItem Content="2 min" Tag="120"/>
                                     <ComboBoxItem Content="5 min" Tag="300"/>
                                     <ComboBoxItem Content="15 min" Tag="900"/>
@@ -142,230 +153,32 @@
                                     <ComboBoxItem Content="2 h" Tag="7200"/>
                                     <ComboBoxItem Content="Personalizado" Tag="custom"/>
                                 </ComboBox>
-                                <ContentControl Style="{StaticResource SettingCaption}" Content="Tiempo por modelo" local:Ui.HeaderIcon="{StaticResource IconTimerGeo}"/>
-                            </DockPanel>
-                            <StackPanel x:Name="CustomTimeout" HorizontalAlignment="Right" Orientation="Horizontal" Margin="0,5,0,0" Visibility="Collapsed">
-                                <TextBox x:Name="TimeoutBox" Text="0" MaxLength="4" Width="61" HorizontalContentAlignment="Center"
-                                         AutomationProperties.Name="Tiempo máximo en segundos por modelo" ToolTip="Entre 30 y 7200 segundos"/>
-                                <TextBlock Text="segundos" Style="{StaticResource Meta}" VerticalAlignment="Center" Margin="5,0,0,0"/>
-                            </StackPanel>
-
-                            <StackPanel x:Name="EvaluationMode" Margin="0,13,0,0">
-                                <DockPanel>
-                                    <WrapPanel DockPanel.Dock="Right">
-                                        <RadioButton x:Name="ManualEvaluation" Content="Manual" IsChecked="True" Margin="0,2,14,2"/>
-                                        <RadioButton x:Name="ProjectTests" Content="Ejecutar tests" Margin="0,2,0,2" ToolTip="Ejecutar el comando en Docker"/>
-                                    </WrapPanel>
-                                    <ContentControl Style="{StaticResource SettingCaption}" Content="Evaluación"
-                                                    local:Ui.HeaderIcon="{StaticResource IconTargetGeo}" Foreground="{DynamicResource AccentPurple}"/>
-                                </DockPanel>
-                                <StackPanel Visibility="{Binding IsChecked, ElementName=ProjectTests, Converter={StaticResource VisibleIf}}" Margin="0,8,0,0">
-                                    <TextBlock Style="{StaticResource Meta}" Text="Comando de tests en Docker" Margin="0,0,0,4"/>
-                                    <TextBox x:Name="Tests" AutomationProperties.Name="Comando de tests del proyecto"/>
-                                    <Button x:Name="SuggestTests" Style="{StaticResource TextAction}" HorizontalAlignment="Left" Visibility="Collapsed" Margin="0,2,0,0"/>
+                                <StackPanel x:Name="CustomTimeout" Orientation="Horizontal" Visibility="Collapsed" HorizontalAlignment="Center">
+                                    <TextBox x:Name="TimeoutBox" Text="0" MaxLength="4" Width="61" HorizontalContentAlignment="Center"
+                                             AutomationProperties.Name="Tiempo máximo en segundos por ejecución" ToolTip="Entre 30 y 7200 segundos"/>
+                                    <TextBlock Text="segundos" Style="{StaticResource Meta}" VerticalAlignment="Center" Margin="5,0,0,0"/>
                                 </StackPanel>
                             </StackPanel>
-                            <WrapPanel Margin="0,12,0,0">
-                                <CheckBox x:Name="Blind" Content="Ocultar modelos hasta votar" Margin="0,2,18,4"
-                                          ToolTip="Mezcla el orden y oculta los modelos y el consumo hasta que guardes tu evaluación."/>
-                                <CheckBox x:Name="UseDocker" Content="Usar Docker" Margin="0,2,0,4" ToolTip="Ejecutar en un contenedor Linux aislado"/>
-                            </WrapPanel>
-                            <StackPanel x:Name="DockerOptions" Margin="0,6,0,0" Visibility="{Binding IsChecked, ElementName=UseDocker, Converter={StaticResource VisibleIf}}">
-                                <StackPanel x:Name="ProtocolSection" Margin="0,4,0,0">
-                                    <bm:LabChoiceList x:Name="Protocol" Style="{StaticResource InlineChoices}" SelectedIndex="0"
-                                                      HorizontalAlignment="Left" AutomationProperties.Name="Modo de ejecución">
-                                        <ListBoxItem Content="Controlado"/>
-                                        <ListBoxItem Content="Sesión de Codex"/>
-                                    </bm:LabChoiceList>
-                                    <TextBlock x:Name="ProtocolHint" Style="{StaticResource Meta}" Margin="0,3,0,0" TextWrapping="Wrap"/>
-                                </StackPanel>
-                                <Grid Margin="0,5,0,0">
-                                    <Grid.ColumnDefinitions><ColumnDefinition Width="138"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
-                                    <StackPanel Margin="0,0,10,0">
-                                        <TextBlock Style="{StaticResource LabLabel}" Text="Perfil"/>
-                                        <ComboBox x:Name="Recipe" AutomationProperties.Name="Configuración del entorno">
-                                            <ComboBoxItem Content="Personalizado"/>
-                                            <ComboBoxItem Content="HTML estático"/>
-                                            <ComboBoxItem Content="Node.js"/>
-                                            <ComboBoxItem Content="Python"/>
-                                        </ComboBox>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1">
-                                        <TextBlock Style="{StaticResource LabLabel}" Text="Imagen Linux local"/>
-                                        <TextBox x:Name="DockerImage" Text="node:22-bookworm" MinHeight="34" AutomationProperties.Name="Imagen Linux local"/>
-                                        <Button x:Name="SuggestImage" Style="{StaticResource TextAction}" HorizontalAlignment="Left" Visibility="Collapsed" Margin="0,2,0,0"/>
-                                    </StackPanel>
-                                </Grid>
-                                <DockPanel x:Name="DockerPanel" Visibility="Collapsed" Margin="0,4,0,0" LastChildFill="True">
-                                    <Button DockPanel.Dock="Right" x:Name="CheckDocker" Style="{StaticResource TitleIconButton}"
-                                            AutomationProperties.Name="Volver a comprobar Docker" ToolTip="Volver a comprobar Docker y la imagen">
-                                        <Path Data="{StaticResource IconRefreshGeo}" Width="15" Height="15" Stretch="Uniform" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.5"/>
-                                    </Button>
-                                    <TextBlock x:Name="DockerStatus" Style="{StaticResource Meta}" VerticalAlignment="Center" TextWrapping="Wrap"
-                                               AutomationProperties.LiveSetting="Polite"/>
-                                </DockPanel>
-                                <DockPanel Margin="0,10,0,0">
-                                    <ComboBox x:Name="StepPreset" DockPanel.Dock="Right" SelectedValuePath="Tag" Width="148" Margin="8,0,0,0"
-                                              AutomationProperties.Name="Límite de pasos por modelo">
-                                        <ComboBoxItem Content="15 pasos" Tag="15"/>
-                                        <ComboBoxItem Content="30 pasos" Tag="30"/>
-                                        <ComboBoxItem Content="60 pasos" Tag="60"/>
-                                        <ComboBoxItem Content="120 pasos" Tag="120"/>
-                                        <ComboBoxItem Content="240 pasos" Tag="240"/>
-                                        <ComboBoxItem Content="Personalizado" Tag="custom"/>
-                                    </ComboBox>
-                                    <ContentControl Style="{StaticResource SettingCaption}" Content="Pasos por modelo" local:Ui.HeaderIcon="{StaticResource IconListGeo}"/>
-                                </DockPanel>
-                                <TextBox x:Name="MaxStepsBox" HorizontalAlignment="Right" Text="60" MaxLength="3" Width="56"
-                                         Margin="0,5,0,0" HorizontalContentAlignment="Center" ToolTip="Entre 1 y 240 pasos"
-                                         AutomationProperties.Name="Máximo de pasos por propuesta"/>
-                                <Expander x:Name="AutomatedChecks" Margin="0,12,0,0" AutomationProperties.Name="Pruebas y vista previa">
-                                    <Expander.Header>
-                                        <ContentControl Style="{StaticResource SettingCaption}" Content="Pruebas y vista previa"
-                                                        local:Ui.HeaderIcon="{StaticResource IconLabGeo}" Foreground="{DynamicResource AccentSecondary}"/>
-                                    </Expander.Header>
-                                    <StackPanel Margin="0,4,0,4">
-                                        <TextBlock x:Name="InspectionNotes" TextWrapping="Wrap" Style="{StaticResource Meta}"/>
-                                        <WrapPanel Margin="0,8,0,0">
-                                            <CheckBox x:Name="Interactive" Content="Vista previa" Margin="0,0,14,6"/>
-                                            <CheckBox x:Name="Hidden" Content="Pruebas ocultas" Margin="0,0,14,6"/>
-                                            <CheckBox x:Name="Timed" Content="Rendimiento" Margin="0,0,0,6"/>
-                                        </WrapPanel>
-                                        <Grid Visibility="{Binding IsChecked, ElementName=Interactive, Converter={StaticResource VisibleIf}}" Margin="0,0,0,4">
-                                            <Grid.ColumnDefinitions><ColumnDefinition Width="*"/><ColumnDefinition Width="68"/></Grid.ColumnDefinitions>
-                                            <StackPanel Margin="0,0,6,0">
-                                                <TextBlock Style="{StaticResource LabLabel}" Text="Inicio de la aplicación"/>
-                                                <TextBox x:Name="Preview" AutomationProperties.Name="Inicio de la vista previa"/>
-                                                <Button x:Name="SuggestPreview" Style="{StaticResource SegmentButton}" HorizontalAlignment="Left" Visibility="Collapsed" Margin="0,2,0,0"/>
-                                            </StackPanel>
-                                            <StackPanel Grid.Column="1">
-                                                <TextBlock Style="{StaticResource LabLabel}" Text="Puerto"/>
-                                                <TextBox x:Name="Port" Text="3000" MaxLength="5" AutomationProperties.Name="Puerto"/>
-                                            </StackPanel>
-                                        </Grid>
-                                        <StackPanel Visibility="{Binding IsChecked, ElementName=Hidden, Converter={StaticResource VisibleIf}}">
-                                            <TextBlock Style="{StaticResource Meta}" Text="Elegí una carpeta fuera del proyecto." Margin="0,0,0,4"/>
-                                            <DockPanel>
-                                                <Button DockPanel.Dock="Right" Content="Elegir" x:Name="HiddenButton" Margin="6,0,0,0"/>
-                                                <TextBox x:Name="HiddenFolder" IsReadOnly="True" AutomationProperties.Name="Carpeta de tests ocultos"/>
-                                            </DockPanel>
-                                            <TextBlock Style="{StaticResource LabLabel}" Text="Comando de pruebas ocultas"/>
-                                            <TextBox x:Name="HiddenCommand" AutomationProperties.Name="Comando de pruebas ocultas"/>
-                                        </StackPanel>
-                                        <StackPanel Visibility="{Binding IsChecked, ElementName=Timed, Converter={StaticResource VisibleIf}}">
-                                            <TextBlock Style="{StaticResource LabLabel}" Text="Comando de rendimiento"/>
-                                            <TextBox x:Name="Performance" AutomationProperties.Name="Comando de rendimiento"/>
-                                        </StackPanel>
-                                        <StackPanel x:Name="PreparationOptions">
-                                            <CheckBox x:Name="Npm" Content="Preparar paquetes de npm" IsChecked="False" Margin="0,8,0,4"/>
-                                            <TextBlock Style="{StaticResource LabLabel}" Text="Preparación opcional"/>
-                                            <TextBox x:Name="Setup" AcceptsReturn="True" TextWrapping="Wrap" MinHeight="44" MaxHeight="100" VerticalScrollBarVisibility="Auto"
-                                                     AutomationProperties.Name="Preparación"/>
-                                        </StackPanel>
-                                    </StackPanel>
-                                </Expander>
-                                <TextBlock x:Name="ReviewEvidence" TextWrapping="Wrap" Style="{StaticResource Meta}" Margin="0,6,0,0"
-                                           Text="Se compararán los tiempos sin comprobar si coinciden los resultados."/>
-                            </StackPanel>
-                            <ContentControl Content="{Binding SkillsPanel, ElementName=Configurations}" HorizontalContentAlignment="Stretch"/>
-                            <Expander x:Name="Advanced" Margin="0,8,0,0" AutomationProperties.Name="Nombre, copias y criterios">
-                                <Expander.Header>
-                                    <ContentControl Style="{StaticResource SettingCaption}" Content="Nombre, copias y criterios"
-                                                    local:Ui.HeaderIcon="{StaticResource IconListGeo}"/>
-                                </Expander.Header>
-                                <StackPanel Margin="0,6,0,2">
-                                    <ContentControl Style="{StaticResource SettingCaption}" Content="Nombre en el historial" Margin="0,6,0,6"
-                                                    local:Ui.HeaderIcon="{StaticResource IconOpenHistoryGeo}"/>
-                                    <TextBox x:Name="ExperimentName" MaxLength="120" AutomationProperties.Name="Nombre del experimento"/>
-                                    <DockPanel Margin="0,12,0,0" Visibility="{Binding Visibility, ElementName=EvaluationMode}">
-                                        <Button x:Name="CopiesDirButton" DockPanel.Dock="Right" Content="Cambiar" Style="{StaticResource TextAction}"
-                                                Padding="6,4" Margin="8,0,0,0" AutomationProperties.Name="Cambiar carpeta de destino"/>
-                                        <Button x:Name="ResetCopiesDir" DockPanel.Dock="Right" Style="{StaticResource TitleIconButton}"
-                                                AutomationProperties.Name="Restaurar carpeta predeterminada" ToolTip="Restaurar carpeta predeterminada">
-                                            <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconResetGeo}"/>
-                                        </Button>
-                                        <StackPanel>
-                                            <ContentControl Style="{StaticResource SettingCaption}" Content="Carpeta de copias" local:Ui.HeaderIcon="{StaticResource IconFolderGeo}"/>
-                                            <TextBlock x:Name="CopiesDirBox" Style="{StaticResource Meta}" Margin="24,3,0,0" TextTrimming="CharacterEllipsis"
-                                                       ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" AutomationProperties.Name="Carpeta donde guardar las copias"/>
-                                        </StackPanel>
-                                    </DockPanel>
-                                    <TextBlock Style="{StaticResource LabLabel}" Text="Tipo de tarea" Margin="0,12,0,4"/>
-                                    <ComboBox x:Name="Category" AutomationProperties.Name="Tipo de tarea"/>
-
-                                    <CheckBox x:Name="UseCriteria" Content="Puntuar con criterios propios" Margin="0,10,0,4"/>
-                                    <StackPanel x:Name="CriteriaEditor" Margin="0,6,0,0"
-                                              Visibility="{Binding IsChecked, ElementName=UseCriteria, Converter={StaticResource VisibleIf}}">
-                                        <Expander x:Name="RubricTools" Header="Reutilizar criterios" Margin="0,0,0,8">
-                                            <StackPanel Margin="0,6,0,2">
-                                                <DockPanel>
-                                                    <Button x:Name="ApplyRubric" DockPanel.Dock="Right" Content="Aplicar" Padding="10,4" Margin="6,0,0,0"
-                                                            ToolTip="Reemplazar solo los criterios y sus pesos"/>
-                                                    <ComboBox x:Name="RubricPicker" DisplayMemberPath="Title" AutomationProperties.Name="Criterios guardados"/>
-                                                </DockPanel>
-                                                <TextBlock Style="{StaticResource LabLabel}" Text="Guardar los criterios actuales como"/>
-                                                <DockPanel>
-                                                    <Button x:Name="SaveRubric" DockPanel.Dock="Right" Content="Guardar" Padding="10,4" Margin="6,0,0,0"/>
-                                                    <TextBox x:Name="RubricName" MaxLength="80" AutomationProperties.Name="Nombre de la rúbrica"/>
-                                                </DockPanel>
-                                            </StackPanel>
-                                        </Expander>
-                                        <DockPanel>
-                                            <TextBlock DockPanel.Dock="Right" Style="{StaticResource Meta}" Text="Peso" Width="82"/>
-                                            <TextBlock Style="{StaticResource Meta}" Text="Criterio"/>
-                                        </DockPanel>
-                                        <StackPanel x:Name="CriteriaRows"/>
-                                        <DockPanel Margin="0,7,0,0">
-                                            <Button x:Name="CriterionButton" Content="Agregar criterio" Padding="8,3" HorizontalAlignment="Left"/>
-                                            <TextBlock x:Name="CriteriaTotal" Style="{StaticResource Meta}" HorizontalAlignment="Right"
-                                                       VerticalAlignment="Center" TextWrapping="Wrap" Margin="8,0,0,0"/>
-                                        </DockPanel>
-                                    </StackPanel>
-                                </StackPanel>
-                            </Expander>
-
-                            <WrapPanel Margin="-5,11,-5,0">
-                                <Button x:Name="PrivacyButton" Content="Privacidad" Style="{StaticResource TextAction}"
-                                        local:Ui.HeaderIcon="M8,1 L14,3 V7 Q14,12 8,15 Q2,12 2,7 V3 Z M5,8 L7,10 L11,6"
-                                        ContentTemplate="{StaticResource ActionCaption}" Click="TogglePrivacy" ToolTip="Qué reciben los proveedores"/>
-                                <Button x:Name="SaveButton" Content="Guardar borrador" Style="{StaticResource TextAction}"
-                                        local:Ui.HeaderIcon="M2,11 L11,2 Q12,1 13,2 L14,3 Q15,4 14,5 L5,14 L1,15 Z M10,3 L13,6"
-                                        ContentTemplate="{StaticResource ActionCaption}" IsEnabled="False"/>
-                            </WrapPanel>
-                            <TextBlock x:Name="PrivacyDetails" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="Collapsed"
-                                       Text="Los proveedores elegidos reciben la consigna, las skills que les asignes y el código que necesiten revisar. Quitá los secretos del proyecto antes de iniciar."/>
-                        </StackPanel>
-                    </Border>
-                </Grid>
-            </ScrollViewer>
-
-            <Border Grid.Row="1" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="22,10,22,12">
-                <StackPanel MaxWidth="1440">
-                    <TextBlock x:Name="Message" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,0,0,6" AutomationProperties.LiveSetting="Polite"/>
-                    <DockPanel>
-                        <Button x:Name="StartButton" Content="Iniciar prueba" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" IsEnabled="False"
-                                local:Ui.HeaderIcon="{StaticResource IconPlayGeo}" ContentTemplate="{StaticResource ActionCaption}" Padding="14,7"/>
-                        <TextBlock x:Name="SummaryCount" VerticalAlignment="Center" Margin="0,0,10,0" FontWeight="SemiBold"
-                                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
-                    </DockPanel>
+                            <Button x:Name="StartButton" Content="Iniciar prueba" Style="{StaticResource PrimaryButton}" IsEnabled="False" MinHeight="40"
+                                    local:Ui.HeaderIcon="{StaticResource IconPlayGeo}" ContentTemplate="{StaticResource ActionCaption}" Padding="16,8"/>
+                        </WrapPanel>
+                    </Grid>
                 </StackPanel>
             </Border>
         </Grid>
-        <Grid x:Name="Running" Margin="20,18" Visibility="Collapsed">
+        <Grid x:Name="Running" Margin="20,18" MaxWidth="1000" Visibility="Collapsed">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
             <Border Style="{StaticResource Section}" Margin="0,0,0,12">
                 <StackPanel>
                     <DockPanel>
-                        <Button x:Name="CancelButton" Content="Cancelar experimento" DockPanel.Dock="Right" Style="{StaticResource DangerButton}"/>
+                        <Button x:Name="CancelButton" Content="Cancelar prueba" DockPanel.Dock="Right" Style="{StaticResource DangerButton}"/>
                         <TextBlock x:Name="RunningName" Style="{StaticResource CardTitle}" TextWrapping="Wrap" VerticalAlignment="Center"/>
                     </DockPanel>
                     <ProgressBar x:Name="Busy" IsIndeterminate="{Binding IsVisible, RelativeSource={RelativeSource Self}}" Height="5" Margin="0,12,0,10"/>
-                    <TextBlock x:Name="Phase" Style="{StaticResource Meta}" AutomationProperties.LiveSetting="Polite"/>
+                    <TextBlock x:Name="Phase" Style="{StaticResource Meta}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
                 </StackPanel>
             </Border>
-            <TextBox x:Name="RunLog" Grid.Row="1" IsReadOnly="True" TextWrapping="Wrap" AcceptsReturn="True" FontFamily="Cascadia Mono, Consolas"
-                     Background="{DynamicResource LogBg}" Foreground="{DynamicResource LogFg}" VerticalScrollBarVisibility="Auto"
-                     VerticalContentAlignment="Top" Padding="14" AutomationProperties.Name="Registro del laboratorio"/>
+            <bm:LabConversationView x:Name="Conversation" Grid.Row="1"/>
         </Grid>
     </Grid>
 </UserControl>

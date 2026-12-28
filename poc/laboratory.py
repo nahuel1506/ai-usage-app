@@ -25,19 +25,15 @@ def main():
     request = json.loads(sys.stdin.readline())
     op = request["action"]
     lab_box.on_container = lambda name, host: send(container=name, dockerHost=host)
-    if op == "preflight":
-        with lab_box.Box(lab_box.image_id(request["image"]), 90):
-            pass
-        send(value=True)
-        return
     folder = session_dir(Path(request["root"]), request["id"], request.get("spec"))
     if op == "inspect":
         send(value=inspect_project(folder, request["spec"]))
     elif op == "prepare":
-        send(value=prepare(folder, request["spec"], request["binaries"]))
+        send(value=prepare(folder, request["spec"], request["binaries"], message=request.get("message")))
     elif op == "attempt":
         send(value=attempt(folder, request["slot"], request["index"], request["binary"],
-                           lambda text: send(progress=text), measure, usage=lambda sample: send(usage=sample)))
+                           lambda _: None, measure, usage=lambda sample: send(usage=sample),
+                           conversation=lambda kind, text: send(conversation={"kind": kind, "text": text})))
     elif op == "export":
         export(folder, request["slot"], Path(request["dest"]), request["patch"], request.get("branch", False))
         send(value=True)

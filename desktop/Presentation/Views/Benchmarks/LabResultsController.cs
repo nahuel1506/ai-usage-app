@@ -43,7 +43,10 @@ internal sealed partial class LabResultsController
         public string ReportCaption => $"Informe de {Label.ToLowerInvariant()}";
         public bool HasReport => !string.IsNullOrWhiteSpace(Report) && !Failed;
         public string ChooseCaption => reviewOnly ? "Elegir informe" : "Elegir copia";
-        public string TryCaption => Failed ? "Ver error" : reviewOnly ? "Leer" : "Probar";
+        public string TryCaption => Failed ? "Ver error" : reviewOnly ? "Leer" : "Detalle";
+        public LabConversationEntry[] Conversation { get; } = blind ? [] : result.Conversation.Select(LabConversationEntry.From).ToArray();
+        public bool HasConversation => Conversation.Length > 0;
+        public bool HasWarnings => Conversation.Any(m => m.Kind == "warning");
         public string TryLabel => $"{TryCaption} · {Name}";
         public string Short => blind ? "" : UsageLabel(result.ShortReading, result.ShortQuota);
         public string Week => blind ? "" : UsageLabel(result.WeekReading, result.WeekQuota);
@@ -176,6 +179,7 @@ internal sealed partial class LabResultsController
         view.SaveCopiesRequested += SaveCopies;
         view.PageRequested += OpenPage;
         view.FolderRequested += OpenFolder;
+        view.TerminalRequested += OpenTerminal;
         view.ChangesRequested += OpenChanges;
         view.DiscardButton.Click += Discard;
         view.Save.Click += SaveReview;
@@ -229,7 +233,7 @@ internal sealed partial class LabResultsController
         view.Revision.Text = current.Hash is { Length: > 0 } hash
             ? $"{mode} · Huella de la copia {hash[..Math.Min(hash.Length, 12)]}" : mode;
         view.Revision.ToolTip = current.Hash;
-        view.Prompt.Text = current.Spec.Prompt;
+        view.Prompt.Text = current.Spec.Message;
         view.PromptDetails.IsExpanded = view.TechnicalDetails.IsExpanded = false;
         view.PreviewTab.Visibility = view.PreviewBar.Visibility = !current.Spec.ReviewOnly && !string.IsNullOrWhiteSpace(current.Spec.Preview) && current.Results.Length > 0
             ? Visibility.Visible : Visibility.Collapsed;
@@ -471,7 +475,13 @@ internal sealed partial class LabResultsController
             await OpenSavedCopies(proposal);
     }
 
-    private async Task OpenSavedCopies(Proposal? proposal = null, string? page = null)
+    private async void OpenTerminal(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: Proposal { CanOpenFolder: true } proposal })
+            await OpenSavedCopies(proposal, terminal: true);
+    }
+
+    private async Task OpenSavedCopies(Proposal? proposal = null, string? page = null, bool terminal = false)
     {
         if (!CanSaveCopies || exporting || (proposal is not null && !view.Proposals.Items.Contains(proposal))) return;
         var experiment = current;
@@ -487,7 +497,9 @@ internal sealed partial class LabResultsController
             else
             {
                 var folder = proposal is null ? destination : service.CopyFolder(experiment, proposal.Slot);
-                Process.Start(new ProcessStartInfo(folder) { UseShellExecute = true, Verb = "open" })?.Dispose();
+                var start = terminal ? LabExternalWindows.CopyTerminal(folder)
+                                     : new ProcessStartInfo(folder) { UseShellExecute = true, Verb = "open" };
+                Process.Start(start)?.Dispose();
             }
             Notify("");
         }

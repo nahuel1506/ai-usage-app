@@ -18,6 +18,10 @@ async function readLocalJson(path) {
   }
 }
 
+export async function automaticUsageEnabled(dataFolder) {
+  return (await readLocalJson(join(dataFolder, 'settings.json')))?.ClaudeAutoUsage === true;
+}
+
 function desktopRoots() {
   const { APPDATA, LOCALAPPDATA } = process.env;
   const paths = [];

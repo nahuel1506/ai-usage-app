@@ -1,0 +1,170 @@
+<UserControl x:Class="QuotaLab.Presentation.Views.Benchmarks.LabSelectionDialog"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Foreground="{DynamicResource TextPrimary}" FontWeight="Normal">
+    <UserControl.Resources>
+        <Style x:Key="SkillCheck" TargetType="CheckBox">
+            <Setter Property="IsHitTestVisible" Value="True"/>
+            <Setter Property="Focusable" Value="True"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="CheckBox">
+                        <Border Background="Transparent" MinHeight="34">
+                            <Border Width="17" Height="17" x:Name="Box" CornerRadius="4" BorderThickness="1.3"
+                                    BorderBrush="{DynamicResource ControlBorder}" Background="{DynamicResource InputBg}">
+                                <Path x:Name="Mark" Stroke="{DynamicResource OnAccent}" StrokeThickness="2"
+                                      StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                            </Border>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource AccentPrimary}"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Box" Property="Background" Value="{DynamicResource AccentPrimary}"/>
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource AccentPrimary}"/>
+                                <Setter TargetName="Mark" Property="Data" Value="M 3,7 L 6,10.5 L 11.8,4"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="{x:Null}">
+                                <Setter TargetName="Box" Property="Background" Value="{DynamicResource AccentPrimary}"/>
+                                <Setter TargetName="Box" Property="BorderBrush" Value="{DynamicResource AccentPrimary}"/>
+                                <Setter TargetName="Mark" Property="Data" Value="M3.5,7.2 H11"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value="0.45"/></Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </UserControl.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <StackPanel>
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Style="{StaticResource TitleIconButton}" Click="Close" Margin="5,0,-5,0"
+                        Width="32" Height="32" Content="×" FontSize="19" AutomationProperties.Name="Cerrar"/>
+                <Path x:Name="Glyph" Data="{StaticResource IconModelGeo}" Style="{StaticResource MetadataGlyph}"
+                      Margin="0,0,8,0" Stroke="{DynamicResource AccentPrimary}" VerticalAlignment="Center"/>
+                <TextBlock x:Name="Title" FontSize="18" VerticalAlignment="Center" FontWeight="SemiBold" TextWrapping="Wrap"/>
+            </DockPanel>
+            <TextBlock x:Name="Description" Style="{StaticResource Meta}" FontSize="12.5" Margin="0,3,0,12"/>
+        </StackPanel>
+        <Grid Grid.Row="1" x:Name="Search" Margin="0,0,0,10">
+            <TextBox x:Name="SearchBox" Padding="29,6,26,6" TextChanged="SearchChanged"/>
+            <Path Data="{StaticResource IconSearchGeo}" Style="{StaticResource MetadataGlyph}" HorizontalAlignment="Left"
+                  Margin="8,0" Stroke="{DynamicResource TextMuted}" IsHitTestVisible="False"/>
+            <TextBlock x:Name="Placeholder" Style="{StaticResource Meta}" Margin="31,0,5,0"
+                       VerticalAlignment="Center" IsHitTestVisible="False"/>
+            <Button x:Name="ClearSearch" Style="{StaticResource TextAction}" Click="Clear"
+                    HorizontalAlignment="Right" Width="28" Content="×" FontSize="16"
+                    AutomationProperties.Name="Limpiar búsqueda" Visibility="Collapsed"/>
+        </Grid>
+        <Grid Grid.Row="2">
+            <ScrollViewer x:Name="ModelScroll" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                <StackPanel x:Name="ModelList"/>
+            </ScrollViewer>
+            <DataGrid x:Name="Matrix" Visibility="Collapsed" BorderThickness="0" Background="Transparent"
+                      Foreground="{DynamicResource TextPrimary}" IsReadOnly="True" HeadersVisibility="Column"
+                      AutoGenerateColumns="False" CanUserAddRows="False" CanUserDeleteRows="False"
+                      CanUserReorderColumns="False" CanUserResizeColumns="False" CanUserResizeRows="False"
+                      CanUserSortColumns="False" SelectionMode="Single" GridLinesVisibility="Horizontal"
+                      HorizontalGridLinesBrush="{DynamicResource BorderSubtle}" MinRowHeight="36" FontSize="13"
+                      ColumnHeaderHeight="62" EnableRowVirtualization="True" AutomationProperties.Name="Skills por modelo">
+                <DataGrid.RowStyle>
+                    <Style TargetType="DataGridRow" BasedOn="{StaticResource {x:Type DataGridRow}}">
+                        <Style.Triggers>
+                            <DataTrigger Binding="{Binding IsSource}" Value="True">
+                                <Setter Property="Background" Value="{DynamicResource BgSurfaceAlt}"/>
+                            </DataTrigger>
+                        </Style.Triggers>
+                    </Style>
+                </DataGrid.RowStyle>
+                <DataGrid.ColumnHeaderStyle>
+                    <Style TargetType="DataGridColumnHeader">
+                        <Setter Property="Background" Value="{DynamicResource BgSurface}"/>
+                        <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+                        <Setter Property="BorderThickness" Value="0,0,0,1"/>
+                        <Setter Property="BorderBrush" Value="{DynamicResource BorderSubtle}"/>
+                        <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                        <Setter Property="Padding" Value="2,4"/>
+                    </Style>
+                </DataGrid.ColumnHeaderStyle>
+                <DataGrid.Columns>
+                    <DataGridTemplateColumn Width="1.8*" MinWidth="144" MaxWidth="264">
+                        <DataGridTemplateColumn.Header>
+                            <TextBlock Text="Grupo o skill" VerticalAlignment="Center" Margin="6,0" FontWeight="SemiBold"/>
+                        </DataGridTemplateColumn.Header>
+                        <DataGridTemplateColumn.CellTemplate>
+                            <DataTemplate>
+                                <Grid>
+                                    <TextBlock x:Name="Skill" Text="{Binding Label}" TextWrapping="Wrap"
+                                               ToolTip="{Binding Hint}" Margin="29,5,0,5"/>
+                                    <Button x:Name="Group" Style="{StaticResource ReadingLink}" Click="ToggleSkillGroup"
+                                            Visibility="Collapsed" Margin="11,0,0,0" MinHeight="34"
+                                            AutomationProperties.Name="{Binding Hint}">
+                                        <DockPanel>
+                                            <Path x:Name="Chevron" Style="{StaticResource NavigationChevron}"
+                                                  RenderTransformOrigin="0.5,0.5" Margin="0,0,8,0"/>
+                                            <TextBlock DockPanel.Dock="Right" Text="{Binding Count}" Style="{StaticResource Meta}"
+                                                       Margin="5,0,0,0" VerticalAlignment="Center"/>
+                                            <TextBlock x:Name="GroupName" Text="{Binding Label}" FontWeight="SemiBold"
+                                                       TextWrapping="Wrap" VerticalAlignment="Center"/>
+                                        </DockPanel>
+                                    </Button>
+                                </Grid>
+                                <DataTemplate.Triggers>
+                                    <DataTrigger Binding="{Binding IsGroup}" Value="True">
+                                        <Setter TargetName="Skill" Property="Visibility" Value="Collapsed"/>
+                                        <Setter TargetName="Group" Property="Visibility" Value="Visible"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Expanded}" Value="True">
+                                        <Setter TargetName="Chevron" Property="RenderTransform">
+                                            <Setter.Value><RotateTransform Angle="90"/></Setter.Value>
+                                        </Setter>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding IsSource}" Value="True">
+                                        <Setter TargetName="Group" Property="Margin" Value="-2,0,0,0"/>
+                                        <Setter TargetName="GroupName" Property="FontSize" Value="14"/>
+                                    </DataTrigger>
+                                    <DataTrigger Binding="{Binding Missing}" Value="True">
+                                        <Setter TargetName="Skill" Property="Foreground" Value="{DynamicResource AccentDanger}"/>
+                                        <Setter TargetName="GroupName" Property="Foreground" Value="{DynamicResource AccentDanger}"/>
+                                    </DataTrigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </DataGridTemplateColumn.CellTemplate>
+                    </DataGridTemplateColumn>
+                </DataGrid.Columns>
+            </DataGrid>
+            <TextBlock x:Name="Empty" Visibility="Collapsed" Margin="0,12,0,14" Style="{StaticResource Meta}"
+                       Text="No hay coincidencias." TextAlignment="Center" VerticalAlignment="Center"/>
+        </Grid>
+        <Border x:Name="Footer" Grid.Row="3" Margin="0,12,0,0" Padding="0,12,0,0"
+                BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderSubtle}">
+            <StackPanel>
+                <CheckBox x:Name="CompareCheck" Visibility="Collapsed" Margin="0,0,0,8" FontSize="13"
+                          Content="Probar también sin skills" ToolTip="Generar una copia adicional sin skills por cada nivel con skills">
+                    <CheckBox.ContentTemplate><DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap"/></DataTemplate></CheckBox.ContentTemplate>
+                </CheckBox>
+                <Grid SizeChanged="FitActions">
+                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                    <StackPanel x:Name="Actions" Grid.Column="1" Orientation="Horizontal"
+                                VerticalAlignment="Center" HorizontalAlignment="Right">
+                        <Button x:Name="CancelButton" Style="{StaticResource TextAction}" Foreground="{DynamicResource TextMuted}"
+                                Content="Cancelar" Click="Close" Padding="8,7" Margin="0,0,6,0"/>
+                        <Button x:Name="ApplyButton" Style="{StaticResource PrimaryButton}" Padding="14,8" FontSize="13.5"/>
+                    </StackPanel>
+                    <TextBlock x:Name="Status" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,0,7,0" VerticalAlignment="Center"
+                               AutomationProperties.LiveSetting="Polite"/>
+                </Grid>
+            </StackPanel>
+        </Border>
+    </Grid>
+</UserControl>

@@ -16,6 +16,7 @@ internal sealed class ProviderState(ProviderKind kind)
     internal string? CliPath { get; private set; }
     internal string? SetupError { get; set; }
     internal string? QuotaFailure { get; set; }
+    internal string? ClaudeUsageStatus { get; set; }
     internal bool ReaderAvailable { get; private set; }
     internal bool NeedsReader => !ReaderAvailable || QuotaFailure == ProviderCli.For(Kind).MissingReason;
 
@@ -65,7 +66,7 @@ internal sealed class ProviderState(ProviderKind kind)
     // Claude reports changes on events. Polling the same file is not a new balance for forecasts.
     internal bool HasPassiveReading(DateTimeOffset now) =>
         Kind == ProviderKind.ClaudeCode && ReaderActive && AccountBalance is { Saved: false } sample &&
-        sample.Quota.Text("source") is "claude-statusline" or "claude-jsonl" or "claude-cache" or "claude-desktop" &&
+        sample.Quota.Text("source") is "claude-statusline" or "claude-jsonl" or "claude-cache" or "claude-desktop" or "claude-usage" &&
         !HasFreshReading(now) && sample.At <= now && sample.HasActiveWindow(now);
 
     internal DateTimeOffset? NextBalanceExpiry(string? pool, DateTimeOffset now)

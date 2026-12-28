@@ -863,6 +863,8 @@ print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response":
                 "if '--version' in sys.argv:\n"
                 "    print('2.2.0 (Claude Code)')\n"
                 "    raise SystemExit(0)\n"
+                "if sys.argv[sys.argv.index('--effort') + 1] != 'xhigh':\n"
+                "    raise SystemExit('expected --effort xhigh')\n"
                 "print(json.dumps({'type':'assistant','message':{'id':'m1','content':[{'type':'tool_use','id':'t1','name':'Write','input':{'file_path':'src/app.py'}}],'usage':{'input_tokens':500,'cache_read_input_tokens':4500,'cache_creation_input_tokens':100,'output_tokens':200}}}))\n"
                 "print(json.dumps({'type':'result','num_turns':1,'is_error':False}))\n",
                 encoding="utf-8",
@@ -873,8 +875,8 @@ print(json.dumps({"event": "result", "result": {"status": "SUCCESS", "response":
             violations: list[str] = []
             rc, usage, err = runner.run_claude_native(
                 binary=str(fake_cmd),
-                model="claude-sonnet-4-6",
-                effort="high",
+                model="claude-sonnet-5-6",
+                effort="xhigh",
                 prompt="hello",
                 work_dir=work,
                 skills_loaded=[],

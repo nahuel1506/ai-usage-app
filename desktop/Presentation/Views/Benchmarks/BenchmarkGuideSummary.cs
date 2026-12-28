@@ -4,6 +4,9 @@ namespace QuotaLab.Presentation.Views.Benchmarks;
 
 internal sealed record BenchmarkGuideSummary(int Total, string Formula)
 {
+    internal static string RunsLabel(int count) => count == 1 ? "1 ejecución" : $"{count} ejecuciones";
+    internal static string StartLabel(int count) => count == 0 ? "Iniciar prueba" : $"Iniciar {RunsLabel(count)}";
+
     internal static string Participants((string Provider, string Model, string Effort)[] entries)
     {
         if (entries.Length == 1) return "1 modelo";

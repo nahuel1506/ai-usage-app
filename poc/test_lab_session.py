@@ -76,13 +76,15 @@ class Session(unittest.TestCase):
         from benchmarks.lab_box import capture_process
         stop = Event()
         stop.set()
-        with self.assertRaises(TimeoutError):
-            capture_process([sys.executable, "-I", "-c", "import time; time.sleep(15)"],
-                            b"", timeout=3, limit=100, env=os.environ.copy(), stop=stop)
+        for timeout in (3, None):
+            with self.subTest(timeout=timeout), self.assertRaises(TimeoutError):
+                capture_process([sys.executable, "-I", "-c", "import time; time.sleep(15)"],
+                                b"", timeout=timeout, limit=100, env=os.environ.copy(), stop=stop)
 
     def test_excess_operation_stops_the_provider_and_preserves_confirmed_usage(self):
         from benchmarks.lab_session_tool import call
         def requester(args,cwd,env,data,timeout,*,stop):
+            self.assertIsNone(timeout)
             bridge=cwd.parent/"bridge"
             call(bridge,{"name":"run","arguments":{"command":"first"}},2)
             (bridge/"request").write_bytes(b"excess")
@@ -92,7 +94,7 @@ class Session(unittest.TestCase):
         box=OfflineBox()
         with tempfile.TemporaryDirectory() as tmp, patch("benchmarks.lab_session._call",side_effect=requester):
             with self.assertRaisesRegex(TimeoutError,"presupuesto"):
-                lab_session.run_session(box,"fix",4,dict(provider="Codex",model="test"),sys.executable,
+                lab_session.run_session(box,"fix",0,dict(provider="Codex",model="test"),sys.executable,
                     lambda _:None,profile=Path(tmp),protected=[],max_steps=1,usage=seen.append)
         self.assertEqual(box.commands,["first"])
         self.assertEqual(seen[-1]["measuredTokens"],15)

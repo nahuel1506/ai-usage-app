@@ -11,6 +11,7 @@ public partial class BenchmarkRunTabView
 
     private void SetTracking(bool tracking)
     {
+        Body.MaxWidth = tracking ? 1440 : 1220;
         TrackingPanel.Visibility = Visible(tracking);
         BenchmarkSetup.Visibility = BenchmarkLaunchFooter.Visibility = Visible(!tracking);
         BenchmarkRunScroll.ScrollToTop();
@@ -30,10 +31,8 @@ public partial class BenchmarkRunTabView
 
     internal void UpdateGuide(BenchmarkGuideSummary summary)
     {
-        GuideTotal.Text = summary.Total.ToString();
-        GuideTotalLabel.Text = summary.Total == 1 ? "corrida" : "corridas";
+        BenchmarkRunButton.Content = BenchmarkGuideSummary.StartLabel(summary.Total);
         BenchmarkSelectionSummary.Text = summary.Formula;
-        BenchmarkSelectionSummary.Visibility = Visible(summary.Total > 1);
-        GuideTotal.Visibility = GuideTotalLabel.Visibility = Visible(summary.Total > 0);
+        BenchmarkSelectionSummary.Visibility = Visible(summary.Total > 0);
     }
 }

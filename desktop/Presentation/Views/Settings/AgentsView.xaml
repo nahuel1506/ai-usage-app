@@ -104,6 +104,11 @@
                 <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="16" TextWrapping="Wrap"/>
             </DockPanel>
             <TextBlock Text="{Binding Message}" TextWrapping="Wrap" Margin="0,12,0,13" FontSize="13" Foreground="{DynamicResource TextMuted}"/>
+            <StackPanel x:Name="ClaudeUsageOptions" Visibility="Collapsed" Margin="0,0,0,16">
+                <CheckBox x:Name="AutoClaudeUsage" Content="Actualizar la cuota cada 5 minutos"/>
+                <TextBlock x:Name="ClaudeUsageHint" Style="{StaticResource Meta}" Margin="23,4,0,0"
+                           TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+            </StackPanel>
             <Border CornerRadius="8" Background="{DynamicResource BgCanvas}" Padding="12,10">
                 <DockPanel>
                     <Button x:Name="RefreshPricing" DockPanel.Dock="Right" Style="{StaticResource OverviewLink}"

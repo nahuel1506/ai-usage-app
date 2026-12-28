@@ -20,11 +20,12 @@ internal sealed class LabWorker : IDisposable
     private string? dockerHost;
     private int closed;
 
-    internal LabWorker()
+    internal LabWorker(bool legacyPreview = false)
     {
         var python = RuntimeManager.InspectById("python").ExecutablePath ?? AppConfig.Current.ResolvePython();
         var script = Collector.FindScript("laboratory.py");
-        docker = RuntimeManager.InspectById("docker").ExecutablePath ?? AppConfig.Current.ResolveDocker();
+        if (legacyPreview)
+            docker = RuntimeManager.InspectById("docker").ExecutablePath ?? AppConfig.Current.ResolveDocker();
         var start = new ProcessStartInfo(python)
         {
             CreateNoWindow = true, UseShellExecute = false,
@@ -42,7 +43,7 @@ internal sealed class LabWorker : IDisposable
     }
 
     internal async Task<JsonElement> SendAsync(object request, CancellationToken token,
-        IProgress<string>? progress = null, Func<bool, Task>? measure = null, bool preview = false,
+        Action<LabMessage>? conversation = null, Func<bool, Task>? measure = null, bool preview = false,
         Action<LabUsage>? usage = null)
     {
         await process.StandardInput.WriteLineAsync(JsonSerializer.Serialize(request, Json).AsMemory(), token).ConfigureAwait(false);
@@ -61,7 +62,12 @@ internal sealed class LabWorker : IDisposable
             }
             if (usage is not null && msg.TryGetProperty("usage", out var sample))
                 usage(sample.Deserialize<LabUsage>(Json) ?? throw new InvalidDataException("Medición ilegible."));
-            if (msg.TryGetProperty("progress", out var text)) progress?.Report(text.GetString() ?? "");
+            if (conversation is not null && msg.TryGetProperty("conversation", out var entry))
+            {
+                var kind = entry.GetProperty("kind").GetString();
+                if (kind is "assistant" or "tool" or "warning" && entry.GetProperty("text").GetString() is { Length: > 0 } text)
+                    conversation(new(kind, text, DateTimeOffset.Now));
+            }
             if (msg.TryGetProperty("quota", out var phase) && measure is not null)
             {
                 await measure(phase.GetString() == "before").ConfigureAwait(false);

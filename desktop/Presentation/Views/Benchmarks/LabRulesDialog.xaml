@@ -1,0 +1,195 @@
+<UserControl x:Class="QuotaLab.Presentation.Views.Benchmarks.LabRulesDialog"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="clr-namespace:QuotaLab.Presentation.Shared"
+             Foreground="{DynamicResource TextPrimary}" FontSize="13">
+    <UserControl.Resources>
+        <Style x:Key="Link" TargetType="Button" BasedOn="{StaticResource TextAction}">
+            <Setter Property="FontSize" Value="13"/>
+            <Setter Property="Padding" Value="4,6"/>
+        </Style>
+        <Style x:Key="GroupTitle" TargetType="TextBlock">
+            <Setter Property="FontSize" Value="14"/>
+            <Setter Property="FontWeight" Value="SemiBold"/>
+            <Setter Property="VerticalAlignment" Value="Center"/>
+            <Setter Property="TextWrapping" Value="Wrap"/>
+        </Style>
+        <Style x:Key="MultiLine" TargetType="TextBox" BasedOn="{StaticResource {x:Type TextBox}}">
+            <Setter Property="TextWrapping" Value="Wrap"/>
+            <Setter Property="AcceptsReturn" Value="True"/>
+            <Setter Property="Padding" Value="8,9"/>
+            <Setter Property="VerticalContentAlignment" Value="Top"/>
+            <Setter Property="FontSize" Value="14"/>
+        </Style>
+        <DataTemplate x:Key="SourceChoice">
+            <Button Style="{StaticResource Link}" HorizontalContentAlignment="Stretch" MinHeight="41"
+                    Foreground="{DynamicResource TextPrimary}" Padding="10,7" FontWeight="Normal" Click="OpenChoice"
+                    ToolTip="{Binding Description}" AutomationProperties.Name="{Binding Name}" AutomationProperties.HelpText="{Binding Source}">
+                <DockPanel>
+                    <Path DockPanel.Dock="Right" Style="{StaticResource NavigationChevron}" Margin="12,0,3,0"/>
+                    <TextBlock DockPanel.Dock="Right" Style="{StaticResource Meta}" Text="{Binding Count}" VerticalAlignment="Center" Margin="8,0,0,0"/>
+                    <Path x:Name="Glyph" Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconFolderGeo}"
+                          Stroke="{DynamicResource AccentPrimary}" Margin="0,0,11,0"/>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock Text="{Binding Name}" TextTrimming="CharacterEllipsis" FontSize="14"/>
+                        <TextBlock x:Name="Location" Text="{Binding Source}" Style="{StaticResource Meta}" Margin="0,2,0,0"/>
+                    </StackPanel>
+                </DockPanel>
+            </Button>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Source}" Value="">
+                    <Setter TargetName="Glyph" Property="Data" Value="{StaticResource IconTaskGeo}"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding ShowPath}" Value="False">
+                    <Setter TargetName="Location" Property="Visibility" Value="Collapsed"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+    </UserControl.Resources>
+    <Grid>
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition/>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+        <DockPanel Margin="0,0,0,4">
+            <Button DockPanel.Dock="Right" Click="Dismiss" Style="{StaticResource Link}" Foreground="{DynamicResource TextMuted}"
+                    Content="×" FontSize="20" Width="32" Height="36" Padding="0" Margin="8,0,-4,0"
+                    ToolTip="Cerrar" AutomationProperties.Name="Cerrar"/>
+            <Path x:Name="TitleIcon" Style="{StaticResource MetadataGlyph}" Stroke="{DynamicResource AccentPrimary}" Margin="0,0,8,0"/>
+            <TextBlock x:Name="Title" VerticalAlignment="Center" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"
+                       TextTrimming="CharacterEllipsis" MaxHeight="56" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+        </DockPanel>
+        <ScrollViewer x:Name="Scroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                      Focusable="False">
+            <StackPanel>
+                <TextBlock x:Name="Hint" Style="{StaticResource Meta}" FontSize="13" Margin="0,0,0,16" Visibility="Collapsed"/>
+                <DockPanel x:Name="ProjectPath" Margin="0,0,0,15" Visibility="Collapsed">
+                    <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconFolderGeo}" Stroke="{DynamicResource AccentPrimary}" Margin="0,0,8,0"/>
+                    <TextBlock x:Name="FolderName" TextWrapping="Wrap" FontFamily="Consolas"/>
+                </DockPanel>
+                <StackPanel x:Name="Editor" Visibility="Collapsed">
+                    <ItemsControl x:Name="Rows">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate>
+                                <DockPanel Margin="0,0,0,9">
+                                    <TextBlock Style="{StaticResource Meta}" Width="26" Text="{Binding Number}" VerticalAlignment="Center"/>
+                                    <Button DockPanel.Dock="Right" Click="RemoveRow" Style="{StaticResource Link}" Width="32" Height="33"
+                                            Foreground="{DynamicResource TextMuted}" Margin="7,0,0,0" ToolTip="Quitar regla"
+                                            AutomationProperties.Name="{Binding Number, StringFormat='Quitar regla {0}'}">
+                                        <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconTrashGeo}"/>
+                                    </Button>
+                                    <Grid>
+                                        <TextBox x:Name="Entry" Style="{StaticResource MultiLine}" Text="{Binding Text, UpdateSourceTrigger=PropertyChanged}"
+                                                 MinHeight="39" AutomationProperties.Name="{Binding Number, StringFormat='Regla {0}'}"/>
+                                        <TextBlock x:Name="EmptyLine" Visibility="Collapsed" IsHitTestVisible="False"
+                                                   Foreground="{DynamicResource TextMuted}" Text="Escribí una instrucción…"
+                                                   TextTrimming="CharacterEllipsis" Margin="12,0" VerticalAlignment="Center"/>
+                                    </Grid>
+                                </DockPanel>
+                                <DataTemplate.Triggers>
+                                    <Trigger SourceName="Entry" Property="Text" Value="">
+                                        <Setter TargetName="EmptyLine" Property="Visibility" Value="Visible"/>
+                                    </Trigger>
+                                </DataTemplate.Triggers>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                    <TextBlock x:Name="EmptyEditor" Visibility="Collapsed" Style="{StaticResource Meta}" Margin="0,0,0,8"
+                               Text="Este grupo queda sin reglas al guardar."/>
+                    <Button Click="AddRow" Style="{StaticResource Link}" Content="Agregar regla" x:Name="AddButton"
+                            ui:Ui.HeaderIcon="M2.5,8 H13.5 M8,2.5 V13.5" ContentTemplate="{StaticResource ActionCaption}"
+                            HorizontalAlignment="Left" Margin="-4,0,0,0"/>
+                </StackPanel>
+                <StackPanel x:Name="SharedSettings" Margin="0,6,0,14" Visibility="Collapsed">
+                    <TextBlock Style="{StaticResource GroupTitle}" Text="Reglas comunes"/>
+                    <TextBlock Style="{StaticResource Meta}" Margin="0,5,0,7" Text="Van antes de la consigna en todos tus proyectos. Una por línea."/>
+                    <TextBox x:Name="CommonText" Style="{StaticResource MultiLine}" MinLines="3" MaxLines="8"
+                             VerticalScrollBarVisibility="Auto" AutomationProperties.Name="Reglas comunes"/>
+                </StackPanel>
+                <StackPanel x:Name="Library" Visibility="Collapsed">
+                    <DockPanel Margin="0,5,0,3">
+                        <Button x:Name="NewTemplate" DockPanel.Dock="Right" Click="CreateTemplate" Content="Nueva"
+                                Style="{StaticResource Link}" Visibility="Collapsed" ui:Ui.HeaderIcon="M2,8 H14 M8,2 V14"
+                                ContentTemplate="{StaticResource ActionCaption}" AutomationProperties.Name="Nueva plantilla"/>
+                        <TextBlock Style="{StaticResource GroupTitle}" Text="Plantillas"/>
+                    </DockPanel>
+                    <ItemsControl x:Name="Templates" ItemTemplate="{StaticResource SourceChoice}"/>
+                </StackPanel>
+                <Border x:Name="OtherFolders" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderSubtle}"
+                        Margin="0,12,0,0" Padding="0,11,0,0" Visibility="Collapsed">
+                    <StackPanel>
+                        <TextBlock Style="{StaticResource GroupTitle}" Text="Otros proyectos"/>
+                        <ItemsControl x:Name="Projects" ItemTemplate="{StaticResource SourceChoice}"/>
+                    </StackPanel>
+                </Border>
+                <TextBlock x:Name="NoSources" Style="{StaticResource Meta}" Text="No hay reglas para traer." Visibility="Collapsed"/>
+                <Border x:Name="Destination" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderSubtle}"
+                        Margin="0,12,0,0" Padding="0,11,0,0" Visibility="Collapsed">
+                    <DockPanel>
+                        <Button DockPanel.Dock="Right" Click="ChooseDestination" Style="{StaticResource Link}" Content="Cambiar"
+                                Margin="9,0,0,0" AutomationProperties.Name="Cambiar carpeta para las copias"/>
+                        <StackPanel>
+                            <TextBlock Style="{StaticResource GroupTitle}" Text="Carpeta para las copias"/>
+                            <TextBlock x:Name="CopiesPath" TextWrapping="Wrap" FontFamily="Consolas" Margin="0,5,0,0"/>
+                            <TextBlock Style="{StaticResource Meta}" Margin="0,5,0,0" Text="La carpeta se guarda al seleccionarla."/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <StackPanel x:Name="TemplateFields" Visibility="Collapsed">
+                    <TextBlock Style="{StaticResource GroupTitle}" Text="Nombre de la plantilla"/>
+                    <TextBox x:Name="TemplateName" Padding="8,9" FontSize="14" MaxLength="45" Margin="0,7,0,10"
+                             AutomationProperties.Name="Nombre de la plantilla"/>
+                    <StackPanel x:Name="TemplateEditor" Visibility="Collapsed">
+                        <TextBlock Style="{StaticResource GroupTitle}" Text="Reglas"/>
+                        <TextBox x:Name="TemplateText" Style="{StaticResource MultiLine}" MinLines="5" Margin="0,7,0,8"
+                                 AutomationProperties.Name="Reglas de la plantilla"/>
+                        <TextBlock Style="{StaticResource Meta}" Text="Una por línea. Se aplica al guardar la configuración."/>
+                    </StackPanel>
+                    <ItemsControl x:Name="TemplatePreview"/>
+                </StackPanel>
+                <ItemsControl x:Name="Selection">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,0,1" Padding="0,12">
+                                <DockPanel HorizontalAlignment="Left">
+                                    <TextBlock x:Name="Included" DockPanel.Dock="Right" Style="{StaticResource Meta}" VerticalAlignment="Center"
+                                               Text="Ya incluida" Foreground="{DynamicResource AccentSuccess}" Margin="10,0,0,0"/>
+                                    <CheckBox IsChecked="{Binding Chosen, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                              IsEnabled="{Binding Available}" AutomationProperties.Name="{Binding Text}">
+                                        <TextBlock Text="{Binding Text}" TextWrapping="Wrap" FontSize="14"/>
+                                    </CheckBox>
+                                </DockPanel>
+                            </Border>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding Available}" Value="True">
+                                    <Setter TargetName="Included" Property="Visibility" Value="Collapsed"/>
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+        </ScrollViewer>
+        <TextBlock x:Name="Problem" Grid.Row="2" Visibility="Collapsed" TextWrapping="Wrap" Margin="0,10,0,0"
+                   Foreground="{DynamicResource AccentDanger}" AutomationProperties.LiveSetting="Assertive"/>
+        <Border Grid.Row="3" Margin="0,16,0,0" Padding="0,14,0,0" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0">
+            <DockPanel x:Name="Footer" SizeChanged="FitFooter">
+                <Button x:Name="Secondary" DockPanel.Dock="Left" Visibility="Collapsed" Style="{StaticResource Link}"
+                        HorizontalAlignment="Left" ContentTemplate="{StaticResource ActionCaption}" Margin="-4,0,8,0"/>
+                <DockPanel HorizontalAlignment="Right">
+                    <Button x:Name="Cancel" Content="Cancelar" Style="{StaticResource Link}" Click="Dismiss"
+                            Foreground="{DynamicResource TextMuted}" Padding="8,7" Margin="0,0,8,0"/>
+                    <Button x:Name="Accept" Style="{StaticResource PrimaryButton}" Click="Confirm" Padding="15,9" MinHeight="39">
+                        <Button.ContentTemplate>
+                            <DataTemplate>
+                                <TextBlock Text="{Binding}" TextTrimming="CharacterEllipsis"/>
+                            </DataTemplate>
+                        </Button.ContentTemplate>
+                    </Button>
+                </DockPanel>
+            </DockPanel>
+        </Border>
+    </Grid>
+</UserControl>
