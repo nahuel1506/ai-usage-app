@@ -138,7 +138,9 @@ El intercambio es local y voluntario. Los archivos no están firmados. El identi
 
 ## Laboratorio de proyectos
 
-En **Benchmarks → Probar modelos → Mi proyecto** podés elegir todos los modelos y esfuerzos que quieras. Cada ejecución necesita espacio para su propia copia. Las carpetas se identifican de A a Z y continúan con 27, 28 y así sucesivamente.
+En **Benchmarks → Probar modelos → Mi proyecto** podés elegir todos los modelos y esfuerzos que quieras. Las carpetas se identifican de A a Z y continúan con 27, 28 y así sucesivamente.
+
+Las copias locales admiten proyectos y entregas sin topes fijos de cantidad de archivos, tamaño total ni tamaño por archivo. La vista previa de cambios puede abreviarse, pero la copia conserva los archivos completos. Si ejecutás varios modelos en paralelo, reservá espacio para sus carpetas temporales, el historial y las copias finales.
 
 1. Elegí los modelos y marcá uno o más esfuerzos en cada tarjeta. Podés aplicar **Skills comunes**, ajustarlas por modelo o sumar una referencia sin skills. En **Rondas** indicá cuántas veces repetir cada configuración. Dos esfuerzos de un modelo y uno de otro, con cuatro rondas, generan doce ejecuciones. **Ver detalle** muestra las copias de cada ronda. Todas parten de la misma base.
 2. Elegí la carpeta. **Archivos actuales** incluye trabajo sin confirmar. Si usás Git, también podés elegir **Último commit**. Podés empezar desde una carpeta vacía. Si solo contiene archivos excluidos, revisá el aviso antes de seguir.

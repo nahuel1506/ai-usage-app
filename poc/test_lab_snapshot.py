@@ -135,6 +135,32 @@ class LaboratoryFilesTests(unittest.TestCase):
         (self.base / "file").write_bytes(b"mutated")
         self.assertEqual((self.src / "file").read_bytes(), b"ok")
 
+    @unittest.skipUnless(os.getenv("QUOTALAB_TEST_LARGE_COPIES"), "writes large project copies")
+    def test_many_files_in_a_working_copy(self):
+        for i in range(30_001):
+            (self.src / str(i)).touch()
+        info = snapshot(self.src, self.base, working=True)
+        self.assertEqual(info["files"], 30_001)
+        self.assertTrue((self.base / "30000").is_file())
+
+    def test_large_commit_and_working_copy_have_the_same_content(self):
+        git(self.src, "init", "-q")
+        (self.src / "a.txt").write_text("before")
+        size = (128 if os.getenv("QUOTALAB_TEST_LARGE_COPIES") else 9) << 20
+        for name in ("b.bin", "c.bin"):
+            with (self.src / name).open("wb") as stream:
+                stream.seek(size - 1)
+                stream.write(b"!")
+        (self.src / "z.txt").write_text("after")
+        git(self.src, "add", ".")
+        git(self.src, "commit", "-qm", "large assets")
+        committed = snapshot(self.src, self.base)
+        working = snapshot(self.src, self.result, working=True)
+        self.assertEqual(committed["files"], 4)
+        self.assertEqual(committed["hash"], working["hash"])
+        self.assertEqual((self.base / "b.bin").stat().st_size, size)
+        self.assertEqual((self.base / "z.txt").read_text(), "after")
+
     def test_empty_repository_requires_working_mode_until_a_commit_exists(self):
         git(self.src, "init", "-q")
         with self.assertRaises(ValueError):

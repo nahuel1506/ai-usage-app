@@ -26,7 +26,8 @@ internal sealed partial class LabEditorController
         if (source.Length == 0) { DisplayInspection(); return; }
         var spec = new LabSpec { Source = source, Working = view.BasePicker.SelectedIndex == 1,
             ParentId = parentId, ParentSlot = parentSlot };
-        using var request = new CancellationTokenSource(TimeSpan.FromMinutes(3));
+        // Large trees can take minutes. Changing the source or leaving the editor cancels this scan.
+        using var request = new CancellationTokenSource();
         inspecting = request;
         DisplayInspection();
         try
@@ -38,7 +39,7 @@ internal sealed partial class LabEditorController
         catch (Exception ex)
         {
             if (inspecting != request) return;
-            inspectionError = ex is OperationCanceledException ? "Se agotó el tiempo de análisis. Volvé a comprobar la copia." : ex.Message;
+            inspectionError = ex.Message;
         }
         finally
         {

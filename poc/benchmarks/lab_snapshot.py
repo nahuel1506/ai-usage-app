@@ -16,7 +16,7 @@ import shutil
 import stat
 import subprocess
 import tempfile
-from typing import Iterator
+from typing import Iterable, Iterator
 
 
 _RESERVED = re.compile(r"(?:con|prn|aux|nul|conin\$|conout\$|(?:com|lpt)[0-9¹²³])", re.I)
@@ -41,9 +41,7 @@ _SECRET_NAME = re.compile(r"(?:credentials?|secrets?|access[_-]?tokens?)(?:[-_.]
 _SUFFIXES = (".pem", ".pfx", ".p12", ".key", ".jks", ".keystore", ".kdbx", ".ppk",
              ".db", ".sqlite", ".sqlite3", ".dump", ".bak", ".log", ".pyc", ".env",
              ".tfstate", ".tfvars", ".sql.gz", ".db-wal", ".sqlite-wal")
-_MAX_FILES = 30_000
-_MAX_BYTES = 256 * 1024 * 1024
-_MAX_FILE = 128 * 1024 * 1024
+_GIT_BATCH_BYTES = 8 * 1024 * 1024
 
 
 def validate_relative(name: str) -> bool:
@@ -176,15 +174,10 @@ def _private_git(parent: Path, source: Path | None = None) -> Iterator[_Git]:
         yield git
 
 
-def _limits(count: int, total: int, length: int) -> None:
-    if count > _MAX_FILES or total > _MAX_BYTES or length > _MAX_FILE:
-        raise ValueError("La copia supera el límite del Laboratorio (30 000 archivos, 256 MiB o 128 MiB por archivo).")
-
-
 def _committed(git: _Git, dest: Path, executables: set[str]) -> tuple[str, int]:
     rev = git.read("rev-parse", "--verify", "HEAD^{commit}").decode("ascii").strip()
     entries = git.read("ls-tree", "-r", "-l", "-z", rev)
-    count = total = excluded = 0
+    excluded = 0
     batch: list[tuple[str, bytes, int]] = []
 
     def flush() -> None:
@@ -217,14 +210,20 @@ def _committed(git: _Git, dest: Path, executables: set[str]) -> tuple[str, int]:
         if mode == b"100755":
             executables.add(name)
         size = int(size_bytes)
-        count += 1
-        total += size
-        _limits(count, total, size)
-        batch.append((name, oid, size))
-        pending += size
-        if pending >= 8 * 1024 * 1024 or len(batch) >= 2048:
+        if pending + size > _GIT_BATCH_BYTES or len(batch) >= 2048:
             flush()
             pending = 0
+        if size > _GIT_BATCH_BYTES:
+            # Bound the in-memory batch, not the size of a project asset.
+            file = dest / name
+            file.parent.mkdir(exist_ok=True, parents=True)
+            with file.open("xb") as stream:
+                git.read("cat-file", "blob", oid.decode("ascii"), output=stream)
+            if file.stat().st_size != size:
+                raise ValueError("Git devolvió un objeto incompleto.")
+        else:
+            batch.append((name, oid, size))
+            pending += size
     flush()
     return rev, excluded
 
@@ -259,16 +258,12 @@ def _working(root: Path, dest: Path, git: _Git | None, executables: set[str]) ->
                 name = row.partition(b"\t")[2].decode("utf-8")
                 if name in accepted:
                     executables.add(name)
-    total = 0
     for name in sorted(accepted):
-        info = (root / name).stat()
-        size = info.st_size
-        if os.name != "nt" and info.st_mode & 0o111:
+        if os.name != "nt" and (root / name).stat().st_mode & 0o111:
             executables.add(name)
-        total += size
-        _limits(len(accepted), total, size)
         target = dest / name
-        target.parent.mkdir(exist_ok=True, parents=True)
+        if target.parent != dest:
+            target.parent.mkdir(exist_ok=True, parents=True)
         with (root / name).open("rb") as inp, target.open("xb") as out:
             shutil.copyfileobj(inp, out)
     if names() != candidates or any(
@@ -319,13 +314,9 @@ def _digest(file: Path) -> bytes:
 
 def _manifest(root: Path, *, skip_generated_dirs: bool = False) -> dict[str, bytes]:
     result = {}
-    total = 0
     for name in _walk(_path(root), skip_generated_dirs=skip_generated_dirs):
         if not allowed_file(name) or not _regular(root / name):
             raise ValueError("La copia contiene un enlace o un archivo no permitido.")
-        size = (root / name).stat().st_size
-        total += size
-        _limits(len(result) + 1, total, size)
         result[name] = _digest(root / name)
     return result
 
@@ -395,12 +386,17 @@ def tree_diff(base: Path, result: Path, *, base_executables=(), executables=()) 
 
 
 def _copy_files(root: Path, dest: Path, names, executables) -> None:
+    _copy_entries(((name, root / name) for name in names), dest, executables)
+
+
+def _copy_entries(entries: Iterable[tuple[str, Path]], dest: Path, executables) -> None:
     modes = set(executables)
     dest.mkdir()
-    for name in names:
+    for name, source in entries:
         target = dest / name
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with (root / name).open("rb") as inp, target.open("xb") as out:
+        if target.parent != dest:
+            target.parent.mkdir(parents=True, exist_ok=True)
+        with source.open("rb") as inp, target.open("xb") as out:
             shutil.copyfileobj(inp, out)
         if os.name != "nt" and name in modes:
             target.chmod(0o755)

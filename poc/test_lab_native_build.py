@@ -51,6 +51,35 @@ class NativeBuildTests(unittest.TestCase):
             self.assertEqual((copies / slot / "index.js").read_text(), model)
         self.assertEqual((self.project / "index.js").read_text(), "original")
 
+        (self.folder / "B" / "files" / "index.js").write_text("tampered")
+        with self.assertRaisesRegex(ValueError, "modificada fuera"):
+            export_copies(self.folder, ["A", "B"], self.root / "retry")
+        self.assertFalse((self.root / "retry").exists())
+
+    @unittest.skipUnless(os.getenv("QUOTALAB_TEST_LARGE_COPIES"), "writes large project copies")
+    def test_large_claude_delivery_survives_validation_and_export(self):
+        sizes = {"video.bin": 129 << 20, "audio.bin": 128 << 20}
+
+        def build(*, work_dir, **kwargs):
+            for name, size in sizes.items():
+                with (work_dir / name).open("wb") as stream:
+                    stream.seek(size - 1)
+                    stream.write(b"!")
+            return 0, {"calls": 372}, ""
+
+        with patch("benchmarks.drivers_claude.run_claude_native", side_effect=build):
+            result = attempt(self.folder, "E", 0, str(self.binary), lambda _: None)
+        self.assertEqual(result["calls"], 372)
+        self.assertEqual({item["path"] for item in result["files"]}, set(sizes))
+        self.assertTrue(all("Archivo grande" in item["patch"] for item in result["files"]))
+        copies = self.root / "copies"
+        export_copies(self.folder, ["E"], copies)
+        for name, size in sizes.items():
+            self.assertFalse((self.project / name).exists())
+            with (copies / "E" / name).open("rb") as stream:
+                self.assertEqual(stream.seek(-1, os.SEEK_END), size - 1)
+                self.assertEqual(stream.read(), b"!")
+
     def test_non_generated_files_and_links_still_fail_delivery(self):
         def run_with(change):
             def run(*, work_dir, **kwargs):

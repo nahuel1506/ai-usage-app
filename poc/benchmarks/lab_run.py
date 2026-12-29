@@ -14,7 +14,7 @@ import time
 
 from .lab_snapshot import (
     snapshot, tree_hash, tree_diff, export_result, _path, _regular, _manifest, _hash_manifest,
-    _check_destination, _copy_files,
+    _check_destination, _copy_entries,
 )
 from .lab_box import Box, image_id, safe_output
 from .lab_agent import _profile, solve, preflight, provider_answer
@@ -114,20 +114,22 @@ def _delivery_files(folder, slot, info, base):
     return files, modes, combined
 
 
+def _assemble_copy(folder, slot, info, base, dest):
+    files, modes, expected = _delivery_files(folder, slot, info, base)
+    _copy_entries(files.items(), dest, modes)
+    if _manifest(dest) != expected:
+        raise ValueError("El contenido cambió al reconstruir la entrega.")
+    return modes
+
+
 @contextmanager
 def _materialized(folder, slot, info):
     if slot == "Original":
         yield folder/"base", info.get("executables", ())
         return
-    files, modes, expected = _delivery_files(folder, slot, info, _manifest(folder/"base"))
     with tempfile.TemporaryDirectory(dir=folder, prefix="rebuild-") as tmp:
         dest = Path(tmp)/"project"
-        dest.mkdir()
-        for name, path in files.items():
-            (dest/name).parent.mkdir(exist_ok=True, parents=True)
-            shutil.copy2(path, dest/name)
-        if _manifest(dest) != expected:
-            raise ValueError("El contenido cambió al reconstruir la entrega.")
+        modes = _assemble_copy(folder, slot, info, _manifest(folder/"base"), dest)
         yield dest, modes
 
 
@@ -151,7 +153,8 @@ def export_copies(folder, slots, dest):
     if len(set(names)) != len(names):
         raise ValueError("Cada propuesta se puede guardar una sola vez por carpeta.")
 
-    info = _info(folder)
+    base = _manifest(folder/"base")
+    info = _info(folder, base)
     spec = info["spec"]
     if spec.get("reviewOnly"):
         raise ValueError("La revisión solo contiene informes.")
@@ -161,8 +164,7 @@ def export_copies(folder, slots, dest):
         assembled = Path(tmp)/"copias"
         assembled.mkdir()
         for slot in names:
-            with _materialized(folder, slot, info) as (project, modes):
-                _copy_files(project, assembled/slot, _manifest(project), modes)
+            _assemble_copy(folder, slot, info, base, assembled/slot)
         dest = _check_destination(dest, *protected)
         if os.name == "nt":
             # A Windows directory rename fails if the destination exists.
@@ -180,11 +182,12 @@ def export_copies(folder, slots, dest):
                 raise
 
 
-def _save_delta(folder, slot, result, files, modes):
+def _save_delta(folder, slot, result, files, modes, *, move_files=False):
     # Publish only a complete delta. The delivery directory owns partial writes on interruption.
     delta = result.parent / _slot(slot)
     data = delta / "files"
     data.mkdir(parents=True)
+    content_hash = tree_hash(result, modes)
     removed = []
     for row in files:
         name = row["path"]
@@ -192,8 +195,12 @@ def _save_delta(folder, slot, result, files, modes):
             removed.append(name)
         else:
             (data/name).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy(result/name, data/name)
-    _write(delta/"changes.json", {"removed":removed, "hash":tree_hash(result, modes),
+            if move_files:
+                # A native result and its delta share a private staging directory.
+                (result/name).rename(data/name)
+            else:
+                shutil.copy(result/name, data/name)
+    _write(delta/"changes.json", {"removed":removed, "hash":content_hash,
                                   "delta":tree_hash(data), "executables":modes})
     delta.rename(folder/slot)
 
@@ -472,7 +479,7 @@ def attempt(folder, slot, index, binary, progress, quota=lambda _:None, *, usage
                 folder, candidate, binary, info, result, progress, quota, usage=usage, conversation=conversation,
             )
             files = tree_diff(folder/"base", result, base_executables=base_modes, executables=modes)
-            _save_delta(folder, slot, result, files, modes)
+            _save_delta(folder, slot, result, files, modes, move_files=True)
             skill_text = info["skills"][index]
             skill_hash = hashlib.sha256(skill_text.encode()).hexdigest() if skill_text else ""
             return dict(slot=slot, candidate=candidate, checks=[], files=files, skillsHash=skill_hash, **metrics)
