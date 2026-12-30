@@ -91,7 +91,7 @@ function trackSkillTool(state, block, toolKey, turnKey, time) {
   state.pendingSkills.set(toolKey, { turnKey, item: { name, time, origin, evidence: native ? 'invoked' : 'read' } });
 }
 
-function confirmSkillTools(state, content, salt) {
+function confirmSkillTools(state, content, salt, writableTurn) {
   if (!state.pendingSkills.size || !Array.isArray(content)) return;
   for (const result of content) {
     if (result?.type !== 'tool_result' || !result.tool_use_id) continue;
@@ -99,7 +99,7 @@ function confirmSkillTools(state, content, salt) {
     const pending = state.pendingSkills.get(key);
     if (!pending) continue;
     state.pendingSkills.delete(key);
-    if (!result.is_error && result.content?.length) addSkill(state.turns.get(pending.turnKey), pending.item);
+    if (!result.is_error && result.content?.length) addSkill(writableTurn(pending.turnKey), pending.item);
   }
 }
 
@@ -178,6 +178,20 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
   let remainder = Buffer.alloc(0);
   let consumedBytes = startByte;
 
+  // Published turns can still be in the desktop index. Copy a turn only
+  // on its first edit in this append, including late tool confirmations.
+  const edited = startByte ? new Set() : null;
+  function writableTurn(key) {
+    const turn = state.turns.get(key);
+    if (!edited || edited.has(key)) return turn;
+    edited.add(key);
+    if (!turn) return;
+    const copy = { ...turn, messages: new Map(turn.messages) };
+    if (turn.tools) copy.tools = new Map(turn.tools);
+    state.turns.set(key, copy);
+    return copy;
+  }
+
   const processLine = (rawLine, preParsed = undefined) => {
     let rec = preParsed;
     if (rec === undefined) {
@@ -227,7 +241,7 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
 
     if (isUser) {
       const content = rec.message?.content ?? rec.content;
-      confirmSkillTools(state, content, salt);
+      confirmSkillTools(state, content, salt, writableTurn);
       const agentId = rec.toolUseResult?.agentId;
       if (typeof agentId === 'string' && agentId && Array.isArray(content)) {
         const results = content.filter(b => b?.type === 'tool_result' && b.tool_use_id && !b.is_error);
@@ -241,7 +255,7 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
         const body = Array.isArray(content) ? content.find(item => item?.type === 'text')?.text : content;
         const directory = typeof body === 'string' && /^Base directory for this skill:[ \t]*([^\r\n]+)/i.exec(body)?.[1];
         if (directory && skillFromPath(directory.trim() + '/SKILL.md') === state.slashSkill.split(':').at(-1)) {
-          addSkill(state.turns.get(state.activeTurnKey), { name: state.slashSkill, time: ts, origin: 'manual', evidence: 'injected' });
+          addSkill(writableTurn(state.activeTurnKey), { name: state.slashSkill, time: ts, origin: 'manual', evidence: 'injected' });
           state.slashSkill = null;
         }
       }
@@ -270,7 +284,7 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
         if (preview && !state.latestTitle) state.latestTitle = preview;
       }
 
-      const turn = state.turns.get(turnKey) ?? {
+      const turn = writableTurn(turnKey) ?? {
         key: turnKey,
         session: sessionRef,
         scope: 'same',
@@ -296,7 +310,7 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
       const msg = rec.message ?? rec;
       const turnKey = state.agentReference ?? state.activeTurnKey ?? reference(salt, `${state.sessionId}/orphan-${rec.uuid ?? ++state.turnSeq}`);
       state.activeTurnKey = turnKey;
-      const turn = state.turns.get(turnKey) ?? {
+      const turn = writableTurn(turnKey) ?? {
         key: turnKey,
         session: sessionRef,
         scope: 'same',
@@ -486,7 +500,7 @@ export async function recentClaudeHistory(claudeHome, salt, includePreviews = fa
   const { files: discovered, quotaGapUnknown } = await discoverClaudeJsonlFiles(projectsDir);
   const cache = workspace?.fileCache ?? new Map();
   const count = recentFileCount(discovered, INITIAL_FILES, Date.now() - QUOTA_HISTORY_MS,
-    workspace?.fileCache && (f => cache.has(f.path) || f.size > MAX_FILE_BYTES ? null : f.size));
+    workspace?.fileCache && (f => cache.has(f.path) || f.size > MAX_FILE_BYTES ? null : f.size), workspace?.allRecent);
   const toScan = discovered.slice(0, count);
   let quotaGapThrough = discovered[count]?.mtime ?? null;
   const mergedKey = workspace

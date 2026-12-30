@@ -11,7 +11,7 @@ import { runCollector, reportCollectorError } from './shared/collector.mjs';
 import { collectorOptions } from './shared/collector-options.mjs';
 import { resolveClaudeHome } from './shared/config.mjs';
 import { quotaBuckets } from './shared/quota-pool.mjs';
-import { claudeQuotaPoints, QUOTA_HISTORY_MS, quotaReadingFrame, readClaudeRecordings, recordingScope } from './shared/quota-recordings.mjs';
+import { claudeQuotaPoints, createClaudeRecordingReader, QUOTA_HISTORY_MS, quotaReadingFrame, readClaudeRecordings, recordingScope } from './shared/quota-recordings.mjs';
 
 async function main() {
   const options = collectorOptions('claude');
@@ -60,10 +60,10 @@ async function main() {
   }
 
   const salt = randomBytes(32);
-  const workspace = { selected: null, fileCache: new Map() };
+  const workspace = { selected: null, fileCache: new Map(), allRecent: options.auditQuota };
   const quotaOptions = quotaBuckets('claude');
   let accountScope;
-  let recorded = [];
+  let recorded = () => [];
   let lastOtherAccount = -Infinity;
   let lastOtherDesktopAccount = -Infinity;
 
@@ -82,19 +82,21 @@ async function main() {
     lastOtherDesktopAccount = records.findLast(r => other(r) && !(r.accountScope === homeScope
       && r.accountComparable === false && r.quota.source === 'claude-desktop'))?.time ?? -Infinity;
     if (!options.quotaOnly)
-      recorded = claudeQuotaPoints(records.filter(r => r.accountScope === scope));
+      recorded = createClaudeRecordingReader(records.filter(r => r.accountScope === scope), lastOtherAccount);
     accountScope = scope;
     workspace.fileCache.clear();
     workspace.mergedCache = null;
   }
 
-  async function readQuota(history, authInfo) {
-    const { auth, accountScope } = authInfo;
-    const plan = auth.plan || 'Claude';
-    const [bridge, local] = await Promise.all([
-      readClaudeStatusLineQuota(dataFolder, plan, { includeExpired: true }),
+  function readMeters({ auth }) {
+    return Promise.all([
+      readClaudeStatusLineQuota(dataFolder, auth.plan || 'Claude', { includeExpired: true }),
       readClaudeLocalUsage(claudeHome, auth, options.quotaOnly ? Infinity : lastOtherAccount, executable),
     ]);
+  }
+
+  async function readQuota(history, { auth, accountScope }, [bridge, local]) {
+    const plan = auth.plan || 'Claude';
     quotaOptions.desktopIntervals = accountScope ? local.intervals : [];
     const usage = await pollUsage?.(auth, accountScope, local.reason === 'claude-account-mismatch');
     if (usage?.status === 'changed') {
@@ -145,7 +147,8 @@ async function main() {
   }
 
   if (options.quotaOnly) {
-    const { frame } = await readQuota(null, await resolveAuthAndScope());
+    const authInfo = await resolveAuthAndScope();
+    const { frame } = await readQuota(null, authInfo, await readMeters(authInfo));
     console.log(JSON.stringify(frame));
     return;
   }
@@ -154,24 +157,20 @@ async function main() {
     workspace,
     quotaOptions,
     onSample() { lastAuthCheckMs = 0; },
-    recordedPoints(history) {
-      if (!cachedAuth?.ok || !(cachedAuth.accountUuid || cachedAuth.email) || !accountScope) return recorded;
-      const events = history.snapshots.filter(s => s.time > lastOtherAccount)
-        .map(s => ({ ...s, scope: 'same', plan: cachedAuth.plan || s.plan }));
-      return events.length ? recorded.concat(events) : recorded;
-    },
+    recordedPoints: history => recorded(history.snapshots, accountScope ? cachedAuth : null),
     readHistory: () => recentClaudeHistory(claudeHome, salt, options.previews, workspace),
     async collect({ begin, readHistory }) {
       // auth status can redirect the CLI to another profile. Resolve it before
       // selecting a transcript directory or reusing the previous file cache.
       const authInfo = await resolveAuthAndScope();
-      let sample, historyError;
-      try { sample = await readHistory(); }
-      catch (error) { historyError = error; }
-      const { frame, points } = await readQuota(sample?.history, authInfo);
+      // The local meters are independent of the JSONL scan. Wait for both
+      // so a transcript failure still publishes the official reading.
+      const [sample, meters] = await Promise.allSettled([readHistory(), readMeters(authInfo)]);
+      if (meters.status === 'rejected') throw meters.reason;
+      const { frame, points } = await readQuota(sample.value?.history, authInfo, meters.value);
       begin(frame, points, accountScope);
-      if (historyError) throw historyError;
-      return sample;
+      if (sample.status === 'rejected') throw sample.reason;
+      return sample.value;
     },
     failureFrame: () => quotaReadingFrame('claude', null, accountScope),
   });

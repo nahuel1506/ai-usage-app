@@ -5,6 +5,31 @@ import { activatesFromIdle, AGY_REPLICA_JITTER_PP, createResetReader, CROSS_RESE
 const CROSS_RESET_EXACT_GAP_MS = 95_000;
 const ROLLOUT_ECHO_MS = 45_000;
 
+// A concurrent Codex session can emit a single old counter or a slightly
+// shifted deadline. Never repair an endpoint or a server reading. Require both
+// the immediate neighbours and two independent polls inside this same span.
+function confirmedLocalOutlier(rows, i, reset) {
+  const row = rows[i], left = rows[i - 1], right = rows[i + 1];
+  if (row.source !== 'rollout' || row.pool !== 'codex' || !row.plan || row.accountComparable === false
+      || !left || !right || !(row.usedPercent > 0) || left.usedPercent !== right.usedPercent
+      || !(left.time < row.time && row.time < right.time) || row.time - left.time > 15_000
+      || right.time - row.time > 15_000 || Math.abs(Date.parse(row.resetsAt) - reset) > 5_000
+      || !(Date.parse(row.resetsAt) > row.time)) return false;
+  function poll(step) {
+    for (let j = i + step; rows[j] && Math.abs(rows[j].time - row.time) <= ROLLOUT_ECHO_MS; j += step)
+      if (rows[j].source === 'app-server') return rows[j];
+  }
+  const a = poll(-1), b = poll(1);
+  if (!a || !b || a.usedPercent > left.usedPercent || b.usedPercent < right.usedPercent
+      || b.usedPercent - a.usedPercent > 1) return false;
+  if (![a, left, right, b].every(s => s.accountComparable !== false && s.plan === row.plan
+      && s.pool === row.pool && s.minutes === row.minutes && Date.parse(s.resetsAt) > s.time
+      && Math.abs(Date.parse(s.resetsAt) - reset) <= RESET_JITTER_MS)) return false;
+  return row.usedPercent < a.usedPercent
+    ? Math.abs(Date.parse(row.resetsAt) - reset) <= RESET_JITTER_MS
+    : row.usedPercent === a.usedPercent && a.usedPercent === b.usedPercent;
+}
+
 function idleChange(interval) {
   // Only the initial zeroes have sliding deadlines. Once charged, require
   // the same evidence as for any other part of the active counter.
@@ -69,7 +94,8 @@ function withinPeriod({ left, right, reset, rightReset, intervalRows, agyEndpoin
     fluctuated = true;
   }
 
-  for (const [index, row] of intervalRows.entries()) {
+  for (let index = 0; index < intervalRows.length; index++) {
+    const row = intervalRows[index];
     const nextReset = parseReset(row.resetsAt);
     const previous = usedBySource.get(row.source);
     const decreased = row.usedPercent < previous?.usedPercent;
@@ -84,7 +110,12 @@ function withinPeriod({ left, right, reset, rightReset, intervalRows, agyEndpoin
     const differs = !Number.isFinite(reset) || !Number.isFinite(nextReset) ||
       Math.abs(nextReset - reset) > RESET_JITTER_MS || nextReset <= row.time ||
       (decreased && !echo && (!agyEndpoints || previous.usedPercent - row.usedPercent > AGY_REPLICA_JITTER_PP));
-    if (differs) return null;
+    if (differs) {
+      if (nextReset <= row.time || row.plan !== left.plan || row.plan !== right.plan
+          || !confirmedLocalOutlier(intervalRows, index, reset)) return null;
+      fluctuated = true;
+      continue;
+    }
     if (!echo) usedBySource.set(row.source, row);
   }
 

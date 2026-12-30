@@ -8,16 +8,22 @@ export function modelEffortLabels(requests, history, resolveRoot) {
     const turn = history.turns.get(req.turn);
     const model = resolveReqModel(req, turn);
     const effort = resolveReqEffort(req, turn);
-    const root = resolveRoot(req.turn);
-    const entry = labels.get(root) ?? { model, effort, firstMain: null };
-    if (entry.model !== model) entry.model = null;
-    if (entry.effort !== effort) entry.effort = null;
-    if (req.turn === root && (entry.firstMain === null || req.time < entry.firstMain.time)) {
-      entry.firstMain = { model, effort, time: req.time };
-    }
-    labels.set(root, entry);
+    recordModelEffort(labels, req, resolveRoot(req.turn), model, effort);
   }
   return labels;
+}
+
+export function recordModelEffort(labels, req, root, model, effort) {
+  let entry = labels.get(root);
+  if (!entry) {
+    entry = { model, effort, firstMain: null };
+    labels.set(root, entry);
+  }
+  if (entry.model !== model) entry.model = null;
+  if (entry.effort !== effort) entry.effort = null;
+  if (req.turn === root && (entry.firstMain === null || req.time < entry.firstMain.time)) {
+    entry.firstMain = { model, effort, time: req.time };
+  }
 }
 
 function medianDrop(values) {
@@ -28,6 +34,14 @@ function medianDrop(values) {
 }
 
 export function createComparisonState() {
+  return comparisonState(true);
+}
+
+export function createEffortComparison() {
+  return comparisonState(false);
+}
+
+function comparisonState(includeModels) {
   const groups = new Map();
   const byModel = new Map();
   const prompts = new Map();
@@ -46,13 +60,33 @@ export function createComparisonState() {
     return item;
   }
   const modelGroup = model => group(byModel, model, model);
-  const effortGroup = (model, effort) => group(groups, `${model}||${effort}`, model, effort);
+  let lastEffort;
+  function effortGroup(model, effort) {
+    if (lastEffort && lastEffort.model === model && lastEffort.effort === effort) return lastEffort;
+    lastEffort = group(groups, `${model}||${effort}`, model, effort);
+    return lastEffort;
+  }
 
-  function addItem(item, { priced, tokens }) {
-    item.requests++;
+  function promptFor(e) {
+    const key = e.turnKey;
+    let prompt = prompts.get(key);
+    if (!prompt) {
+      prompt = { root: e.rootTurnKey, pool: e.pool, firstTime: e.req.time, model: e.model, effort: e.effort,
+        steps: 0, usd: 0, priced: false, durationMs: null, session: e.sessionRef };
+      prompts.set(key, prompt);
+    } else if (e.req.time < prompt.firstTime) {
+      prompt.firstTime = e.req.time;
+      prompt.model = e.model;
+      prompt.effort = e.effort;
+    }
+    return prompt;
+  }
+
+  function addTokens(item, tokens, count) {
+    item.requests += count;
     if (tokens.total !== null) {
       item.tokens += tokens.total;
-      item.tokenSamples++;
+      item.tokenSamples += tokens.tokenSamples ?? 1;
     }
     if (tokens.composition) {
       item.context += tokens.context;
@@ -60,32 +94,40 @@ export function createComparisonState() {
       item.outTok += tokens.output;
       item.reasonTok += tokens.reasoning;
     }
-    if (priced.available) {
-      item.usd += priced.usd;
-      item.saved += priced.cacheSavingsUsd ?? 0;
-      item.pricedRequests++;
+  }
+
+  function addPrice(item, price) {
+    item.usd += price.usd;
+    item.saved += price.cacheSavingsUsd ?? 0;
+    item.pricedRequests++;
+  }
+
+  function charge(model, effort, prompt, price) {
+    if (!price.available) return;
+    // Preserve insertion order even when the view only displays effort rows.
+    if (includeModels) addPrice(model, price);
+    else model.usd += price.usd;
+    addPrice(effort, price);
+    if (prompt) {
+      prompt.usd += price.usd;
+      prompt.priced = true;
     }
   }
 
   return {
     addEnriched(e) {
-      addItem(modelGroup(e.model), e);
-      addItem(effortGroup(e.model, e.effort), e);
-      if (!e.isStrictRootQuestion) return;
-      const key = e.turnKey;
-      let prompt = prompts.get(key);
-      if (!prompt) {
-        prompt = { root: e.rootTurnKey, pool: e.pool, first: e, steps: 0, usd: 0, priced: false, session: e.sessionRef };
-        prompts.set(key, prompt);
-      }
-      if (e.req.time < prompt.first.req.time) prompt.first = e;
-      prompt.steps++;
-      if (e.priced.available) {
-        prompt.usd += e.usd;
-        prompt.priced = true;
-      }
+      const model = modelGroup(e.model);
+      const effort = effortGroup(e.model, e.effort);
+      const count = e.prices?.length ?? 1;
+      if (includeModels) addTokens(model, e.tokens, count);
+      addTokens(effort, e.tokens, count);
+      const prompt = e.isStrictRootQuestion ? promptFor(e) : null;
+      if (prompt) prompt.steps += count;
+      if (e.prices) {
+        for (const price of e.prices) charge(model, effort, prompt, price);
+      } else charge(model, effort, prompt, e.priced);
     },
-    finalize({ history, provider, turnQuotaMap, labels }, fullDetails = true) {
+    finalize({ history, provider, turnQuotaMap, labels }, fullDetails = includeModels) {
       function addPrompt(item, prompt, quota) {
         item.turns++;
         if (prompt.durationMs != null) {
@@ -109,7 +151,7 @@ export function createComparisonState() {
         const turn = history.turns.get(root);
         const config = labels.get(root);
         const main = provider === 'antigravity' && (!config.firstMain || antigravityPool(config.firstMain.model) !== prompt.pool)
-          ? prompt.first : config.firstMain;
+          ? prompt : config.firstMain;
         const model = main?.model ?? resolveReqModel({}, turn);
         const effort = main?.effort ?? resolveReqEffort({}, turn);
         const quota = config.model === model && model !== 'Sin identificar' ? turnQuotaMap.get(root) : null;
@@ -120,7 +162,7 @@ export function createComparisonState() {
           if (!sessionsByPool.has(pool)) sessionsByPool.set(pool, new Set());
           sessionsByPool.get(pool).add(prompt.session);
         }
-        addPrompt(modelGroup(model), prompt, quota);
+        if (includeModels) addPrompt(modelGroup(model), prompt, quota);
         addPrompt(effortGroup(model, effort), prompt, config.effort === effort ? quota : null);
       }
 

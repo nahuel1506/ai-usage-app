@@ -185,7 +185,7 @@ public partial class MainWindow
         var ui = BenchmarksUi.Journal;
         if (entry.LabId is { } project)
         {
-            ui.ShowProject(!entry.LabRunning && labEditor.OpenExperiment(project), entry.LabRunning);
+            ui.ShowProject(!entry.LabRunning && labEditor.OpenExperiment(project, ui.GetProjectResult), entry.LabRunning);
             return;
         }
         ui.ShowCatalog();

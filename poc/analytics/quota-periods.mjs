@@ -43,7 +43,7 @@ export function periodResetJitterMs(minutes) {
 }
 
 function samePlan(a, b) {
-  if (!a || !b) return true;
+  if (a === b || !a || !b) return true;
   return String(a).toLowerCase() === String(b).toLowerCase();
 }
 
@@ -264,16 +264,54 @@ function appendConfirmedPeriods(confirmed, periods, minutes) {
   }
 }
 
-export function quotaPeriods(samples, minutes) {
+// Extending an already confirmed, positive counter cannot form a new
+// period if the plan and deadline stay fixed. A pending official zero
+// is an exception: its next poll may confirm a refill.
+function extendPeriods(previous, samples, minutes) {
+  const { readings, periods } = previous;
+  if (readings === samples) return periods;
+  if (readings.length > samples.length) return;
+  for (let i = 0; i < readings.length; i++) if (readings[i] !== samples[i]) return;
+  if (samples.length === readings.length) return periods;
+  const period = periods.at(-1), last = readings.at(-1);
+  if (!last || period?.samples.at(-1) !== last || !(last.usedPercent > 0)) return;
+  const reset = Date.parse(last.resetsAt);
+  if (!(last.time >= reset - minutes * 60_000 && last.time < reset)) return;
+  let time = last.time;
+  for (let i = readings.length; i < samples.length; i++) {
+    const row = samples[i];
+    if (row.resetsAt !== last.resetsAt || row.plan !== last.plan || !(row.usedPercent > 0)
+        || row.time <= time || row.time >= reset) return;
+    time = row.time;
+  }
+  for (let i = period.samples.length - 1; i >= 0; i--) {
+    const row = period.samples[i];
+    if (row.source !== 'agy-cli' && row.source !== 'app-server') continue;
+    if (row.usedPercent === 0) return;
+    break;
+  }
+  const extended = { ...period, samples: period.samples.concat(samples.slice(readings.length)) };
+  return periods.with(-1, extended);
+}
+
+export function quotaPeriods(samples, minutes, cache, key = minutes) {
+  const previous = cache?.get(key);
+  const periods = (previous && extendPeriods(previous, samples, minutes)) ?? reconstructPeriods(samples, minutes);
+  cache?.set(key, { readings: samples, periods });
+  return periods;
+}
+
+function reconstructPeriods(samples, minutes) {
   const duration = minutes * 60_000;
   const jitterMs = periodResetJitterMs(minutes);
   const confirmed = [];
   for (const [regimeId, group] of readingRegimes(samples, minutes, jitterMs).entries()) {
-    const resets = [...new Set(group
-      .filter(({ sample }) => minutes !== 300 || sample.usedPercent > 0)
-      .map(({ reset }) => reset))].sort((a, b) => a - b);
+    const resets = new Set();
+    for (const { sample, reset } of group) {
+      if (minutes !== 300 || sample.usedPercent > 0) resets.add(reset);
+    }
     const periods = [];
-    for (const reset of resets) {
+    for (const reset of [...resets].sort((a, b) => a - b)) {
       const last = periods.at(-1);
       if (!last || reset - last.maxReset > jitterMs) {
         periods.push({ time: reset, maxReset: reset, start: reset - duration, end: reset, samples: [], regimeId });
@@ -281,8 +319,12 @@ export function quotaPeriods(samples, minutes) {
         last.maxReset = Math.max(last.maxReset, reset);
       }
     }
+    let previousReset, period;
     for (const { sample, reset } of group) {
-      const period = findPeriodForReset(periods, reset, jitterMs);
+      if (previousReset !== reset) {
+        previousReset = reset;
+        period = findPeriodForReset(periods, reset, jitterMs);
+      }
       if (period && sample.time >= period.start - jitterMs) {
         period.samples.push(sample);
         period.start = Math.min(period.start, sample.time);

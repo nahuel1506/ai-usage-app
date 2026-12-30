@@ -18,6 +18,7 @@ import {
   STATUSLINE_QUOTA_FILENAME,
 } from './providers/claude/cli.mjs';
 import { recentClaudeHistory } from './providers/claude/sessions.mjs';
+import { nextRefresh } from './analytics/desktop-refresh.mjs';
 import { createUsagePoller } from './providers/claude/usage-command.mjs';
 import { priceRequest } from './analytics/pricing.mjs';
 import { priceBenchmarkTokens } from './analytics/benchmark-value.mjs';
@@ -49,6 +50,31 @@ async function claudeTranscript(t) {
     read: (previews = true, cache = workspace) => recentClaudeHistory(home, salt, previews, cache),
   };
 }
+
+test('Claude actualiza una skill confirmada sin tokens nuevos y mantiene intactos los demás turnos', async t => {
+  const { file, until, user, assistant, read } = await claudeTranscript(t);
+  const tool = { type: 'tool_use', name: 'Skill', id: 'a', input: { skill: 'implementar' } };
+  await writeFile(file, user('Primera') + assistant('a1', 30) + user('Segunda') + assistant('a2', 40, { content: [tool] }));
+  let refreshCache;
+  function summary(history) {
+    refreshCache = nextRefresh(refreshCache, history, until, 'claude');
+    const options = { provider: 'claude' };
+    const prepared = prepareQuotaReport(history, until, 'claude', [], options, new WeakMap(), refreshCache);
+    return interactionSummary(history, 0, until, [], true, options, prepared, { summariesOnly: true, refreshCache });
+  }
+  const before = await read();
+  const [first, second] = before.turns.values();
+  const prior = summary(before);
+  await appendFile(file, user([{ type: 'tool_result', tool_use_id: 'a', content: 'ok' }]));
+  const after = await read();
+  const updated = summary(after);
+  const skills = report => report.turns.find(row => row.reference === second.key).skills?.map(s => s.name) ?? [];
+  assert.deepEqual(skills(updated), ['implementar']);
+  assert.deepEqual(skills(prior), []);
+  assert.equal(second.skills, undefined);
+  assert.equal(after.turns.get(first.key), first);
+  assert.equal(after.requests.size, before.requests.size);
+});
 
 test('Claude mantiene las llamadas y herramientas en el prompt humano al recibir avisos internos', async t => {
   const { file, until, user, assistant, read } = await claudeTranscript(t);
@@ -941,6 +967,9 @@ test('Desktop reparte solo cambios observados entre informes de la misma organiz
   const samples = [row(end, 42), row(start, 38)];
   const result = await capture(samples);
   assert.equal(result.quota.windows[1].usedPercent, 42);
+  const audit = await run('--audit-quota');
+  assert.deepEqual(audit.undatedWeekly, { prompts: 2, estimatedPp: 4 });
+  assert.ok(!audit.meters.some(row => row.minutes === 10080));
   assert.deepEqual(turns(result).map(t => t.estimatedWeekPp).sort(), [1, 3]);
   assert.ok(turns(result).every(t => t.dropWeek == null && t.estimateWeek.method === 'desktop-api'));
   assert.ok(weekly(result).every(w => !w.hasOfficialWeek && w.usedPct == null));

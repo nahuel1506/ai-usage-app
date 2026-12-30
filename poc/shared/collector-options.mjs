@@ -17,11 +17,13 @@ export function collectorOptions(provider, {
     watch: { type: 'boolean' },
     json: { type: 'boolean' },
     'quota-only': { type: 'boolean' },
+    'audit-quota': { type: 'boolean' },
     'benchmark-models': { type: 'boolean' },
     details: { type: 'boolean' },
     'question-previews': { type: 'boolean' },
     'session-view': { type: 'boolean' },
     'desktop-stream': { type: 'boolean' },
+    'reuse-reports': { type: 'boolean' },
     'stop-on-stdin-close': { type: 'boolean' },
     interval: { type: 'string', default: String(defaultInterval) },
     samples: { type: 'string' },
@@ -33,10 +35,14 @@ export function collectorOptions(provider, {
     const command = `node poc/${provider}-poc.mjs`;
     console.log(`${command}
 ${command} --watch --interval ${defaultInterval} [--samples 10]
+${command} --audit-quota (métricas agregadas del historial disponible)
 Opciones adicionales: --hours 24, --home RUTA_ABSOLUTA, --${executableFlag} RUTA_ABSOLUTA, --help`);
     return null;
   }
 
+  const auditQuota = Boolean(values['audit-quota']);
+  if (auditQuota && ['watch', 'desktop-stream', 'quota-only', 'benchmark-models', 'question-previews', 'session-view']
+      .some(flag => values[flag])) throw new Error('Usá --audit-quota por separado.');
   if (samplesRequireWatch && values.samples && !values.watch) throw new Error('--samples requiere --watch.');
   const interval = numberInRange(values.interval, '--interval', minInterval, 3600);
   const samples = values.samples ? numberInRange(values.samples, '--samples', 1, 10000) : Infinity;
@@ -50,8 +56,9 @@ Opciones adicionales: --hours 24, --home RUTA_ABSOLUTA, --${executableFlag} RUTA
     recordingsFolder: join(dataFolder, 'poc'),
     benchmarkModels: values['benchmark-models'], quotaOnly: values['quota-only'],
     watch: Boolean(values.watch), intervalMs: interval * 1000, samples: values.watch ? samples : 1, hours,
-    details: Boolean(values.details), previews: Boolean(values.details && values['question-previews']),
+    auditQuota, details: auditQuota || Boolean(values.details), previews: Boolean(values.details && values['question-previews']),
     sessionView: Boolean(values['session-view']), desktopStream: Boolean(values['desktop-stream']),
+    reuseReports: Boolean(values['reuse-reports']),
     json: Boolean(values.json), stopOnStdinClose: Boolean(values['stop-on-stdin-close']),
   };
 }

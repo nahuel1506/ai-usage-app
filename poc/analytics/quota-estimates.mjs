@@ -8,7 +8,7 @@ const round = n => Number(n.toFixed(6));
 const MIN_TRAINING = 6;
 const MIN_VALIDATION = 3;
 
-class Calibration {
+export class Calibration {
   count = 0;
   positive = 0;
   usd = 0;
@@ -41,8 +41,8 @@ class Calibration {
 
 // Only prompts that can calibrate or share a measured interval need weights.
 // The two window sizes reuse the same calls, but different pools never mix.
-function createCallLookup(history, provider, pricedCache) {
-  const byRequests = new WeakMap();
+export function createCallLookup(history, provider, pricedCache, byRequests = new WeakMap()) {
+  let lastModel, lastEffort, key;
   return (group, pool) => {
     if (!group?.quotaTurn.pools.includes(pool)) return [];
     const requests = group.requestsByPool?.get(pool) ?? group.requests;
@@ -52,7 +52,12 @@ function createCallLookup(history, provider, pricedCache) {
         const turn = history.turns.get(req.turn);
         const model = resolveReqModel(req, turn);
         const price = getPricedRequest(req, model, provider, pricedCache);
-        const key = JSON.stringify([model, resolveReqEffort(req, turn)]);
+        const effort = resolveReqEffort(req, turn);
+        if (model !== lastModel || effort !== lastEffort) {
+          key = JSON.stringify([model, effort]);
+          lastModel = model;
+          lastEffort = effort;
+        }
         return { time: req.time, usd: price.available ? price.usd : null, key };
       });
       byRequests.set(requests, calls);
@@ -61,36 +66,44 @@ function createCallLookup(history, provider, pricedCache) {
   };
 }
 
+export function calibrationSample(row, window, group, callsFor) {
+  if (!row.question || !window.plan || row.spansWindowReset || !Number.isFinite(row.deltaPp)
+      || !isIsolatedObservation(row.impact)) return null;
+  const left = Date.parse(row.impact.before?.at), right = Date.parse(row.impact.after?.at);
+  const list = callsFor(group, window.pool);
+  if (!list.length || !list.every(c => c.key === list[0].key && c.usd > 0 && c.time >= left && c.time <= right))
+    return null;
+  return { time: right, key: list[0].key, usd: list.reduce((s, c) => s + c.usd, 0), pp: row.deltaPp };
+}
+
 function estimateWindow(window, { groups, callsFor, profiles, history }) {
   const { records, pool, minutes, plan } = window;
+  const meter = JSON.stringify([pool, minutes, plan]);
+  if (!profiles.has(meter)) profiles.set(meter, new Map());
+  const rates = profiles.get(meter);
   const events = new Map();
   const event = time => {
     if (!events.has(time)) events.set(time, { start: [], end: [], train: [] });
     return events.get(time);
   };
   function profile(key) {
-    const id = JSON.stringify([pool, minutes, plan, key]);
-    if (!profiles.has(id)) profiles.set(id, new Calibration());
-    return profiles.get(id);
+    if (!rates.has(key)) rates.set(key, new Calibration());
+    return rates.get(key);
   }
   const reserved = [];
   let budget = window.usedPct;
   for (const row of records) {
     const { impact } = row;
-    const left = Date.parse(impact.before?.at), right = Date.parse(impact.after?.at);
     const group = groups.get(row.reference);
     if (Number.isFinite(row.deltaPp)) {
       budget -= row.deltaPp;
       for (const { before, after } of impact.ranges ?? [impact])
         if (after.usedPercent > before.usedPercent) reserved.push([before.usedPercent, after.usedPercent]);
-      if (!row.question || !plan || row.spansWindowReset || !isIsolatedObservation(impact)) continue;
-      const list = callsFor(group, pool);
-      if (list.length
-          && list.every(c => c.key === list[0].key && c.usd > 0 && c.time >= left && c.time <= right)) {
-        event(right).train.push({ key: list[0].key, usd: list.reduce((s, c) => s + c.usd, 0), pp: row.deltaPp });
-      }
+      const sample = calibrationSample(row, window, group, callsFor);
+      if (sample) event(sample.time).train.push(sample);
       continue;
     }
+    const left = Date.parse(impact.before?.at), right = Date.parse(impact.after?.at);
     // A turn may straddle a reset, but the readings used to allocate each
     // slice must both be in this window. allocate only weighs calls in (left, right].
     if (row.status !== 'shared' || !(right > left) || left < window.start || right >= window.end || impact.crossedReset
@@ -261,8 +274,9 @@ function estimateDesktopIntervals(intervals, windows, impacts, { groups, callsFo
   }
 }
 
-export function estimateSharedQuota(windows, { groups, history, provider, impacts, pricedCache, desktopIntervals }) {
-  const context = { groups, history, callsFor: createCallLookup(history, provider, pricedCache), profiles: new Map() };
+export function estimateSharedQuota(windows, { groups, history, provider, impacts, pricedCache, desktopIntervals, refreshCache }) {
+  const callsFor = createCallLookup(history, provider, pricedCache, refreshCache?.calls);
+  const context = { groups, history, callsFor, profiles: new Map() };
   if (provider === 'claude' && desktopIntervals?.length) estimateDesktopIntervals(desktopIntervals, windows, impacts, context);
   if (!windows.some(w => w.records.some(r => r.accountDeltaPp > 0))) return;
   const slices = new Map();

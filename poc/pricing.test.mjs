@@ -12,6 +12,26 @@ import { createMonitorLifecycle, createPricingSyncController } from './shared/co
 import { pricingCatalogStatus } from './analytics/pricing.mjs';
 import { PassThrough, Readable } from 'node:stream';
 
+test('preserva el redondeo decimal exacto de cada llamada, incluso a medio microdólar', () => {
+  const fixed = value => Number(value.toFixed(6));
+  for (const [provider, model] of [['antigravity', 'Gemini 4 Neon'], ['codex', 'gpt-6.3-astra'],
+    ['claude', 'claude-opus-4-6']]) {
+    for (let i = 1; i < 2000; i++) {
+      const price = priceRequest({ input_tokens: i * 3, cached_input_tokens: i, output_tokens: i * 7 },
+        model, { provider, at: Date.UTC(2026, 11, 28) });
+      const rates = price.ratesPerMillion;
+      const input = price.freshInputTokens * rates.input / 1e6;
+      const cache = i * rates.cacheRead / 1e6;
+      const output = i * 7 * rates.output / 1e6;
+      assert.equal(price.usd, fixed(input + cache + output));
+      assert.equal(price.breakdown.inputUsd, fixed(input));
+      assert.equal(price.breakdown.cacheReadUsd, fixed(cache));
+      assert.equal(price.breakdown.outputUsd, fixed(output));
+      assert.equal(price.cacheSavingsUsd, fixed(i * rates.input / 1e6 - cache));
+    }
+  }
+});
+
 test('calcula costo de Gemini 4 Neon con entrada exclusiva de caché y salida inclusiva de razonamiento', () => {
   const result = priceRequest({
     input_tokens: 100_000,

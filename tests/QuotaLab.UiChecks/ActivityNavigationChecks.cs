@@ -513,6 +513,27 @@ internal static class ActivityNavigationChecks
             if (chat.ChatDetails.Visibility != Visibility.Collapsed || chat.ChatDetails.Content is not null ||
                 chat.ChatSummary.Visibility != Visibility.Collapsed || chat.Latest?.Row is not null)
                 throw new Exception("Una ventana vacía heredó el total o los modelos del chat anterior.");
+            var untouched = ChatPeriods().VisiblePeriods.Single(period => period.Key == "w1");
+            Click(ChatPeriods().PrepareHistory().Last());
+            if (!ReferenceEquals(untouched, ChatPeriods().VisiblePeriods.Single(period => period.Key == "w1")))
+                throw new Exception("Navegar en un mismo chat no debe reconstruir los períodos que no cambiaron.");
+            var originalReport = state.CurrentAnalytics;
+            var revised = System.Text.Json.Nodes.JsonNode.Parse(originalReport.GetRawText())!;
+            revised["periods"]!["30d"]!["quotaHierarchy"]![0]!["blocks5h"]![1]!["usedPct"] = 83;
+            state.CurrentAnalytics = JsonSerializer.SerializeToElement(revised);
+            Click(ChatPeriods().PrepareHistory().Single(b => Equals(b.Tag, "w1")));
+            if (ChatPeriods().SelectedPeriod?.Account != 83)
+                throw new Exception("Una lectura nueva de la cuenta debe reemplazar los datos del mismo período.");
+            var originalChat = state.CurrentInteractions;
+            var updatedChat = System.Text.Json.Nodes.JsonNode.Parse(originalChat.GetRawText())!;
+            updatedChat["sessionQuotaHistory"]!["blocks"]![0]!["short"]!["questions"]!["deltaPp"] = 7;
+            state.CurrentInteractions = JsonSerializer.SerializeToElement(updatedChat);
+            Click(ChatPeriods().PrepareHistory().Last());
+            if (ChatPeriods().SelectedPeriod?.Value != 7)
+                throw new Exception("Cambiar el informe del chat sin cambiar la cuenta debe renovar sus períodos.");
+            state.CurrentInteractions = originalChat;
+            state.CurrentAnalytics = originalReport;
+            Click(ChatPeriods().PrepareHistory().Single(b => Equals(b.Tag, "w1")));
             Click(ChatPeriods().PrepareHistory().Last());
             CheckChat();
             Click(chat.FindPrompt);
@@ -704,7 +725,7 @@ internal static class ActivityNavigationChecks
                 [{"reference":"p","name":"Demo"},{"reference":"nuevo","name":"Nuevo"}]
                 """);
             data["projects"]![0]!["folderMissing"] = missing;
-            store.Invoke(window, [state, JsonSerializer.SerializeToElement(data), state.ChatRevision + 1]);
+            store.Invoke(window, [state, JsonSerializer.SerializeToElement(data), state.ChatRevision + 1, null]);
             layout();
         }
         bool Visible(string id) => tree.Items.OfType<ExplorerRow>().Any(row => row.Reference == id);
@@ -739,7 +760,7 @@ internal static class ActivityNavigationChecks
         var background = providers[ProviderKind.Antigravity];
         data["selectionId"] = background.SessionSelectionId;
         data["projects"]![0]!["folderMissing"] = true;
-        store.Invoke(window, [background, JsonSerializer.SerializeToElement(data), background.ChatRevision + 1]);
+        store.Invoke(window, [background, JsonSerializer.SerializeToElement(data), background.ChatRevision + 1, null]);
         if (!background.AvailableProjects.Any(p => p.Reference == "p" && p.FolderMissing) || Visible(previous.Reference))
             throw new Exception("La lectura de otro agente debe actualizar su catálogo sin sustituir el directorio visible.");
     }
@@ -877,7 +898,7 @@ internal static class ActivityNavigationChecks
                         weeks[i].endsAt, weeks[i].active, slices[i].questions, slices[i].turns })
                 }
             });
-            store.Invoke(window, [state, details, state.ChatRevision + 1]);
+            store.Invoke(window, [state, details, state.ChatRevision + 1, null]);
             Program.Layout(window.WindowChromeBorder, 1430, 850);
         }
         Button Open(string id) => Buttons(tree).Single(b => b.Name == "Open" && b.DataContext is ExplorerRow row && row.Reference == id);

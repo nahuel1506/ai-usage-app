@@ -85,16 +85,19 @@ public partial class ExperimentJournalView : UserControl
 
     internal void SelectProject(string id) => SelectEntry($"lab:{id}");
 
+    internal LabResultsView GetProjectResult() =>
+        (LabResultsView)(ProjectResultHost.Child ??= new LabResultsView());
+
     internal void ShowCatalog()
     {
         DetailScroll.Visibility = Visibility.Visible;
-        ProjectResult.Visibility = ProjectWaiting.Visibility = Visibility.Collapsed;
+        ProjectResultHost.Visibility = ProjectWaiting.Visibility = Visibility.Collapsed;
     }
 
     internal void ShowProject(bool ready, bool running)
     {
         DetailScroll.Visibility = Visibility.Collapsed;
-        ProjectResult.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
+        ProjectResultHost.Visibility = ready ? Visibility.Visible : Visibility.Collapsed;
         ProjectWaiting.Visibility = ready ? Visibility.Collapsed : Visibility.Visible;
         ProjectStatus.Text = running ? "Experimento en curso" : "El resultado del proyecto no está disponible.";
         ProjectTracking.Visibility = running ? Visibility.Visible : Visibility.Collapsed;

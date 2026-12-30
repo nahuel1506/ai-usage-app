@@ -79,11 +79,18 @@ internal sealed partial class LabEditorController
         JournalChanged?.Invoke();
     }
 
-    internal bool OpenExperiment(string id)
+    internal bool OpenExperiment(string id, Func<LabResultsView> getView)
     {
-        if (results.CurrentId == id) return true;
+        if (results?.CurrentId == id) return true;
         var item = service.FindExperiment(id);
         if (item is null || !IsReadable(item) || item.Status == "En curso") return false;
+        if (results is null)
+        {
+            var output = getView();
+            results = new LabResultsController(output);
+            results.ReviewSaved += InvalidateJournal;
+            output.IsVisibleChanged += (_, _) => { if (!output.IsVisible) results.StopPreviews(); };
+        }
         results.ShowExperiment(service, item, spec => EditRequested?.Invoke(spec), InvalidateJournal);
         return true;
     }
@@ -98,7 +105,7 @@ internal sealed partial class LabEditorController
 
     private void ShowEditor()
     {
-        results.StopPreviews();
+        results?.StopPreviews();
         view.Editor.Visibility = Visibility.Visible;
         ShowMessage();
     }

@@ -12,7 +12,7 @@ namespace QuotaLab.Presentation.Views.Activity;
 
 internal static partial class HierarchyRenderer
 {
-    private static FrameworkElement RecentActivity(ActivityFeed feed)
+    private static FrameworkElement RecentActivity(ActivityFeed feed, Action rememberPosition)
     {
         var prompts = feed.Prompts;
         ActivityDirectoryEntry? currentChat = null;
@@ -89,6 +89,7 @@ internal static partial class HierarchyRenderer
             var info = string.Join("    ·    ", new[] { row.ModelAndEffort, row.Duration,
                 UsdAmount(row.CostUsd, row.PartialCost) }.Where(s => s.Length > 0 && s != "—"));
             state.BrowsedPrompt = index == 0 ? null : (item.Session, item.Key);
+            rememberPosition();
             chatCaption.Text = index == 0 ? "Chat más reciente" : "Chat del prompt";
             ((System.Windows.Shapes.Path)chatIcon.Child).Stroke = source.Color;
             if (chatContent.Children.Count > 1) chatContent.Children.RemoveAt(1);

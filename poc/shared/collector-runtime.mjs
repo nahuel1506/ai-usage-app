@@ -8,10 +8,11 @@ import { MonitorCadence } from './monitor-stream.mjs';
 const PRICING_REFRESH_MS = loadAppConfig().pricing.syncIntervalHours * 60 * 60 * 1000;
 const SESSION_CMD_RE = /^session ([a-f0-9]{16})(?: ([0-9]+))?$/;
 
-export async function createPricingSyncController(dataFolder) {
+export async function createPricingSyncController(dataFolder, { localOnly = false } = {}) {
   const pricingCachePath = join(dataFolder, 'pricing-cache.json');
   const cachedPricing = await readPricingCache(pricingCachePath);
   if (cachedPricing) applyExternalPricing(cachedPricing);
+  if (localOnly) return { maybeRefresh() {} };
 
   const triggerSync = () => {
     void syncPricingCache(pricingCachePath).then(updated => {

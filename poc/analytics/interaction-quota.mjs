@@ -12,6 +12,7 @@ const CODEX_CLOSE_MS = 250;
 // The opt-in Claude /usage poll runs every five minutes. Allow one cycle
 // plus a minute of scheduling drift, never a second missed poll.
 const CLAUDE_POLL_GAP_MS = 360_000;
+export const MAX_AFTER_MS = Math.max(AFTER_MS, CLAUDE_POLL_GAP_MS);
 
 function point(sample) {
   return {
@@ -32,13 +33,13 @@ export function liveQuotaPoints(captures, accountId) {
     })));
 }
 
-function dedupeSortedSamples(samples, preferAgy) {
+function orderedReadings(samples, preferAgy) {
   samples.sort((left, right) => left.time - right.time ||
     Number(right.source === 'app-server' || (preferAgy && right.source === 'agy-cli'))
       - Number(left.source === 'app-server' || (preferAgy && left.source === 'agy-cli')));
   // Official readings sort first. Only timestamp ties can be duplicates.
   const seen = new Set();
-  const unique = samples.filter((sample, index) => {
+  return samples.filter((sample, index) => {
     if (sample.time !== samples[index - 1]?.time) {
       if (sample.time !== samples[index + 1]?.time) return true;
       seen.clear();
@@ -48,10 +49,45 @@ function dedupeSortedSamples(samples, preferAgy) {
     seen.add(key);
     return true;
   });
-  return filterCodexEchoes(unique);
 }
 
-export function quotaObservations(history, live, until, options = {}) {
+// Session files are concatenated in discovery order, so a new reading can
+// appear in the middle. Prove that the old input is still a subsequence
+// before keeping the sorted prefix. Rerun tie-breaking at the cut itself.
+function reconcileReadings(input, preferAgy, cache, key) {
+  if (!cache) return filterCodexEchoes(orderedReadings(input, preferAgy));
+  const previous = cache.get(key);
+  let ordered;
+  if (previous && previous.input.length <= input.length) {
+    let i = 0, first = Infinity;
+    const added = [];
+    for (const row of input) {
+      if (row === previous.input[i]) i++;
+      else {
+        if (added.length === input.length - previous.input.length) break;
+        added.push(row);
+        first = Math.min(first, row.time);
+      }
+    }
+    if (i === previous.input.length) {
+      if (first === Infinity) return previous.filtered;
+      const end = lowerBound(previous.ordered, first);
+      if (end === previous.ordered.length) {
+        ordered = previous.ordered.concat(orderedReadings(added, preferAgy));
+      } else {
+        const tail = orderedReadings(input.filter(row => row.time >= first), preferAgy);
+        ordered = previous.ordered.slice(0, end).concat(tail);
+      }
+    }
+  }
+  ordered ??= orderedReadings(input.slice(), preferAgy);
+  // A later official reading can disprove a previous echo, even before the cut.
+  const filtered = filterCodexEchoes(ordered);
+  cache.set(key, { input, ordered, filtered });
+  return filtered;
+}
+
+export function quotaObservations(history, live, until, options = {}, refreshCache) {
   const snapshots = history.snapshots ?? [];
   if (Array.isArray(options.buckets)) {
     const series = new Map(options.buckets.map(b => [`${b.pool}/${b.minutes}`, { pool: b.pool, minutes: b.minutes, samples: [] }]));
@@ -62,7 +98,8 @@ export function quotaObservations(history, live, until, options = {}) {
     };
     for (const sample of snapshots) pushBucket(sample);
     for (const sample of live) pushBucket(sample);
-    for (const entry of series.values()) entry.samples = dedupeSortedSamples(entry.samples, true);
+    for (const [key, entry] of series)
+      entry.samples = reconcileReadings(entry.samples, true, refreshCache?.orderedMeters, key);
     return series;
   }
 
@@ -76,28 +113,42 @@ export function quotaObservations(history, live, until, options = {}) {
   };
   for (const sample of snapshots) pushWindow(sample);
   for (const sample of live) pushWindow(sample);
-  for (const [minutes, samples] of series) series.set(minutes, dedupeSortedSamples(samples, false));
+  for (const [minutes, samples] of series)
+    series.set(minutes, reconcileReadings(samples, false, refreshCache?.orderedMeters, minutes));
   return series;
 }
 
 function buildTurnIndex(history) {
   const { turns } = history;
-  const pools = new Map();
-  const lastRequests = new Map();
-  for (const req of history.requests?.values() ?? []) {
-    lastRequests.set(req.turn, Math.max(lastRequests.get(req.turn) ?? -Infinity, req.time));
-    const pool = antigravityRequestPool(req, turns.get(req.turn));
-    pools.set(req.turn, pools.has(req.turn) && pools.get(req.turn) !== pool ? null : pool);
-  }
+  const byTurn = new Map();
   const list = [];
   for (const turn of turns.values()) {
-    list.push({
+    const item = {
       key: turn.key,
-      pool: pools.get(turn.key),
+      pool: undefined,
       start: turn.started ?? turn.first,
       end: turn.ended ?? turn.last,
-      lastRequest: turn.ended != null ? lastRequests.get(turn.key) : undefined,
-    });
+      lastRequest: undefined,
+    };
+    list.push(item);
+    byTurn.set(turn.key, item);
+  }
+  // Logs typically contain a run of calls for the same turn and model.
+  let key, entry, closed, previousModel, pool;
+  for (const req of history.requests?.values() ?? []) {
+    if (req.turn !== key || !entry) {
+      key = req.turn;
+      entry = byTurn.get(key);
+      if (!entry) continue;
+      closed = turns.get(key).ended != null;
+    }
+    if (closed) entry.lastRequest = Math.max(entry.lastRequest ?? -Infinity, req.time);
+    if (entry.pool === null) continue;
+    if (req.model == null || req.model !== previousModel) {
+      previousModel = req.model;
+      pool = antigravityRequestPool(req, req.model == null ? turns.get(key) : undefined);
+    }
+    entry.pool = entry.pool === undefined || entry.pool === pool ? pool : null;
   }
   list.sort((a, b) => a.start - b.start);
   const maxEnd = [];
@@ -111,13 +162,45 @@ function buildTurnIndex(history) {
 
 const turnIndexCache = new WeakMap();
 
-function getTurnIndex(history) {
+function getTurnIndex(history, refreshCache) {
   let index = turnIndexCache.get(history);
   if (!index) {
-    index = buildTurnIndex(history);
+    index = refreshCache?.turnIndex ?? buildTurnIndex(history);
+    if (index.coverage !== history.coverage) index = { ...index, coverage: history.coverage };
     turnIndexCache.set(history, index);
+    if (refreshCache) refreshCache.turnIndex = index;
   }
   return index;
+}
+
+// A late turn can affect earlier prompts, even when their own calls did not
+// change. Only reuse spans ending strictly before the first changed competitor.
+function firstChangedStart(previous, current) {
+  if (previous === current) return Infinity;
+  let i = 0;
+  while (i < previous.length && i < current.length) {
+    const a = previous[i], b = current[i];
+    if (a.key !== b.key || a.start !== b.start || a.end !== b.end ||
+        a.lastRequest !== b.lastRequest || a.pool !== b.pool) break;
+    i++;
+  }
+  return Math.min(previous[i]?.start ?? Infinity, current[i]?.start ?? Infinity);
+}
+
+function reuseClosedSpans(cache, index, turns) {
+  const prior = cache.closedSpans;
+  const coverage = JSON.stringify(index.coverage);
+  const changed = prior && prior.coverage === coverage
+    ? firstChangedStart(prior.list, index.list) : -Infinity;
+  const spans = new WeakMap();
+  for (const turn of turns) {
+    if (!turn.measurements || !turn.members) continue;
+    // unchangedGroup keeps this set only for identical calls and member turns.
+    if (turn.endedAt && turn.end + MAX_AFTER_MS < changed)
+      turn.measurements.previous = prior.spans.get(turn.members);
+    spans.set(turn.members, turn.measurements.current);
+  }
+  cache.closedSpans = { coverage, list: index.list, spans };
 }
 
 function firstEndingAfter(ends, from) {
@@ -248,10 +331,34 @@ function measureWindow(minutes, samples, turn, turnIndex, pool = null) {
 }
 
 function measureSpan(minutes, samples, turn, turnIndex, pool) {
-  const members = turn.members ?? new Set([turn.reference]);
   const { start, end } = turn;
   const relStart = lowerBound(samples, start - BEFORE_MS);
   const relEnd = lowerBound(samples, end + AFTER_MS + 1, relStart);
+  // Resumed turns have independent endpoints. Claude can also use adjacent
+  // polls outside the normal slice, so include the entire possible gap.
+  const memo = !turn.runsByPool ? turn.measurements : null;
+  if (!memo) return readSpan(minutes, samples, turn, turnIndex, pool, relStart, relEnd);
+  const first = pool === 'claude' ? lowerBound(samples, start - CLAUDE_POLL_GAP_MS, 0, relStart) : relStart;
+  const last = pool === 'claude' ? lowerBound(samples, end + CLAUDE_POLL_GAP_MS + 1, relEnd) : relEnd;
+  const count = last - first;
+  const sameMeter = row => row.minutes === minutes && row.pool === pool;
+  const current = memo.current.find(sameMeter);
+  const previous = current ?? memo.previous?.find(sameMeter);
+  let result;
+  if (previous && previous.count === count) {
+    let i = 0;
+    while (i < count && previous.samples[previous.first + i] === samples[first + i]) i++;
+    if (i === count) result = previous.result;
+  }
+  result ??= readSpan(minutes, samples, turn, turnIndex, pool, relStart, relEnd);
+  if (!current) memo.current.push({ minutes, pool, samples, first, count, result });
+  // The ledger attaches estimates and can revise the status. Cache only raw observations.
+  return { ...result };
+}
+
+function readSpan(minutes, samples, turn, turnIndex, pool, relStart, relEnd) {
+  const members = turn.members ?? new Set([turn.reference]);
+  const { start, end } = turn;
   const beforeEnd = lowerBound(samples, start + 1, relStart, relEnd);
   const before = boundaryReading(samples, relStart, beforeEnd);
   const afterStart = lowerBound(samples, end, relStart, relEnd);
@@ -421,15 +528,16 @@ function turnsByPeriod(periods, turns) {
   return groups;
 }
 
-export function quotaWindowHistory(series, quotaTurns, history, until) {
+export function quotaWindowHistory(series, quotaTurns, history, until, refreshCache) {
   const turns = quotaTurns.map(turn => ({ ...turn, ...turnBounds(turn) }));
-  const turnIndex = getTurnIndex(history);
+  const turnIndex = getTurnIndex(history, refreshCache);
+  if (refreshCache) reuseClosedSpans(refreshCache, turnIndex, turns);
   const windows = [];
   const fiveHourTurns = new Map();
   for (const [key, value] of series) {
     const { pool = 'codex', minutes, samples } = Array.isArray(value) ? { minutes: key, samples: value } : value;
     const eligible = pool === 'codex' ? turns : turns.filter(turn => turn.pools.includes(pool));
-    const periods = quotaPeriods(samples, minutes);
+    const periods = quotaPeriods(samples, minutes, refreshCache?.schedules, key);
     const groups = turnsByPeriod(periods, eligible);
     const latest = latestReading(samples);
     const reset = Date.parse(latest?.resetsAt);

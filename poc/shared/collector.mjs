@@ -1,5 +1,6 @@
 import { mkdir } from 'node:fs/promises';
 import { analyticsSummary, interactionSummary, prepareQuotaReport, requestSummary } from '../analytics/report.mjs';
+import { nextRefresh } from '../analytics/desktop-refresh.mjs';
 import { createMonitorLifecycle, createPricingSyncController } from './collector-runtime.mjs';
 import { MonitorStream } from './monitor-stream.mjs';
 import { createQuotaRecorder, MAX_CAPTURE_COUNT, monthlyRecordingPath, quotaReadingFrame } from './quota-recordings.mjs';
@@ -7,7 +8,7 @@ import { createQuotaRecorder, MAX_CAPTURE_COUNT, monthlyRecordingPath, quotaRead
 function chatIndex(snapshot, selection, summariesOnly, pricedCache) {
   const { history, since, until, quotaPoints, quotaOptions, prepared } = snapshot;
   const index = interactionSummary(history, since, until, quotaPoints, Boolean(selection),
-    quotaOptions, prepared, { summariesOnly, pricedCache });
+    quotaOptions, prepared, { summariesOnly, pricedCache, refreshCache: snapshot.refreshCache });
   if (selection) Object.assign(index, selection);
   return index;
 }
@@ -28,8 +29,8 @@ export async function runCollector(options, source, services = {}) {
   const { workspace, quotaOptions } = source;
   // Disk stores whole captures. In memory each pool and time scale is a separate point.
   const maxLivePoints = MAX_CAPTURE_COUNT * (quotaOptions?.buckets?.length ?? 2);
-  const stream = services.stream ?? (options.desktopStream ? new MonitorStream() : null);
-  const pricingSync = services.pricingSync ?? await createPricingSyncController(options.dataFolder);
+  const stream = services.stream ?? (options.desktopStream ? new MonitorStream(undefined, options) : null);
+  const pricingSync = services.pricingSync ?? await createPricingSyncController(options.dataFolder, { localOnly: options.auditQuota });
   const record = watch ? createQuotaRecorder(options.recordingsFolder, provider, source.recordFailures) : null;
   if (watch) {
     await mkdir(options.recordingsFolder, { recursive: true, mode: 0o700 });
@@ -47,6 +48,7 @@ export async function runCollector(options, source, services = {}) {
   });
 
   let lastSnapshot;
+  let refreshCache;
   let account;
   const live = [];
   const latestByMeter = new Map();
@@ -67,8 +69,9 @@ export async function runCollector(options, source, services = {}) {
     const quotaPoints = live.length ? recorded.concat(live) : recorded;
     const until = Date.now();
     const since = until - hours * 3_600_000;
-    const prepared = prepareQuotaReport(history, until, provider, quotaPoints, quotaOptions, pricedCache);
-    return { history, quotaOptions, quotaPoints, until, since, prepared };
+    if (stream) refreshCache = nextRefresh(refreshCache, history, until, provider);
+    const prepared = prepareQuotaReport(history, until, provider, quotaPoints, quotaOptions, pricedCache, refreshCache);
+    return { history, quotaOptions, quotaPoints, until, since, prepared, refreshCache };
   }
 
   async function publishSession() {
@@ -92,6 +95,7 @@ export async function runCollector(options, source, services = {}) {
         live.length = 0;
         latestByMeter.clear();
         lastSnapshot = null;
+        refreshCache = undefined;
       }
       // A cache may return the same event for hours. Preserve independent
       // samples at equal percentages, but don't evict history on a reread.
@@ -119,16 +123,20 @@ export async function runCollector(options, source, services = {}) {
       const sample = await source.collect({ begin, readHistory });
       await pending;
       const { history, selection: requested } = sample;
-      // Share prices for this account and revision only. The UI may keep the snapshot
-      // for a session change, so the price cache must never be part of the snapshot.
+      // Keep detailed rates local to the poll. Only the compact monthly
+      // amounts can survive a refresh with the same account and tariff.
       const pricedCache = new WeakMap();
       const snapshot = prepare(history, pricedCache);
+      if (options.auditQuota) {
+        const { auditQuota } = await import('../analytics/quota-audit.mjs');
+        return render(auditQuota({ provider, history, prepared: snapshot.prepared, pricedCache }));
+      }
       lastSnapshot = snapshot;
       const { quotaPoints, until, since, prepared } = snapshot;
       const index = details ? chatIndex(snapshot, requested, Boolean(stream), pricedCache) : undefined;
       const evidence = {
         historyCoverage: history.coverage,
-        tokenRecords: requestSummary(history, since, until, provider, pricedCache),
+        tokenRecords: requestSummary(history, since, until, provider, pricedCache, refreshCache),
         reconciliation: [], intervalStartedAt: null, changes: [],
         ...sample.evidence,
       };
@@ -139,12 +147,13 @@ export async function runCollector(options, source, services = {}) {
       }
       if (index) stream?.publishChats(index, { history, prepared, provider });
       const analytics = analyticsSummary(history, until, provider, quotaPoints, quotaOptions, prepared, {
-        desktopLean: Boolean(stream), accountUsage: sample.accountUsage, pricedCache,
+        desktopLean: Boolean(stream), accountUsage: sample.accountUsage, pricedCache, refreshCache,
       });
       stream?.report('analytics', { analytics, ...evidence });
       render({ ...reading, ...(index ? { interactionDetails: index } : {}), analytics });
     } catch (error) {
       lastSnapshot = null;
+      refreshCache = undefined;
       if (!watch && !stream) throw error;
       const failure = source.failureFrame?.(error) ?? quotaReadingFrame(provider, null, account);
       if (stream && frame) stream.report('analysis-error', { reason: 'analysis-unavailable' });

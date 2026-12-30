@@ -1,13 +1,16 @@
 // A single pass supplies all three time ranges, for either the account or a selected session.
 import { aggregateCosts, normalizeTokens } from './pricing.mjs';
+import { isIsolatedObservation } from './interaction-quota.mjs';
 import {
   localDayKey, localDayLabel, localHourKey, localHourLabel, antigravityPool,
   pickQuotaObservation, quotaExplorer, rankQuotaWindows,
 } from './quota-explorer.mjs';
 import {
-  addComposition, emptyComposition, getPricedRequest, isQuestion, resolveReqEffort, resolveReqModel,
+  addComposition, emptyComposition, getPricedRequest, isQuestion, matchingRun, resolveReqEffort, resolveReqModel,
 } from './request-usage.mjs';
-import { averageDrop, createComparisonState, modelEffortLabels } from './model-comparison.mjs';
+import {
+  averageDrop, createComparisonState, createEffortComparison, modelEffortLabels, recordModelEffort,
+} from './model-comparison.mjs';
 
 const CONTEXT_BUCKET_DEFS = [
   { key: 'lt50k', label: '< 50 k', subtitle: 'Chat nuevo' },
@@ -32,16 +35,16 @@ function newTotals() {
     pricedList: [], seriesMap: new Map(), activeDays: new Set(), pools: new Map() };
 }
 
-function createPeriodState(since, until, bucketMode, { desktopLean = false, sessionOnly = false } = {}) {
+function createPeriodState(since, until, bucketMode, { sessionOnly = false } = {}) {
   const seriesMap = new Map();
-  if (!desktopLean && bucketMode === 'hour') {
+  if (bucketMode === 'hour') {
     const endHour = Math.floor(until / 3_600_000) * 3_600_000;
     for (let i = 23; i >= 0; i--) {
       const ts = endHour - i * 3_600_000;
       const key = localHourKey(ts);
       seriesMap.set(key, { key, label: localHourLabel(ts), usd: 0, requests: 0, tokens: 0 });
     }
-  } else if (!desktopLean) {
+  } else {
     const days = bucketMode === '7d' ? 7 : 30;
     const today = new Date(until);
     today.setHours(12, 0, 0, 0);
@@ -61,15 +64,14 @@ function createPeriodState(since, until, bucketMode, { desktopLean = false, sess
     observedCounts: {},
     turnIds: new Set(),
     sessionIds: new Set(),
-    desktopLean,
-    byProject: desktopLean ? null : new Map(),
-    projectStates: desktopLean || sessionOnly ? null : new Map(),
-    overallCompare: !desktopLean || bucketMode === '30d' ? createComparisonState() : null,
+    byProject: new Map(),
+    projectStates: sessionOnly ? null : new Map(),
+    overallCompare: createComparisonState(),
     seriesMap,
-    sessionDrops5h: desktopLean ? null : new Map(),
-    sessionDropsWeek: desktopLean ? null : new Map(),
+    sessionDrops5h: new Map(),
+    sessionDropsWeek: new Map(),
     turnAggs: new Map(),
-    chatAggs: desktopLean ? null : new Map(),
+    chatAggs: new Map(),
   };
 }
 
@@ -178,21 +180,13 @@ function ingestScope(scope, e, seriesKey) {
 function ingestIntoPeriod(state, e, seriesKey, provider, sessionTitles) {
   state.observedRequests++;
   state.turnIds.add(e.rootTurnKey);
-  if (state.overallCompare && e.sessionRef) state.sessionIds.add(e.sessionRef);
-  if (state.desktopLean) {
-    if (state.overallCompare) {
-      state.overallCompare.addEnriched(e);
-      addComposition(state.tokenComposition, e.tokens.composition);
-      state.pricedList.push(e.priced);
-    }
-  } else {
-    const usage = e.req.usage;
-    for (const field in usage) {
-      if (!Number.isFinite(usage[field])) continue;
-      state.observedCounts[field] = (state.observedCounts[field] ?? 0) + usage[field];
-    }
-    ingestScope(state, e, seriesKey);
+  if (e.sessionRef) state.sessionIds.add(e.sessionRef);
+  const usage = e.req.usage;
+  for (const field in usage) {
+    if (!Number.isFinite(usage[field])) continue;
+    state.observedCounts[field] = (state.observedCounts[field] ?? 0) + usage[field];
   }
+  ingestScope(state, e, seriesKey);
   if (state.projectStates) {
     let project = state.projectStates.get(e.projRef);
     if (!project) {
@@ -229,7 +223,6 @@ function ingestIntoPeriod(state, e, seriesKey, provider, sessionTitles) {
     tAgg.usd += e.usd;
     tAgg.pricedSteps++;
   }
-  if (state.desktopLean) return;
   tAgg.tokens += e.totalTok;
   tAgg.cacheRead += e.tokens.cacheRead;
   tAgg.context += e.tokens.context;
@@ -461,16 +454,6 @@ function finalizePeriodState(state, context) {
   const turns = [...state.turnAggs.values()];
   const multiplePools = provider === 'antigravity' && new Set(turns.map(t => t.pool).filter(Boolean)).size > 1;
   const mixedAccount = multiplePools || turns.length !== state.turnIds.size;
-  if (state.desktopLean) {
-    const quotaAverages = calibratePeriodTurns(mixedAccount ? [] : turns, provider);
-    if (!state.overallCompare) return { quotaAverages };
-    const { byModelEffort, observedQuestions } = state.overallCompare.finalize(context, false);
-    const { quotaHierarchy } = quotaExplorer(measuredWindows, windowPrompts, since, until, { includeBlocks: false });
-    return {
-      quotaAverages, quotaHierarchy, byModelEffort, observedQuestions, observedRequests,
-      observedSessions: state.sessionIds.size, apiCost: aggregateCosts(state.pricedList, state.tokenComposition),
-    };
-  }
   const apiCost = aggregateCosts(state.pricedList, state.tokenComposition);
   const totalUsd = apiCost.usd ?? 0;
   const reasonTotal = state.tokenComposition.reasoning;
@@ -585,28 +568,250 @@ function finalizePeriodState(state, context) {
   };
 }
 
+// The desktop only needs calibration for the shorter ranges. Keep separate maps
+// in request order: a prompt can cross a cutoff or be incomplete in just one range.
+function desktopCalibration(provider) {
+  const turns = new Map();
+  let knownPool;
+  let mixed = false;
+  return {
+    add(reading, usd) {
+      if (mixed) return;
+      const { root, pool, drop5hPp, dropWeekPp } = reading;
+      let row = turns.get(root);
+      // Even an unmeasured call can mix two allowances or split one prompt across pools.
+      if ((pool && knownPool && pool !== knownPool) || (row && row.pool !== pool)) {
+        mixed = true;
+        turns.clear();
+        return;
+      }
+      if (!row) {
+        if (pool) knownPool = pool;
+        row = { pool, drop5hPp, dropWeekPp, usd: 0, steps: 0, pricedSteps: 0 };
+        turns.set(root, row);
+      }
+      row.steps++;
+      if (usd !== null) {
+        row.usd += usd;
+        row.pricedSteps++;
+      }
+    },
+    finish: () => ({ quotaAverages: calibratePeriodTurns(turns.values(), provider) }),
+  };
+}
+
+// Replay only calls that can affect calibration. Removing a prefix from a
+// rounded total would change the last decimal and miss partially priced turns.
+function recentPeriods(recent, provider, until) {
+  const week = desktopCalibration(provider);
+  const day = desktopCalibration(provider);
+  const weekStart = until - 7 * 86_400_000;
+  const dayStart = until - 86_400_000;
+  const { times, prices, readings } = recent;
+  let expires = Infinity;
+  for (let i = 0; i < times.length; i++) {
+    const time = times[i];
+    if (time <= weekStart) continue;
+    week.add(readings[i], prices[i]);
+    if (time > dayStart) day.add(readings[i], prices[i]);
+    expires = Math.min(expires, time + (time > dayStart ? 1 : 7) * 86_400_000);
+  }
+  recent.expires = expires;
+  return { '24h': day.finish(), '7d': week.finish() };
+}
+
+// Keep only the inputs to pickQuotaObservation. Order matters when an earlier
+// rejected reading masks a later one for the same allowance. Snapshot primitives
+// because collectors can update an existing reading in place.
+function quotaInputs(turnQuotaMap, previous) {
+  const values = previous ?? [];
+  let i = 0;
+  for (const [root, impacts] of turnQuotaMap) {
+    if (!Array.isArray(impacts)) continue;
+    for (const impact of impacts) {
+      if (impact.minutes !== 300 && impact.minutes !== 10080) continue;
+      const delta = isIsolatedObservation(impact) ? impact.deltaPp : null;
+      if (!previous) values.push(root, impact.pool, impact.minutes, delta);
+      else if (values[i] !== root || values[i + 1] !== impact.pool ||
+               values[i + 2] !== impact.minutes || values[i + 3] !== delta) return null;
+      i += 4;
+    }
+  }
+  return i === values.length ? values : null;
+}
+
+function desktopRollups(requests, options) {
+  const { until, provider, sessionOnly, turnQuotaMap, measuredWindows, windowPrompts, refreshCache } = options;
+  // The caller owns one cache per history, account and pricing revision.
+  const previous = refreshCache?.rollups;
+  const reusable = previous && previous.provider === provider && previous.sessionOnly === sessionOnly &&
+    previous.count === requests.length && previous.from <= until && until < previous.expires &&
+    quotaInputs(turnQuotaMap, previous.quota) !== null;
+  if (reusable && until >= previous.recent.expires) {
+    Object.assign(previous.summary.periods, recentPeriods(previous.recent, provider, until));
+    previous.from = until;
+  }
+  const summary = reusable ? structuredClone(previous.summary) : desktopSummary(requests, options);
+  // A live reset, project title or window boundary can change independently of cost.
+  summary.periods['30d'].quotaHierarchy = quotaExplorer(measuredWindows, windowPrompts,
+    until - 30 * 86_400_000, until, { includeBlocks: false }).quotaHierarchy;
+  return summary;
+}
+
+// Adjacent calls normally share a turn and configuration. Reuse their
+// integer counters, retaining individual prices in order for exact rounding.
+// Keep the root, session and quota out of the cache: a child can be reassigned.
+function monthlyRun(requests, offset, turn, monthStart, { provider, pricedCache, refreshCache, until }) {
+  const first = requests[offset];
+  const prior = matchingRun(refreshCache?.monthlyRuns, requests, offset, turn);
+  if (prior && prior.earliest.time > monthStart) return prior;
+
+  const model = resolveReqModel(first, turn);
+  const effort = resolveReqEffort(first, turn);
+  const prices = [], calls = [];
+  const composition = emptyComposition();
+  let earliest = first, latest = first, total = 0, tokenSamples = 0;
+  for (let i = offset; i < requests.length; i++) {
+    const req = requests[i];
+    if (i !== offset && (first.time <= monthStart || req.turn !== first.turn || req.time <= monthStart || req.time > until ||
+        resolveReqModel(req, turn) !== model || resolveReqEffort(req, turn) !== effort)) break;
+    calls.push(req);
+    if (req.time < earliest.time) earliest = req;
+    if (req.time > latest.time) latest = req;
+    const tokens = normalizeTokens(req.usage, provider);
+    addComposition(composition, tokens.composition);
+    if (tokens.total !== null) {
+      total += tokens.total;
+      tokenSamples++;
+    }
+    // Keep neither catalog objects nor the full tariff per call.
+    const price = pricedCache?.get(req) ?? getPricedRequest(req, model, provider);
+    const { available, reason, tier, source, usd, cacheSavingsUsd, breakdown, contextTokens, cacheReadTokens } = price;
+    prices.push({ available, reason, tier, source, usd, cacheSavingsUsd, breakdown, contextTokens, cacheReadTokens });
+  }
+  const tokens = {
+    total, tokenSamples, composition, context: composition.freshInput + composition.cacheRead + composition.cacheWrite,
+    cacheRead: composition.cacheRead, output: composition.output + composition.reasoning, reasoning: composition.reasoning,
+  };
+  return { calls, turn, earliest, latest, model, effort, tokens, prices };
+}
+
+function desktopSummary(requests, options) {
+  const { history, until, provider, resolveTurnRoot, turnQuotaMap, refreshCache } = options;
+  const monthStart = until - 30 * 86_400_000;
+  const weekStart = until - 7 * 86_400_000;
+  const month = desktopCalibration(provider);
+  const recent = { times: [], prices: [], readings: [] };
+  const readings = new Map();
+  const comparison = createEffortComparison();
+  const session = options.sessionOnly ? createEffortComparison() : null;
+  const labels = new Map();
+  const sessionIds = new Set();
+  const pricedList = [];
+  const composition = emptyComposition();
+  const splitPools = provider === 'antigravity';
+  const runs = refreshCache && new WeakMap();
+  let expires = Infinity;
+  for (let i = 0; i < requests.length;) {
+    const first = requests[i];
+    const turn = history.turns.get(first.turn);
+    const rootTurnKey = resolveTurnRoot(first.turn);
+    if (first.time > until || (!session && first.time <= monthStart)) {
+      // An older main call still determines the label of an in-range subagent.
+      recordModelEffort(labels, first, rootTurnKey, resolveReqModel(first, turn), resolveReqEffort(first, turn));
+      if (first.time > until) expires = Math.min(expires, first.time);
+      i++;
+      continue;
+    }
+    const run = monthlyRun(requests, i, turn, monthStart, options);
+    runs?.set(first, run);
+    const { earliest: req, model, effort, calls, prices, tokens } = run;
+    i += calls.length;
+    recordModelEffort(labels, req, rootTurnKey, model, effort);
+    if (req.time > monthStart) expires = Math.min(expires, req.time + 30 * 86_400_000);
+    const root = rootTurnKey === req.turn ? turn : history.turns.get(rootTurnKey);
+    const pool = splitPools ? antigravityPool(model) : undefined;
+    const e = {
+      req, rootTurnKey, model, effort, prices, tokens, pool,
+      turnKey: splitPools ? `${rootTurnKey}\0${pool}` : rootTurnKey,
+      isStrictRootQuestion: root && isQuestion(root),
+    };
+    session?.addEnriched(e);
+    if (req.time <= monthStart) continue;
+    comparison.addEnriched(e);
+    addComposition(composition, tokens.composition);
+    for (const price of prices) pricedList.push(price);
+    const sessionRef = root?.session || turn?.session;
+    if (sessionRef) sessionIds.add(sessionRef);
+    const observations = turnQuotaMap.get(rootTurnKey);
+    if (!splitPools && !observations?.length) continue;
+    const question = Boolean(root ? e.isStrictRootQuestion : turn && isQuestion(turn));
+    let reading = readings.get(e.turnKey);
+    if (!reading || reading.question !== question) {
+      const quota = question ? observations : null;
+      reading = {
+        root: rootTurnKey, pool, question,
+        drop5hPp: pickQuotaObservation(quota, 300, provider, model)?.deltaPp ?? null,
+        dropWeekPp: pickQuotaObservation(quota, 10080, provider, model)?.deltaPp ?? null,
+      };
+      readings.set(e.turnKey, reading);
+    }
+    if (!splitPools && root && reading.drop5hPp === null && reading.dropWeekPp === null) continue;
+    for (let j = 0; j < calls.length; j++) {
+      const usd = prices[j].available ? prices[j].usd : null;
+      month.add(reading, usd);
+      if (calls[j].time > weekStart) {
+        recent.times.push(calls[j].time);
+        recent.prices.push(usd);
+        recent.readings.push(reading);
+      }
+    }
+  }
+  const context = { ...options, labels };
+  const { byModelEffort, observedQuestions } = comparison.finalize(context);
+  const summary = {
+    periods: {
+      ...recentPeriods(recent, provider, until),
+      '30d': {
+        ...month.finish(), quotaHierarchy: undefined, byModelEffort, observedQuestions, observedRequests: pricedList.length,
+        observedSessions: sessionIds.size, apiCost: aggregateCosts(pricedList, composition),
+      },
+    },
+    sessionModelComparison: session?.finalize(context).byModelEffort,
+  };
+  if (refreshCache) {
+    refreshCache.monthlyRuns = runs;
+    refreshCache.rollups = {
+      provider, sessionOnly: options.sessionOnly, count: requests.length, from: until, expires,
+      quota: quotaInputs(turnQuotaMap), recent, summary: structuredClone(summary),
+    };
+  }
+  return summary;
+}
+
 export function buildPeriodRollups(requests, options) {
-  const { history, until, provider, sessionTitles, resolveTurnRoot, desktopLean, sessionOnly } = options;
+  if (options.desktopLean) return desktopRollups(requests, options);
+  const { history, until, provider, sessionTitles, resolveTurnRoot, sessionOnly } = options;
   const context = {
     ...options,
     labels: modelEffortLabels(requests, history, resolveTurnRoot),
     pricedCache: options.pricedCache ?? new WeakMap(),
-    firstMsgCache: desktopLean ? null : new Map(),
+    firstMsgCache: new Map(),
   };
   const day = createPeriodState(until - 86_400_000, until, 'hour', options);
   const week = createPeriodState(until - 7 * 86_400_000, until, '7d', options);
   const month = createPeriodState(until - 30 * 86_400_000, until, '30d', options);
   // A chat's comparison includes its entire history, even beyond the rolling month.
-  const session = sessionOnly ? createComparisonState() : null;
+  const session = sessionOnly ? createEffortComparison() : null;
   for (const req of requests) {
     if (req.time > until || (!session && req.time <= month.since)) continue;
     const entry = enrichRequestForAnalytics(req, context);
     session?.addEnriched(entry);
     if (req.time <= month.since) continue;
-    const dayKey = desktopLean ? null : localDayKey(req.time);
+    const dayKey = localDayKey(req.time);
     ingestIntoPeriod(month, entry, dayKey, provider, sessionTitles);
     if (req.time > week.since) ingestIntoPeriod(week, entry, dayKey, provider, sessionTitles);
-    if (req.time > day.since) ingestIntoPeriod(day, entry, desktopLean ? null : localHourKey(req.time), provider, sessionTitles);
+    if (req.time > day.since) ingestIntoPeriod(day, entry, localHourKey(req.time), provider, sessionTitles);
   }
 
   return {
@@ -615,6 +820,6 @@ export function buildPeriodRollups(requests, options) {
       '7d': finalizePeriodState(week, context),
       '30d': finalizePeriodState(month, context),
     },
-    sessionModelComparison: session?.finalize(context, false).byModelEffort,
+    sessionModelComparison: session?.finalize(context).byModelEffort,
   };
 }

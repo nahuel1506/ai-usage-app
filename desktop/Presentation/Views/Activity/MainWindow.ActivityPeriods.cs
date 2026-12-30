@@ -56,12 +56,12 @@ public partial class MainWindow
 
     // A calendar grouping has no session quota window. Use the same turn ids as the list,
     // so opening it cannot pull in unrelated turns or invent a quota reset.
-    private ChatQuotaEntry AccountEntry(JsonElement week, int minutes, string session)
+    private static ChatQuotaEntry AccountEntry(JsonElement week, ChatPeriodSource source)
     {
-        var period = HierarchyRenderer.WindowSelection(week, minutes);
+        var period = HierarchyRenderer.WindowSelection(week, source.Minutes);
         if (!period.CalendarWeek) return new(period, default, default);
-        var chat = HierarchyRenderer.WeekProjects(week, SelectedProjectFilter()).SelectMany(p => p.Rows("chats"))
-            .FirstOrDefault(c => c.Text("session") == session);
+        var chat = HierarchyRenderer.WeekProjects(week, source.Project).SelectMany(p => p.Rows("chats"))
+            .FirstOrDefault(c => c.Text("session") == source.Session);
         var ids = chat.Rows("items").Select(t => t.Text("reference")).OfType<string>().ToHashSet(StringComparer.Ordinal);
         return new(period, default, chat, ids);
     }
@@ -113,6 +113,51 @@ public partial class MainWindow
         }
     }
 
+    // Keep one index for the active chat. Window IDs can recur in a new report, so
+    // identity includes both immutable JSON inputs, not just the session and dates.
+    private readonly record struct ChatPeriodSource(JsonElement History, JsonElement Account, string Session,
+        string? Project, string? Pool, int Minutes, bool HasWeekly, ProviderKind Provider, TimeZoneInfo Zone);
+
+    private sealed record ChatPeriodIndex(ChatPeriodSource Source, Dictionary<string, JsonElement> ByKey,
+        ChatQuotaEntry[] Chat, ChatQuotaEntry[] Account)
+    {
+        private readonly Dictionary<ChatQuotaEntry, ActivityPeriod> summaries = new(ReferenceEqualityComparer.Instance);
+
+        internal ActivityPeriod Period(ChatQuotaEntry entry, bool selected)
+        {
+            if (!selected && summaries.TryGetValue(entry, out var summary)) return summary;
+            var window = ByKey.GetValueOrDefault(entry.Selection.Key);
+            var detail = selected && entry.Window.ValueKind == JsonValueKind.Object
+                ? ActivityAllocationData.From(window, Source.Minutes == 10080, Source.Project, Source.Session, entry.Window) : null;
+            var period = entry.Period(Source.HasWeekly, window, detail);
+            if (!selected) summaries.Add(entry, period);
+            return period;
+        }
+    }
+
+    private ChatPeriodIndex? chatPeriodIndex;
+
+    private ChatPeriodIndex PeriodsForChat(ChatPeriodSource source)
+    {
+        if (chatPeriodIndex?.Source == source) return chatPeriodIndex;
+        var minutes = source.Minutes;
+        var weekly = minutes == 10080;
+        var account = source.Account.Rows("quotaHierarchy")
+            .Where(w => source.Pool is null || w.Text("pool") == source.Pool).ToArray();
+        var windows = HierarchyRenderer.OrderedWindows(account, weekly);
+        var byKey = windows.DistinctBy(w => HierarchyRenderer.WindowKey(w, minutes))
+            .ToDictionary(w => HierarchyRenderer.WindowKey(w, minutes), StringComparer.Ordinal);
+        var chat = ChatWindows(source.History, minutes, source.Pool).Select(w =>
+        {
+            var selection = HierarchyRenderer.WindowSelection(w, minutes);
+            if (byKey.TryGetValue(selection.Key, out var matching))
+                selection = selection with { IsCurrent = HierarchyRenderer.IsCurrent(matching) };
+            return new ChatQuotaEntry(selection, w, (weekly ? w : w.Get("short")).Get("questions"));
+        }).ToArray();
+        return chatPeriodIndex = new(source, byKey, chat,
+            windows.Select(w => AccountEntry(w, source)).ToArray());
+    }
+
     private JsonElement RenderSessionQuota(ProviderState state, QuotaAvailability quota, bool weekly, SessionOption session,
         out HashSet<string>? calendar)
     {
@@ -125,6 +170,7 @@ public partial class MainWindow
         UpdateActivityHeadings();
         if (!quota.Any)
         {
+            chatPeriodIndex = null;
             state.SelectedChatBlock = null;
             Show([], _ => { });
             ChatUi.SetHistory(false, false, "Sin lecturas de cuota para este grupo");
@@ -146,21 +192,11 @@ public partial class MainWindow
         }
         // Keep the account's recent intervals in place when moving from a list into a chat.
         // Only a matching session slice can contribute a percentage or a turn.
-        var account = Current.CurrentAnalytics.Get("periods").Get("30d").Rows("quotaHierarchy")
-            .Where(w => pool is null || w.Text("pool") == pool).ToArray();
-        var accountWindows = HierarchyRenderer.OrderedWindows(account, weekly);
-        var byKey = accountWindows.DistinctBy(w => HierarchyRenderer.WindowKey(w, minutes))
-            .ToDictionary(w => HierarchyRenderer.WindowKey(w, minutes), StringComparer.Ordinal);
-        var entries = ChatWindows(minutes)
-            .Select(w =>
-            {
-                var selection = HierarchyRenderer.WindowSelection(w, minutes);
-                if (byKey.TryGetValue(selection.Key, out var matching))
-                    selection = selection with { IsCurrent = HierarchyRenderer.IsCurrent(matching) };
-                return new ChatQuotaEntry(selection, w, (weekly ? w : w.Get("short")).Get("questions"));
-            })
-            .Concat(accountWindows.Select(w => AccountEntry(w, minutes, session.Reference))
-                .Where(e => !e.Selection.CalendarWeek || e.Selection.Key == source?.Key ||
+        var index = PeriodsForChat(new(state.CurrentInteractions.Get("sessionQuotaHistory"),
+            state.CurrentAnalytics.Get("periods").Get("30d"), session.Reference, SelectedProjectFilter(),
+            pool, minutes, quota.HasWeekly, state.Kind, TimeZoneInfo.Local));
+        var entries = index.Chat
+            .Concat(index.Account.Where(e => !e.Selection.CalendarWeek || e.Selection.Key == source?.Key ||
                 state.Kind == ProviderKind.ClaudeCode && e.HasActivity))
             .DistinctBy(entry => entry.Selection.Key, StringComparer.Ordinal)
             .ToList();
@@ -202,13 +238,7 @@ public partial class MainWindow
             return default;
         }
 
-        var periods = ordered.Select(entry =>
-        {
-            var window = byKey.GetValueOrDefault(entry.Selection.Key);
-            var detail = entry == selected && entry.Window.ValueKind == JsonValueKind.Object
-                ? ActivityAllocationData.From(window, weekly, SelectedProjectFilter(), session.Reference, entry.Window) : null;
-            return entry.Period(quota.HasWeekly, window, detail);
-        }).ToArray();
+        var periods = ordered.Select(entry => index.Period(entry, ReferenceEquals(entry, selected))).ToArray();
         Show(periods, Select);
         calendar = selected.CalendarIds;
         return selected.Window;

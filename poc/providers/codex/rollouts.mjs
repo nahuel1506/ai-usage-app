@@ -1,10 +1,12 @@
 import { createReadStream } from 'node:fs';
-import { createHmac } from 'node:crypto';
+import { createHmac, hash } from 'node:crypto';
 import { open, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { createZstdDecompress } from 'node:zlib';
 import { promptMessage } from '../../shared/prompt-text.mjs';
 import { windowsFromLog } from './app-server.mjs';
+import { scanRolloutBatch } from './rollout-batch.mjs';
 import { mapConcurrent } from '../../shared/async.mjs';
 import { QUOTA_HISTORY_MS, recentFileCount } from '../../shared/quota-recordings.mjs';
 import { projectPath, refreshProjectFolders, sessionProject } from '../../shared/projects.mjs';
@@ -18,24 +20,10 @@ const MAX_SESSION_LINE = 64 * 1024 * 1024;
 const STREAM_CHUNK_BYTES = 1024 * 1024;
 const FAST_SKIP_THRESHOLD = 512;
 const HEAD_SCAN_BYTES = 512;
-const HEAD_MARKERS = [
-  'token_usage_record',
-  'token_count',
-  'task_started',
-  'task_complete',
-  'turn_aborted',
-  'turn_context',
-  'session_meta',
-  'user_message',
-  '"function_call"',
-  '"custom_tool_call"',
-  '"web_search_call"',
-  '"mcp_call"',
-].map(s => Buffer.from(s, 'utf8'));
-const MARKER_MESSAGE = Buffer.from('"message"', 'utf8');
-const MARKER_ROLE_USER = Buffer.from('"user"', 'utf8');
-const MARKER_USER_KIND = Buffer.from('"user.', 'utf8');
-const MARKER_TOOL_OUTPUT = Buffer.from('_call_output"', 'utf8');
+// Only skip large records when the serialized envelope proves their kind.
+// Legacy orderings, missing discriminators and long prefixes go to JSON.parse.
+const EVENT_HEADER = /^\{\s*(?:"timestamp"\s*:\s*"[^"\\]*"\s*,\s*)?(?:"ordinal"\s*:\s*\d+\s*,\s*)?"type"\s*:\s*"(event_msg|response_item|compacted)"\s*,\s*"payload"\s*:\s*\{\s*(?:"type"\s*:\s*"([a-z_]+)")?/;
+const MESSAGE_ROLE = /^\s*,\s*(?:(?:"id"|"status")\s*:\s*(?:null|"[^"\\]*")\s*,\s*){0,2}"role"\s*:\s*"([a-z]+)"/;
 
 const usageKeys = [
   'input_tokens', 'cached_input_tokens', 'cache_write_input_tokens',
@@ -46,10 +34,12 @@ const END_EVENT_TYPES = new Set(['task_complete', 'turn_aborted']);
 const VALID_EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent', 'none']);
 
 function usageFields(usage) {
-  return Object.fromEntries(usageKeys.flatMap(field => {
+  const fields = {};
+  for (const field of usageKeys) {
     const value = usage[field];
-    return Number.isSafeInteger(value) && value >= 0 ? [[field, value]] : [];
-  }));
+    if (Number.isSafeInteger(value) && value >= 0) fields[field] = value;
+  }
+  return fields;
 }
 
 // Older rollouts only carry token_count. Its last value can be a replay,
@@ -101,26 +91,36 @@ function modelIdentifier(value) {
 
 function bufferMightBeRelevant(buf, waitingForSkills) {
   if (buf.length <= FAST_SKIP_THRESHOLD || buf[0] !== 123) return true;
-  const head = buf.subarray(0, HEAD_SCAN_BYTES);
-  if (waitingForSkills && head.includes(MARKER_TOOL_OUTPUT)) return true;
-  for (let i = 0; i < HEAD_MARKERS.length; i++) {
-    if (head.includes(HEAD_MARKERS[i])) return true;
+  const head = buf.toString('latin1', 0, HEAD_SCAN_BYTES);
+  const event = EVENT_HEADER.exec(head);
+  if (!event) return true;
+  // A compaction embeds copies of earlier turns, never a new call or reading.
+  if (event[1] === 'compacted') return false;
+  const kind = event[2];
+  if (!kind) return true;
+  if (event[1] === 'event_msg') {
+    return kind === 'token_count' || kind === 'task_started' || END_EVENT_TYPES.has(kind) || kind === 'user_message';
   }
-  if (head.includes(MARKER_MESSAGE) && (head.includes(MARKER_ROLE_USER) || buf.includes(MARKER_USER_KIND))) {
-    return true;
+  if (kind === 'message') {
+    const role = MESSAGE_ROLE.exec(head.slice(event[0].length))?.[1];
+    return !role || role === 'user';
   }
-  return false;
+  if (kind === 'function_call_output' || kind === 'custom_tool_call_output') return waitingForSkills;
+  // Unknown events can carry injected skills under a late role field.
+  return kind !== 'reasoning';
 }
 
 function parseLine(line) {
-  try { return JSON.parse(line.replace(/^\uFEFF/, '')); } catch { return null; }
+  try { return JSON.parse(line.charCodeAt(0) === 0xfeff ? line.slice(1) : line); } catch { return null; }
 }
 
-function plainRange(buffer, completeEnd) {
-  const text = buffer.toString('utf8');
-  const lines = text.split('\n');
-  if (!completeEnd || lines.at(-1) === '') lines.pop();
-  return lines;
+function* headerLines(buffer, completeEnd) {
+  let start = 0;
+  for (let end = buffer.indexOf(10); end !== -1; end = buffer.indexOf(10, start)) {
+    yield buffer.toString('utf8', start, end);
+    start = end + 1;
+  }
+  if (completeEnd && start < buffer.length) yield buffer.toString('utf8', start);
 }
 
 async function readPart(file, bytes, start) {
@@ -135,7 +135,16 @@ async function readPart(file, bytes, start) {
 }
 
 function sessionMetadata(head) {
-  return head.map(parseLine).find(event => event?.type === 'session_meta')?.payload;
+  for (const line of head) {
+    const event = parseLine(line);
+    if (event?.type !== 'session_meta') continue;
+    // Keep identifiers and ownership only. Instructions and the remaining
+    // header lines can be large and may contain private prompt text.
+    const { id, session_id, creator_account_id, cwd, timestamp, source, parent_thread_id,
+      subagent_history_start_ordinal, agent_nickname } = event.payload ?? {};
+    return { id, session_id, creator_account_id, cwd, timestamp, source, parent_thread_id,
+      subagent_history_start_ordinal, agent_nickname };
+  }
 }
 
 function sessionReference(salt, thread) {
@@ -220,21 +229,22 @@ function injectedSkills(payload, kinds) {
   return names;
 }
 
-function createRolloutReader(head, accountId, salt, includePreviews, verifiedThreads = null, preParsedMeta = undefined) {
-  const meta = preParsedMeta !== undefined ? preParsedMeta : sessionMetadata(head);
+function sessionScope(meta, accountId, verifiedThreads) {
   const owner = meta?.creator_account_id;
+  if (owner) return !accountId ? 'unverified' : owner === accountId ? 'same' : 'different';
+  const thread = meta?.id ?? meta?.session_id;
+  const parentThread = parentThreadOf(meta);
+  return accountId && ((thread && verifiedThreads?.has(thread)) || (parentThread && verifiedThreads?.has(parentThread)))
+    ? 'same' : 'unverified';
+}
+
+function createRolloutReader(meta, scope, salt, includePreviews, scopedSnapshots = false) {
   const thread = meta?.id ?? meta?.session_id;
   const parentThread = parentThreadOf(meta);
   const isSubagent = isSubagentMeta(meta);
   const spawn = meta?.source?.subagent?.thread_spawn;
   const nickname = spawn?.agent_nickname ?? meta?.agent_nickname;
   const agentName = typeof nickname === 'string' ? nickname.trim().slice(0, 80) : undefined;
-  const verifiedByCatalog = Boolean(
-    accountId && verifiedThreads && ((thread && verifiedThreads.has(thread)) || (parentThread && verifiedThreads.has(parentThread))),
-  );
-  const scope = owner
-    ? (!accountId ? 'unverified' : owner === accountId ? 'same' : 'different')
-    : verifiedByCatalog ? 'same' : 'unverified';
   const turns = new Map();
   const requests = new Map();
   const counters = new Map();
@@ -242,6 +252,17 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
   let counterSegment = 0;
   const snapshots = [];
   const reference = id => createHmac('sha256', salt).update(id).digest('hex').slice(0, 16);
+  // A turn usually spans many consecutive tools and requests. Only retain the
+  // last pair, not every transcript identifier.
+  let lastThread, lastTurn, lastTurnRef, lastRoot, lastRootRef;
+  function turnReference(threadId, turnId) {
+    if (threadId !== lastThread || turnId !== lastTurn) {
+      lastThread = threadId;
+      lastTurn = turnId;
+      lastTurnRef = reference(threadId + '/' + turnId);
+    }
+    return lastTurnRef;
+  }
   const sessionRefCache = new Map();
   const cachedSessionRef = id => {
     if (typeof id !== 'string') return null;
@@ -252,6 +273,10 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
     }
     return ref;
   };
+  let revision = 0;
+  // Only the live reader publishes multiple snapshots. Historical workers
+  // and single-file summaries never need a copy of the changed turns.
+  let changed;
   let malformed = 0;
   let omittedRequests = 0;
   let activeTurnId = null;
@@ -264,14 +289,23 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
   // JSONL records, including metadata and large items skipped by the fast path.
   let inherited = isSubagent && Number.isSafeInteger(meta?.subagent_history_start_ordinal)
     ? meta.subagent_history_start_ordinal : 0;
-  function add(input) {
+  function add(input, preceding) {
     if (inherited > 0) { inherited--; return; }
-    if (!input || (Buffer.isBuffer(input) && !bufferMightBeRelevant(input, pendingSkills.size > 0))) return;
+    if (!input) return;
+    // Decide from the first chunk before joining multi-megabyte history
+    // copies. A short or ambiguous prefix still takes the full parser.
+    if (Buffer.isBuffer(input)) {
+      const head = preceding?.[0] ?? input;
+      if ((input.at(-1) === 125 || input.at(-1) === 13 && input.at(-2) === 125)
+          && !bufferMightBeRelevant(head, pendingSkills.size > 0)) return;
+      if (preceding?.length) input = Buffer.concat([...preceding, input]);
+    }
     const line = typeof input === 'string' ? input : input.toString('utf8');
     if (!line.trim()) return;
     const event = parseLine(line);
     if (!event) {
       malformed++;
+      revision++;
       return;
     }
     const payload = event.payload;
@@ -283,6 +317,8 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
       pendingSkills.delete(payload.call_id);
       for (const name of confirmedSkillReads(payload, candidate.names)) {
         const origin = candidate.requested?.has(name) ? 'manual' : candidate.requested ? 'agent' : 'unknown';
+        revision++;
+        changed?.add(candidate.turn);
         addSkill(candidate.turn, { name, time: candidate.time, origin, evidence: 'read' });
       }
       return;
@@ -291,7 +327,9 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
     if (event.type === 'event_msg' && payload.type === 'token_count') {
       for (const quota of payload.rate_limits ? windowsFromLog(payload.rate_limits) : []) {
         if (!quota.pool) continue;
-        snapshots.push({ ...quota, time, source: 'rollout', plan: payload.rate_limits.plan_type ?? null });
+        const sample = { ...quota, time, source: 'rollout', plan: payload.rate_limits.plan_type ?? null };
+        if (scopedSnapshots) sample.scope = scope;
+        snapshots.push(sample);
       }
       const total = payload.info?.total_token_usage;
       if (!total) return;
@@ -300,11 +338,13 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
       if (total.total_tokens < before?.total_tokens) counterSegment++;
       if (!thread || !activeTurnId || (payload.turn_id && payload.turn_id !== activeTurnId)
           || (payload.thread_id && payload.thread_id !== thread)) return;
-      const key = reference(thread + '/' + activeTurnId);
+      const key = turnReference(thread, activeTurnId);
       const turn = turns.get(key);
       if (!turn || counters.get(key) === null) return;
       const usage = counterIncrement(before, total, payload.info.last_token_usage);
       if (!usage) return;
+      revision++;
+      changed?.add(turn);
       const context = modelContext.get(turn);
       const id = reference('counter/' + key + '/' + counterSegment + '/' + total.total_tokens);
       addRequest(requests, counters, id, {
@@ -337,6 +377,7 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
       && Array.isArray(chat?.content_item_kinds) ? injectedSkills(payload, chat.content_item_kinds) : [];
     if (!isToolCall && !isRequest && !isStart && !isEnd && !isContext && !isUser && !injected.length) return;
 
+    revision++;
     if (isStart && typeof payload.turn_id === 'string') {
       activeTurnId = payload.turn_id;
       startedExplicitly = true;
@@ -353,7 +394,7 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
     if (typeof turnId !== 'string' || typeof threadId !== 'string') {
       if (isRequest) {
         omittedRequests++;
-        if (activeTurnId && threadId === thread) preferNative(requests, counters, reference(thread + '/' + activeTurnId));
+        if (activeTurnId && threadId === thread) preferNative(requests, counters, turnReference(thread, activeTurnId));
       }
       return;
     }
@@ -362,7 +403,7 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
       startedExplicitly = false;
     }
 
-    const key = reference(threadId + '/' + turnId);
+    const key = turnReference(threadId, turnId);
     const effectiveSession = cachedSessionRef(parentThread ?? threadId);
     const turn = turns.get(key) ?? {
       key, session: effectiveSession, scope, started: null, ended: null, first: Infinity, last: -Infinity,
@@ -376,7 +417,11 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
     const attribution = payload.turn_attribution;
     const rawRoot = payload.root_turn_id ?? attribution?.root_turn_id;
     if (typeof rawRoot === 'string' && rawRoot.length > 0) {
-      const root = reference('root/' + rawRoot);
+      if (rawRoot !== lastRoot) {
+        lastRoot = rawRoot;
+        lastRootRef = reference('root/' + rawRoot);
+      }
+      const root = lastRootRef;
       if (turn.family && turn.family !== root) turn.familyConflict = true;
       turn.family = root;
       if (rawRoot !== turnId) turn.child = true;
@@ -443,6 +488,7 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
       turn.models = addLabels(turn.models, [model]);
       turn.efforts = addLabels(turn.efforts, [effort]);
     }
+    changed?.add(turn);
     turns.set(key, turn);
 
     if (!isRequest) return;
@@ -468,6 +514,13 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
   }
   return {
     add,
+    get revision() { return revision; },
+    publishTurns(previous) {
+      const next = new Map(previous);
+      for (const turn of changed ?? turns.values()) next.set(turn.key, copyTurn(turn));
+      changed = new Set();
+      return next;
+    },
     result: () => ({
       scope, turns, requests, snapshots, malformed, omittedRequests,
     }),
@@ -475,23 +528,45 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
 }
 
 export function summarizeRollout(head, lines, accountId, salt, includePreviews = false, verifiedThreads = null) {
-  const reader = createRolloutReader(head, accountId, salt, includePreviews, verifiedThreads);
+  const meta = sessionMetadata(head);
+  const reader = createRolloutReader(meta, sessionScope(meta, accountId, verifiedThreads), salt, includePreviews);
   for (const line of lines) reader.add(line);
   return reader.result();
 }
 
+// At most one unfinished line survives a yield. Once a newline has been
+// processed in the current block, all older buffers are safe to refill.
+async function* plainChunks(path, size, start, chunkSize) {
+  const file = await open(path, 'r');
+  let previous, spare;
+  try {
+    while (start < size) {
+      const length = Math.min(chunkSize, size - start);
+      const buffer = spare ?? Buffer.allocUnsafeSlow(length);
+      const { bytesRead } = await file.read(buffer, 0, length, start);
+      if (!bytesRead) break;
+      start += bytesRead;
+      const chunk = buffer.subarray(0, bytesRead);
+      yield chunk;
+      spare = chunk.includes(10) ? previous : undefined;
+      previous = buffer;
+    }
+  } finally {
+    await file.close();
+  }
+}
+
 // On Node 24 a Zstandard decoder can stop at a frame boundary inside a
 // chunk. Resume at the bytes actually consumed, not at the read-ahead offset.
-async function* sessionChunks(path, size, cursor = 0) {
-  const compressed = path.endsWith('.zst');
-  let start = compressed ? 0 : cursor;
+async function* sessionChunks(path, size, cursor = 0, chunkSize = STREAM_CHUNK_BYTES) {
+  if (!path.endsWith('.zst')) {
+    yield* plainChunks(path, size, cursor, chunkSize);
+    return;
+  }
+  let start = 0;
   while (start < size) {
-    const source = createReadStream(path, { start, end: size - 1, highWaterMark: STREAM_CHUNK_BYTES });
-    if (!compressed) {
-      yield* source;
-      return;
-    }
-    const decoder = createZstdDecompress({ chunkSize: STREAM_CHUNK_BYTES });
+    const source = createReadStream(path, { start, end: size - 1, highWaterMark: chunkSize });
+    const decoder = createZstdDecompress({ chunkSize });
     source.once('error', error => decoder.destroy(error));
     try {
       yield* source.pipe(decoder);
@@ -508,13 +583,26 @@ async function appendSession(state, path, size) {
   let parts = [];
   let length = 0;
   let cursor = state.cursor;
+  let offset = cursor;
+  const compressed = path.endsWith('.zst');
   for await (const chunk of sessionChunks(path, size, cursor)) {
+    if (!compressed) {
+      if (!offset) {
+        state.prefixBytes = Math.min(chunk.length, HEADER_BYTES);
+        state.prefix = hash('sha256', chunk.subarray(0, state.prefixBytes));
+      }
+      offset += chunk.length;
+      if (offset === size) {
+        state.tailBytes = Math.min(chunk.length, 4096);
+        state.tail = hash('sha256', chunk.subarray(-state.tailBytes));
+      }
+    }
     let start = 0;
     for (let end = chunk.indexOf(10, start); end !== -1; end = chunk.indexOf(10, start)) {
       const piece = chunk.subarray(start, end);
       const totalLen = length + piece.length;
       if (totalLen <= MAX_SESSION_LINE) {
-        state.reader.add(parts.length ? Buffer.concat([...parts, piece]) : piece);
+        state.reader.add(piece, parts);
       } else {
         state.reader.add(null);
         state.skippedLines++;
@@ -532,36 +620,86 @@ async function appendSession(state, path, size) {
       else parts = [];
     }
   }
-  if (path.endsWith('.zst') && length) {
-    if (length <= MAX_SESSION_LINE) state.reader.add(Buffer.concat(parts));
+  if (!compressed && offset !== size) throw new Error('La sesión cambió durante la lectura.');
+  if (compressed && length) {
+    if (length <= MAX_SESSION_LINE) state.reader.add(parts.pop(), parts);
     else state.skippedLines++;
   }
 }
 
-async function readSelectedRollout(entry, accountId, salt, includePreviews, cache, verifiedThreads = null) {
-  const info = await stat(entry.path);
-  const compressed = entry.path.endsWith('.zst');
-  const verified = Boolean(accountId && verifiedThreads && entry.thread && verifiedThreads.has(entry.thread));
-  let state = cache.get(entry.path);
-  if (!state || state.accountId !== accountId || state.includePreviews !== includePreviews
-      || state.verified !== verified
-      || state.ino !== info.ino || (!compressed && info.size < state.cursor)
-      || (compressed && (state.mtime !== info.mtimeMs || state.size !== info.size))) {
+function sameFileVersion(a, b) {
+  return a && a.ino === b.ino && a.birth === b.birth && a.mtime === b.mtime && a.ctime === b.ctime && a.size === b.size;
+}
+
+// A file can be truncated and regrown between samples without changing its
+// inode. Validate both boundaries, keeping digests instead of raw messages.
+async function canResume(state, file) {
+  if (!state.tail || file.size <= state.size || file.ino !== state.ino || file.birth !== state.birth) return false;
+  const handle = await open(file.absolute, 'r');
+  try {
+    const prefix = await readPart(handle, state.prefixBytes, 0);
+    if (hash('sha256', prefix) !== state.prefix) return false;
+    if (state.prefixBytes === state.size) return true;
+    const tail = await readPart(handle, state.tailBytes, state.size - state.tailBytes);
+    return hash('sha256', tail) === state.tail;
+  } finally {
+    await handle.close();
+  }
+}
+
+export async function readHistoricalRollout({ file, scope, includePreviews }) {
+  const reader = createRolloutReader(file.meta, scope, file.salt, includePreviews, true);
+  const state = { reader, cursor: 0, skippedLines: 0 };
+  await appendSession(state, file.absolute, file.size);
+  const result = reader.result();
+  for (const turn of result.turns.values()) turn.messages ??= undefined;
+  return { ...result, skippedLines: state.skippedLines };
+}
+
+async function scanSession(file, accountId, salt, includePreviews, cache, verifiedThreads, readArchive) {
+  const { absolute, meta, size } = file;
+  const scope = sessionScope(meta, accountId, verifiedThreads);
+  let state = cache?.get(absolute);
+  if (state && state.accountId === accountId && state.includePreviews === includePreviews
+      && state.result.scope === scope && state.salt.equals(salt)) {
+    if (sameFileVersion(state, file)) return state.result;
+    if (!isDeepStrictEqual(meta, state.meta) || !await canResume(state, file)) state = undefined;
+  } else state = undefined;
+
+  if (!state && readArchive) {
+    const result = await readArchive({ file, scope, includePreviews });
+    if (result) {
+      cache?.set(absolute, { ...file, result, accountId, includePreviews });
+      return result;
+    }
+  }
+
+  if (!state) {
     state = {
-      cursor: 0, skippedLines: 0, accountId, includePreviews, verified, ino: info.ino, mtime: -1, size: 0,
-      reader: createRolloutReader(entry.head, accountId, salt, includePreviews, verifiedThreads),
+      cursor: 0, skippedLines: 0, accountId, salt, includePreviews,
+      reader: createRolloutReader(meta, scope, salt, includePreviews, true),
     };
-    cache.set(entry.path, state);
   }
-  const needsRead = compressed
-    ? (state.mtime !== info.mtimeMs || state.size !== info.size)
-    : (state.mtime !== info.mtimeMs || state.cursor !== info.size);
-  if (needsRead) {
-    await appendSession(state, entry.path, info.size);
-    state.mtime = info.mtimeMs;
-    state.size = info.size;
+  try {
+    await appendSession(state, absolute, size);
+  } catch (error) {
+    // A partially consumed stream has already advanced its private reader.
+    cache?.delete(absolute);
+    throw error;
   }
-  return { ...state.reader.result(), skippedLines: state.skippedLines };
+  Object.assign(state, file);
+  const raw = state.reader.result();
+  let turns = state.result?.turns;
+  if (state.revision !== state.reader.revision) {
+    state.revision = state.reader.revision;
+    turns = state.reader.publishTurns(turns);
+  } else if (state.skippedLines === state.result.skippedLines && state.snapshotCount === raw.snapshots.length) {
+    return state.result;
+  }
+  state.snapshotCount = raw.snapshots.length;
+  state.result = { ...raw, turns, skippedLines: state.skippedLines };
+  cache?.set(absolute, state);
+  return state.result;
 }
 
 function mtimeIso(mtime) {
@@ -572,23 +710,114 @@ async function readSessionHeader(path, size) {
   if (!path.endsWith('.zst')) {
     const file = await open(path, 'r');
     try {
-      const { size } = await file.stat();
-      return plainRange(await readPart(file, Math.min(HEADER_BYTES, size), 0), size < HEADER_BYTES);
+      return headerLines(await readPart(file, Math.min(HEADER_BYTES, size), 0), size < HEADER_BYTES);
     } finally {
       await file.close();
     }
   }
   const parts = [];
   let bytes = 0;
-  for await (const part of sessionChunks(path, size)) {
+  for await (const part of sessionChunks(path, size, 0, HEADER_BYTES)) {
     parts.push(part.subarray(0, HEADER_BYTES - bytes));
     bytes += parts.at(-1).length;
     if (bytes >= HEADER_BYTES) break;
   }
-  return plainRange(Buffer.concat(parts), bytes < HEADER_BYTES);
+  return headerLines(Buffer.concat(parts), bytes < HEADER_BYTES);
+}
+
+// Keep previous frames immutable even as the reader continues an open turn.
+function copyTurn(turn) {
+  const copy = { ...turn, messages: turn.messages && new Map(turn.messages) };
+  if (turn.tools) copy.tools = new Map(turn.tools);
+  return copy;
+}
+
+// The caller passes a new workspace wrapper on every sample. Cache only the
+// usage index by the underlying file cache, never the catalog or coverage.
+const usageByCache = new WeakMap();
+
+function mergeUsage(results, cache, accountId, salt, includePreviews) {
+  const previous = cache && usageByCache.get(cache);
+  if (previous && previous.accountId === accountId && previous.salt.equals(salt)
+      && previous.includePreviews === includePreviews && previous.results.length === results.length) {
+    if (results.every((r, i) => previous.results[i] === r)) return previous;
+    if (results.every((r, i) => previous.results[i].turns === r.turns)) {
+      const snapshots = [];
+      for (const result of results) for (const sample of result.snapshots) snapshots.push(sample);
+      const usage = { ...previous, results, snapshots };
+      usageByCache.set(cache, usage);
+      return usage;
+    }
+  }
+  const turns = new Map();
+  const requests = new Map();
+  const snapshots = [];
+  const merged = new Set();
+  let requestCount = 0;
+  for (const result of results) {
+    for (const [key, turn] of result.turns) {
+      let prior = turns.get(key);
+      if (!prior) {
+        turns.set(key, turn);
+        continue;
+      }
+      if (!merged.has(key)) {
+        prior = copyTurn(prior);
+        merged.add(key);
+        turns.set(key, prior);
+      }
+      prior.first = Math.min(prior.first, turn.first);
+      prior.last = Math.max(prior.last, turn.last);
+      prior.started = Math.min(prior.started ?? Infinity, turn.started ?? Infinity);
+      if (prior.started === Infinity) prior.started = null;
+      if (turn.ended !== null && (prior.ended === null || turn.ended >= prior.ended)) {
+        prior.ended = turn.ended;
+        prior.outcome = turn.outcome;
+        prior.durationMs = turn.durationMs ?? prior.durationMs;
+      }
+      if (prior.family && turn.family && prior.family !== turn.family) prior.familyConflict = true;
+      prior.family ??= turn.family;
+      prior.familyConflict ||= turn.familyConflict;
+      prior.child ||= turn.child;
+      prior.agentReference ??= turn.agentReference;
+      prior.agentName ??= turn.agentName;
+      prior.composer ||= turn.composer;
+      if (turn.skills) prior.skills = mergeSkills(prior.skills, turn.skills);
+      if (turn.tools) {
+        prior.tools ??= new Map();
+        for (const [key, tool] of turn.tools) if (!prior.tools.has(key)) prior.tools.set(key, tool);
+      }
+      if (turn.messages) {
+        prior.messages ??= new Map();
+        for (const [msgKey, message] of turn.messages)
+          if (!prior.messages.has(msgKey) || message.preview) prior.messages.set(msgKey, message);
+      }
+      prior.models = addLabels(prior.models, turn.models);
+      prior.efforts = addLabels(prior.efforts, turn.efforts);
+      if (turn.scope === 'same') prior.scope = 'same';
+    }
+    // Each reader already reconciled its native responses and legacy counters.
+    // Only re-run that reconciliation across files if their IDs actually overlap.
+    if (!merged.size) {
+      for (const [key, record] of result.requests) requests.set(key, record);
+      requestCount += result.requests.size;
+    }
+    for (const row of result.snapshots) snapshots.push(row);
+  }
+  if (merged.size || requests.size !== requestCount) {
+    requests.clear();
+    const counters = new Map();
+    for (const result of results) {
+      for (const [key, record] of result.requests) addRequest(requests, counters, key, record);
+    }
+  }
+  const usage = { results, turns, requests, snapshots, accountId, salt, includePreviews };
+  if (cache) usageByCache.set(cache, usage);
+  return usage;
 }
 
 export async function recentHistory(home, accountId, salt, includePreviews = false, workspace) {
+  salt = Buffer.from(salt);
   const files = [];
   let unavailableRoots = 0;
   let skipped = 0;
@@ -609,7 +838,7 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
   const statResults = await mapConcurrent(candidatePaths, STAT_CONCURRENCY, async absolute => {
     try {
       const info = await stat(absolute);
-      return { absolute, mtime: info.mtimeMs, size: info.size, ino: info.ino };
+      return { absolute, mtime: info.mtimeMs, ctime: info.ctimeMs, birth: info.birthtimeMs, size: info.size, ino: info.ino };
     } catch {
       skipped++;
       return null;
@@ -618,10 +847,7 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
   for (const item of statResults) if (item) files.push(item);
 
   files.sort((a, b) => b.mtime - a.mtime);
-  const turns = new Map();
-  const requests = new Map();
-  const counters = new Map();
-  const snapshots = [];
+  const relevant = [];
   const coverage = {
     discoveredFiles: files.length, scannedFiles: 0, truncatedFiles: 0, skippedFiles: skipped,
     unavailableRoots, sameAccountFiles: 0, unverifiedFiles: 0, otherAccountFiles: 0,
@@ -630,18 +856,17 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
   const collected = [];
   const sessionFiles = new Map();
   const verifiedThreads = workspace?.projectIndex?.threads ?? null;
-  function register(absolute, mtime, head, partial, preParsedMeta) {
-    const meta = preParsedMeta !== undefined ? preParsedMeta : sessionMetadata(head);
+  function register(file, partial) {
+    const { absolute, mtime, meta, reference } = file;
     if (isSubagentMeta(meta)) return;
     const thread = meta?.id ?? meta?.session_id;
-    const reference = sessionReference(salt, thread);
     const owner = meta?.creator_account_id;
     const owned = owner
       ? Boolean(accountId && owner === accountId)
       : Boolean(accountId && thread && verifiedThreads?.has(thread));
     if (reference && owned) {
       sessionFiles.set(absolute, {
-        path: absolute, head, meta, thread, cwd: meta.cwd, reference, mtime,
+        path: absolute, file, thread, cwd: meta.cwd, reference, mtime,
         startedAt: meta.timestamp, partial,
       });
     }
@@ -661,62 +886,29 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
 
   async function cachedHeader(file) {
     const cached = headerCache?.get(file.absolute);
-    if (cached && cached.mtime === file.mtime && cached.size === file.size && cached.ino === file.ino) {
-      return cached;
-    }
-    const head = await readSessionHeader(file.absolute, file.size);
-    const meta = sessionMetadata(head);
-    const entry = { mtime: file.mtime, size: file.size, ino: file.ino, head, meta };
+    const reuse = sameFileVersion(cached, file);
+    if (reuse && cached.salt.equals(salt)) return cached;
+    const meta = reuse ? cached.meta : sessionMetadata(await readSessionHeader(file.absolute, file.size));
+    const reference = sessionReference(salt, meta?.id ?? meta?.session_id);
+    const entry = { ...file, meta, reference, salt };
     headerCache?.set(file.absolute, entry);
     return entry;
   }
 
   const skippedInLoop = new Set();
   const count = recentFileCount(files, INITIAL_FILES, recentCutoff,
-    recentCache && (file => recentCache.has(file.absolute) ? null : file.size));
+    recentCache && (file => recentCache.has(file.absolute) ? null : file.size), workspace?.allRecent);
   const topSlice = files.slice(0, count).map((file, fileIndex) => ({ file, fileIndex }));
-  const scannedTop = await mapConcurrent(topSlice, 8, async ({ file, fileIndex }) => {
-    const { absolute, mtime, size, ino } = file;
-    const compressed = absolute.endsWith('.zst');
+  const scannedTop = await scanRolloutBatch(topSlice, recentCache, recentCutoff, async ({ file, fileIndex }, readArchive) => {
+    const { absolute, mtime } = file;
     try {
+      const header = await cachedHeader(file);
       if (fileIndex >= ALWAYS_SCAN_COUNT && mtime < recentCutoff && workspace) {
-        const hdr = await cachedHeader(file);
-        return { kind: 'header', absolute, mtime, head: hdr.head, meta: hdr.meta };
+        return { kind: 'header', header };
       }
-      const { head, meta: headMeta } = await cachedHeader(file);
-      const headThread = headMeta?.id ?? headMeta?.session_id;
-      const headParent = parentThreadOf(headMeta);
-      const verified = Boolean(accountId && verifiedThreads && (
-        (headThread && verifiedThreads.has(headThread)) || (headParent && verifiedThreads.has(headParent))
-      ));
-
-      let state = recentCache?.get(absolute);
-      const needsReset = !state || state.accountId !== accountId || state.includePreviews !== includePreviews
-        || state.verified !== verified
-        || state.ino !== ino || (!compressed && size < state.cursor)
-        || (compressed && (state.mtime !== mtime || state.size !== size));
-
-      if (needsReset) {
-        state = {
-          cursor: 0, skippedLines: 0, accountId, includePreviews, verified, ino, mtime: -1, size: 0, head, headMeta,
-          reader: createRolloutReader(head, accountId, salt, includePreviews, verifiedThreads, headMeta),
-        };
-        recentCache?.set(absolute, state);
-      }
-
-      const needsRead = compressed
-        ? (state.mtime !== mtime || state.size !== size)
-        : (state.mtime !== mtime || state.cursor !== size);
-
-      if (needsRead) {
-        await appendSession(state, absolute, size);
-        state.mtime = mtime;
-        state.size = size;
-      }
-
-      const result = state.reader.result();
-      const truncated = Boolean(state.skippedLines);
-      return { kind: 'scanned', absolute, mtime, result, truncated, head: state.head, headMeta: state.headMeta };
+      const archive = header.reference === workspace?.selected ? undefined : readArchive;
+      const result = await scanSession(header, accountId, salt, includePreviews, recentCache, verifiedThreads, archive);
+      return { kind: 'scanned', absolute, result, truncated: Boolean(result.skippedLines), header };
     } catch {
       return { kind: 'error', absolute };
     }
@@ -724,10 +916,10 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
 
   for (const item of scannedTop) {
     if (item.kind === 'header') {
-      if (item.head) register(item.absolute, item.mtime, item.head, true, item.meta);
+      register(item.header, true);
     } else if (item.kind === 'scanned') {
       collected.push({ path: item.absolute, result: item.result, truncated: item.truncated, full: true });
-      if (workspace && item.result.scope === 'same') register(item.absolute, item.mtime, item.head, item.truncated, item.headMeta);
+      if (workspace && item.result.scope === 'same') register(item.header, item.truncated);
     } else {
       coverage.skippedFiles++;
       skippedInLoop.add(item.absolute);
@@ -740,14 +932,13 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
     // Index these session headers only. Opening a session streams its body on demand.
     const beyondHeaders = await mapConcurrent(beyondSample, 8, async file => {
       try {
-        const hdr = await cachedHeader(file);
-        return { file, hdr };
+        return await cachedHeader(file);
       } catch {
         return null; /* The indexed file may have moved while Codex was writing. */
       }
     });
     for (const entry of beyondHeaders) {
-      if (entry) register(entry.file.absolute, entry.file.mtime, entry.hdr.head, true, entry.hdr.meta);
+      if (entry) register(entry, true);
     }
   }
 
@@ -779,7 +970,7 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
           continue;
         }
         try {
-          const full = await readSelectedRollout(entry, accountId, salt, includePreviews, workspace.cache, verifiedThreads);
+          const full = await scanSession(entry.file, accountId, salt, includePreviews, workspace.cache, verifiedThreads);
           partial ||= Boolean(full.skippedLines || full.malformed);
           const item = { path: entry.path, result: full, truncated: Boolean(full.skippedLines), full: true };
           if (existingIndex === -1) {
@@ -820,45 +1011,9 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
     }
     coverage.malformedLines += result.malformed;
     coverage.requestsWithoutIdentity += result.omittedRequests;
-    for (const [key, turn] of result.turns) {
-      const prior = turns.get(key);
-      if (!prior) {
-        turns.set(key, { ...turn, messages: turn.messages && new Map(turn.messages) });
-        continue;
-      }
-      prior.first = Math.min(prior.first, turn.first);
-      prior.last = Math.max(prior.last, turn.last);
-      prior.started = Math.min(prior.started ?? Infinity, turn.started ?? Infinity);
-      if (prior.started === Infinity) prior.started = null;
-      if (turn.ended !== null && (prior.ended === null || turn.ended >= prior.ended)) {
-        prior.ended = turn.ended;
-        prior.outcome = turn.outcome;
-        prior.durationMs = turn.durationMs ?? prior.durationMs;
-      }
-      if (prior.family && turn.family && prior.family !== turn.family) prior.familyConflict = true;
-      prior.family ??= turn.family;
-      prior.familyConflict ||= turn.familyConflict;
-      prior.child ||= turn.child;
-      prior.agentReference ??= turn.agentReference;
-      prior.agentName ??= turn.agentName;
-      prior.composer ||= turn.composer;
-      if (turn.skills) prior.skills = mergeSkills(prior.skills, turn.skills);
-      if (turn.tools) {
-        prior.tools ??= new Map();
-        for (const [key, tool] of turn.tools) if (!prior.tools.has(key)) prior.tools.set(key, tool);
-      }
-      if (turn.messages) {
-        prior.messages ??= new Map();
-        for (const [msgKey, message] of turn.messages)
-          if (!prior.messages.has(msgKey) || message.preview) prior.messages.set(msgKey, message);
-      }
-      prior.models = addLabels(prior.models, turn.models);
-      prior.efforts = addLabels(prior.efforts, turn.efforts);
-      if (turn.scope === 'same') prior.scope = 'same';
-    }
-    for (const [key, record] of result.requests) addRequest(requests, counters, key, record);
-    snapshots.push(...result.snapshots.map(row => ({ ...row, scope: result.scope })));
+    relevant.push(result);
   }
+  const { turns, requests, snapshots } = mergeUsage(relevant, recentCache, accountId, salt, includePreviews);
   return refreshProjectFolders({
     coverage, turns, requests, snapshots, sessionCatalog, selectedSession,
     projects: workspace?.projectIndex?.projectList ?? null,

@@ -66,6 +66,25 @@ El desglose y el ranking identifican cada ventana con el reinicio normalizado y 
 
 El detalle muestra por separado llamadas al modelo, agentes vinculados y eventos de herramientas disponibles. Los eventos de herramientas carecen de una lectura individual de cuota. Si en Antigravity intervienen grupos independientes, se muestra la baja observada por agente solo cuando sus llamadas son las únicas vinculadas al mensaje en ese grupo y la lectura es completa y sin otra actividad local compatible. Los grupos compartidos quedan al nivel del mensaje.\n\nEn un ejemplo sintético, un pool desciende 3 puntos entre dos snapshots con dos turnos abiertos. La UI mostraría un solo descenso y los dos candidatos, además de la precisión del snapshot. Un cambio simultáneo en la ventana semanal se presenta en su propia serie.
 
+Una lectura local aislada de Codex también puede quedar atrasada varios puntos. Para conservar el tramo, el contador local debe seguir siendo positivo, las lecturas vecinas deben coincidir a menos de 15 segundos por lado y dos consultas de la cuenta deben respaldarlas en un máximo de 45 segundos por lado. Entre consultas se admite hasta un punto de aumento. Un desfase aislado de hasta cinco segundos en el vencimiento solo se admite con saldo estable. Se exige el mismo plan, grupo y duración. Se conservan los extremos originales y el tramo queda como parcial o estimado, fuera de la calibración.
+
+### Auditoría local del historial
+
+Ejecutá desde la raíz la orden correspondiente al proveedor instalado.
+
+```powershell
+node poc/codex-poc.mjs --audit-quota
+node poc/antigravity-poc.mjs --audit-quota
+node poc/claude-poc.mjs --audit-quota
+```
+
+Cada orden consulta al proveedor como el monitor, lee los archivos recientes en una pasada y usa las tarifas locales. Puede tardar más que una actualización normal. No envía consignas, inicia benchmarks ni guarda conversaciones. El JSON de salida solo contiene métricas agregadas. La aplicación de escritorio sigue leyendo el historial por tandas.
+
+- Cada fila de `meters` reúne ventanas de un plan, grupo y duración. Los puntos porcentuales se suman entre ventanas independientes y pueden superar 100. `overBudgetWindows` cuenta los excesos por ventana antes de agrupar. `unassignedPp` descuenta lecturas completas, parciales y estimaciones de los turnos registrados, antes de integrar resultados de Benchmarks.
+- `earlyResets` cuenta recargas anticipadas confirmadas con el mismo vencimiento. `beforeFirstReading` identifica prompts finalizados antes de la primera lectura de su ventana y puede coincidir con `missing`. En Claude, `undatedWeekly` separa los aumentos estimados entre informes de Desktop sin vencimiento.
+- `split` simula el reparto de un total conocido entre dos prompts aislados consecutivos de la misma ventana. Se ocultan los valores individuales hasta terminar cada comparación. Los pares que suman cero solo sirven para entrenar. Se comparan partes iguales, tokens, equivalente API y calibración con respaldo API.
+- `profiles` comprueba las predicciones por modelo y esfuerzo con las observaciones posteriores al entrenamiento. `maePp` expresa el error absoluto medio en puntos porcentuales. `relativePct` divide la suma de errores absolutos por el consumo observado y queda en `null` si el denominador es cero. La precisión de los prompts simultáneos reales sigue siendo desconocida.
+
 ### Consumo por turno en Chats
 
 **Actividad por chat** muestra el saldo de la cuenta junto a los intervalos de trabajo de los chats del período. Para dibujar una caída se requieren lecturas consecutivas y conectadas del mismo ciclo. Se tolera una variación en la hora de reinicio de hasta dos minutos en la cuota de 5 horas y quince en la semanal. Un prompt sin duración solo marca su inicio. Si faltan lecturas se conserva la actividad local y se deja el hueco en el saldo.

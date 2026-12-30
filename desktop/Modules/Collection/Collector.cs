@@ -53,6 +53,7 @@ internal sealed class Collector
             start.ArgumentList.Add("--question-previews");
             start.ArgumentList.Add("--session-view");
             start.ArgumentList.Add("--desktop-stream");
+            if (watch) start.ArgumentList.Add("--reuse-reports");
         }
         if (watch)
         {

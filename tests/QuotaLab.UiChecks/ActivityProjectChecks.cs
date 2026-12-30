@@ -113,6 +113,10 @@ internal static class ActivityProjectChecks
             throw new Exception("Paginar cambió el total de chats del proyecto.");
         Click("Abrir chat Hilo 1");
         if (opened != "chat-1") throw new Exception("La segunda página abrió otro chat.");
+        state.Directory.Entries.Reset();
+        Draw(many);
+        if (Rows("Abrir chat ").Length != 5 || Has("Hilo 1"))
+            throw new Exception("Volver a la primera página debe actualizar los chats sin cambiar de informe.");
 
         Draw(JsonSerializer.Deserialize<JsonElement>("""
             {"windowId":"bad","hasOfficialWeek":true,"usedPct":15,"weeklyProjects":[

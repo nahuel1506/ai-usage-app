@@ -27,7 +27,7 @@ public partial class MainWindow
 
     private void InitializeLaboratory(BenchmarksView workspace)
     {
-        labEditor = new LabEditorController(workspace.LabTab, CreateLabService(), workspace.Journal.ProjectResult);
+        labEditor = new LabEditorController(workspace.LabTab, CreateLabService());
         labEditor.EditRequested += spec =>
         {
             if (benchmarkSuiteRunning) { OpenTracking(); return; }

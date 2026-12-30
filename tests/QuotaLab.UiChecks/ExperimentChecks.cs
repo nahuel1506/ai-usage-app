@@ -64,6 +64,9 @@ internal static class ExperimentChecks
             ShellChecks.Navigate(window, "BenchmarksNav");
             var journal = view.Journal;
             var runs = journal.Attempts;
+            Program.Layout(window.WindowChromeBorder, 1160, 790);
+            if (Program.Descendants<LabResultsView>(journal).Any())
+                throw new InvalidOperationException("Consultar una corrida de Biblioteca no debe construir la revisión de proyectos.");
             if (!view.BmDetailTab.IsSelected || runs.Items.Count != 2)
                 throw new InvalidOperationException("Se perdió la captura, se mezcló una importación o se agrupó el A/B.");
             if (!runs.Items.Cast<JournalAttempt>().Any(row => row.Weekly == "0 %")
@@ -260,7 +263,7 @@ internal static class ExperimentChecks
         Layout();
         view.BmLabTab.IsSelected = true;
         var lab = view.LabTab;
-        _ = new LabEditorController(lab, new LabService(null!), new LabResultsView());
+        _ = new LabEditorController(lab, new LabService(null!));
         lab.Prompt.Text = "Borrador sin guardar";
         Layout();
         if (lab.FindName("SettingsToggle") != null || lab.FindName("Delivery") != null ||
@@ -528,13 +531,20 @@ internal static class ExperimentChecks
             var journal = view.Journal;
             if (journal.SelectedEntry?.LabId != id)
                 throw new Exception("El historial único debe incluir proyectos pendientes de evaluación.");
-            if (!view.BmDetailTab.IsSelected || journal.FindName("ProjectResult") is not LabResultsView { Visibility: Visibility.Visible } result ||
+            if (!view.BmDetailTab.IsSelected || journal.ProjectResultHost.Visibility != Visibility.Visible ||
+                journal.ProjectResultHost.Child is not LabResultsView result ||
                 !result.Title.Text.Contains("Landing") || journal.FindName("ReviewButton") != null)
                 throw new Exception("La selección debe abrir los resultados del proyecto en la misma pantalla.");
+            result.Notes.Text = "Revisar en móvil";
             journal.SelectEntry(ExperimentJournal.History(BenchmarkStore.ReadResultScopes().Local, []).First().Id);
             ShellChecks.Navigate(window, "BenchmarksNav");
-            if (result.Visibility == Visibility.Visible || journal.Attempts.Items.Count == 0)
+            if (journal.ProjectResultHost.Visibility == Visibility.Visible || journal.Attempts.Items.Count == 0)
                 throw new Exception("Al elegir un lote deben volver sus corridas.");
+            journal.SelectProject(id);
+            ShellChecks.Navigate(window, "BenchmarksNav");
+            if (journal.ProjectResultHost.Visibility != Visibility.Visible || journal.ProjectResultHost.Child != result ||
+                result.Notes.Text != "Revisar en móvil")
+                throw new Exception("Volver al mismo proyecto debe conservar la revisión en curso.");
         }
         finally { Directory.Delete(folder, true); }
     }

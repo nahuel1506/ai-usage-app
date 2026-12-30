@@ -11,7 +11,7 @@ internal static class ProjectPreparationChecks
     internal static void Run()
     {
         var view = new LabView();
-        var editor = new LabEditorController(view, new LabService(null!), new LabResultsView());
+        var editor = new LabEditorController(view, new LabService(null!));
         Program.Layout(view, 1024, 700);
         foreach (var removed in new[] { "Delivery", "AdvancedConfigurations", "Configurations", "EvaluationMode",
                      "ProjectTests", "DockerOptions", "HiddenCommand", "AutomatedChecks", "EnableCopies" })

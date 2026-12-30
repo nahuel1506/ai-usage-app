@@ -132,7 +132,7 @@ internal static class LabMeasurementsChecks
     {
         var service = new LabService(null!);
         var view = new LabView();
-        _ = new LabEditorController(view, service, new LabResultsView());
+        _ = new LabEditorController(view, service);
         view.Prompt.Text = "consigna que no debe guardarse";
         view.Blind.IsChecked = false;
         var editor = new LabCriteriaEditor(service, "", []);

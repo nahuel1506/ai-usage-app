@@ -11,7 +11,7 @@ internal sealed partial class LabEditorController
 {
     private readonly LabView view;
     private readonly LabService service;
-    private readonly LabResultsController results;
+    private LabResultsController? results;
     private CancellationTokenSource? cancellation;
     private string parentId = "", parentSlot = "";
     private LabCriterion[] criteria = [];
@@ -26,14 +26,11 @@ internal sealed partial class LabEditorController
     internal event Action<bool>? RunningChanged;
     internal bool IsRunning => cancellation is not null;
 
-    internal LabEditorController(LabView view, LabService service, LabResultsView output)
+    internal LabEditorController(LabView view, LabService service)
     {
         this.view = view;
         this.service = service;
         copiesDirectory = DefaultDestination;
-        results = new LabResultsController(output);
-        results.ReviewSaved += InvalidateJournal;
-        output.IsVisibleChanged += (_, _) => { if (!output.IsVisible) results.StopPreviews(); };
         view.Editor.IsVisibleChanged += OnEditorVisibilityChanged;
         InitializeCandidates();
         view.LoadButton.Click += (_, _) => TryEdit(OpenDrafts);

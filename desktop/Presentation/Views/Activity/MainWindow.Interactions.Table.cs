@@ -21,6 +21,7 @@ public partial class MainWindow
 
     private void ClearChatSummary()
     {
+        chatPeriodIndex = null;
         refreshPromptList = null;
         promptRows = [];
         ChatUi.ClearSkill.Visibility = Visibility.Collapsed;
@@ -118,7 +119,7 @@ public partial class MainWindow
         // The chart, inspector denominator and summaries cover the full period.
         // Search, sort and pagination only replace the visible prompt list.
         var period = rows.Length == 0 ? null : ChatUi.ChatPeriods.SelectedPeriod;
-        var through = state.CurrentInteractions.Date("through");
+        var through = state.InteractionsThrough ?? state.CurrentInteractions.Date("through");
         var series = ChatQuotaSeries.Create(period, rows, through);
         var last = period is null ? null : rows.MaxBy(row => row.At);
         var partialQuota = session.Partial || rows.Any(r => !r.Quota.Complete && r.Quota.Estimate is null);

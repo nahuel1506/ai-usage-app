@@ -9,7 +9,7 @@ import { runCollector, reportCollectorError } from './shared/collector.mjs';
 import { collectorOptions } from './shared/collector-options.mjs';
 import { resolveCodexHome } from './shared/config.mjs';
 import { prepareProjectIndex, readProjectFolders } from './shared/projects.mjs';
-import { quotaReadingFrame, recordedQuotaPoints, readQuotaRecordings, recordingScope } from './shared/quota-recordings.mjs';
+import { loadCodexRecordings, quotaReadingFrame, recordingScope } from './shared/quota-recordings.mjs';
 
 async function refreshProjects(workspace, accountId, client, home, salt, options) {
   if (!workspace || !accountId) return;
@@ -64,8 +64,8 @@ async function main() {
   }
 
   const salt = randomBytes(32);
-  const workspace = options.sessionView
-    ? { selected: null, cache: new Map(), recentCache: new Map(), headerCache: new Map() }
+  const workspace = options.sessionView || options.auditQuota
+    ? { selected: null, cache: new Map(), recentCache: new Map(), headerCache: new Map(), allRecent: options.auditQuota }
     : undefined;
   let client;
   let previous;
@@ -73,8 +73,7 @@ async function main() {
   let accountScope = null;
   let accountUsage = null;
   let usageRefreshAt = 0;
-  let recordings = [];
-  let recorded = [];
+  let recorded;
 
   async function close() {
     await client?.close();
@@ -96,29 +95,36 @@ async function main() {
     }),
     readHistory: () => recentHistory(home, account, salt, options.previews,
       workspace ? { ...workspace, projectIndex: account ? workspace.projectIndex : undefined } : undefined),
-    recordedPoints: history => recorded ?? recordedQuotaPoints(recordings, accountScope, history),
+    recordedPoints: history => recorded?.(history) ?? [],
     async collect({ begin, readHistory }) {
       client ??= await openCodex(executable, home, Boolean(workspace));
       const current = await client.snapshot();
       const changed = account !== current.accountId;
       if (changed) {
+        recorded = undefined;
         account = current.accountId;
         accountScope = options.watch || options.details ? await recordingScope(options.dataFolder, account) : null;
         accountUsage = null;
         usageRefreshAt = 0;
       }
       begin(quotaReadingFrame('codex', current.sample, accountScope), liveQuotaPoints([current], account), account);
-      if (Date.now() >= usageRefreshAt) {
-        accountUsage = await client.accountUsage() || accountUsage;
+      // Only the catalog is needed to establish session ownership. The
+      // account totals and recordings can load while the catalog is read.
+      const refreshUsage = Date.now() >= usageRefreshAt;
+      const [usage, captures, sessions] = await Promise.allSettled([
+        refreshUsage ? client.accountUsage() : null,
+        recorded ?? loadCodexRecordings(options.recordingsFolder, options.details ? accountScope : null),
+        refreshProjects(workspace, account, client, home, salt, options).then(readHistory),
+      ]);
+      if (captures.status === 'rejected') throw captures.reason;
+      recorded = captures.value;
+      if (usage.status === 'rejected') throw usage.reason;
+      if (refreshUsage) {
+        accountUsage = usage.value || accountUsage;
         usageRefreshAt = Date.now() + 300_000;
       }
-      if (changed) {
-        recordings = accountScope && options.details ? await readQuotaRecordings(options.recordingsFolder, accountScope) : [];
-        // Unscoped legacy readings must be checked against this history on each refresh.
-        recorded = recordings.some(r => r.accountScope === undefined) ? null : recordedQuotaPoints(recordings, accountScope, null);
-      }
-      await refreshProjects(workspace, account, client, home, salt, options);
-      const sample = await readHistory();
+      if (sessions.status === 'rejected') throw sessions.reason;
+      const sample = sessions.value;
       const evidence = {
         reconciliation: reconcile(current.sample, sample.history),
         intervalStartedAt: previous?.sample.observedAt ?? null,

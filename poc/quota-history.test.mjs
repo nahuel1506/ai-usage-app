@@ -99,6 +99,46 @@ test('un eco local de Codex no borra la baja de un turno largo confirmada por la
   assert.equal(prepareQuotaReport(history, until, 'codex', []).windows[0].records[0].deltaPp, null);
 });
 
+test('Codex recupera un tramo con una lectura local aislada solo si el servidor lo respalda', () => {
+  const samples = [reading(0, 20, 'app-server'), reading(12, 22, 'app-server'), reading(17, 22),
+    reading(18, 19), reading(25, 22), reading(44, 23, 'app-server'), reading(70, 24, 'app-server')];
+  const measure = (rows, turns = [['a', 5, 60, 40]]) =>
+    prepareQuotaReport(activity(rows, turns), time(90), 'codex', []).windows[0].records;
+  const [one] = measure(samples);
+  assert.equal(one.deltaPp, 4);
+  assert.equal(one.status, 'partial');
+  const pair = measure(samples, [['a', 5, 60, 30], ['b', 6, 61, 45, 300]]);
+  assert.deepEqual(pair.map(row => row.estimate?.pp), [1, 3]);
+  assert.ok(pair.every(row => row.deltaPp === null));
+
+  const replace = (i, sample) => samples.with(i, sample);
+  for (const altered of [
+    replace(3, reading(18, 19, 'app-server')), replace(3, reading(18, 0)),
+    replace(3, { ...reading(18, 19), accountComparable: false }),
+    replace(3, reading(18, 19, 'rollout', 600900)), replace(4, reading(25, 19)),
+    samples.filter(s => s.source === 'rollout'), replace(5, reading(44, 19, 'app-server')),
+  ]) assert.ok(measure(altered).every(r => r.deltaPp == null && !r.estimate));
+  // A plan switch splits the calendar. A partial reading within one window
+  // remains valid, but the complete turn must never span both plans.
+  const switched = activity(replace(3, { ...reading(18, 19), plan: 'otro' }), [['a', 5, 60, 40]]);
+  const report = prepareQuotaReport(switched, time(90), 'codex', []);
+  const week = report.impacts.get('a').find(i => i.minutes === 10080);
+  assert.equal(week.status, 'discontinuity');
+  assert.equal(week.deltaPp, null);
+  assert.ok(report.windows.every(w => w.records.every(r => !r.estimate)));
+});
+
+test('una fecha de reinicio local desfasada unos segundos requiere saldo estable y dos lecturas de cuenta', () => {
+  const sample = [reading(0, 10, 'app-server'), reading(18, 12, 'app-server'), reading(23, 12),
+    reading(32, 12, 'rollout', 600005), reading(42, 12), reading(50, 12, 'app-server'), reading(70, 13)];
+  const measure = rows => prepareQuotaReport(activity(rows, [['a', 5, 60, 15]]), time(90), 'codex', []).windows[0].records[0];
+  assert.equal(measure(sample).deltaPp, 3);
+  assert.equal(measure(sample).status, 'partial');
+  for (const altered of [sample.with(3, reading(32, 12, 'rollout', 600030)),
+    sample.with(5, reading(50, 13, 'app-server')), sample.filter(s => s.time !== time(50))])
+    assert.equal(measure(altered).deltaPp, null);
+});
+
 test('un eco local justo al cerrar un turno paralelo no pierde el tramo compartido ni suma actividad posterior', () => {
   const samples = [reading(1, 16), reading(32, 20), reading(39.9, 19), reading(40.25, 20),
     reading(49, 22), reading(70, 22)];

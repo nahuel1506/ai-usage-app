@@ -30,7 +30,7 @@ internal static partial class HierarchyRenderer
     }
 
     private static FrameworkElement RenderDirectory(ActivityFeed feed, bool hasWeekly, string? scope,
-        Action? timeline, Action clearSkill)
+        Action? timeline, Action clearSkill, Action rememberPosition)
     {
         var body = new StackPanel();
         var state = feed.State;
@@ -83,12 +83,17 @@ internal static partial class HierarchyRenderer
         var bars = feed.Rows.Any(r => r.Bars.Length > 0);
         var hasCost = feed.Rows.Any(r => r.Entry.Usage.Cost.HasValue);
         if (!hasCost && state.Order == DirectoryOrder.Api) state.Order = DirectoryOrder.Quota;
+        // Reordering doesn't change the item's scale, colors, links or measurements.
+        // Reuse up to two pages in this feed only, never across filters or reports.
+        var rows = new Dictionary<int, (Border Row, Action<bool> Highlight)>();
+        (int Layout, int Price, int Height, DateTime Day, TimeZoneInfo Zone)? previous = null;
         int layout = -1;
         void Draw()
         {
             linked.Clear();
             table.Children.Clear();
             var (page, _) = state.Entries.Slice(feed.Ordered().ToArray());
+            rememberPosition();
             var sizes = new DirectoryWidths(layout, bars, hasCost && (layout >= 4 || state.Order == DirectoryOrder.Api && layout >= 2));
             var header = sizes.Grid(31);
             void Sort(int column, DirectoryOrder order, string label, string hint)
@@ -122,16 +127,24 @@ internal static partial class HierarchyRenderer
             Sort(4, DirectoryOrder.LatestPrompt, layout <= 1 ? "Último" : "Último prompt", "Ordenar por último prompt");
             Sort(5, DirectoryOrder.Recent, "Fecha", "Ordenar por actividad más reciente");
             table.Children.Add(header);
+            var height = page.Length >= 4 ? 51 : page.Length == 3 ? 62 : 72;
+            var appearance = (layout, sizes.Price, height, DateTime.Today, TimeZoneInfo.Local);
+            if (previous != appearance || rows.Count + page.Count(item => !rows.ContainsKey(item.Index)) > state.Entries.PageSize * 2)
+                rows.Clear();
+            previous = appearance;
             foreach (var item in page)
             {
-                var height = page.Length >= 4 ? 51 : page.Length == 3 ? 62 : 72;
-                var row = WindowLine(DirectoryLine(feed, item, sizes, height, hasWeekly, out var highlight));
-                row.MouseEnter += (_, _) => feed.Measurement.Preview(item.Index);
-                row.MouseLeave += (_, _) => feed.Measurement.Preview(null);
-                row.IsKeyboardFocusWithinChanged += (_, _) => feed.Measurement.Preview(row.IsKeyboardFocusWithin ? item.Index : null);
-                linked[item.Index] = highlight;
-                highlight(feed.Measurement.Active == item.Index);
-                table.Children.Add(row);
+                if (!rows.TryGetValue(item.Index, out var cached))
+                {
+                    var row = WindowLine(DirectoryLine(feed, item, sizes, height, hasWeekly, out var highlight));
+                    row.MouseEnter += (_, _) => feed.Measurement.Preview(item.Index);
+                    row.MouseLeave += (_, _) => feed.Measurement.Preview(null);
+                    row.IsKeyboardFocusWithinChanged += (_, _) => feed.Measurement.Preview(row.IsKeyboardFocusWithin ? item.Index : null);
+                    rows[item.Index] = cached = (row, highlight);
+                }
+                linked[item.Index] = cached.Highlight;
+                cached.Highlight(feed.Measurement.Active == item.Index);
+                table.Children.Add(cached.Row);
             }
             if (feed.Rows.Length <= state.Entries.PageSize) return;
             var pager = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right, Margin = new Thickness(0, 6, 0, 0) };

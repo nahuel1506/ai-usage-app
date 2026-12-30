@@ -78,6 +78,11 @@ export function normalizeTokens(usage, provider) {
 let externalCatalog = new Map();
 let externalUpdatedAt = null;
 const tariffCache = new Map();
+let catalogRevision = 0;
+let lastTariff;
+export function pricingRevision() {
+  return catalogRevision;
+}
 const MAX_TARIFF_CACHE = 512;
 
 function validRate(value) {
@@ -95,6 +100,8 @@ export function applyExternalPricing(cachePayload) {
   externalCatalog = next;
   externalUpdatedAt = typeof cachePayload.updatedAt === 'string' ? cachePayload.updatedAt : null;
   tariffCache.clear();
+  lastTariff = undefined;
+  catalogRevision++;
   return externalCatalog.size;
 }
 
@@ -119,8 +126,14 @@ export function resolveTariff(modelName, timestampMs = Date.now()) {
   if (typeof modelName !== 'string' || !modelName.trim()) return null;
   const normalized = modelName.trim();
   const time = Number.isFinite(timestampMs) ? timestampMs : Date.now();
-  const cacheKey = `${normalized}\0${tariffEpoch(time)}`;
-  if (tariffCache.has(cacheKey)) return tariffCache.get(cacheKey);
+  const epoch = tariffEpoch(time);
+  if (lastTariff?.model === normalized && lastTariff.epoch === epoch) return lastTariff.rate;
+  const cacheKey = `${normalized}\0${epoch}`;
+  const cached = tariffCache.get(cacheKey);
+  if (cached) {
+    lastTariff = cached;
+    return cached.rate;
+  }
 
   // Remove only display qualifiers and dated snapshots, never a model version.
   const base = normalized.replace(/(?:[\s_-]+|\s*\()(?:minimal|low|medium|high|xhigh|max|ultra)\)?$/i, '')
@@ -149,8 +162,19 @@ export function resolveTariff(modelName, timestampMs = Date.now()) {
     }
   }
   if (tariffCache.size >= MAX_TARIFF_CACHE) tariffCache.clear();
-  tariffCache.set(cacheKey, resolved);
+  lastTariff = { model: normalized, epoch, rate: resolved };
+  tariffCache.set(cacheKey, lastTariff);
   return resolved;
+}
+
+// Microdollars avoid formatting and reparsing six strings per priced call.
+// Multiplication can round a near tie onto a half. Preserve toFixed's decimal
+// decision there and above the range where every half is representable.
+function roundUsd(value) {
+  if (value === 0) return 0;
+  const micros = value * 1_000_000;
+  if (micros >= 2 ** 52 || micros - Math.floor(micros) === 0.5) return Number(value.toFixed(6));
+  return Math.round(micros) / 1_000_000;
 }
 
 /**
@@ -200,13 +224,13 @@ export function priceRequest(usage, modelName, options = {}) {
     cacheReadTokens: cacheRead,
     cacheWriteTokens: cacheWrite,
     outputTokens: output,
-    usd: Number(usd.toFixed(6)),
-    cacheSavingsUsd: Number(cacheSavingsUsd.toFixed(6)),
+    usd: roundUsd(usd),
+    cacheSavingsUsd: roundUsd(cacheSavingsUsd),
     breakdown: {
-      inputUsd: Number(inputUsd.toFixed(6)),
-      cacheReadUsd: Number(cacheReadUsd.toFixed(6)),
-      cacheWriteUsd: Number(cacheWriteUsd.toFixed(6)),
-      outputUsd: Number(outputUsd.toFixed(6)),
+      inputUsd: roundUsd(inputUsd),
+      cacheReadUsd: roundUsd(cacheReadUsd),
+      cacheWriteUsd: roundUsd(cacheWriteUsd),
+      outputUsd: roundUsd(outputUsd),
     },
     ratesPerMillion: {
       input: rates.input,

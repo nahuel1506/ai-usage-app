@@ -167,6 +167,7 @@ public partial class MainWindow
             RenderInteractions();
             return;
         }
+        chatPeriodIndex = null;
         SyncWindowMode(Current);
         RenderChatDirectoryPage();
     }
@@ -208,10 +209,8 @@ public partial class MainWindow
         ActivityUi.ActivityScroll.ScrollToTop();
     }
 
-    private IEnumerable<JsonElement> ChatWindows(int minutes)
+    private static IEnumerable<JsonElement> ChatWindows(JsonElement history, int minutes, string? pool)
     {
-        var history = Current.CurrentInteractions.Get("sessionQuotaHistory");
-        var pool = SelectedChatQuotaPool();
         var windows = minutes == 10080 ? history.Rows("weeks") : history.Rows("blocks").Concat(history.Rows("current"));
         return windows.Where(w => pool is null || w.Text("pool") == pool);
     }
@@ -221,7 +220,7 @@ public partial class MainWindow
     {
         if (source is not { Start: { } start, End: { } end }) return null;
         var inspected = Current.PromptDetailOpen ? activeModalPrompt?.Key : null;
-        var match = ChatWindows(minutes)
+        var match = ChatWindows(Current.CurrentInteractions.Get("sessionQuotaHistory"), minutes, SelectedChatQuotaPool())
             .Where(w => w.Date("startsAt") < end && w.Date("endsAt") > start)
             .OrderByDescending(w => inspected is not null && (minutes == 300 ? w.Get("short") : w)
                 .Rows("turns").Any(t => t.Text("reference") == inspected))

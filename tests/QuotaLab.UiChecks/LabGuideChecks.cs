@@ -17,7 +17,7 @@ internal static class LabGuideChecks
         var layer = new ActivityDialogLayer { Children = { lab } };
         var service = new LabService(null!);
         var results = new LabResultsView();
-        var editor = new LabEditorController(lab, service, results);
+        var editor = new LabEditorController(lab, service);
         var skillA = new SkillOption("Diseñar", "a/SKILL.md", "hash-a", "Local", "Diseño");
         var skillB = new SkillOption("Revisar", "b/SKILL.md", "hash-b", "Local", "Código");
         editor.LoadCatalog = (_, _) => Task.FromResult<(VersusOption[], SkillOption[], string)>(([
@@ -255,7 +255,7 @@ internal static class LabGuideChecks
             JsonSerializer.SerializeToUtf8Bytes(example with { Id = invalidId, Spec = null! }, LabWorker.Json));
         if (!editor.Journal().Any(e => e.Id == example.Id && e.AwaitingReview) || editor.Journal().Any(e => e.Id == invalidId))
             throw new Exception("No se encontró el experimento pendiente de revisión.");
-        editor.OpenExperiment(example.Id);
+        editor.OpenExperiment(example.Id, () => results);
         if (results.Proposals.Items.Count != 2 || results.TechnicalDetails.IsExpanded ||
             results.MetricsPanel.Visibility == Visibility.Visible || results.Metrics.ItemsSource is not null)
             throw new Exception("La revisión a ciegas debe mostrar las propuestas con los detalles cerrados.");

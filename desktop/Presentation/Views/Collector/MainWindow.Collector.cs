@@ -315,7 +315,7 @@ public partial class MainWindow
         {
             case "interaction-index":
                 QueueMiniViewRefresh(state.Kind);
-                StoreInteractionIndex(state, body, message.Revision);
+                StoreInteractionIndex(state, body, message.Revision, message.Metadata.Date("through"));
                 if (activePage == "overview" && !IsPlanVisible && selectedOverviewGroup?.Provider == state.Kind)
                     RefreshRecentChats(SelectedOverviewBalance);
                 break;
@@ -324,7 +324,7 @@ public partial class MainWindow
                 state.CurrentAnalytics = body.Get("analytics");
                 if (ActivityPanel.IsVisible && state.Kind == activeProvider) RenderActivityScopeTree(state);
                 state.AnalyticsRevision = message.Revision;
-                state.SourceEvidence = body;
+                state.SourceEvidence = message.Metadata;
                 if (state.LatestSample is not null || (activePage == "overview" && state.Detected))
                 {
                     RefreshOverview();
@@ -365,6 +365,7 @@ public partial class MainWindow
         state.LatestSucceeded = false;
         state.Samples.Clear();
         state.CurrentInteractions = default;
+        state.InteractionsThrough = null;
         state.CurrentAnalytics = default;
         state.AnalyticsRevision = 0;
         state.SourceEvidence = default;

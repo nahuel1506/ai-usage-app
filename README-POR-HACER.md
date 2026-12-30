@@ -1,6 +1,27 @@
 # Por hacer · Cuota y equivalente de API
 
-**Estado al 15 de diciembre de 2026** · Se corrigió la selección de tarifas del punto 1. La auditoría original sobre [7348d54](https://github.com/nahuel1506/ai-usage-app/commit/7348d540a55c5cb0b2e1f89fd0c92f4a0e05c9a3) queda al final como referencia histórica. Los puntos 2 a 6 siguen pendientes.
+**Estado al 30 de diciembre de 2026** · Quedaron verificadas la selección de tarifas, la carga del historial y la auditoría por perfil. El [procedimiento de auditoría](MEASUREMENT_METHODOLOGY.md#auditoría-local-del-historial) permite repetir las mediciones por proveedor. La auditoría del 12 de diciembre queda al final como referencia histórica.
+
+## Resultados del 30 de diciembre
+
+Comparación local sobre una misma copia de las lecturas y tarifas, con la versión 1.0.23 como base. Ninguna de las 110 ventanas de Codex y Antigravity superó el consumo observado al sumar mediciones y estimaciones. Los datos de Claude Code se comprobaron con casos de prueba porque faltaba historial real de ese proveedor.
+
+**Cobertura.** En diez ventanas semanales de Codex Pro Lite se observaron 744 puntos porcentuales acumulados. Los puntos con medición completa se mantuvieron en 111. Los parciales pasaron de 253 a 258 y los estimados de 351 a 361. El saldo sin atribuir bajó de 29 a 14. Se detectaron cuatro reinicios anticipados con el mismo vencimiento. En una ventana cerrada de 86 puntos, los prompts pasaron de explicar 74 a 84. Otra actividad explicó un punto y quedó uno sin atribuir.
+
+En Gemini, 33 de 34 prompts de una semana terminaron antes de la primera lectura guardada. Esa lectura ya registraba 36,2817 puntos y la última 36,6567. Solo hubo evidencia para repartir la diferencia de 0,375 puntos. La muestra de Antigravity aportó cuatro pares entre ambos grupos y escalas, insuficientes para decidir qué método funciona mejor allí. Las ventanas antiguas de Codex Plus carecían de observaciones completas aptas para esta comparación.
+
+**Reparto simulado de Codex Pro Lite.** De 165 observaciones elegibles, 96 registraron cero. Se formaron pares consecutivos sin mezclar ventanas. Los 54 pares con consumo positivo sumaron 92 puntos. Cada par se evaluó antes de incorporarlo al entrenamiento.
+
+| Método | Error medio por prompt | Error absoluto acumulado / consumo |
+|---|---:|---:|
+| Partes iguales | 0,593 pp | 69,6 % |
+| Tokens | 0,289 pp | 33,9 % |
+| Equivalente API | 0,272 pp | 32,0 % |
+| Calibración cuando hay evidencia, API en el resto | 0,272 pp | 32,0 % |
+
+La calibración pudo aplicarse en 25 pares. Se mantuvo el método de producción. Este ensayo sobre turnos aislados mide el reparto de un total conocido. Sigue faltando una referencia independiente de lo que consumió cada prompt realmente simultáneo.
+
+**Rendimiento.** Mediana de nueve repeticiones intercaladas, tras una de calentamiento, con datos ya en memoria. El cálculo de informes de Codex pasó de 680 a 511 ms y el de Antigravity de 141 a 127 ms. Se comprobó la igualdad de los importes de las 94.991 llamadas. En la prueba sintética de 60.000 capturas de Codex, el lector pasó de retener 51,2 a 22,8 MiB. En siete pares de pruebas de interfaz, la primera visita a Benchmarks bajó de 243 a 192 ms y diez refrescos de Chats con 1.200 prompts bajaron de 247 a 205 ms. Son mediciones de esas operaciones en este equipo.
 
 ## Retomar desde otra computadora
 
@@ -37,10 +58,10 @@ La versión auditada daba **USD 0,24**. Con la tarifa Standard corregida da **US
 
 ### 2. Recuperar el historial sin releerlo entero en cada consulta
 
-- [ ] En [quota-recordings.mjs](poc/shared/quota-recordings.mjs), reemplazar el recorte de 4 MiB por una lectura inicial completa por cuenta y proveedor, seguida de actualizaciones incrementales. Revisar también el tope de 50.000 muestras.
-- [ ] Probar archivos de más de 4 MiB, cambio de mes, reinicio, truncado, última línea incompleta, duplicados y cambio de cuenta. Comparar el resultado incremental con una lectura completa de referencia.
-- [ ] Identificar los intervalos afectados por sesiones omitidas en [rollouts.mjs](poc/providers/codex/rollouts.mjs). Preservar la protección de cobertura cuando falte evidencia y comprobar que no se mezclen cuentas.
-- [ ] Medir tiempo de arranque, memoria y tiempo de actualización. Verificar la recuperación de mediciones completas en ambas escalas por separado.
+- [x] Cargar completos los archivos recientes por cuenta y proveedor y reutilizar las lecturas en memoria. El [lector](poc/shared/quota-recordings.mjs) conserva hasta 106.560 capturas y limita a los últimos 4 MiB los archivos con más de 37 días sin cambios.
+- [x] Probar archivos de más de 4 MiB, cambio de mes, reinicio, truncado, última línea incompleta, duplicados y cambio de cuenta.
+- [x] Acotar los intervalos afectados por sesiones omitidas y excluir los tramos sin evidencia suficiente.
+- [x] Medir carga inicial del lector, memoria y actualización. Comprobar por separado las ventanas de 5 horas y las semanales.
 
 ### 3. Explicar por qué una lectura es compartida
 
@@ -55,8 +76,9 @@ La versión auditada daba **USD 0,24**. Con la tarifa Standard corregida da **US
 
 ### 5. Medir la precisión por perfil
 
-- [ ] Repetir el ensayo de pares de la auditoría con una muestra más amplia y validar con ventanas posteriores, sin entrenar con datos futuros. Comparar contra reparto uniforme, tokens totales y precio API.
-- [ ] Registrar cantidad de muestras, error absoluto medio en puntos porcentuales y error relativo acumulado por plan, modelo, esfuerzo y ventana. Revisar el comportamiento con lecturas redondeadas a cero.
+- [x] Repetir el ensayo de pares con una muestra más amplia y validar cronológicamente sin entrenar con datos futuros.
+- [x] Registrar muestras, ceros, error absoluto medio y error relativo acumulado por plan, modelo, esfuerzo y ventana.
+- [ ] Repetir con historial real de Claude Code y con más pares aislados de Antigravity.
 
 ### 6. Mostrar la calidad de la estimación
 
@@ -66,11 +88,11 @@ La versión auditada daba **USD 0,24**. Con la tarifa Standard corregida da **US
 ## Verificación
 
 ```powershell
-node --test poc/pricing.test.mjs poc/measurements.test.mjs poc/activity-windows.test.mjs poc/analysis-scopes.test.mjs poc/antigravity.test.mjs poc/claude.test.mjs
+node --test "poc/*.test.mjs"
 .\build.ps1
 ```
 
-La primera orden ejecutó 52 pruebas en la versión auditada. Agregar los casos de regresión antes de cerrar cada pendiente. El segundo comando compila la versión local sin publicar una release.
+La primera orden ejecuta las pruebas de Node. La segunda compila la versión local sin publicar una release.
 
 ---
 

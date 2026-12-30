@@ -18,10 +18,27 @@ test('los tres CLI conservan sus banderas, intervalos y validación antes de con
     const invoke = (...args) => run(process.execPath, [`poc/${provider}-poc.mjs`, ...args]);
     const { stdout } = await invoke('--help');
     assert.ok(stdout.includes('--' + flag + ' RUTA_ABSOLUTA'));
+    assert.ok(stdout.includes('--audit-quota'));
+    await assert.rejects(invoke('--watch', '--audit-quota'), /--audit-quota/);
     await assert.rejects(invoke('--interval', String(min - 1)), new RegExp('--interval admite de ' + min));
     await assert.rejects(invoke('--' + flag, 'relative'), /requiere una ruta absoluta/);
   }
   await assert.rejects(run(process.execPath, ['poc/codex-poc.mjs', '--samples', '1']), /--samples requiere --watch/);
+});
+
+test('la auditoría solo imprime métricas agregadas, incluso con conversaciones en el historial', async t => {
+  const output = t.mock.method(console, 'log', () => {});
+  const { frame, livePoints } = quota('codex', 'codex', 'cuenta-reservada');
+  await runCollector({ provider: 'codex', auditQuota: true, details: true, samples: 1, hours: 24 }, {
+    readHistory: () => history(session), recordedPoints: () => [],
+    collect: ({ begin, readHistory }) => {
+      begin(frame, livePoints);
+      return readHistory();
+    },
+  }, { pricingSync: { maybeRefresh() {} } });
+  const [json] = output.mock.calls[0].arguments;
+  assert.deepEqual(Object.keys(JSON.parse(json)), ['provider', 'meters']);
+  for (const privateData of [session, prompt, 'cuenta-reservada']) assert.ok(!json.includes(privateData));
 });
 
 const session = '1234567890abcdef';

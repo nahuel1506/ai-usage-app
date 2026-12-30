@@ -229,7 +229,7 @@ internal static class ActivityTimelineChecks
                     questions = new { activities = 1, estimatedPp = 4 } } } } }
         });
         typeof(MainWindow).GetMethod("StoreInteractionIndex", BindingFlags.Instance | BindingFlags.NonPublic)!
-            .Invoke(window, [state, response, 1L]);
+            .Invoke(window, [state, response, 1L, null]);
         if (cancel)
         {
             if (state.PromptDetailOpen) throw new Exception("Una respuesta demorada volvió a abrir un detalle abandonado.");

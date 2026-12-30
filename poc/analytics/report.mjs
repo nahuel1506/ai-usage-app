@@ -8,13 +8,14 @@ import {
 import { aggregateCosts, normalizeTokens, pricingCatalogStatus } from './pricing.mjs';
 import { activatesFromIdle, createResetReader, RESET_JITTER_MS } from './quota-periods.mjs';
 import { estimateSharedQuota } from './quota-estimates.mjs';
+import { rememberMeasurements, reuseMeasurements, unchangedGroup } from './desktop-refresh.mjs';
 import { promptQuotaProfile } from './quota-explorer.mjs';
 import { comparedQuota } from './prompt-comparison.mjs';
 import { mergeSkills } from '../shared/skill-usage.mjs';
 import { messageFullText } from '../shared/prompt-text.mjs';
 import { buildPeriodRollups } from './cost-analytics.mjs';
 import {
-  interactionPrices, isQuestion, promptUsage, resolveReqEffort, resolveReqModel, summarizeRequests,
+  accountPrices, interactionPrices, isQuestion, matchingRun, promptUsage, resolveReqEffort, resolveReqModel, summarizeRequests,
 } from './request-usage.mjs';
 
 function bucket(row) {
@@ -94,16 +95,26 @@ export function changesBetween(previous, current, history) {
   return changes;
 }
 
-export function requestSummary(history, since, until, provider = 'codex', pricedCache) {
-  const requests = [...history.requests.values()].filter(row => row.time > since && row.time <= until);
-  const sameRequests = requests.filter(row => row.scope === 'same');
-  const pricedSame = interactionPrices(sameRequests, null, history, provider, pricedCache);
+export function requestSummary(history, since, until, provider = 'codex', pricedCache, refreshCache) {
+  const range = { since: new Date(since).toISOString(), until: new Date(until).toISOString() };
+  const cached = refreshCache?.recent;
+  if (cached && cached.since <= since && since < cached.first) return { ...range, ...cached.totals };
+  const sameRequests = [], unverified = [];
+  let first = Infinity;
+  for (const row of history.requests.values()) {
+    if (row.time > since && row.time <= until) {
+      first = Math.min(first, row.time);
+      (row.scope === 'same' ? sameRequests : unverified).push(row);
+    }
+  }
+  const pricedSame = accountPrices(sameRequests, history, provider, pricedCache, refreshCache?.monthlyRuns);
   const summary = summarizeRequests(sameRequests, provider);
-  return {
-    since: new Date(since).toISOString(), until: new Date(until).toISOString(),
+  const totals = {
     sameAccount: { ...summary, apiCost: aggregateCosts(pricedSame, summary.tokenComposition) },
-    unverifiedAccount: summarizeRequests(requests.filter(row => row.scope !== 'same'), provider),
+    unverifiedAccount: summarizeRequests(unverified, provider),
   };
+  if (refreshCache) refreshCache.recent = { since, first, totals };
+  return { ...range, ...totals };
 }
 
 function interactionGroups(history, since, until) {
@@ -114,13 +125,17 @@ function interactionGroups(history, since, until) {
   }
 
   const groups = new Map();
+  const byMember = new Map();
   function groupFor(key) {
+    const cached = byMember.get(key);
+    if (cached) return cached;
     const turn = history.turns.get(key);
     const root = turn?.family && !turn.familyConflict && turn.scope === 'same'
       ? candidateRoots.get(turn.family) ?? key : key;
     if (!groups.has(root)) groups.set(root, { reference: root, requests: [], members: new Set([root]) });
     const group = groups.get(root);
     group.members.add(key);
+    byMember.set(key, group);
     return group;
   }
 
@@ -130,18 +145,25 @@ function interactionGroups(history, since, until) {
       Math.max(turn.ended ?? -Infinity, turn.last, Number.isFinite(firstMessage) ? firstMessage : -Infinity) > since;
     if (turn.scope === 'same' && active) groupFor(turn.key);
   }
+  let currentTurn, currentGroup;
   for (const request of history.requests.values()) {
     if (request.scope !== 'same' || request.time <= since || request.time > until) continue;
-    groupFor(request.turn).requests.push(request);
+    if (!currentGroup || request.turn !== currentTurn) {
+      currentTurn = request.turn;
+      currentGroup = groupFor(currentTurn);
+    }
+    currentGroup.requests.push(request);
   }
   return [...groups.values()];
 }
 
-function quotaGroup({ reference, members, requests }, history, provider, until) {
+function quotaGroup({ reference, members, requests }, history, provider, until, refreshCache) {
   const turn = history.turns.get(reference);
   const question = Boolean(turn && isQuestion(turn));
   if (!question && requests.length === 0) return null;
   requests.sort((left, right) => left.time - right.time);
+  const previous = unchangedGroup(refreshCache, reference, members, requests);
+  if (previous) return { ...previous, quotaTurn: { ...previous.quotaTurn, until } };
   const messages = [...(turn?.messages?.values() ?? [])].filter(row => row.time <= until)
     .sort((left, right) => left.time - right.time);
   const started = turn?.started ?? messages[0]?.time ?? null;
@@ -212,24 +234,37 @@ function splitWindowUsage(windows, byId, history, provider, pricedCache) {
   }
 }
 
-export function prepareQuotaReport(history, until, provider, live, quotaOptions, pricedCache) {
-  const series = quotaObservations(history, live, until, quotaOptions);
-  const groups = interactionGroups(history, -Infinity, until)
-    .map(group => quotaGroup(group, history, provider, until)).filter(Boolean);
+export function prepareQuotaReport(history, until, provider, live, quotaOptions, pricedCache, refreshCache) {
+  const reused = refreshCache && reuseMeasurements(refreshCache, history, live, quotaOptions);
+  const groups = refreshCache?.groups
+    ? refreshCache.groups.map(group => ({ ...group, quotaTurn: { ...group.quotaTurn, until } }))
+    : interactionGroups(history, -Infinity, until)
+      .map(group => quotaGroup(group, history, provider, until, refreshCache)).filter(Boolean);
+  if (refreshCache) refreshCache.groups = groups;
   const turns = [];
   const byReference = new Map();
   const rootByMember = new Map();
   for (const group of groups) {
     const turn = group.quotaTurn;
-    turns.push(turn);
+    if (!reused) turns.push({ ...turn, measurements: { current: [] } });
     byReference.set(turn.reference, group);
     for (const member of turn.members) rootByMember.set(member, turn.reference);
   }
-  const windows = quotaWindowHistory(series, turns, history, until);
+  if (refreshCache) {
+    refreshCache.byReference = byReference;
+    refreshCache.previousGroups = refreshCache.previousTurns = undefined;
+  }
+  if (reused) {
+    const { series, windows, impacts } = reused;
+    return { series, groups, byReference, windows, rootByMember, impacts };
+  }
+  const series = quotaObservations(history, live, until, quotaOptions, refreshCache);
+  const windows = quotaWindowHistory(series, turns, history, until, refreshCache);
   const impacts = turnQuotaLedger(series, turns, history, windows);
   estimateSharedQuota(windows, { groups: byReference, history, provider, impacts, pricedCache,
-    desktopIntervals: quotaOptions?.desktopIntervals });
+    desktopIntervals: quotaOptions?.desktopIntervals, refreshCache });
   splitWindowUsage(windows, byReference, history, provider, pricedCache);
+  if (refreshCache) rememberMeasurements(refreshCache, history, live, quotaOptions, series, windows, impacts);
   return { series, groups, byReference, windows, rootByMember, impacts };
 }
 
@@ -282,21 +317,40 @@ function rollingModelQuota(prompts, impacts, until) {
   return { account: finish(account), projects: Object.fromEntries([...projects].map(([key, groups]) => [key, finish(groups)])) };
 }
 
-export function summarizeAccountUsage(accountUsage, history, until = Date.now(), provider = 'codex') {
+function localDailyTokens(history, until, provider, refreshCache) {
+  const totals = new Map();
+  const calls = refreshCache?.sameRequests ?? Array.from(history?.requests?.values?.() ?? []);
+  const runs = refreshCache?.monthlyRuns;
+  for (let i = 0; i < calls.length; i++) {
+    const req = calls[i];
+    if (req.scope !== 'same' || !Number.isFinite(req.time) || req.time > until) continue;
+    const day = Math.floor(req.time / 86_400_000);
+    const run = runs && matchingRun(runs, calls, i, history.turns.get(req.turn));
+    if (run && Math.floor(run.earliest.time / 86_400_000) === day && Math.floor(run.latest.time / 86_400_000) === day) {
+      if (run.tokens.total > 0) totals.set(day, (totals.get(day) ?? 0) + run.tokens.total);
+      i += run.calls.length - 1;
+      continue;
+    }
+    const usage = req.usage;
+    const total = Number.isSafeInteger(usage.total_tokens) && usage.total_tokens >= 0
+      ? usage.total_tokens : normalizeTokens(usage, provider).total;
+    if (!(total > 0)) continue;
+    totals.set(day, (totals.get(day) ?? 0) + total);
+  }
+  // Server buckets are UTC dates. Only format a date once per distinct day.
+  const byDate = new Map();
+  for (const [day, tokens] of totals) byDate.set(new Date(day * 86_400_000).toISOString().slice(0, 10), tokens);
+  return byDate;
+}
+
+export function summarizeAccountUsage(accountUsage, history, until = Date.now(), provider = 'codex', refreshCache) {
   if (!accountUsage || typeof accountUsage !== 'object') return null;
   const rawBuckets = Array.isArray(accountUsage.dailyUsageBuckets) ? accountUsage.dailyUsageBuckets : [];
   const summary = accountUsage.summary ?? null;
   if (!summary && rawBuckets.length === 0) return null;
 
-  // Aggregate same-account local request tokens by UTC date (YYYY-MM-DD) to match server dailyUsageBuckets.
-  const localByDate = new Map();
-  for (const req of history?.requests?.values?.() ?? []) {
-    if (req.scope !== 'same' || !Number.isFinite(req.time) || req.time > until) continue;
-    const { total: tokens } = normalizeTokens(req.usage, provider);
-    if (!Number.isFinite(tokens) || tokens <= 0) continue;
-    const dateKey = new Date(req.time).toISOString().slice(0, 10);
-    localByDate.set(dateKey, (localByDate.get(dateKey) ?? 0) + tokens);
-  }
+  const localByDate = rawBuckets.length ? refreshCache?.dailyTokens ?? localDailyTokens(history, until, provider, refreshCache) : null;
+  if (localByDate && refreshCache) refreshCache.dailyTokens = localByDate;
 
   const cutoff30 = new Date(until - 30 * 86_400_000).toISOString().slice(0, 10);
   const cutoff7 = new Date(until - 7 * 86_400_000).toISOString().slice(0, 10);
@@ -382,7 +436,10 @@ function projectNamesForReport(history) {
 }
 
 export function analyticsSummary(history, until, provider = 'codex', live = [], quotaOptions = undefined, prepared = undefined, options = undefined) {
-  const sameRequests = [...history.requests.values()].filter(row => row.scope === 'same' && row.time <= until);
+  const refreshCache = options?.refreshCache;
+  const sameRequests = refreshCache?.sameRequests ??
+    [...history.requests.values()].filter(row => row.scope === 'same' && row.time <= until);
+  if (refreshCache) refreshCache.sameRequests = sameRequests;
   const projectNames = projectNamesForReport(history);
   const sessionProjects = new Map();
   const sessionTitles = new Map();
@@ -407,12 +464,18 @@ export function analyticsSummary(history, until, provider = 'codex', live = [], 
       const main = calls.find(req => req.turn === reference) ?? calls[0];
       const source = history.turns.get(main?.turn) ?? turn;
       // A prompt can appear in several rollups. Price only visible history once.
-      let usage;
+      let usage = refreshCache?.promptUsage.get(calls);
       return {
         model: resolveReqModel(main ?? {}, source),
         effort: resolveReqEffort(main ?? {}, source),
         skills: interactionSkills(group, history, until, pool),
-        usage: () => usage ??= promptUsage(calls, turn, history, provider, pricedCache),
+        usage() {
+          if (!usage) {
+            usage = promptUsage(calls, turn, history, provider, pricedCache);
+            refreshCache?.promptUsage.set(calls, usage);
+          }
+          return usage;
+        },
       };
     }
     windowPrompts.set(reference, {
@@ -431,7 +494,7 @@ export function analyticsSummary(history, until, provider = 'codex', live = [], 
   }
 
   const officialUsage = options?.accountUsage
-    ? summarizeAccountUsage(options.accountUsage, history, until, provider)
+    ? summarizeAccountUsage(options.accountUsage, history, until, provider, refreshCache)
     : null;
   return {
     catalog: pricingCatalogStatus(),
@@ -442,7 +505,7 @@ export function analyticsSummary(history, until, provider = 'codex', live = [], 
     periods: buildPeriodRollups(sameRequests, {
       history, until, provider, projectNames, sessionProjects, sessionTitles,
       turnQuotaMap, resolveTurnRoot, measuredWindows, windowPrompts, pricedCache,
-      desktopLean: Boolean(options?.desktopLean),
+      desktopLean: Boolean(options?.desktopLean), refreshCache,
     }).periods,
   };
 }
@@ -527,6 +590,11 @@ function interactionRow(group, quota, context) {
   const { history, provider, until, bySession, summariesOnly, pricedCache } = context;
   const { turn, messages, started, sent, knownEnd, requests, quotaTurn } = group;
   const { reference, members, question, firstRequest: firstActivity, lastRequest: lastActivity } = quotaTurn;
+  // A mixed prompt embeds live quota in each child row. Only its individual
+  // children can safely reuse the display fields independent of the meter.
+  const rows = summariesOnly && bySession && !(group.requestsByPool?.size > 1) ? context.refreshCache?.chatRows : null;
+  const cached = rows?.get(requests);
+  if (cached) return { ...cached, quota };
   const firstMain = requests.find(request => request.turn === reference);
   // A partial Codex history can start with a response, before a turn_context is available.
   // A delegated call's effort belongs to the agent, never to the prompt's heading.
@@ -613,6 +681,7 @@ function interactionRow(group, quota, context) {
       return [pool, interactionRow(part, quota.filter(impact => impact.pool === pool), context)];
     }));
   }
+  rows?.set(requests, detail);
   return { ...detail, quota };
 }
 
@@ -628,12 +697,12 @@ export function interactionDetail(history, prepared, provider, reference) {
 }
 
 export function interactionSummary(history, since, until, live = [], bySession = false, quotaOptions = undefined,
-  prepared = undefined, { summariesOnly = false, pricedCache = new WeakMap() } = {}) {
+  prepared = undefined, { summariesOnly = false, pricedCache = new WeakMap(), refreshCache } = {}) {
   const provider = quotaOptions?.provider ?? (quotaOptions?.buckets ? 'antigravity' : 'codex');
   const roots = new Map();
   const { groups, windows, impacts } = prepared ?? prepareQuotaReport(history, until, provider, live, quotaOptions, pricedCache);
   const interactions = [];
-  const context = { history, provider, until, bySession, summariesOnly, pricedCache };
+  const context = { history, provider, until, bySession, summariesOnly, pricedCache, refreshCache };
   for (const group of groups) {
     const { knownEnd, quotaTurn } = group;
     if (bySession && quotaTurn.session !== history.selectedSession) continue;

@@ -34,7 +34,7 @@ internal static class ProjectWorkflowChecks
         var view = new LabView();
         var layer = new ActivityDialogLayer();
         layer.Children.Add(view);
-        var editor = new LabEditorController(view, service, new LabResultsView());
+        var editor = new LabEditorController(view, service);
         var medium = new VersusOption("1", ProviderKind.Codex, "gpt", "GPT", "GPT de prueba", "medium", "Medio", "gpt-test");
         var high = medium with { Key = "2", EffortRaw = "high", EffortLabel = "Alto" };
         var third = new VersusOption("3", ProviderKind.ClaudeCode, "claude", "Claude", "Claude de prueba", "high", "Alto", "claude-test");

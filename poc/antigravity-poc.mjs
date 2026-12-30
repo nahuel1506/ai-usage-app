@@ -42,8 +42,8 @@ async function main() {
   }
 
   const salt = randomBytes(32);
-  const workspace = { selected: null, dbCache: new Map(), catalogCache: null };
-  const recorded = antigravityQuotaPoints(await readAntigravityRecordings(options.recordingsFolder, scope));
+  const workspace = { selected: null, dbCache: new Map(), catalogCache: null, allRecent: options.auditQuota };
+  let recorded;
   await runCollector(options, {
     workspace,
     quotaOptions: quotaBuckets('antigravity', ['gemini', 'claude_gpt']),
@@ -51,13 +51,16 @@ async function main() {
     readHistory: () => recentAntigravityHistory(home, salt, options.previews, workspace),
     async collect({ begin, readHistory }) {
       // Wait for both readers even on failure so a late quota cannot start the next revision.
-      const [reading, sample] = await Promise.allSettled([
+      const [reading, sample, captures] = await Promise.allSettled([
         readQuota().then(frame => {
           const points = antigravityQuotaPoints([{ quota: frame.quota, recorded: options.watch }]);
           return begin(frame, points);
         }),
         readHistory(),
+        recorded ?? readAntigravityRecordings(options.recordingsFolder, scope).then(antigravityQuotaPoints),
       ]);
+      if (captures.status === 'rejected') throw captures.reason;
+      recorded = captures.value;
       if (reading.status === 'rejected') throw reading.reason;
       if (sample.status === 'rejected') throw sample.reason;
       return sample.value;

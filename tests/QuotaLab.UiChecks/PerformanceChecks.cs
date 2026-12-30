@@ -41,14 +41,15 @@ internal static class PerformanceChecks
             }
         });
         // Switching sort order must not parse every prompt or rebuild the period ribbon.
+        // The most recent projects use the least quota. The sort buttons must show different rows.
         var projects = Enumerable.Range(1, 24).Select(id => new
         {
-            project = $"Proyecto {id}", projectReference = id.ToString(), dropWeek = 1,
-            chats = new[] { new { session = $"chat-{id}", title = $"Hilo {id}", dropWeek = 1,
+            project = $"Proyecto {id}", projectReference = id.ToString(), dropWeek = 2 - id * .08,
+            chats = new[] { new { session = $"chat-{id}", title = $"Hilo {id}", dropWeek = 2 - id * .08,
                 items = Enumerable.Range(1, 50).Select(i => new
                 {
                     reference = $"{id}-{i}", at = date.AddMinutes(id + i), model = "demo",
-                    statusWeek = "observed", dropWeek = 0.02, tokens = 1000
+                    statusWeek = "observed", dropWeek = (2 - id * .08) / 50, tokens = 1000
                 }) } }
         });
         var week = JsonSerializer.SerializeToElement(new { windowId = "w", startsAt = date, endsAt = date.AddDays(7),
@@ -84,10 +85,45 @@ internal static class PerformanceChecks
         void RefreshTree() => ActivityScopeTreeRenderer.Render(tree, folders, sessions, "p3", "*", ["p3"], "", ["q/s3", "q/s123"], "q/");
         RefreshTree();
         var refreshTree = Measure(RefreshTree);
+        var refreshDirectory = Measure(() =>
+        {
+            for (var i = 0; i < 10; i++) Draw();
+        });
+        var refreshed = Enumerable.Range(0, 11).Select(i => JsonSerializer.SerializeToElement(new
+        {
+            windowId = "w", startsAt = date, endsAt = date.AddDays(7), through = date.AddHours(2).AddMinutes(i),
+            pool = "codex", hasOfficialWeek = true, weeklyProjects = projects, usedPct = 24
+        })).ToArray();
+        week = refreshed[0];
+        Draw();
+        var repeatedData = Measure(() =>
+        {
+            for (var i = 1; i <= 10; i++)
+            {
+                week = refreshed[i];
+                Draw();
+            }
+        });
+        var session = OpenLongChat(date);
+        var picker = session.ActivityPanel.SingleChatView.ChatPeriods;
+        void Choose(int index)
+        {
+            var key = $"block-{index}";
+            picker.PrepareHistory().Single(b => Equals(b.Tag, key)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            if (picker.SelectedPeriod?.Key != key || session.ActivityPanel.SingleChatView.Latest?.Row.Key != $"{index}-7")
+                throw new InvalidOperationException("No se abrió el período solicitado.");
+        }
+        Choose(10);
+        var switchChatWindow = Measure(() =>
+        {
+            for (var i = 0; i < 10; i++) Choose(i);
+        });
+        session.Close();
 
         Console.WriteLine(JsonSerializer.Serialize(new
         {
-            overview, firstVisit, returnVisit, openChatPeriods, changeChatPeriods, sortDirectory, openSkill, refreshTree
+            overview, firstVisit, returnVisit, openChatPeriods, changeChatPeriods, sortDirectory, openSkill, refreshTree,
+            refreshDirectory, repeatedData, switchChatWindow
         }));
 
         object Measure(Action action)
@@ -109,6 +145,47 @@ internal static class PerformanceChecks
                 workingSetBytes = process.WorkingSet64
             };
         }
+    }
+
+    // Select ten different 5 h windows using real routed events, with the entire local month available.
+    private static MainWindow OpenLongChat(DateTimeOffset date)
+    {
+        var window = new MainWindow();
+        var state = window.Current;
+        state.Detected = state.LatestSucceeded = true;
+        state.LatestSample = new(DateTimeOffset.UtcNow, JsonSerializer.SerializeToElement(new
+        {
+            quota = new { windows = new[] { new { minutes = 300, usedPercent = 44 } } }
+        }), false, state.Kind);
+        state.AvailableProjects = [new("*", "Todos"), new("p", "Demo", "Demo")];
+        state.AvailableSessions = [new("s", "Chat largo", date, false, "p", false)];
+        state.SelectedProject = "p";
+        state.SelectedChatFilter = "s";
+        var blocks = Enumerable.Range(0, 144).Select(i => new
+        {
+            windowId = $"block-{i}", pool = "codex", startsAt = date.AddHours(5 * i), endsAt = date.AddHours(5 * (i + 1)),
+            active = i == 143, @short = new
+            {
+                turns = Enumerable.Range(0, 8).Select(j => new { reference = $"{i}-{j}", status = "observed", deltaPp = 1 }),
+                questions = new { activities = 8, measured = 8, deltaPp = 8 }
+            }
+        }).ToArray();
+        state.CurrentAnalytics = JsonSerializer.SerializeToElement(new
+        {
+            periods = new Dictionary<string, object> { ["30d"] = new { quotaHierarchy = new[] { new { pool = "codex", blocks5h = blocks } } } }
+        });
+        state.CurrentInteractions = JsonSerializer.SerializeToElement(new
+        {
+            selectedSession = "s",
+            turns = blocks.SelectMany(b => b.@short.turns.Select((t, i) => new
+            {
+                t.reference, kind = "question", promptPreview = $"Mensaje {t.reference}",
+                configuredModels = new[] { "demo" }, sentAt = b.startsAt.AddMinutes(i * 30)
+            })),
+            sessionQuotaHistory = new { blocks }
+        });
+        Navigate(window, "ActivityNav");
+        return window;
     }
 
     private static SkillHistory CreateSkillHistory(DateTimeOffset start)

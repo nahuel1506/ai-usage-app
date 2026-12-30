@@ -1,4 +1,3 @@
-using System.Text.Json;
 using QuotaLab.Core.Json;
 using System.Windows;
 using System.Windows.Automation;
@@ -6,37 +5,36 @@ using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Shapes;
 using QuotaLab.Modules.Analytics;
-using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Presentation.Shared;
 
 namespace QuotaLab.Presentation.Views.Activity;
 
 internal static partial class HierarchyRenderer
 {
-    private static void RenderDistribution(StackPanel body, JsonElement window, bool weekly, bool showPool,
-        bool hasWeekly, string? project, string? projectName, ActivityDirectoryEntry[] entries, WindowBenchmarkSummary benchmarks,
-        ActivityDirectoryState state, Action<string> open, Action<string> openChat, Action<BenchmarkRun>? openBenchmarks,
-        JsonElement modelHistory, JsonElement accountUsage, Action<ActivityPromptSelection>? inspect, Action? timeline,
-        Action<string?>? onSelectSkill)
+    private static void RenderDistribution(DirectoryPanel body, DirectoryRequest request, Action rememberPosition)
     {
+        var (window, weekly, project) = body.Source;
+        var entries = body.Entries;
+        var state = request.State;
+        var benchmarks = request.Benchmarks;
         var period = WindowSelection(window, weekly ? 10080 : 300);
         var allocation = ActivityAllocationData.From(window, weekly, project, null, benchmarkPp: benchmarks.AttributedDropPp);
         var chats = project is not null;
-        var scope = showPool && period.Pool is { } pool ? Ui.PoolLabel(pool) : null;
+        var scope = request.ShowPool && period.Pool is { } pool ? Ui.PoolLabel(pool) : null;
         if (period.CalendarWeek) scope = "Actividad por fecha";
-        if (period.Start is null || period.End is null) timeline = null;
+        var timeline = period.Start is null || period.End is null ? null : request.Timeline;
 
         var directory = new StackPanel();
         body.Children.Add(directory);
-        var history = SkillHistory.Directory(entries, projectName, period);
+        var history = SkillHistory.Directory(entries, body.ProjectName, period);
         state.ResolveSkill(history.Skills);
         if (entries.Length == 0) state.Reset();
 
         void SelectSkill(string? name)
         {
-            if (onSelectSkill != null)
+            if (request.OnSelectSkill != null)
             {
-                onSelectSkill(name);
+                request.OnSelectSkill(name);
                 return;
             }
             state.SetSkill(name == state.SelectedSkill ? null : name);
@@ -49,13 +47,13 @@ internal static partial class HierarchyRenderer
             directory.Children.Clear();
             var visible = state.SelectedSkill is not { } selected ? entries
                 : entries.Select(e => e.ForSkill(selected)).OfType<ActivityDirectoryEntry>().ToArray();
-            var feed = new ActivityFeed(visible, period, window.Date("through"), chats, state, open, openChat, inspect);
+            var feed = new ActivityFeed(visible, period, window.Date("through"), chats, state, request.Open, request.OpenChat, request.Inspect);
             if (feed.Prompts.Length > 0)
-                directory.Children.Add(RecentActivity(feed));
-            var table = RenderDirectory(feed, hasWeekly, scope, timeline, () => SelectSkill(null));
+                directory.Children.Add(RecentActivity(feed, rememberPosition));
+            var table = RenderDirectory(feed, request.HasWeekly, scope, timeline, () => SelectSkill(null), rememberPosition);
             if (entries.Length > 0 || !chats && allocation.Account.HasValue)
             {
-                var overview = DirectoryTotal(allocation, window, period, accountUsage, feed);
+                var overview = DirectoryTotal(allocation, window, period, request.AccountUsage, feed);
                 var split = SplitArea(overview, table, new GridLength(24, GridUnitType.Star), 755, 0, 28);
                 var distribution = new StackPanel();
                 distribution.Children.Add(split);
@@ -73,7 +71,7 @@ internal static partial class HierarchyRenderer
                 directory.Children.Add(AccountText("La medición del proyecto supera la de la cuenta.", muted: true));
             if (visible.Length == 0) return;
             var summaries = WindowLine(DirectorySummaries(visible, weekly, state,
-                model => ModelQuotaHistory.ForScope(modelHistory, period.Pool, project, weekly, model),
+                model => ModelQuotaHistory.ForScope(request.ModelHistory, period.Pool, project, weekly, model),
                 history, SelectSkill));
             summaries.Padding = new Thickness(0, 24, 0, 16);
             directory.Children.Add(summaries);
@@ -88,7 +86,8 @@ internal static partial class HierarchyRenderer
             void DrawRuns()
             {
                 runs.Children.Clear();
-                RenderWindowBenchmarks(runs, benchmarks, state.Benchmarks, DrawRuns, openBenchmarks);
+                RenderWindowBenchmarks(runs, benchmarks, state.Benchmarks, DrawRuns, request.OpenBenchmarks);
+                rememberPosition();
             }
             DrawRuns();
         }

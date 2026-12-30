@@ -1,4 +1,5 @@
 import { createHmac, randomBytes } from 'node:crypto';
+import { once } from 'node:events';
 import { createReadStream } from 'node:fs';
 import { appendFile, mkdir, open, readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -18,8 +19,12 @@ const STAT_CONCURRENCY = 16;
 
 // Newest files come first. Each desktop refresh reuses cached sessions and
 // admits one more bounded batch. A single large file must still make progress.
-export function recentFileCount(files, initial, cutoff, pendingBytes) {
+export function recentFileCount(files, initial, cutoff, pendingBytes, allRecent = false) {
   let count = Math.min(files.length, initial);
+  if (allRecent) {
+    while (count < files.length && files[count].mtime >= cutoff) count++;
+    return count;
+  }
   if (!pendingBytes) return count;
   let bytes = 0, added = 0;
   while (count < files.length && files[count].mtime >= cutoff) {
@@ -84,23 +89,27 @@ async function readJsonlFile({ path, size, mtimeMs }, rows, acceptRecord) {
   if (!size) return;
   // Stream recent months in full: the monitor can write several MiB per day.
   const start = mtimeMs >= Date.now() - QUOTA_HISTORY_MS ? 0 : Math.max(0, size - OLD_FILE_TAIL_BYTES);
-  const input = createReadStream(path, { start, end: size - 1, encoding: 'utf8' });
+  // The preceding byte tells us whether the tail starts at a complete line.
+  const input = createReadStream(path, {
+    start: Math.max(0, start - 1), end: size - 1, encoding: 'utf8', highWaterMark: 256 * 1024,
+  });
   const reader = createInterface({ input, crlfDelay: Infinity });
-  let first = true;
-  try {
-    for await (const line of reader) {
-      if (first && start > 0) {
-        first = false;
-        continue;
-      }
-      first = false;
-      try {
-        const record = JSON.parse(line);
-        const accepted = acceptRecord(record);
-        if (accepted) rows.push(accepted);
-        if (rows.length >= 2 * MAX_CAPTURE_COUNT) keepLatest(rows);
-      } catch { /* A recorder may still be writing the last line. */ }
+  let skipPartial = start > 0;
+  // Decode by chunk and handle lines synchronously. An async iterator over the
+  // lines allocates one promise per capture even when the entire chunk is ready.
+  reader.on('line', line => {
+    if (skipPartial) {
+      skipPartial = false;
+      return;
     }
+    try {
+      const accepted = acceptRecord(JSON.parse(line));
+      if (accepted) rows.push(accepted);
+      if (rows.length >= 2 * MAX_CAPTURE_COUNT) keepLatest(rows);
+    } catch { /* A recorder may still be writing the last line. */ }
+  });
+  try {
+    await once(reader, 'close');
   } finally {
     reader.close();
     input.destroy();
@@ -148,7 +157,7 @@ async function lineSeparator(path) {
 }
 
 export function createQuotaRecorder(folder, provider, recordFailures) {
-  let lastPath, previous = new Set();
+  let previous = new Set();
   return async (frame, points = []) => {
     const readings = secondaryReadings(frame, points);
     if (recordFailures || frame.type === 'sample') readings.push(frame);
@@ -166,15 +175,20 @@ export function createQuotaRecorder(folder, provider, recordFailures) {
     }
     if (!lines) return;
     const path = monthlyRecordingPath(folder, provider);
-    const prefix = path === lastPath ? '' : await lineSeparator(path);
-    lastPath = null;
+    const prefix = await lineSeparator(path);
     await appendFile(path, prefix + lines, { mode: 0o600, flush: true });
-    lastPath = path;
     previous = seen;
   };
 }
 
-async function readRecordings(folder, filePattern, acceptRecord) {
+async function readRecordings(folder, provider, acceptRecord) {
+  const filePattern = new RegExp('^' + provider + '-[a-f0-9-]+\\.jsonl$', 'i');
+  // Early recordings do not have a provider field. An explicit conflicting
+  // provider, however, must never contribute to this account's observations.
+  const accept = record => {
+    if (!record || (record.provider !== undefined && record.provider !== provider)) return null;
+    return acceptRecord(record);
+  };
   let entries;
   try { entries = await readdir(folder, { withFileTypes: true }); }
   catch { return []; }
@@ -192,7 +206,7 @@ async function readRecordings(folder, filePattern, acceptRecord) {
   const files = statResults.filter(Boolean).sort((left, right) => right.mtimeMs - left.mtimeMs);
   const rows = [];
   for (const file of files.slice(0, MAX_FILES)) {
-    try { await readJsonlFile(file, rows, acceptRecord); }
+    try { await readJsonlFile(file, rows, accept); }
     catch { /* The other recordings remain usable. */ }
   }
   keepLatest(rows);
@@ -200,7 +214,7 @@ async function readRecordings(folder, filePattern, acceptRecord) {
 }
 
 export function readQuotaRecordings(folder, accountScope = null) {
-  return readRecordings(folder, /^codex-[a-f0-9-]+\.jsonl$/i, record => {
+  return readRecordings(folder, 'codex', record => {
     if (accountScope && record.accountScope !== undefined && record.accountScope !== accountScope) return null;
     const time = Date.parse(record.quota?.observedAt);
     if (record.type === 'sample' && record.quota?.source === 'codex-app-server' &&
@@ -222,11 +236,11 @@ function evidenceKey(pool, minutes, time, usedPercent) {
 function legacyAgrees(record, evidence) {
   if (record.accountComparable !== true || !Array.isArray(record.reconciliation)) return false;
   const presentWindows = MAIN_WINDOWS.filter(minutes =>
-    record.quota.windows.some(row => row.pool === 'codex' && row.minutes === minutes));
+    record.quota.windows.some(row => row?.pool === 'codex' && row.minutes === minutes));
   if (presentWindows.length === 0) return false;
   return presentWindows.every(minutes => {
-    const current = record.quota.windows.filter(row => row.pool === 'codex' && row.minutes === minutes);
-    const report = record.reconciliation.find(row => row.pool === 'codex' && row.minutes === minutes)?.historical;
+    const current = record.quota.windows.filter(row => row?.pool === 'codex' && row.minutes === minutes);
+    const report = record.reconciliation.find(row => row?.pool === 'codex' && row.minutes === minutes)?.historical;
     const time = Date.parse(report?.observedAt);
     const reset = Date.parse(report?.resetsAt);
     if (!report || report.source !== 'codex-rollout' || current.length !== 1 ||
@@ -255,18 +269,37 @@ export function recordedQuotaPoints(recordings, accountScope, history) {
       resets.push(Date.parse(sample.resetsAt));
     }
   }
-  return recordings.flatMap(record => {
+  const points = [];
+  for (const record of recordings) {
     if (record.accountScope === undefined ? !legacyAgrees(record, evidence) : record.accountScope !== accountScope)
-      return [];
-    return record.quota.windows
-      .filter(row => row.pool === 'codex' && MAIN_WINDOWS.includes(row.minutes) &&
-        Number.isFinite(row.usedPercent) && row.usedPercent >= 0 && Number.isFinite(Date.parse(row.resetsAt)))
-      .map(row => ({ ...row, plan: record.quota.plan, time: record.time, scope: 'same', source: 'app-server', recorded: true }));
-  });
+      continue;
+    for (const row of record.quota.windows) {
+      if (row?.pool !== 'codex' || !MAIN_WINDOWS.includes(row.minutes) ||
+          !Number.isFinite(row.usedPercent) || row.usedPercent < 0 || !Number.isFinite(Date.parse(row.resetsAt))) continue;
+      points.push({ ...row, plan: record.quota.plan, time: record.time, scope: 'same', source: 'app-server', recorded: true });
+    }
+  }
+  return points;
 }
 
-function readProviderRecordings(folder, pattern, accountScope = null) {
-  return readRecordings(folder, pattern, record => {
+// The monitor owns the live suffix. Keep only the projected points from disk
+// and recheck unscoped legacy captures against each new set of session anchors.
+export async function loadCodexRecordings(folder, accountScope) {
+  if (!accountScope) return () => [];
+  const rows = await readQuotaRecordings(folder, accountScope);
+  const legacy = rows.filter(r => r.accountScope === undefined);
+  const known = legacy.length ? rows.filter(r => r.accountScope === accountScope) : rows;
+  const points = Object.freeze(recordedQuotaPoints(known, accountScope));
+  for (const point of points) Object.freeze(point);
+  if (!legacy.length) return () => points;
+  return history => {
+    const confirmed = recordedQuotaPoints(legacy, accountScope, history);
+    return confirmed.length ? points.concat(confirmed).sort((a, b) => a.time - b.time) : points;
+  };
+}
+
+function readProviderRecordings(folder, provider, accountScope = null) {
+  return readRecordings(folder, provider, record => {
     const time = Date.parse(record.quota?.observedAt);
     const recordScope = typeof record.accountScope === 'string' && record.accountScope ? record.accountScope : null;
     if (record.type === 'sample' && Array.isArray(record.quota?.windows) && record.quota.windows.length &&
@@ -288,6 +321,7 @@ function providerQuotaPoints(records, { defaultPool, defaultSource, defaultPlan 
     const plan = record.quota?.plan || defaultPlan;
     const recorded = Boolean(record.recorded);
     for (const row of record.quota?.windows ?? []) {
+      if (!row) continue;
       const resetMs = Date.parse(row.resetsAt);
       if (!MAIN_WINDOWS.includes(row.minutes) || !Number.isFinite(row.usedPercent) || row.usedPercent < 0 ||
           !Number.isFinite(resetMs) || resetMs <= 86_400_000) continue;
@@ -306,7 +340,7 @@ function providerQuotaPoints(records, { defaultPool, defaultSource, defaultPlan 
 }
 
 export function readAntigravityRecordings(folder, accountScope = null) {
-  return readProviderRecordings(folder, /^antigravity-[a-f0-9-]+\.jsonl$/i, accountScope);
+  return readProviderRecordings(folder, 'antigravity', accountScope);
 }
 
 export function antigravityQuotaPoints(records) {
@@ -318,7 +352,31 @@ export function antigravityQuotaPoints(records) {
 }
 
 export function readClaudeRecordings(folder, accountScope = null) {
-  return readProviderRecordings(folder, /^claude-[a-f0-9-]+\.jsonl$/i, accountScope);
+  return readProviderRecordings(folder, 'claude', accountScope);
+}
+
+// Owned by one account. The session reader replaces snapshots on every
+// transcript change. Reusing the projection preserves the meter prefix.
+export function createClaudeRecordingReader(records, lastOtherAccount) {
+  const recorded = claudeQuotaPoints(records);
+  let prior;
+  return (snapshots, auth) => {
+    if (!auth?.ok || !(auth.accountUuid || auth.email) || !snapshots.length) return recorded;
+    if (prior?.snapshots === snapshots && prior.plan === auth.plan) return prior.points;
+    const byReading = prior && prior.plan === auth.plan ? prior.byReading : new WeakMap();
+    const points = recorded.slice();
+    for (const sample of snapshots) {
+      if (!(sample.time > lastOtherAccount)) continue;
+      let point = byReading.get(sample);
+      if (!point) {
+        point = { ...sample, scope: 'same', plan: auth.plan || sample.plan };
+        byReading.set(sample, point);
+      }
+      points.push(point);
+    }
+    prior = { snapshots, plan: auth.plan, points, byReading };
+    return points;
+  };
 }
 
 export function claudeQuotaPoints(records) {

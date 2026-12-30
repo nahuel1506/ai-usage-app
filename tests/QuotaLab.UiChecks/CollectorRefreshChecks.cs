@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO;
+using System.IO.Compression;
 using System.Text;
 using System.Text.Json;
 using System.Windows;
@@ -20,6 +21,8 @@ internal static class CollectorRefreshChecks
     {
         ProviderDiscoveryChecks.Run();
         CheckReports();
+        CheckRepeatedReports();
+        CheckCompressedReports();
         CheckSimpleReading();
         CheckLineLimit();
         CheckRecentArchive();
@@ -30,6 +33,51 @@ internal static class CollectorRefreshChecks
             ProfileReports();
             ProfileCharts();
         }
+    }
+
+    private static void CheckCompressedReports()
+    {
+        using var inbox = new MonitorInbox();
+        var original = JsonSerializer.SerializeToUtf8Bytes(new { text = new string('á', 150_000) });
+        var compressed = new byte[original.Length];
+        if (!BrotliEncoder.TryCompress(original, compressed, out var size, 1, 22))
+            throw new InvalidOperationException("No se pudo preparar el informe comprimido.");
+        string Part(int offset, int length, int expected) => JsonSerializer.Serialize(new
+        {
+            type = "report-part", kind = "analytics", revision = 1, bytes = size, offset, brotliBytes = expected,
+            data = Convert.ToBase64String(compressed, offset, length)
+        });
+        var first = Part(0, size / 2, original.Length);
+        var last = Part(size / 2, size - size / 2, original.Length);
+        if (inbox.Read(first) != null || inbox.Read(last) is not { Type: "analytics" } complete ||
+            complete.Body.GetProperty("text").GetString() != new string('á', 150_000))
+            throw new InvalidOperationException("El informe comprimido perdió datos.");
+        if (inbox.Read(first) != null || inbox.Read(Part(size / 2, size - size / 2, original.Length - 1))?.Type != "report-error" ||
+            inbox.Read(Part(0, size, original.Length + 1))?.Type != "report-error" ||
+            inbox.Read(Part(0, size, 65 * 1024 * 1024))?.Type != "report-error")
+            throw new InvalidOperationException("El colector aceptó tamaños de informe inconsistentes.");
+    }
+
+    private static void CheckRepeatedReports()
+    {
+        using var inbox = new MonitorInbox();
+        inbox.Read("""{"type":"sample","revision":1,"accountScope":"a"}""");
+        var original = inbox.Read("""{"type":"analytics","revision":1,"payload":{"analytics":{"value":12}}}""");
+        var index = inbox.Read("""{"type":"interaction-index","revision":1,"payload":{"turns":[1],"through":"t1"}}""");
+        inbox.Read("""{"type":"sample","revision":2,"accountScope":"a"}""");
+        const string repeat = """{"type":"report-unchanged","kind":"analytics","revision":2,"base":1,"payload":{"tokenRecords":{"until":2}}}""";
+        if (inbox.Read(repeat) is not { Type: "analytics", Revision: 2 } update ||
+            !update.Body.Equals(original!.Body) || update.Metadata.GetProperty("tokenRecords").GetProperty("until").GetInt32() != 2)
+            throw new InvalidOperationException("Se perdió la evidencia actual o se volvió a procesar el informe anterior.");
+        var chats = inbox.Read("""{"type":"report-unchanged","kind":"interaction-index","revision":2,"base":1,"payload":{"through":"t2"}}""");
+        if (chats is not { Type: "interaction-index", Revision: 2 } || !chats.Body.Equals(index!.Body) ||
+            chats.Metadata.GetProperty("through").GetString() != "t2")
+            throw new InvalidOperationException("No avanzó el límite temporal del chat.");
+        if (inbox.Read(repeat.Replace("\"base\":1", "\"base\":9"))?.Type != "report-error")
+            throw new InvalidOperationException("Se aceptó una referencia a una revisión desconocida.");
+        inbox.Read("""{"type":"sample","revision":3,"accountScope":"b"}""");
+        if (inbox.Read(repeat)?.Type != "report-error")
+            throw new InvalidOperationException("Se reutilizó un informe de otra cuenta.");
     }
 
     private static void CheckOrderedDelivery()

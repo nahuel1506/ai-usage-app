@@ -16,7 +16,7 @@ internal static class LabModelCardChecks
     {
         var view = new LabView();
         var layer = new ActivityDialogLayer { Children = { view } };
-        var editor = new LabEditorController(view, new LabService(null!), new LabResultsView());
+        var editor = new LabEditorController(view, new LabService(null!));
         var shared = new SkillOption("revisar", "revisar/SKILL.md", "a", "Proyecto", "Código");
         var local = new SkillOption("prototipar", "proto/SKILL.md", "b", "Local", "UX");
         SkillOption[] skills = [shared, local];

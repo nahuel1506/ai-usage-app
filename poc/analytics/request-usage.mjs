@@ -12,7 +12,7 @@ export function addComposition(target, composition) {
   target.cacheWrite += composition.cacheWrite;
   target.output += composition.output;
   target.reasoning += composition.reasoning;
-  target.samples++;
+  target.samples += composition.samples;
 }
 
 export function summarizeRequests(requests, provider = 'codex') {
@@ -30,8 +30,9 @@ export function summarizeRequests(requests, provider = 'codex') {
       tokensObserved += total;
       tokenSamples++;
     }
-    for (const [field, value] of Object.entries(usage)) {
-      if (!Number.isFinite(value)) continue;
+    for (const field in usage) {
+      const value = usage[field];
+      if (!Number.isFinite(value) || !Object.hasOwn(usage, field)) continue;
       observedCounts[field] = (observedCounts[field] ?? 0) + value;
       fieldCoverage[field] = (fieldCoverage[field] ?? 0) + 1;
     }
@@ -59,6 +60,32 @@ export function getPricedRequest(req, model, provider, pricedCache) {
     pricedCache?.set(req, priced);
   }
   return priced;
+}
+
+// The recent and monthly reports can see different slices of one turn.
+// Reuse only a whole run, with the original order and inferred labels.
+export function matchingRun(runs, requests, offset, turn) {
+  const prior = runs?.get(requests[offset]);
+  if (!prior || prior.turn !== turn) return;
+  for (let i = 0; i < prior.calls.length; i++) if (requests[offset + i] !== prior.calls[i]) return;
+  return prior;
+}
+
+export function accountPrices(requests, history, provider, pricedCache, runs) {
+  const prices = [];
+  for (let i = 0; i < requests.length;) {
+    const req = requests[i];
+    const turn = history.turns.get(req.turn);
+    const prior = matchingRun(runs, requests, i, turn);
+    if (prior) {
+      for (const price of prior.prices) prices.push(price);
+      i += prior.calls.length;
+    } else {
+      prices.push(getPricedRequest(req, resolveReqModel(req, turn), provider, pricedCache));
+      i++;
+    }
+  }
+  return prices;
 }
 
 // Use the same pricing rule as the selected chat, including subagents that

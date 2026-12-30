@@ -464,7 +464,7 @@ export async function recentAntigravityHistory(home = defaultAntigravityHome(), 
   const catalog = await readConversationCatalogCached(home, salt, includePreviews, workspace);
   const cache = workspace?.dbCache;
   const count = recentFileCount(files, INITIAL_DBS, Date.now() - QUOTA_HISTORY_MS,
-    cache && (file => cache.has(file.path) ? null : file.size + file.walSize));
+    cache && (file => cache.has(file.path) ? null : file.size + file.walSize), workspace?.allRecent);
   const topFiles = files.slice(0, count);
   const wanted = selected ?? [...catalog].sort((a, b) => (b[1].updatedAt ?? '').localeCompare(a[1].updatedAt ?? ''))[0]?.[0];
   const selectedFile = wanted && files.slice(count).find(file =>

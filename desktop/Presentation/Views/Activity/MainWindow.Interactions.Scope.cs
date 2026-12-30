@@ -201,14 +201,18 @@ public partial class MainWindow
         ActivityUi.ActivityScroll.ScrollToTop();
     }
 
-    private void StoreInteractionIndex(ProviderState state, JsonElement details, long revision)
+    private void StoreInteractionIndex(ProviderState state, JsonElement details, long revision, DateTimeOffset? through)
     {
         if (state.SessionSelectionId != details.Text("selectionId")) return;
         state.PendingSession = null;
         state.ChatRevision = revision;
         state.TurnDetailError = null;
-        state.CurrentInteractions = details;
-        UpdateActivityCatalog(state, details);
+        state.InteractionsThrough = through;
+        if (!state.CurrentInteractions.Equals(details))
+        {
+            state.CurrentInteractions = details;
+            UpdateActivityCatalog(state, details);
+        }
         if (state.Kind == activeProvider) RenderInteractionIndex(state);
     }
 

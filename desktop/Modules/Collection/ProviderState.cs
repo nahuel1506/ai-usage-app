@@ -121,6 +121,7 @@ internal sealed class ProviderState(ProviderKind kind)
     public string StatusMessage { get; set; } = "Preparando…";
     public ProviderStatusLevel StatusLevel { get; set; } = ProviderStatusLevel.Neutral;
     public JsonElement CurrentInteractions { get; set; }
+    public DateTimeOffset? InteractionsThrough { get; set; }
     public JsonElement CurrentAnalytics { get; set; }
     public JsonElement SourceEvidence { get; set; }
     public ProjectOption[] AvailableProjects { get; set; } = [];
