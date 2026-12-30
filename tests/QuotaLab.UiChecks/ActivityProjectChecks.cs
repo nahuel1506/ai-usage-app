@@ -72,7 +72,7 @@ internal static class ActivityProjectChecks
         Click("Abrir chat Contratos");
         if (opened != "one") throw new Exception("La fila no abrió el chat correspondiente.");
         var explanation = Program.ReadDetail(Rows("Ver mediciones del proyecto").Single());
-        if (!explanation.Contains("9 %") || !explanation.Contains("≈ 1,5 %") ||
+        if (!explanation.Contains("8 %") || !explanation.Contains("1 %") || !explanation.Contains("≈ 1,5 %") ||
             explanation.Contains("≈ 10,5 %") || explanation.Contains("58 %"))
             throw new Exception("La aclaración del proyecto debe separar sus mediciones sin duplicar la cabecera.");
         // ReadDetail detaches the tree from its HwndSource. Use a fresh host for the next render.

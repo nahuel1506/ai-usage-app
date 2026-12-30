@@ -213,8 +213,8 @@ public partial class MainWindow
             // A response without matching calls won't change until a new snapshot arrives.
             var answered = state.TurnDetailError == ctx.Key ||
                 state.TurnDetailRevision == state.ChatRevision && state.TurnDetail.Text("reference") == ctx.Key;
-            modal.TurnDetailStatus.Text = answered ? "No se pudo cargar el detalle de llamadas."
-                : state.Active is null || state.Stopping ? "Reanudá el monitor para consultar las llamadas."
+            modal.TurnDetailStatus.Text = answered ? "No se pudo cargar el turno completo."
+                : state.Active is null || state.Stopping ? "Reanudá el monitor para cargar el turno completo."
                 : "Cargando prompt completo, llamadas y herramientas…";
             if (!answered) _ = RequestTurnDetailAsync(state, ctx.Key);
         }
@@ -269,7 +269,10 @@ public partial class MainWindow
                 Style = (Style)modal.FindResource("MessageText")
             });
         }
+        modal.CallsSummary.Visibility = VisibleWhen(observedCalls.HasValue);
+        if (observedCalls is { } totalCalls) modal.TotalCalls.Text = CountLabel(totalCalls, "llamada");
         if (hasTurnObject) RenderPromptTechnicalData(turn, observedCalls, delegated);
+        else modal.ApiSummary.Visibility = Visibility.Collapsed;
 
         var activePool = ctx.Pool;
         if (activeProvider == ProviderKind.Antigravity && string.IsNullOrWhiteSpace(activePool) && hasTurnObject)
@@ -300,6 +303,15 @@ public partial class MainWindow
             if (quota.HasWeekly)
                 SetSliceImpact(row.WeeklyQuota, modal.WeekImpactCard, modal.WeekImpact, modal.WeekReadings, modal.WeekExplanation);
         }
+
+        var comparison = modal.PromptConsumption.Controller;
+        if (question && quota.Any && (!matchesRow || kind is null))
+        {
+            comparison.Unavailable(hasDetails ? "No hay una lectura del turno completo que coincida con este prompt."
+                : modal.TurnDetailStatus.Text);
+            modal.TurnDetailStatus.Visibility = Visibility.Collapsed;
+        }
+        else comparison.Render(matchesRow && quota.Any ? turn : default, ctx.ChatRow, activePool, state.AccountScope);
 
         var tools = hasTurnObject ? turn.Rows("toolCalls").ToArray() : [];
         var toolCount = hasTurnObject ? (turn.Count("observedTools") ?? 0) : 0;
@@ -474,6 +486,8 @@ public partial class MainWindow
         AddLegendDot("AccentPurple", "Razonamiento", parts.Reasoning);
 
         var coverage = ApiPriceCoverage.Read(turn);
+        modal.ApiSummary.Visibility = VisibleWhen(coverage.Usd.HasValue);
+        modal.ApiValue.Text = $"API · {UsdAmount(coverage.Usd, coverage.IsPartial)}";
         modal.InteractionApiCost.Text = $"Equivalente API · {UsdAmount(coverage.Usd, coverage.IsPartial)}";
         var costs = new List<string>();
         if ((coverage.IsPartial || coverage.Usd is null) && coverage.CoverageLabel is { } available)

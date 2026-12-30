@@ -69,6 +69,12 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         ActivityDialogs.AddHandler(SkillCardView.PromptRequested, new RoutedEventHandler((_, _) => UpdateSkillPrompt(request: true)));
+        ActivityDialogs.AddHandler(SkillCardView.BenchmarksRequested,
+            new RoutedEventHandler((_, e) => LoadSkillBenchmarks((SkillCardView)e.OriginalSource)));
+        ActivityDialogs.AddHandler(HierarchyRenderer.EffortsRequested,
+            new RoutedEventHandler((_, e) => OpenEffortGuide((HierarchyRenderer.EffortRequest)e)));
+        ActivityDialogs.AddHandler(HierarchyRenderer.SkillTrialRequested,
+            new RoutedEventHandler((_, e) => OpenSkillTrial((FrameworkElement)e.OriginalSource, ((HierarchyRenderer.SkillTrialRequest)e).Skill)));
         ClampWindowToWorkArea();
         WireChildViews();
 

@@ -18,7 +18,6 @@
         </Grid.RowDefinitions>
         <ScrollViewer x:Name="BenchmarkRunScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
             <StackPanel x:Name="Body" Margin="26,4,26,14" MaxWidth="1220">
-                <bm:BenchmarkSourceSwitch x:Name="SourceSwitch" Visibility="{Binding Visibility, ElementName=BenchmarkSetup}"/>
                 <Border x:Name="PendingQueueBanner" Style="{StaticResource AlertBanner}" Margin="0,0,0,14" Visibility="Collapsed">
                     <DockPanel LastChildFill="True">
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="12,0,0,0">
@@ -123,19 +122,26 @@
                             <StackPanel x:Name="VersusPickersGrid"/>
                         </StackPanel>
                     </Expander>
-                    <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Margin="0,16,0,0" Padding="0,14,0,0">
-                        <Grid>
-                            <Grid.ColumnDefinitions>
-                                <ColumnDefinition Width="58*"/>
-                                <ColumnDefinition x:Name="ColumnGap" Width="20"/>
-                                <ColumnDefinition x:Name="LibraryWidth" Width="42*"/>
-                            </Grid.ColumnDefinitions>
-                            <Grid.RowDefinitions>
-                                <RowDefinition Height="Auto"/>
-                                <RowDefinition Height="Auto"/>
-                            </Grid.RowDefinitions>
-                            <StackPanel>
-                                <TextBlock Text="Pruebas" FontWeight="SemiBold" FontSize="16"/>
+                    <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,10,0,0">
+                        <StackPanel>
+                            <Grid x:Name="SourceHeader" SizeChanged="FitSourceHeader">
+                                <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                                <ContentControl Content="Pruebas de biblioteca" Style="{StaticResource SectionHeading}" VerticalAlignment="Center"
+                                                local:Ui.HeaderIcon="{StaticResource IconLayersGeo}"/>
+                                <WrapPanel x:Name="SourceButtons" HorizontalAlignment="Right">
+                                    <Button x:Name="IncludeProjectButton" Content="Sumar proyecto" Style="{StaticResource BenchmarkLink}"
+                                            local:Ui.HeaderIcon="M8,2 V14 M2,8 H14" Margin="0,0,15,0"/>
+                                    <Button x:Name="UseProjectButton" Content="Usar mi proyecto" ContentTemplate="{StaticResource ActionCaption}"
+                                            Foreground="{DynamicResource AccentPrimary}" BorderBrush="{DynamicResource BorderTint}"
+                                            local:Ui.HeaderIcon="{StaticResource IconFolderGeo}" Padding="12,5" MinHeight="30"/>
+                                </WrapPanel>
+                            </Grid>
+                            <DockPanel x:Name="LibraryPlan" Visibility="Collapsed" Margin="0,4,0,0">
+                                <Button x:Name="EditTestsButton" DockPanel.Dock="Right" Style="{StaticResource BenchmarkLink}"
+                                        local:Ui.HeaderIcon="{StaticResource IconListGeo}" Click="EditTests" Margin="14,0,0,0"/>
+                                <TextBlock x:Name="LibraryPlanText" TextWrapping="Wrap" Style="{StaticResource Meta}" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <StackPanel x:Name="LibraryDetails">
                                 <bm:BenchmarkTaskLibrary x:Name="BenchmarkQueuePanel"/>
                                 <Border x:Name="BenchmarkCustomPanel" Visibility="Collapsed" Margin="0,6,0,14">
                                     <StackPanel>
@@ -180,77 +186,45 @@
                                     </StackPanel>
                                 </Border>
                             </StackPanel>
-                            <Border x:Name="LibraryPanel" Grid.Column="2" BorderBrush="{DynamicResource BorderSubtle}"
-                                    Padding="20,0,0,0" BorderThickness="1,0,0,0">
-                                <StackPanel>
-                                    <bm:BenchmarkExecutionPicker x:Name="ExecutionPicker" Margin="0,0,0,6"/>
-                                    <DockPanel>
-                                        <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
-                                            <Button x:Name="BenchmarkRoundsDecBtn" Content="−" Width="36" Tag="-1" Click="StepBenchmarkRounds"
-                                                    AutomationProperties.Name="Restar una ronda"
-                                                    Padding="0" MinHeight="30" FontSize="13" FontWeight="SemiBold" ToolTip="Restar 1 ronda"/>
-                                            <TextBox x:Name="BenchmarkRoundsInput" Text="1" MinWidth="70" MaxWidth="110"
-                                                     HorizontalContentAlignment="Center" Margin="3,0"
-                                                     TextChanged="EditBenchmarkRounds" LostFocus="CommitBenchmarkRounds"
-                                                     AutomationProperties.Name="Rondas por configuración"
-                                                     ToolTip="Cada ronda ejecuta una vez cada condición de cada prueba."/>
-                                            <Button x:Name="BenchmarkRoundsIncBtn" Width="36" Content="+" Tag="1" Click="StepBenchmarkRounds"
-                                                    AutomationProperties.Name="Sumar una ronda"
-                                                    Padding="0" MinHeight="30" FontSize="13" FontWeight="SemiBold" ToolTip="Sumar 1 ronda"/>
-                                        </StackPanel>
-                                        <ContentControl Style="{StaticResource SettingCaption}" Content="Rondas"
-                                                        local:Ui.HeaderIcon="{StaticResource IconRefreshGeo}" Margin="0,0,10,0"/>
-                                    </DockPanel>
-                                    <TextBlock x:Name="BenchmarkUsageEstimate" Style="{StaticResource Meta}" Visibility="Collapsed" TextWrapping="Wrap" Margin="22,4,0,0"
-                                               ToolTip="Suma de medianas históricas. Se necesitan al menos tres lecturas aisladas por tarea, configuración y conjunto de skills, en el mismo plan y grupo de cuota."/>
-                                    <StackPanel x:Name="NativeTimeLimit" Margin="0,8,0,0">
-                                        <DockPanel>
-                                            <ComboBox x:Name="BenchmarkTimeoutPreset" DockPanel.Dock="Right" Width="148" Margin="8,0,0,0" SelectedValuePath="Tag"
-                                                      SelectedIndex="0" SelectionChanged="SelectBenchmarkTimeoutPreset"
-                                                      AutomationProperties.Name="Límite de tiempo por corrida">
-                                                <ComboBoxItem Content="Ilimitado" Tag="0"/>
-                                                <ComboBoxItem Content="5 min" Tag="300"/>
-                                                <ComboBoxItem Content="15 min" Tag="900"/>
-                                                <ComboBoxItem Content="25 min" Tag="1500"/>
-                                                <ComboBoxItem Content="45 min" Tag="2700"/>
-                                                <ComboBoxItem Content="1 h" Tag="3600"/>
-                                                <ComboBoxItem Content="1 h 30 min" Tag="5400"/>
-                                                <ComboBoxItem Content="2 h" Tag="7200"/>
-                                                <ComboBoxItem Content="Personalizado" Tag="custom"/>
-                                            </ComboBox>
-                                            <ContentControl Style="{StaticResource SettingCaption}" Content="Tiempo por ejecución"
-                                                            local:Ui.HeaderIcon="{StaticResource IconTimerGeo}"/>
-                                        </DockPanel>
-                                        <StackPanel x:Name="BenchmarkTimeoutCustomBox" HorizontalAlignment="Right" Orientation="Horizontal" Margin="0,5,0,0" Visibility="Collapsed">
-                                            <TextBox x:Name="BenchmarkTimeoutInput" Width="50" Text="60" MaxLength="3"
-                                                     HorizontalContentAlignment="Center"
-                                                     TextChanged="EditBenchmarkTimeout" LostFocus="CommitBenchmarkTimeout"
-                                                     AutomationProperties.Name="Minutos personalizados"
-                                                     ToolTip="Minutos máximos por corrida nativa (5 a 360)."/>
-                                            <TextBlock Text="minutos" Style="{StaticResource Meta}" VerticalAlignment="Center" Margin="4,0,0,0"/>
-                                        </StackPanel>
-                                    </StackPanel>
-                                    <TextBlock x:Name="TimeoutNotice" Style="{StaticResource Meta}" Margin="22,4,0,0" Visibility="Collapsed"
-                                               TextWrapping="Wrap" Foreground="{DynamicResource AccentAmber}"/>
-                                    <DockPanel x:Name="QuotaPausePanel" Margin="0,8,0,0" Visibility="Collapsed">
-                                        <ComboBox x:Name="BenchmarkQuotaPausePct" DockPanel.Dock="Right" Width="82" SelectedValuePath="Tag" Margin="8,0,0,0"
-                                                  AutomationProperties.Name="Umbral de cuota para pausar"
-                                                  SelectedIndex="2" SelectionChanged="SelectBenchmarkQuotaPausePct">
-                                            <ComboBoxItem Content="5 %" Tag="5"/>
-                                            <ComboBoxItem Content="10 %" Tag="10"/>
-                                            <ComboBoxItem Content="15 %" Tag="15"/>
-                                            <ComboBoxItem Content="20 %" Tag="20"/>
-                                            <ComboBoxItem Content="25 %" Tag="25"/>
-                                            <ComboBoxItem Content="30 %" Tag="30"/>
-                                            <ComboBoxItem Content="40 %" Tag="40"/>
-                                            <ComboBoxItem Content="50 %" Tag="50"/>
-                                        </ComboBox>
-                                        <CheckBox x:Name="BenchmarkQuotaPauseCheck" Content="Pausar si la cuota baja del"
-                                                  Checked="ToggleBenchmarkQuotaPause" Unchecked="ToggleBenchmarkQuotaPause" VerticalAlignment="Center"/>
-                                    </DockPanel>
-                                </StackPanel>
-                            </Border>
-                        </Grid>
+                        </StackPanel>
+                    </Border>
+                    <StackPanel x:Name="ProjectSection" Visibility="Collapsed">
+                        <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,10,0,0">
+                            <DockPanel>
+                                <Button x:Name="RemoveProjectButton" Content="Quitar proyecto" DockPanel.Dock="Right"
+                                        Style="{StaticResource BenchmarkLink}" local:Ui.HeaderIcon="{StaticResource IconWinCloseGeo}"/>
+                                <ContentControl Content="Mi proyecto" Style="{StaticResource SectionHeading}" VerticalAlignment="Center"
+                                                local:Ui.HeaderIcon="{StaticResource IconFolderGeo}"/>
+                            </DockPanel>
+                        </Border>
+                        <TextBlock x:Name="ProjectPlan" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,4,0,6"/>
+                        <ContentControl x:Name="ProjectHost" Focusable="False" HorizontalContentAlignment="Stretch"/>
+                    </StackPanel>
+                    <Border x:Name="LibraryPanel" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0"
+                            Margin="0,14,0,0" Padding="0,10,0,0">
+                        <StackPanel>
+                            <bm:BenchmarkExecutionPicker x:Name="ExecutionPicker"/>
+                            <TextBlock x:Name="BenchmarkUsageEstimate" Style="{StaticResource Meta}" Visibility="Collapsed" TextWrapping="Wrap" Margin="22,4,0,0"
+                                       ToolTip="Suma de medianas históricas. Se necesitan al menos tres lecturas aisladas por tarea, configuración y conjunto de skills, en el mismo plan y grupo de cuota."/>
+                            <TextBlock x:Name="TimeoutNotice" Style="{StaticResource Meta}" Margin="22,4,0,0" Visibility="Collapsed"
+                                       TextWrapping="Wrap" Foreground="{DynamicResource AccentAmber}"/>
+                            <DockPanel x:Name="QuotaPausePanel" HorizontalAlignment="Left" Margin="0,8,0,0" Visibility="Collapsed">
+                                <ComboBox x:Name="BenchmarkQuotaPausePct" DockPanel.Dock="Right" Width="82" SelectedValuePath="Tag" Margin="8,0,0,0"
+                                          AutomationProperties.Name="Umbral de cuota para pausar"
+                                          SelectedIndex="2" SelectionChanged="SelectBenchmarkQuotaPausePct">
+                                    <ComboBoxItem Content="5 %" Tag="5"/>
+                                    <ComboBoxItem Content="10 %" Tag="10"/>
+                                    <ComboBoxItem Content="15 %" Tag="15"/>
+                                    <ComboBoxItem Content="20 %" Tag="20"/>
+                                    <ComboBoxItem Content="25 %" Tag="25"/>
+                                    <ComboBoxItem Content="30 %" Tag="30"/>
+                                    <ComboBoxItem Content="40 %" Tag="40"/>
+                                    <ComboBoxItem Content="50 %" Tag="50"/>
+                                </ComboBox>
+                                <CheckBox x:Name="BenchmarkQuotaPauseCheck" Content="Pausar si la cuota baja del"
+                                          Checked="ToggleBenchmarkQuotaPause" Unchecked="ToggleBenchmarkQuotaPause" VerticalAlignment="Center"/>
+                            </DockPanel>
+                        </StackPanel>
                     </Border>
                 </StackPanel>
                 <StackPanel x:Name="TrackingPanel" Visibility="Collapsed">

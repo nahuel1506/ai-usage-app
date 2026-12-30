@@ -42,7 +42,8 @@ internal sealed class ActivityTimelineController
         };
     }
 
-    internal void Show(ChatTimeline data, HierarchySelectionState state, SessionOption[] sessions, DateTimeOffset? reset)
+    internal void Show(ChatTimeline data, HierarchySelectionState state, SessionOption[] sessions, DateTimeOffset? reset,
+        string? resetRange = null)
     {
         var refresh = selection == state && state.SelectedSpan.HasValue;
         timeline = data;
@@ -56,9 +57,9 @@ internal sealed class ActivityTimelineController
         View.AsOf.Text = points.Length > 0 ? "Última lectura · " + Stamp(points[^1].At) : "Sin lecturas";
         View.AsOf.ToolTip = points.Length > 0 ? LocalTime(points[^1].At) : null;
         View.AsOf.Visibility = points.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-        View.Reset.Text = reset is not { } at ? "" : at <= DateTimeOffset.UtcNow ? "Reinicio · " + Stamp(at)
+        View.Reset.Text = resetRange ?? (reset is not { } at ? "" : at <= DateTimeOffset.UtcNow ? "Reinicio · " + Stamp(at)
             : !week && at.LocalDateTime.Date == DateTime.Today ? $"Reinicia a las {at.ToLocalTime():HH:mm}"
-            : $"Reinicia el {at.ToLocalTime():dd/MM} · {at.ToLocalTime():HH:mm}";
+            : $"Reinicia el {at.ToLocalTime():dd/MM} · {at.ToLocalTime():HH:mm}");
         View.Guide.Text = (points.Length, data.Chats.Length) switch
         {
             (0, 0) => "Sin lecturas de saldo ni prompts en este período.",

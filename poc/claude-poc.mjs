@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import { resolve } from 'node:path';
 import {
-  discoverClaudeModels, findClaudeExecutable, hasLocalClaudeCredentials, latestClaudeSnapshot,
+  activeClaudeQuota, discoverClaudeModels, findClaudeExecutable, hasLocalClaudeCredentials, latestClaudeSnapshot,
   readClaudeAuthStatus, readClaudeStatusLineQuota,
 } from './providers/claude/cli.mjs';
 import { recentClaudeHistory } from './providers/claude/sessions.mjs';
@@ -11,7 +11,7 @@ import { runCollector, reportCollectorError } from './shared/collector.mjs';
 import { collectorOptions } from './shared/collector-options.mjs';
 import { resolveClaudeHome } from './shared/config.mjs';
 import { quotaBuckets } from './shared/quota-pool.mjs';
-import { claudeQuotaPoints, quotaReadingFrame, readClaudeRecordings, recordingScope } from './shared/quota-recordings.mjs';
+import { claudeQuotaPoints, QUOTA_HISTORY_MS, quotaReadingFrame, readClaudeRecordings, recordingScope } from './shared/quota-recordings.mjs';
 
 async function main() {
   const options = collectorOptions('claude');
@@ -46,6 +46,7 @@ async function main() {
     }
     const rawIdentity = cachedAuth.accountId || homeIdentity();
     const accountScope = await recordingScope(dataFolder, rawIdentity);
+    await useAccount(accountScope);
     return { auth: cachedAuth, accountScope };
   }
 
@@ -90,9 +91,8 @@ async function main() {
   async function readQuota(history, authInfo) {
     const { auth, accountScope } = authInfo;
     const plan = auth.plan || 'Claude';
-    await useAccount(accountScope);
     const [bridge, local] = await Promise.all([
-      readClaudeStatusLineQuota(dataFolder, plan),
+      readClaudeStatusLineQuota(dataFolder, plan, { includeExpired: true }),
       readClaudeLocalUsage(claudeHome, auth, options.quotaOnly ? Infinity : lastOtherAccount, executable),
     ]);
     quotaOptions.desktopIntervals = accountScope ? local.intervals : [];
@@ -108,16 +108,21 @@ async function main() {
     // their original intervals even when Desktop has posted a newer balance.
     const desktopCutoff = local.sameOrganization && (auth.accountUuid || auth.email)
       ? lastOtherDesktopAccount : lastOtherAccount;
+    const now = Date.now();
     const readings = [usage?.quota, bridge, latestClaudeSnapshot(plan, history?.snapshots), ...local.readings]
-      .filter(q => q && Date.parse(q.observedAt) > (q.source === 'claude-desktop' ? desktopCutoff : lastOtherAccount))
+      .filter(q => q && Date.parse(q.observedAt) > Math.max(now - QUOTA_HISTORY_MS,
+        q.source === 'claude-desktop' ? desktopCutoff : lastOtherAccount))
       .sort((a, b) => Date.parse(b.observedAt) - Date.parse(a.observedAt));
-    const quota = readings[0];
+    const quota = readings.map(q => activeClaudeQuota(q, now)).find(Boolean);
+    const identified = Boolean(accountScope && auth.ok && (auth.accountUuid || auth.email));
+    // One capture can straddle a reset. Preserve closed windows even when the
+    // live frame has only its weekly meter, or no active balance at all.
+    const points = identified && !options.quotaOnly ? claudeQuotaPoints(readings.flatMap(q =>
+      q.windows.map(w => ({ quota: { ...q, windows: [w] }, recorded: options.watch && quota?.windows.includes(w) })))) : [];
     if (quota) {
       const frame = quotaReadingFrame('claude', quota, accountScope);
       if (usage?.status) frame.usageStatus = usage.status;
-      const identified = Boolean(accountScope && auth.ok && (auth.accountUuid || auth.email));
       frame.accountComparable = quota.source !== 'claude-desktop' && identified;
-      const points = identified ? claudeQuotaPoints(readings.map(q => ({ quota: q, recorded: options.watch && q === quota }))) : [];
       return { frame, points };
     }
     let reason = !auth.ok && auth.reason
@@ -136,7 +141,7 @@ async function main() {
     if (usage?.status) frame.usageStatus = usage.status;
     if (reason === 'claude-desktop-stale' && Date.parse(local.lastReportAt) > lastOtherAccount)
       frame.lastReportAt = local.lastReportAt;
-    return { frame, points: [] };
+    return { frame, points };
   }
 
   if (options.quotaOnly) {
@@ -145,7 +150,6 @@ async function main() {
     return;
   }
 
-  await useAccount((await resolveAuthAndScope()).accountScope);
   await runCollector(options, {
     workspace,
     quotaOptions,
@@ -158,9 +162,15 @@ async function main() {
     },
     readHistory: () => recentClaudeHistory(claudeHome, salt, options.previews, workspace),
     async collect({ begin, readHistory }) {
-      const [sample, authInfo] = await Promise.all([readHistory(), resolveAuthAndScope()]);
-      const { frame, points } = await readQuota(sample.history, authInfo);
+      // auth status can redirect the CLI to another profile. Resolve it before
+      // selecting a transcript directory or reusing the previous file cache.
+      const authInfo = await resolveAuthAndScope();
+      let sample, historyError;
+      try { sample = await readHistory(); }
+      catch (error) { historyError = error; }
+      const { frame, points } = await readQuota(sample?.history, authInfo);
       begin(frame, points, accountScope);
+      if (historyError) throw historyError;
       return sample;
     },
     failureFrame: () => quotaReadingFrame('claude', null, accountScope),

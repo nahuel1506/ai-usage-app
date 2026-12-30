@@ -14,6 +14,7 @@ public sealed class ActivityRing : FrameworkElement
     private int? highlighted, hovered;
     private double? accountUsed;
     private Geometry? otherUsage;
+    private Size? arcSize;
 
     public ActivityRing() => targets = new VisualCollection(this);
 
@@ -46,6 +47,7 @@ public sealed class ActivityRing : FrameworkElement
             highlighted = arcs.Any(arc => arc.Index == value) ? value : null;
             foreach (var arc in arcs)
                 arc.Target.Opacity = highlighted == null || arc.Index == highlighted ? 1 : .36;
+            InvalidateVisual();
         }
     }
 
@@ -56,6 +58,7 @@ public sealed class ActivityRing : FrameworkElement
         highlighted = null;
         targets.Clear();
         arcs.Clear();
+        arcSize = null;
         double start = 0;
         for (int i = 0; i < slices.Count && start < 100; i++)
         {
@@ -67,6 +70,8 @@ public sealed class ActivityRing : FrameworkElement
             var index = i;
             target.MouseEnter += (_, _) => Hover(index);
             target.MouseLeave += (_, _) => Hover(null);
+            target.GotKeyboardFocus += (_, _) => Hover(index);
+            target.LostKeyboardFocus += (_, _) => { if (!target.IsMouseOver) Hover(null); };
             targets.Add(target);
             arcs.Add((index, start, length, target));
             start += length;
@@ -102,6 +107,9 @@ public sealed class ActivityRing : FrameworkElement
 
     protected override Size ArrangeOverride(Size finalSize)
     {
+        // Highlighting repaints the outline. The paths only change on resize or new data.
+        if (arcSize == finalSize) return finalSize;
+        arcSize = finalSize;
         otherUsage = null;
         var (center, radius, thickness) = Circle(finalSize);
         if (radius <= 0) return finalSize;
@@ -136,5 +144,7 @@ public sealed class ActivityRing : FrameworkElement
             dc.DrawGeometry(null, new Pen((Brush)FindResource("TextMuted"), thickness), otherUsage);
             dc.Pop();
         }
+        if (highlighted is { } index && arcs.FirstOrDefault(a => a.Index == index).Target is { } active)
+            dc.DrawGeometry(null, new Pen(active.Background, 5), active.Clip);
     }
 }

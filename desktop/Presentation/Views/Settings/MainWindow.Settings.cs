@@ -43,6 +43,21 @@ public partial class MainWindow
             RenderProviderDiagnostics();
         };
         SettingsUi.AgentInfo.RefreshQuota.Click += RefreshSelectedQuota;
+        var log = SettingsUi.AgentInfo.QuotaLog;
+        log.Expanded += async (_, args) =>
+        {
+            if (args.OriginalSource != log) return;
+            log.Content = new QuotaDiagnosticView();
+            ShowSourceDetails();
+            if (!IsLoaded) return;
+            log.BringIntoView();
+            await RefreshActivityHistoryAsync();
+            if (!closing && AgentsOpen && log.IsExpanded) ShowSourceDetails();
+        };
+        log.Collapsed += (_, args) =>
+        {
+            if (args.OriginalSource == log) log.Content = null;
+        };
         SettingsUi.AgentInfo.AutoClaudeUsage.Click += ChangeClaudeUsage;
         SettingsUi.AgentInfo.CopyDiagnostic.Click += CopyAgentDiagnostic;
         SettingsUi.AgentInfo.RefreshPricing.Click += RefreshPricingClicked;
@@ -61,12 +76,24 @@ public partial class MainWindow
 
     private void OpenSettingsClicked(object sender, RoutedEventArgs e) => OpenSettings();
 
-    private void OpenAgentDiagnostics()
+    private void OpenAgentDiagnostics(ProviderKind? selected = null)
     {
         OpenSettings();
         SettingsUi.AgentsTab.IsSelected = true;
-        if (statusProvider is { } provider)
+        if ((selected ?? statusProvider) is { } provider)
             SettingsUi.AgentInfo.Sources.SelectedValue = provider;
+    }
+
+    private void OpenQuotaDiagnostic(ProviderKind provider, string? pool)
+    {
+        OpenAgentDiagnostics(provider);
+        var log = SettingsUi.AgentInfo.QuotaLog;
+        log.IsExpanded = true;
+        if (log.Content is QuotaDiagnosticView diagnostic) diagnostic.Controller.SelectPool(pool);
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (AgentsOpen && log.IsExpanded) log.BringIntoView();
+        }, System.Windows.Threading.DispatcherPriority.Loaded);
     }
 
     private void OpenSettings()
@@ -264,6 +291,10 @@ public partial class MainWindow
         view.RefreshQuota.Visibility = VisibleWhen(state.Detected);
         view.RefreshQuota.IsEnabled = CanRefreshQuota(state);
         view.RefreshQuota.Content = state.ManualRefreshPending ? "Consultando…" : "Consultar cuota";
+        view.QuotaLog.Visibility = VisibleWhen(state.Detected);
+        if (!state.Detected) view.QuotaLog.IsExpanded = false;
+        if (view.QuotaLog.Content is QuotaDiagnosticView diagnostic)
+            diagnostic.Controller.Show(state, activityRuns);
         view.SourceStatus.Text = !state.Detected ? "" : state.LastReportAt is { } last
             ? $"Última lectura {LocalTime(last)} · {state.StatusMessage}" : state.StatusMessage;
         view.SourceDetail.Text = state.Detected ? DescribeSource(state, selected.Models) : "";

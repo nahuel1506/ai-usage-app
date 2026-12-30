@@ -32,6 +32,7 @@ public partial class BenchmarkBatchReport : UserControl
         costs = new Dictionary<string, BenchmarkApiCost>();
         Models.Children.Clear();
         AccountTotals.Children.Clear();
+        SkillComparison.Child = null;
         QuotaNotice.Update([]);
         partial = false;
         Metadata.Text = Caption.Text = "";
@@ -59,13 +60,26 @@ public partial class BenchmarkBatchReport : UserControl
             : runs.Select(r => r.IsOptimization).Distinct().Count() > 1
             ? "Aciertos y calidad se muestran por separado. El consumo corresponde a todas las corridas."
             : (runs[0].IsOptimization ? "Calidad media" : "Aciertos medios") + " por prueba y consumo total de cada configuración";
+        SkillComparison.Child = partial ? null : PairedSkill(runs);
         RenderPrices(prices);
         Scroll.ScrollToTop();
+    }
+
+    private SkillComparisonView? PairedSkill(BenchmarkRun[] runs)
+    {
+        if (runs.Any(r => r.Trial?.ComparesSkills != true || r.Trial.SkillNames is { Length: > 1 })) return null;
+        var names = runs.SelectMany(r => r.Trial!.SkillNames ?? []).Distinct(StringComparer.OrdinalIgnoreCase).Take(2).ToArray();
+        if (names is not [var skill]) return null;
+        var cases = BenchmarkComparisons.ForSkill(skill, runs, null).Where(c => c.Without != null).ToArray();
+        if (cases.Length == 0) return null;
+        return new SkillComparisonView(cases,
+            id => Tasks.FirstOrDefault(t => t.Id == id)?.QueueLabel ?? VersusEngine.ShortTaskName(id), skill);
     }
 
     internal void RenderPrices(IReadOnlyDictionary<string, BenchmarkApiCost> prices)
     {
         costs = prices;
+        if (SkillComparison.Child is SkillComparisonView skill) skill.UpdatePrices(prices);
         AccountTotals.Children.Clear();
         QuotaNotice.Update(Runs.Select(r => new BenchmarkQuotaSplit.Entry(r.RunId ?? "",
             r.Attempt.Short, r.Attempt.Week, r.RunId != null && string.IsNullOrEmpty(r.RunStatus)

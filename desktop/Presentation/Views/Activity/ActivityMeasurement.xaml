@@ -1,0 +1,33 @@
+<UserControl x:Class="QuotaLab.Presentation.Views.Activity.ActivityMeasurement"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             Foreground="{DynamicResource TextPrimary}">
+    <Border AutomationProperties.Name="Medición de cuota" Margin="0,16,0,0" Padding="0,12,0,0"
+            BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderSubtle}">
+        <StackPanel>
+            <DockPanel>
+                <Button x:Name="Reset" Style="{StaticResource ReadingLink}" DockPanel.Dock="Right" Foreground="{DynamicResource AccentPrimary}"
+                        AutomationProperties.Name="Ver total" Visibility="Collapsed" Margin="10,0,0,0">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Ver total" FontSize="13"/>
+                        <Path Data="{StaticResource IconWinCloseGeo}" Stroke="{DynamicResource TextMuted}"
+                              Width="11" Height="11" Stretch="Uniform" Margin="7,0,0,0"/>
+                    </StackPanel>
+                </Button>
+                <Button x:Name="Help" Style="{StaticResource MutedReadingLink}" AutomationProperties.Name="Tipos de medición"
+                        ToolTipService.InitialShowDelay="250" ToolTipService.ShowDuration="30000">
+                    <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="Medición" FontSize="14" FontWeight="SemiBold" Foreground="{DynamicResource TextPrimary}"/>
+                        <Path Data="{StaticResource IconInfoGeo}" Stroke="{DynamicResource TextMuted}" StrokeThickness="1.3"
+                              Width="14" Height="14" Stretch="Uniform" Margin="6,0,0,0"/>
+                    </StackPanel>
+                </Button>
+                <Border Width="1" Height="16" Margin="10,0" Background="{DynamicResource BorderSubtle}"/>
+                <TextBlock x:Name="Scope" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                           FontSize="13" Foreground="{DynamicResource TextMuted}"/>
+            </DockPanel>
+            <Grid x:Name="Bar" Height="9" Margin="0,11,0,5"/>
+            <UniformGrid x:Name="Legend" Columns="3"/>
+        </StackPanel>
+    </Border>
+</UserControl>

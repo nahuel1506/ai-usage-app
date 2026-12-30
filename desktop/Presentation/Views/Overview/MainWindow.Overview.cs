@@ -37,6 +37,10 @@ public partial class MainWindow
     private void WireOverviewInteractions()
     {
         var view = OverviewUi;
+        view.OpenQuotaDiagnostic.Click += (_, _) =>
+        {
+            if (SelectedOverviewBalance is { } row) OpenQuotaDiagnostic(row.Provider, row.Pool);
+        };
         balanceExpiry.Tick += (_, _) => RefreshLiveBalances();
         IsVisibleChanged += (_, _) => RefreshLiveBalances();
         foreach (var group in OverviewPools)
@@ -161,6 +165,7 @@ public partial class MainWindow
     {
         var view = OverviewUi;
         var row = SelectedOverviewBalance;
+        view.OpenQuotaDiagnostic.IsEnabled = row is not null;
         view.OpenPlanValue.Visibility = view.HistoryArea.Visibility = VisibleWhen(row is not null);
         view.LastReading.Text = row?.ReadingLabel ?? "";
         view.LastReading.ToolTip = row?.Notice;

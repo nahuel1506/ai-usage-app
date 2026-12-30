@@ -81,7 +81,7 @@ internal sealed partial class LabEditorController
         catch (Exception ex) when (LabRulesPanel.IsStorageError(ex)) { ShowMessage(ex.Message, true); }
     }
 
-    private void ShowMessage(string message = "", bool error = false)
+    internal void ShowMessage(string message = "", bool error = false)
     {
         view.Message.Text = message;
         view.Message.Visibility = message.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
@@ -151,18 +151,18 @@ internal sealed partial class LabEditorController
     }
 
     private bool TryTimeLimit(out int seconds) =>
-        int.TryParse(view.TimeoutBox.Text, out seconds) && seconds is 0 or >= 30 and <= 7200;
+        int.TryParse(view.ExecutionPicker.TimeoutBox.Text, out seconds) && seconds is 0 or >= 30 and <= 7200;
 
     private LabSpec ReadSpec()
     {
         if (RoundsError is { } error)
         {
-            Reveal(view.RoundsInput);
+            Reveal(view.ExecutionPicker.RoundsInput);
             throw new InvalidOperationException(error);
         }
         if (!TryTimeLimit(out var timeout))
         {
-            Reveal(view.TimeoutBox);
+            Reveal(view.ExecutionPicker.TimeoutBox);
             throw new InvalidOperationException(TimeError);
         }
         var source = Required(view.SourceBox, "Elegí la carpeta del proyecto.");
@@ -207,10 +207,10 @@ internal sealed partial class LabEditorController
         view.Prompt.Text = spec.Prompt;
         view.Blind.IsChecked = spec.Blind;
         view.ExecutionPicker.Parallelism = spec.Parallelism;
-        view.RoundsInput.Text = spec.Rounds.ToString();
+        view.ExecutionPicker.RoundsInput.Text = spec.Rounds.ToString();
         criteria = spec.Criteria;
         ShowLegacyNotice(spec);
-        view.TimeoutBox.Text = spec.Timeout.ToString();
+        view.ExecutionPicker.TimeoutBox.Text = spec.Timeout.ToString();
         SetSource(spec.Source, spec.ParentId, spec.ParentSlot, spec.Working, fromDraft ? null : spec);
         pendingCandidates = null;
         if (spec.Candidates.Length > 0)
@@ -229,12 +229,29 @@ internal sealed partial class LabEditorController
 
     private async void Start(object sender, RoutedEventArgs e)
     {
-        if (IsRunning || !CanStart) return;
-        if (GetBlocker() is { } blocker) { ShowMessage(blocker, true); return; }
-        LabSpec spec;
-        try { spec = ReadSpec(); }
-        catch (Exception ex) { ShowMessage(ex.Message, true); return; }
+        if (PrepareRun() is { } spec) await RunPreparedAsync(spec);
+    }
 
+    internal LabSpec? PrepareRun()
+    {
+        if (IsRunning || !CanStart) return null;
+        if (GetBlocker() is { } blocker) { ShowMessage(blocker, true); return null; }
+        try
+        {
+            var spec = ReadSpec();
+            service.ValidateRun(spec);
+            return spec;
+        }
+        catch (Exception ex)
+        {
+            ShowMessage(ex.Message, true);
+            view.Message.BringIntoView();
+            return null;
+        }
+    }
+
+    internal async Task RunPreparedAsync(LabSpec spec)
+    {
         using var cts = new CancellationTokenSource();
         LabExperiment? completed = null;
         cancellation = cts;
@@ -276,7 +293,11 @@ internal sealed partial class LabEditorController
             RunningChanged?.Invoke(false);
             InvalidateJournal();
         }
-        if (completed is not null) Completed?.Invoke(completed.Id);
+        if (completed is not null)
+        {
+            Completed?.Invoke(completed.Id);
+            ShowEditor();
+        }
     }
 
     private void Stop(object sender, RoutedEventArgs e) => Cancel();

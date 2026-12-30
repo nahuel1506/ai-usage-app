@@ -67,7 +67,12 @@
             <DockPanel>
                 <Path Style="{StaticResource Mark}" Data="{StaticResource IconBoltGeo}" Stroke="{DynamicResource AccentPrimary}"
                       Stretch="Uniform" Width="18" Height="18" Margin="0,0,8,0"/>
-                <TextBlock x:Name="SkillName" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                <Grid>
+                    <TextBlock x:Name="SkillName" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                    <ComboBox x:Name="SkillPicker" FontSize="16" FontWeight="SemiBold" Visibility="Collapsed"
+                              DisplayMemberPath="Name" TextSearch.TextPath="Name" Background="Transparent"
+                              HorizontalAlignment="Left" BorderThickness="0" AutomationProperties.Name="Skill de la ficha"/>
+                </Grid>
             </DockPanel>
             <TextBlock x:Name="Description" Foreground="{DynamicResource TextMuted}" FontSize="13" TextWrapping="Wrap"
                        Margin="0,5,0,0" LineHeight="18" Visibility="Collapsed"/>
@@ -93,6 +98,7 @@
                 <StackPanel>
                     <WrapPanel x:Name="Stats" Margin="0,13,0,7"/>
                     <ContentControl x:Name="Distribution" HorizontalContentAlignment="Stretch" Margin="0,0,0,7"/>
+                    <Border x:Name="BenchmarkSlot"/>
                     <StackPanel x:Name="Events"/>
                     <StackPanel x:Name="Pager" Orientation="Horizontal" HorizontalAlignment="Right"/>
                 </StackPanel>

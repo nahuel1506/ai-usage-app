@@ -71,6 +71,8 @@ internal sealed class LibraryHistory
         return GeneralRanking.Build(attempts, costs, scope);
     }
 
+    internal Row[] ComparisonRows() => BenchmarkComparisons.LatestRounds(current.Where(r => !unfinished.ContainsKey(r)), costs);
+
     internal Item[] For(string scope, Row? selected)
     {
         if (scope == Projects) return timeline.Where(e => e.Project != null).ToArray();

@@ -40,7 +40,7 @@ public partial class MainWindow
             if (period.CalendarWeek) hints.Add("Semana de calendario sin lectura oficial");
             periods[i] = new(period.Key, period.Label, period.Start, period.End, period.IsCurrent,
                 weekly, measured, string.Join(Environment.NewLine, hints), empty, estimate, account, w.Date("earlyResetObservedAt"),
-                period.CalendarWeek);
+                period.CalendarWeek, ActivityPeriod.FormatResetRange(w));
         }
         void Select(string id)
         {
@@ -107,7 +107,9 @@ public partial class MainWindow
             return new(Selection.Key, Selection.Label, Selection.Start, Selection.End, Active,
                 Selection.Minutes == 10080, measured, string.Join(Environment.NewLine, info),
                 !HasActivity && !Selection.CalendarWeek, estimated, accountUsed,
-                account.Date("earlyResetObservedAt") ?? Window.Date("earlyResetObservedAt"), Selection.CalendarWeek);
+                account.Date("earlyResetObservedAt") ?? Window.Date("earlyResetObservedAt"), Selection.CalendarWeek,
+                ActivityPeriod.FormatResetRange(account) ?? ActivityPeriod.FormatResetRange(Window),
+                Total.Number(Selection.CalendarWeek ? "partialWeekPp" : "partialPp"));
         }
     }
 

@@ -114,17 +114,9 @@ public partial class MainWindow
         versusSlotsRestored = true;
         versusSlots.Clear();
         versusSlots.AddRange(restored);
-        benchmarkRoundsValue = Math.Max(draft.Rounds, 1);
-        RunUi.BenchmarkRoundsInput.Text = benchmarkRoundsValue.ToString(CultureInfo.InvariantCulture);
-        if (native && draft.Timeout is int seconds && seconds is 0 or >= 300 and <= 21600 && seconds % 60 == 0)
-        {
-            if (!SelectTimeoutPresetByTag(seconds.ToString(CultureInfo.InvariantCulture)))
-            {
-                SelectTimeoutPresetByTag("custom");
-                benchmarkTimeoutMinutesValue = seconds / 60;
-                RunUi.BenchmarkTimeoutInput.Text = benchmarkTimeoutMinutesValue.ToString(CultureInfo.InvariantCulture);
-            }
-        }
+        RunUi.ExecutionPicker.RoundsInput.Text = Math.Max(draft.Rounds, 1).ToString(CultureInfo.InvariantCulture);
+        if (native && draft.Timeout is int seconds && seconds is 0 or >= 30 and <= 21600)
+            RunUi.ExecutionPicker.TimeoutBox.Text = seconds.ToString(CultureInfo.InvariantCulture);
         RunUi.ExecutionPicker.Parallelism = draft.Parallelism;
         if (native && draft.Timeout is int limit && limit != SelectedNativeTimeoutSeconds())
             DraftNotice("El tiempo del intento anterior difiere del límite actual. Revisalo antes de ejecutar.");

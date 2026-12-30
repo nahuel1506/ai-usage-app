@@ -10,6 +10,8 @@ public partial class SkillCardView : UserControl
 {
     internal static readonly RoutedEvent PromptRequested = EventManager.RegisterRoutedEvent(
         nameof(PromptRequested), RoutingStrategy.Bubble, typeof(RoutedEventHandler), typeof(SkillCardView));
+    internal static readonly RoutedEvent BenchmarksRequested = EventManager.RegisterRoutedEvent(
+        nameof(BenchmarksRequested), RoutingStrategy.Bubble, typeof(RoutedEventHandler), typeof(SkillCardView));
 
     private readonly TextBox message = new() { Style = Ui.FindStyle("MessageText"), FontSize = 13 };
     private readonly TextBlock hint = new() { Style = Ui.FindStyle("Meta"), Margin = new Thickness(0, 5, 0, 0) };

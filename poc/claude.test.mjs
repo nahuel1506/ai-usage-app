@@ -3,9 +3,9 @@ import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
 import { execFile, spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { access, appendFile, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, appendFile, copyFile, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
 import {
@@ -110,6 +110,66 @@ test('Claude conserva el consumo automático sin inventar un prompt si falta la 
     ['question', 'Ahora sí', 10], ['other', undefined, 14],
   ]);
   assert.equal(chats.sessions[0].title, 'Ahora sí');
+});
+
+test('Claude cuenta los subagentes anidados una vez y los vincula por herramienta, incluso con metadatos tardíos', async t => {
+  const { file, read, until, user, assistant } = await claudeTranscript(t);
+  const agents = join(dirname(file), 'chat', 'subagents');
+  await mkdir(agents, { recursive: true });
+  const launch = id => ({ content: [{ type: 'tool_use', name: 'Agent', id }] });
+  const child = (agentId, row, extra) =>
+    JSON.stringify({ ...JSON.parse(row), agentId, isSidechain: true, ...extra }) + '\n';
+  const sidecar = (id, toolUseId) => writeFile(join(agents, `agent-${id}.meta.json`),
+    JSON.stringify({ toolUseId, description: 'privada' }));
+  const first = user('Primero');
+  const parent = assistant('main1', 10, launch('tool-one'));
+  await writeFile(file, first + parent + user('Segundo') + assistant('main2', 20));
+  await writeFile(join(agents, 'agent-a.jsonl'), first + parent +
+    child('a', user('orden privada')) + child('a', assistant('child1', 30, launch('tool-two'))) +
+    child('a', assistant('child1', 30, { output_tokens: 6 })));
+  await writeFile(join(agents, 'agent-b.jsonl'), child('b', assistant('child2', 40)));
+  await sidecar('b', 'tool-two');
+  const inspect = history => interactionSummary(history, 0, until, [], true, { provider: 'claude' });
+  const before = await read();
+  assert.equal(before.requests.size, 4);
+  assert.equal(inspect(before).observedQuestions, 2);
+  assert.equal(inspect(before).turns.find(r => r.promptPreview === 'Primero').childRequests, 0);
+  await sidecar('a', 'tool-one');
+  for (const history of [await read(), await read(), await read(true, null)]) {
+    assert.equal(history.coverage.scannedFiles, 3);
+    assert.equal(history.sessionCatalog.length, 1);
+    const summary = inspect(history);
+    assert.equal(summary.observedQuestions, 2);
+    assert.equal(summary.observedTurns, 2);
+    const earlier = summary.turns.find(row => row.promptPreview === 'Primero');
+    assert.equal(earlier.observedRequests, 3);
+    assert.equal(earlier.tokensObserved, 12 + 36 + 42);
+    assert.deepEqual(earlier.activity.map(a => a.kind), ['main', 'subagent', 'subagent']);
+    assert.equal(summary.turns.find(row => row.promptPreview === 'Segundo').childRequests, 0);
+    assert.doesNotMatch(JSON.stringify(summary), /privada|child1|tool-one|tool-two/);
+  }
+  await rm(join(agents, 'agent-a.meta.json'));
+  assert.equal(inspect(await read()).turns.find(r => r.promptPreview === 'Primero').childRequests, 0);
+});
+
+test('Claude usa resultados de Agent inequívocos y nunca presta un vínculo a otra sesión o a un archivo copiado', async t => {
+  const { file, read, until, user, assistant } = await claudeTranscript(t);
+  const agents = join(dirname(file), 'chat', 'subagents');
+  await mkdir(agents, { recursive: true });
+  const result = (id, agentId) => user([{ type: 'tool_result', tool_use_id: id }], { toolUseResult: { agentId } });
+  const launch = id => ({ content: [{ type: 'tool_use', name: 'Agent', id }] });
+  await writeFile(file, user('Primero') + assistant('m1', 10, launch('tool-one')) + result('tool-one', 'a')
+    + user('Segundo') + assistant('m2', 20, launch('tool-two')));
+  const delegated = (id, extra) => JSON.stringify({ ...JSON.parse(assistant(id, 30)),
+    agentId: 'a', isSidechain: true, ...extra }) + '\n';
+  await writeFile(join(agents, 'agent-a.jsonl'), delegated('unique') +
+    delegated('copied', { sessionId: 'other' }) + delegated('foreign', { agentId: 'b' }));
+  const inspect = async () => interactionSummary(await read(), 0, until, [], true, { provider: 'claude' });
+  const summary = await inspect();
+  assert.equal(summary.turns.find(r => r.promptPreview === 'Primero').childRequests, 1);
+  assert.equal(summary.turns.find(r => r.promptPreview === 'Segundo').childRequests, 0);
+  await appendFile(file, result('tool-two', 'a'));
+  assert.ok((await inspect()).turns.every(row => row.childRequests === 0));
 });
 
 test('Claude omite la instrucción automática de leer la salida de una tarea y respeta el texto posterior', async t => {
@@ -532,6 +592,36 @@ test('Consultar vuelve a verificar la cuenta de Claude sin esperar a que venza l
   assert.deepEqual(frames.map(f => f.quota?.windows[0].usedPercent), [25, 61]);
 });
 
+test('Claude cambia de perfil antes de leer chats y medidores en la misma actualización', async t => {
+  const { home, profile, cli, options } = await claudeFixture(t);
+  const now = Date.now();
+  async function select(configDirectory, accountId, used_percentage, offset) {
+    const project = join(configDirectory, 'projects', 'demo');
+    await mkdir(project, { recursive: true });
+    const rec = { type: 'assistant', sessionId: 'chat', timestamp: now + offset,
+      rate_limits: { seven_day: { used_percentage, resets_at: now + 3600_000 } },
+      message: { role: 'assistant', id: 'msg', model: 'claude-sonnet-4-6', usage: { input_tokens: used_percentage } } };
+    await writeFile(join(project, 'chat.jsonl'), JSON.stringify(rec) + '\n');
+    const auth = JSON.stringify({ loggedIn: true, authMethod: 'claude.ai', accountId, configDirectory });
+    await writeFile(cli, process.platform === 'win32' ? '@echo off\r\necho ' + auth + '\r\n'
+      : "#!/bin/sh\necho '" + auth + "'\n", { mode: 0o700 });
+  }
+  await select(home, 'a', 12, -5000);
+  const monitor = spawn(process.execPath, ['poc/claude-poc.mjs', '--json', '--claude', cli,
+    '--watch', '--stop-on-stdin-close', '--interval', '120', '--samples', '2'], options);
+  t.after(() => { if (monitor.exitCode === null) monitor.kill(); });
+  const frames = [];
+  for await (const line of createInterface({ input: monitor.stdout })) {
+    const result = JSON.parse(line);
+    frames.push([result.quota?.windows[0].usedPercent, result.tokenRecords?.sameAccount.tokensObserved]);
+    if (frames.length === 1) {
+      await select(join(profile, 'another'), 'b', 35, -1000);
+      monitor.stdin.write('sample\n');
+    } else monitor.stdin.end();
+  }
+  assert.deepEqual(frames, [[12, 12], [35, 35]]);
+});
+
 test('La CLI respeta el perfil predeterminado sin imponer un CLAUDE_CONFIG_DIR distinto', async t => {
   const { cli, run, home } = await claudeFixture(t);
   const auth = JSON.stringify({ loggedIn: true, email: 'owner@example.test', orgId: 'demo', subscriptionType: 'pro' });
@@ -763,6 +853,48 @@ test('El lector local de Claude descarta conflictos de organización antes de el
   assert.equal((await run('--quota-only')).quota?.source, 'claude-cache');
 });
 
+test('Claude conserva las ventanas vencidas de statusLine y caché sin mostrarlas como saldo actual', async t => {
+  const { home, profile, run, login } = await claudeFixture(t);
+  const day = 86400_000;
+  const now = Date.now();
+  const time = now - 18 * day;
+  const weekly = { used_percentage: 68, resets_at: time + day };
+  const bridge = seven_day => writeFile(join(home, STATUSLINE_QUOTA_FILENAME), JSON.stringify({
+    observedAt: time, rate_limits: { seven_day },
+  }));
+  const cache = async seven_day => writeFile(join(profile, '.claude.json'), JSON.stringify({
+    oauthAccount: { accountUuid: 'demo' }, cachedUsageUtilization: {
+      fetchedAtMs: now - 6 * 3600_000, utilization: {
+        five_hour: { utilization: 42, resets_at: now - 3 * 3600_000 }, seven_day,
+      },
+    },
+  }));
+  const weeks = r => r.analytics.periods['30d'].quotaHierarchy;
+  await bridge(weekly);
+  await cache();
+  const closed = await run();
+  assert.equal(closed.type, 'collection-error');
+  assert.equal(closed.quota, undefined);
+  assert.equal((await run('--quota-only')).quota, undefined);
+  assert.equal(weeks(closed).find(w => w.hasOfficialWeek)?.usedPct, 68);
+  assert.deepEqual(weeks(closed).flatMap(w => w.blocks5h).map(w => w.usedPct), [42]);
+  await cache({ utilization: 12, resets_at: now + day });
+  const mixed = await run();
+  assert.deepEqual(mixed.quota.windows.map(w => w.minutes), [10080]);
+  assert.deepEqual(weeks(mixed).flatMap(w => w.blocks5h).map(w => w.usedPct), [42]);
+  await run(...monitorArgs);
+  await rm(join(home, STATUSLINE_QUOTA_FILENAME));
+  await rm(join(profile, '.claude.json'));
+  const restored = await run();
+  assert.equal(restored.quota, undefined);
+  assert.deepEqual(weeks(restored).filter(w => w.hasOfficialWeek).map(w => w.usedPct).sort(), [12, 68]);
+  assert.deepEqual(weeks(restored).flatMap(w => w.blocks5h).map(w => w.usedPct), [42]);
+  await bridge(weekly);
+  await login('second');
+  const switched = await run();
+  assert.equal(weeks(switched).filter(w => w.hasOfficialWeek || w.blocks5h.length).length, 0);
+});
+
 test('Un saldo de Desktop conserva las ventanas fechadas de Claude Code con su medición original', async t => {
   const { home, profile, desktop, dir, run } = await claudeFixture(t);
   const now = Date.now();
@@ -833,6 +965,31 @@ test('Desktop reparte solo cambios observados entre informes de la misma organiz
   await chat('b', 3000);
   await login('demo');
   assert.ok(turns(await capture(samples)).every(t => !t.estimatedWeekPp));
+});
+
+test('Desktop conserva los intervalos previos a una migración sin unir, duplicar ni mezclar informes', async t => {
+  const { login, dir, desktop, run } = await claudeFixture(t);
+  await login('demo', 'org');
+  const start = Date.now() - 600_000;
+  const row = (type, offset, fields) => JSON.stringify({ type, sessionId: 'a', cwd: dir, uuid: type,
+    timestamp: start + offset, message: { role: type, ...fields } }) + '\n';
+  await writeFile(join(dir, 'a.jsonl'), row('user', 5000, { content: 'Hola' }) +
+    row('assistant', 30000, { id: 'a-call', model: 'claude-sonnet-4-6', usage: { input_tokens: 1000 } }));
+  const sample = (dt, sd, org = 'org') => ({ t: start + dt, org, u: { sd } });
+  const old = [sample(0, 22), sample(120000, 24)];
+  const newer = sample(240000, 29);
+  const estimate = async (first, second) => {
+    await desktop(first);
+    await desktop(second, true);
+    const result = await run('--details', '--session-view');
+    assert.equal(result.quota.windows[0].usedPercent, 29);
+    return result.interactionDetails.turns[0].quota.find(q => q.minutes === 10080).estimate?.pp;
+  };
+  assert.equal(await estimate(old, [newer]), 2);
+  assert.equal(await estimate(old, [...old, newer]), 2);
+  assert.equal(await estimate([old[0]], [old[1], newer]), undefined);
+  assert.equal(await estimate([sample(0, 21)], [...old, newer]), undefined);
+  assert.equal(await estimate(old, [sample(160000, 10, 'other'), newer]), undefined);
 });
 
 test('Desktop conserva el gasto histórico al vencer el saldo o reiniciarse el contador', async t => {
@@ -953,6 +1110,54 @@ test('La cuota de Claude conserva el historial y descarta fechas inválidas, fut
   assert.equal(history.coverage.scannedFiles, 1);
   assert.equal(Date.parse(history.sessionCatalog[0].updatedAt), (now - 1) * 1000);
   assert.deepEqual(history.snapshots.map(s => s.time), [(now - 600) * 1000, (now - 10) * 1000]);
+});
+
+test('Claude completa el mes por tandas y solo bloquea intervalos afectados por archivos pendientes', async t => {
+  const { home, dir } = await claudeFixture(t);
+  const now = Date.now();
+  const day = 86400_000;
+  const salt = randomBytes(32);
+  const workspace = { fileCache: new Map() };
+  const read = () => recentClaudeHistory(home, salt, false, workspace);
+  const older = join(dir, 'previous.jsonl');
+  await writeFile(older, JSON.stringify({ timestamp: now - 33 * day,
+    rate_limits: { seven_day: { used_percentage: 11, resets_at: now - 28 * day } } }) + '\n');
+  const date = new Date(now - 33 * day);
+  await utimes(older, date, date);
+  for (let i = 0; i < 512; i += 16) {
+    await Promise.all(Array.from({ length: 16 }, (_, j) =>
+      writeFile(join(dir, 'chat-' + (i + j) + '.jsonl'), '{}\n')));
+  }
+  const first = await read();
+  assert.equal(first.coverage.discoveredFiles, 513);
+  assert.ok(first.coverage.scannedFiles < first.coverage.discoveredFiles);
+  assert.ok(Math.abs(first.coverage.quotaGapThrough - date.getTime()) < 2);
+  const next = await read();
+  assert.equal(next.coverage.scannedFiles, 513);
+  assert.equal(next.coverage.quotaGapThrough, null);
+  assert.deepEqual(next.snapshots.map(s => s.usedPercent), [11]);
+  assert.equal((await read()).turns, next.turns);
+  const old = new Date(now - 40 * day);
+  await utimes(older, old, old);
+  assert.equal((await read()).snapshots.length, 0);
+  assert.ok(!workspace.fileCache.has(older));
+});
+
+test('Claude reconoce la cobertura incompleta hasta que termine la escritura del último evento', async t => {
+  const { file, read, user, assistant } = await claudeTranscript(t);
+  const row = assistant('a', 20);
+  await writeFile(file, user('prompt') + row.slice(0, 30));
+  const partial = await read();
+  assert.ok(Number.isFinite(partial.coverage.quotaGapThrough));
+  assert.equal(partial.requests.size, 0);
+  await appendFile(file, row.slice(30));
+  const whole = await read();
+  assert.equal(whole.coverage.quotaGapThrough, null);
+  assert.equal(whole.requests.size, 1);
+  await appendFile(file, '{invalid}\n');
+  const invalid = await read();
+  assert.equal(invalid.coverage.malformedLines, 1);
+  assert.ok(Number.isFinite(invalid.coverage.quotaGapThrough));
 });
 
 test('Claude revalida la carpeta raíz al borrar y restaurar, sin tocar el JSONL en caché', async t => {

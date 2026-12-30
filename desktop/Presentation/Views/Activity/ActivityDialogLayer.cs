@@ -13,7 +13,7 @@ public sealed class ActivityDialogLayer : Grid
 {
     private Border? overlay;
     private FrameworkElement? opener;
-    private (Border Card, FrameworkElement Row)? previousCard;
+    private readonly Stack<(Border Card, FrameworkElement Row)> previousCards = new();
     internal bool IsOpen => overlay != null;
     internal FrameworkElement? CurrentContent => (overlay?.Child as Border)?.Child as FrameworkElement;
 
@@ -24,7 +24,8 @@ public sealed class ActivityDialogLayer : Grid
         throw new InvalidOperationException("Falta el contenedor de detalles de Chats.");
     }
 
-    internal void Open(FrameworkElement anchor, string title, double width, FrameworkElement content, double? height = null)
+    internal void Open(FrameworkElement anchor, string title, double width, FrameworkElement content, double? height = null,
+        bool replaceCurrent = false)
     {
         if (overlay is null)
         {
@@ -45,7 +46,7 @@ public sealed class ActivityDialogLayer : Grid
             KeyboardNavigation.SetDirectionalNavigation(overlay, KeyboardNavigationMode.Contained);
             Children.Add(overlay);
         }
-        else if (overlay.Child is Border list) previousCard = (list, anchor);
+        else if (!replaceCurrent && overlay.Child is Border list) previousCards.Push((list, anchor));
 
         var card = new Border
         {
@@ -85,8 +86,7 @@ public sealed class ActivityDialogLayer : Grid
 
     internal void Back()
     {
-        if (overlay is null || previousCard is not { } previous) return;
-        previousCard = null;
+        if (overlay is null || !previousCards.TryPop(out var previous)) return;
         Attach(overlay, previous.Card, previous.Row);
     }
 
@@ -95,7 +95,7 @@ public sealed class ActivityDialogLayer : Grid
         if (overlay is null) return;
         Children.Remove(overlay);
         overlay = null;
-        previousCard = null;
+        previousCards.Clear();
         if (opener?.IsVisible == true) opener.Focus();
         opener = null;
     }

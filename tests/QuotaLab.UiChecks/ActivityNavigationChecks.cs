@@ -163,6 +163,12 @@ internal static class ActivityNavigationChecks
                     var model = Part("ActivityDialogCard")!;
                     if (model == card || Descendants<Border>(shell).Count(b => b.Name == "ActivityDialogBackdrop") != 1)
                         throw new Exception("El detalle de modelo debe ocupar la misma ventana de la lista.");
+                    Click(Buttons(model).Single(b => AutomationProperties.GetName(b) == "Comparar esfuerzos en Benchmarks"));
+                    var guide = Part("ActivityDialogCard")!;
+                    if (guide == model || Descendants<Border>(shell).Count(b => b.Name == "ActivityDialogBackdrop") != 1)
+                        throw new Exception("La comparación de esfuerzos debe ocupar el mismo diálogo.");
+                    Click(Buttons(guide).Single(b => Equals(b.Content, "Volver al modelo")));
+                    if (Part("ActivityDialogCard") != model) throw new Exception("Volver debe conservar el detalle del modelo.");
                     Click(Buttons(model).Single(b => AutomationProperties.GetName(b) == "Volver a modelos"));
                     if (Part("ActivityDialogCard") != card) throw new Exception("Volver debe conservar la tabla y la página de modelos.");
                 }
@@ -336,9 +342,10 @@ internal static class ActivityNavigationChecks
             if (state.PromptDetailOpen || detail.Visibility == Visibility.Visible)
                 throw new Exception("El refresco abrió el detalle.");
             Click(Buttons(chat.ChatRing).Single());
-            if (!state.PromptDetailOpen || SummaryKey() != "t1")
-                throw new Exception("El sector del último prompt debe abrir el mismo detalle que la fila destacada.");
-            Click(detail.CloseDetailButton);
+            if (state.PromptDetailOpen || !Buttons(chat).Any(b => AutomationProperties.GetName(b) == "Ver total" &&
+                    b.Visibility == Visibility.Visible))
+                throw new Exception("El sector debe fijar el desglose del prompt sin abrir el inspector.");
+            Click(Buttons(chat).Single(b => AutomationProperties.GetName(b) == "Ver total"));
             var listWidth = chat.Journal.ActualWidth;
             Click(chat.LastPromptButton);
             if (chat.IsAncestorOf(detail.Summary) || !window.WindowChromeBorder.IsAncestorOf(detail.Summary) ||

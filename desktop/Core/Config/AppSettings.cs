@@ -236,7 +236,7 @@ internal static class AppSettings
                         {
                             state.Benchmarks.QueuedTaskIds = ReadStrings(qArr);
                         }
-                        if (TryInt(bm, "NativeTimeoutSeconds", 0, 21600, out var tSec) && (tSec == 0 || tSec >= 300)) state.Benchmarks.NativeTimeoutSeconds = tSec;
+                        if (TryInt(bm, "NativeTimeoutSeconds", 0, 21600, out var tSec) && (tSec == 0 || tSec >= 30)) state.Benchmarks.NativeTimeoutSeconds = tSec;
                         if (TryInt(bm, "Rounds", 1, int.MaxValue, out var rounds)) state.Benchmarks.Rounds = rounds;
                         if (TryInt(bm, "Parallelism", 0, int.MaxValue, out var parallelism)) state.Benchmarks.Parallelism = parallelism;
                         if (TryBool(bm, "QuotaPauseEnabled", out var qp)) state.Benchmarks.QuotaPauseEnabled = qp;
@@ -402,7 +402,7 @@ internal static class AppSettings
             var bm = state.Benchmarks;
             if (!string.IsNullOrWhiteSpace(bm.LastTaskId)) bmPayload["LastTaskId"] = bm.LastTaskId;
             if (bm.QueuedTaskIds is not null) bmPayload["QueuedTaskIds"] = bm.QueuedTaskIds;
-            if (bm.NativeTimeoutSeconds is 0 or >= 300) bmPayload["NativeTimeoutSeconds"] = bm.NativeTimeoutSeconds.Value;
+            if (bm.NativeTimeoutSeconds is 0 or >= 30 and <= 21600) bmPayload["NativeTimeoutSeconds"] = bm.NativeTimeoutSeconds.Value;
             if (bm.Rounds is >= 1) bmPayload["Rounds"] = bm.Rounds.Value;
             bmPayload["Parallelism"] = bm.Parallelism < 0 ? 1 : bm.Parallelism;
             bmPayload["QuotaPauseEnabled"] = bm.QuotaPauseEnabled;

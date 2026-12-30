@@ -5,7 +5,6 @@ using QuotaLab.Core.Json;
 using System.Windows.Automation;
 using QuotaLab.Core.Models;
 using QuotaLab.Presentation.Shared;
-using QuotaLab.Presentation.Charts;
 using QuotaLab.Modules.Analytics;
 using static QuotaLab.Core.Formatting.Formatters;
 
@@ -32,6 +31,11 @@ internal static partial class HierarchyRenderer
         var attributed = measured.GetValueOrDefault() + estimated;
         var accountView = !project && !filtered && allocation.Account.HasValue;
         var display = accountView ? Percent(allocation.Account) : missing ? "Sin medición" : amount;
+        var total = accountView ? allocation.Account!.Value : attributed;
+        var partial = !project && !filtered && window.Number("partialPp") is { } recorded
+            ? recorded : entries.Sum(e => e.Partial);
+        var others = (project || filtered) && !missing && allocation.Account is { } value
+            ? value - attributed : 0;
         var panel = new StackPanel { HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Top };
         void Center(string text, double size, bool muted = false, bool bold = false)
         {
@@ -40,53 +44,47 @@ internal static partial class HierarchyRenderer
             line.HorizontalAlignment = HorizontalAlignment.Center;
             panel.Children.Add(line);
         }
-        Center(accountView ? "Cuota de la cuenta" : caption, 16.5, bold: true);
-        var chart = new Grid { Margin = new Thickness(0, 13, 0, 11), Width = 168, Height = 168 };
+        Center(feed.Weekly ? "Cuota semanal" : "Cuota de 5 h", 16, bold: true);
+        var button = ActivityLink(null, project ? "Ver mediciones del proyecto" : "Ver mediciones de la cuenta", ShowDetail, muted: true);
+        button.HorizontalAlignment = HorizontalAlignment.Center;
+        button.VerticalAlignment = VerticalAlignment.Center;
+        button.Padding = new Thickness(3, 4, 3, 4);
+        var chart = feed.Measurement.Dial(button);
+        chart.Margin = new Thickness(0, 13, 0, 11);
         panel.Children.Add(chart);
-        var slices = new List<ActivityRingSlice>();
-        var shown = entries.Sum(e => e.Total ?? 0);
-        var total = accountView ? allocation.Account!.Value : attributed;
-        var mismatch = shown - total >= 0.005;
+        var slices = new List<MeasurementItem>();
+        var breakdown = QuotaBreakdown.FromTotals(entries.Sum(e => e.Measured), partial, entries.Sum(e => e.Estimated));
+        var benchmarks = accountView ? allocation.Benchmarks : 0;
+        var remaining = total - breakdown.Total - benchmarks;
+        var mismatch = remaining <= -.005;
+        var scope = filtered ? "Total filtrado" : project ? "Todo el proyecto" : accountView ? "Toda la cuenta" : "Todos los proyectos";
+        var description = missing && !accountView ? "en el período" : accountView ? "utilizado" : project ? "en el proyecto" : "en proyectos";
         // Never rescale the slices to fill the circle, or show a reconciled split that we don't have.
         if (mismatch)
         {
-            slices.Add(new(total, Ui.Theme("ControlBorder"), $"{caption} · {display}"));
-            chart.ToolTip = "El reparto supera el total registrado. Revisá las mediciones.";
+            breakdown = default;
+            scope = "El reparto supera el total registrado.";
         }
         else
         {
             foreach (var row in feed.Rows)
             {
                 var item = row.Entry;
-                var id = item.Id;
-                slices.Add(new(item.Total ?? 0, row.Color, $"{item.Title} · {TotalCaption(item)}",
-                    id is null || project && id.Length == 0 ? null : () => feed.Open(id)));
+                slices.Add(new(item.Title, TotalCaption(item), project ? "en el chat" : "en el proyecto", item.Breakdown, row.Color));
             }
-            var remaining = Math.Max(0, total - shown);
-            var benchmarks = accountView ? Math.Min(remaining, allocation.Benchmarks) : 0;
             if (benchmarks > 0)
-                slices.Add(new(benchmarks, Ui.Theme("TextMuted"), $"Benchmarks · {Percent(benchmarks)}"));
-            remaining -= benchmarks;
+                slices.Add(new("Benchmarks", Percent(benchmarks), "en pruebas", new(0, 0, 0, 0, benchmarks), Ui.Theme("TextMuted")));
             if (remaining >= 0.005)
-                slices.Add(new(remaining, Ui.Theme("ControlBorder"), $"Sin atribuir · {Percent(remaining)}"));
+                slices.Add(new("Sin asignar", Percent(remaining), "sin asignar", new(0, 0, 0, remaining), Ui.Theme("ControlBorder")));
+            breakdown = breakdown with { Unassigned = remaining >= .005 ? remaining : 0, Benchmarks = benchmarks };
         }
-        feed.Ring.SetSegments(slices, accountUsed: accountView || missing ? null : allocation.Account);
-        chart.Children.Add(feed.Ring);
-        var content = new StackPanel();
-        var number = AccountText(display, bold: true);
-        number.FontSize = missing && !accountView ? 15 : 25;
-        number.HorizontalAlignment = HorizontalAlignment.Center;
-        content.Children.Add(new Viewbox { Child = number, MaxWidth = 120, StretchDirection = StretchDirection.DownOnly });
-        var description = LinkText(missing && !accountView ? "en el período" : "de la cuota", size: 12);
-        var hint = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Center };
-        hint.Children.Add(description);
-        hint.Children.Add(Ui.Icon("IconInfoGeo", "TextMuted", 13, new Thickness(5, 0, 0, 0)));
-        content.Children.Add(hint);
+        feed.Measurement.Set(new(scope, display, description, breakdown), slices,
+            mismatch ? total : accountView || missing ? null : allocation.Account);
         if (allocation.Account is >= 0 and <= 100)
             Center(ActivityPeriod.BalanceLabel(allocation.Account, period.IsCurrent), 14.5, bold: true);
         if (accountView)
         {
-            var end = window.Date("resetsAt") ?? period.End;
+            var end = period.IsCurrent ? window.Date("resetsAt") ?? period.End : period.End;
             if (end is { } date)
             {
                 var stamp = date.ToLocalTime().ToString(feed.Weekly ? "d MMM" : "d MMM · HH:mm", Locale).TrimEnd('.');
@@ -99,14 +97,9 @@ internal static partial class HierarchyRenderer
             Center($"{CountLabel(count, "prompt")}  ·  {CountLabel(entries.Length, project ? "chat" : "proyecto")}", 13, muted: true);
         }
 
-        var others = (project || filtered) && !missing && allocation.Account is { } value
-            ? value - measured.GetValueOrDefault() - estimated : 0;
         void ShowDetail(Button source)
         {
             var detail = new ActivityDetail();
-            var partial = filtered ? entries.Sum(e => e.Moments.Where(m => m.Quota.Reading == ActivityReading.Partial).Sum(m => m.Quota.Measured ?? 0))
-                : project ? entries.Sum(e => e.Source.Number(period.Minutes == 10080 ? "partialWeekPp" : "partial5hPp") ?? 0)
-                : window.Number("partialPp") ?? 0;
             // The ring already shows the active scope. Only add a subtotal when it differs.
             if (accountView && entries.Length > 0 && !missing && Math.Abs(total - attributed) >= .005)
                 detail.Usage(caption, measured, estimated, partial);
@@ -133,7 +126,7 @@ internal static partial class HierarchyRenderer
                 {
                     if (allocation.Benchmarks > 0) detail.Metric("Benchmarks", Percent(allocation.Benchmarks));
                     if (allocation.RemainingAfterEstimates > 0)
-                        detail.Metric("Sin atribuir", Percent(allocation.RemainingAfterEstimates));
+                        detail.Metric("Sin asignar", Percent(allocation.RemainingAfterEstimates));
                 }
                 if (!allocation.Reconciles)
                     detail.Note("Las mediciones por proyecto no coinciden con el total de la cuenta.");
@@ -148,16 +141,11 @@ internal static partial class HierarchyRenderer
             else detail.Note("Sin lectura de la cuenta para este período.");
             detail.Show(source, "Cómo se calculó", 320);
         }
-        var button = ActivityLink(content, project ? "Ver mediciones del proyecto" : "Ver mediciones de la cuenta", ShowDetail, muted: true);
-        button.HorizontalAlignment = HorizontalAlignment.Center;
-        button.VerticalAlignment = VerticalAlignment.Center;
-        button.Padding = new Thickness(3, 4, 3, 4);
         var help = $"{caption} · {amount} · {label}";
         if (allocation.Account is { } used)
             help += $" · Uso de la cuenta · {Percent(used)} · {(period.IsCurrent ? "Disponible" : "Sin usar")} · {Percent(allocation.Balance)}";
         if (others >= 0.005) help += $" · Otros usos · {Percent(others)}";
         AutomationProperties.SetHelpText(button, help);
-        chart.Children.Add(button);
         return panel;
     }
 

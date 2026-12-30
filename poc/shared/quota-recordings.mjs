@@ -1,17 +1,38 @@
 import { createHmac, randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, open, readFile, readdir, stat } from 'node:fs/promises';
+import { appendFile, mkdir, open, readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { setTimeout as wait } from 'node:timers/promises';
 import { mapConcurrent } from './async.mjs';
 
 const MAX_FILES = 256;
-const MAX_BYTES = 4 * 1024 * 1024;
-const MAX_CAPTURE_COUNT = 50_000;
+const OLD_FILE_TAIL_BYTES = 4 * 1024 * 1024;
+// A week that intersects the 30-day report can start up to seven days earlier.
+export const QUOTA_HISTORY_MS = 37 * 86_400_000;
+export const MAX_CAPTURE_COUNT = QUOTA_HISTORY_MS / 30_000;
+const BACKFILL_BYTES = 64 * 1024 * 1024;
 const LEGACY_MAX_ANCHOR_AGE_MS = 300_000;
 const MAIN_WINDOWS = [300, 10080];
 const STAT_CONCURRENCY = 16;
+
+// Newest files come first. Each desktop refresh reuses cached sessions and
+// admits one more bounded batch. A single large file must still make progress.
+export function recentFileCount(files, initial, cutoff, pendingBytes) {
+  let count = Math.min(files.length, initial);
+  if (!pendingBytes) return count;
+  let bytes = 0, added = 0;
+  while (count < files.length && files[count].mtime >= cutoff) {
+    const size = pendingBytes(files[count]);
+    if (size != null) {
+      if (added && (bytes + size > BACKFILL_BYTES || added >= initial)) break;
+      bytes += size;
+      added++;
+    }
+    count++;
+  }
+  return count;
+}
 
 export function quotaReadingFrame(provider, sample, accountScope, attemptedAt = new Date().toISOString()) {
   if (!sample?.windows?.length)
@@ -54,9 +75,15 @@ export async function recordingScope(folder, accountId) {
   }
 }
 
-async function readTailJsonlFile(path, size, rows, acceptRecord) {
+function keepLatest(rows) {
+  rows.sort((left, right) => left.time - right.time);
+  if (rows.length > MAX_CAPTURE_COUNT) rows.splice(0, rows.length - MAX_CAPTURE_COUNT);
+}
+
+async function readJsonlFile({ path, size, mtimeMs }, rows, acceptRecord) {
   if (!size) return;
-  const start = Math.max(0, size - MAX_BYTES);
+  // Stream recent months in full: the monitor can write several MiB per day.
+  const start = mtimeMs >= Date.now() - QUOTA_HISTORY_MS ? 0 : Math.max(0, size - OLD_FILE_TAIL_BYTES);
   const input = createReadStream(path, { start, end: size - 1, encoding: 'utf8' });
   const reader = createInterface({ input, crlfDelay: Infinity });
   let first = true;
@@ -71,6 +98,7 @@ async function readTailJsonlFile(path, size, rows, acceptRecord) {
         const record = JSON.parse(line);
         const accepted = acceptRecord(record);
         if (accepted) rows.push(accepted);
+        if (rows.length >= 2 * MAX_CAPTURE_COUNT) keepLatest(rows);
       } catch { /* A recorder may still be writing the last line. */ }
     }
   } finally {
@@ -84,7 +112,69 @@ export function monthlyRecordingPath(folder, provider, now = new Date()) {
   return join(folder, `${provider}-${ym}.jsonl`);
 }
 
-async function readJsonlTailDirectory(folder, filePattern, acceptRecord) {
+// Desktop may be newer than a dated statusLine or CLI reading. Preserve the
+// latter at its own timestamp, without borrowing Desktop's account evidence.
+function secondaryReadings(frame, points) {
+  if (frame.provider !== 'claude' || !frame.accountScope) return [];
+  const groups = new Map();
+  for (const point of points) {
+    if (point.recorded !== false || point.scope !== 'same' || point.accountComparable === false
+        || point.source === 'claude-desktop' || !Number.isFinite(point.time)) continue;
+    const { source, plan, time, pool, slot, minutes, usedPercent, resetsAt } = point;
+    const key = JSON.stringify([source, plan, time]);
+    if (!groups.has(key)) groups.set(key, { source, plan, observedAt: new Date(time).toISOString(), windows: [] });
+    groups.get(key).windows.push({ pool, slot, minutes, usedPercent, resetsAt });
+  }
+  return [...groups.values()].map(quota => quotaReadingFrame('claude', quota, frame.accountScope));
+}
+
+// If the process stopped halfway through the last JSON line, leave it intact
+// and start a fresh line. Otherwise the next valid reading is lost as well.
+async function lineSeparator(path) {
+  let file;
+  try {
+    file = await open(path, 'r');
+    const { size } = await file.stat();
+    if (!size) return '';
+    const tail = Buffer.alloc(1);
+    await file.read(tail, 0, 1, size - 1);
+    return tail[0] === 10 ? '' : '\n';
+  } catch (error) {
+    if (error.code !== 'ENOENT') throw error;
+    return '';
+  } finally {
+    await file?.close();
+  }
+}
+
+export function createQuotaRecorder(folder, provider, recordFailures) {
+  let lastPath, previous = new Set();
+  return async (frame, points = []) => {
+    const readings = secondaryReadings(frame, points);
+    if (recordFailures || frame.type === 'sample') readings.push(frame);
+    const seen = new Set();
+    let lines = '';
+    for (const reading of readings) {
+      const { accountScope, accountComparable, quota } = reading;
+      if (!recordFailures && quota?.observedAt) {
+        const key = JSON.stringify([accountScope, accountComparable, quota.source, quota.observedAt, quota.windows]);
+        if (seen.has(key)) continue;
+        seen.add(key);
+        if (previous.has(key)) continue;
+      }
+      lines += JSON.stringify(reading) + '\n';
+    }
+    if (!lines) return;
+    const path = monthlyRecordingPath(folder, provider);
+    const prefix = path === lastPath ? '' : await lineSeparator(path);
+    lastPath = null;
+    await appendFile(path, prefix + lines, { mode: 0o600, flush: true });
+    lastPath = path;
+    previous = seen;
+  };
+}
+
+async function readRecordings(folder, filePattern, acceptRecord) {
   let entries;
   try { entries = await readdir(folder, { withFileTypes: true }); }
   catch { return []; }
@@ -100,27 +190,25 @@ async function readJsonlTailDirectory(folder, filePattern, acceptRecord) {
     }
   });
   const files = statResults.filter(Boolean).sort((left, right) => right.mtimeMs - left.mtimeMs);
-  const perFile = await mapConcurrent(files.slice(0, MAX_FILES), 8, async file => {
-    const local = [];
-    try { await readTailJsonlFile(file.path, file.size, local, acceptRecord); }
-    catch { /* The other recordings remain usable. */ }
-    return local;
-  });
   const rows = [];
-  for (const local of perFile) {
-    for (const item of local) rows.push(item);
+  for (const file of files.slice(0, MAX_FILES)) {
+    try { await readJsonlFile(file, rows, acceptRecord); }
+    catch { /* The other recordings remain usable. */ }
   }
-  return rows.sort((left, right) => left.time - right.time).slice(-MAX_CAPTURE_COUNT);
+  keepLatest(rows);
+  return rows;
 }
 
-export function readQuotaRecordings(folder) {
-  return readJsonlTailDirectory(folder, /^codex-[a-f0-9-]+\.jsonl$/i, record => {
+export function readQuotaRecordings(folder, accountScope = null) {
+  return readRecordings(folder, /^codex-[a-f0-9-]+\.jsonl$/i, record => {
+    if (accountScope && record.accountScope !== undefined && record.accountScope !== accountScope) return null;
     const time = Date.parse(record.quota?.observedAt);
     if (record.type === 'sample' && record.quota?.source === 'codex-app-server' &&
         Array.isArray(record.quota.windows) && Number.isFinite(time)) {
       return {
         time, quota: record.quota, accountScope: record.accountScope,
-        accountComparable: record.accountComparable, reconciliation: record.reconciliation,
+        accountComparable: record.accountComparable,
+        reconciliation: !accountScope || record.accountScope === undefined ? record.reconciliation : undefined,
       };
     }
     return null;
@@ -178,7 +266,7 @@ export function recordedQuotaPoints(recordings, accountScope, history) {
 }
 
 function readProviderRecordings(folder, pattern, accountScope = null) {
-  return readJsonlTailDirectory(folder, pattern, record => {
+  return readRecordings(folder, pattern, record => {
     const time = Date.parse(record.quota?.observedAt);
     const recordScope = typeof record.accountScope === 'string' && record.accountScope ? record.accountScope : null;
     if (record.type === 'sample' && Array.isArray(record.quota?.windows) && record.quota.windows.length &&

@@ -111,6 +111,16 @@ internal static class ActivityPeriodRibbonChecks
         if (ribbon.UsageTitle.Text != "Uso de la cuenta" || early.ResetLabel != reset ||
             !AutomationProperties.GetName(ribbon.PrepareHistory().Last()).Contains(reset) || weeks[^1].ResetLabel is not null)
             throw new Exception("Falta identificar el reinicio anticipado en el período que cerró.");
+        var from = new DateTimeOffset(2026, 12, 28, 15, 49, 0, TimeSpan.Zero).ToLocalTime();
+        var to = from.AddHours(4).AddMinutes(44);
+        var window = System.Text.Json.JsonSerializer.SerializeToElement(new { earlyResetRange = new { from, to } });
+        var uncertain = weeks[1] with { ResetRange = ActivityPeriod.FormatResetRange(window) };
+        ribbon.Show([uncertain, weeks[^1]], uncertain.Key, true, false, _ => { }, _ => { });
+        var interval = from.Date == to.Date ? $"Reinicio entre {from:HH:mm} y {to:HH:mm}"
+            : $"Reinicio entre {from:dd/MM HH:mm} y {to:dd/MM HH:mm}";
+        if (uncertain.ResetLabel != interval ||
+            !AutomationProperties.GetName(ribbon.PrepareHistory().Last()).Contains(interval))
+            throw new Exception("Un reinicio durante un hueco de lecturas debe mostrar el intervalo y no una hora exacta.");
         var block = new ActivityPeriod("5h", "Bloque", date, date.AddHours(5), true, false, null, "", Estimated: 1.25);
         ribbon.Show([block], block.Key, false, true, _ => { }, _ => { }, "Proyecto");
         if (ribbon.Title.Text != "Proyecto" || ribbon.UsageTitle.Text != "Uso del proyecto" || ribbon.ParentProject.Visibility != Visibility.Visible ||

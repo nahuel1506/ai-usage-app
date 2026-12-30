@@ -108,14 +108,29 @@ function windowAt(pool, slot, row) {
   };
 }
 
+function poolId(row, fallback) {
+  const id = row.limitId ?? row.limit_id;
+  return typeof id === 'string' && id.trim() ? id.trim() : fallback;
+}
+
+// Older Codex headers have a single default family. A named alias or
+// multi-bucket response without IDs does not establish that identity.
+function legacyPool(row) {
+  return row.limitName || row.limit_name ? null : 'codex';
+}
+
 export function windowsFrom(result) {
   const pools = new Map();
+  const byLimit = Object.entries(result?.rateLimitsByLimitId ?? {});
   if (result?.rateLimits) {
-    const id = result.rateLimits.limitId;
-    pools.set(id || null, result.rateLimits);
+    const id = poolId(result.rateLimits, byLimit.length ? null : legacyPool(result.rateLimits));
+    pools.set(id, result.rateLimits);
   }
-  for (const [key, row] of Object.entries(result?.rateLimitsByLimitId ?? {})) {
-    if (row) pools.set(row.limitId || key, row);
+  for (const [key, row] of byLimit) {
+    if (!row) continue;
+    const id = poolId(row, key);
+    // The two views can include different slots. An explicit null still clears a slot.
+    pools.set(id, { ...pools.get(id), ...row });
   }
   if (pools.size > 1 && pools.has(null)) pools.delete(null);
   return [...pools].flatMap(([pool, row]) => [
@@ -125,7 +140,7 @@ export function windowsFrom(result) {
 }
 
 export function windowsFromLog(row) {
-  const pool = row.limit_id || null;
+  const pool = poolId(row, legacyPool(row));
   return [windowAt(pool, 'primary', row.primary), windowAt(pool, 'secondary', row.secondary)].filter(Boolean);
 }
 

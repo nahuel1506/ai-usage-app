@@ -6,15 +6,14 @@ import { createZstdDecompress } from 'node:zlib';
 import { promptMessage } from '../../shared/prompt-text.mjs';
 import { windowsFromLog } from './app-server.mjs';
 import { mapConcurrent } from '../../shared/async.mjs';
+import { QUOTA_HISTORY_MS, recentFileCount } from '../../shared/quota-recordings.mjs';
 import { projectPath, refreshProjectFolders, sessionProject } from '../../shared/projects.mjs';
 import { addSkill, mergeSkills, requestedSkills, skillFromPath } from '../../shared/skill-usage.mjs';
 
-const MAX_FILES = 128;
+const INITIAL_FILES = 128;
 const STAT_CONCURRENCY = 16;
 const ALWAYS_SCAN_COUNT = 24;
-const RECENT_WINDOW_MS = 35 * 86_400_000;
 const HEADER_BYTES = 64 * 1024;
-const MAX_COMPRESSED = 128 * 1024 * 1024;
 const MAX_SESSION_LINE = 64 * 1024 * 1024;
 const STREAM_CHUNK_BYTES = 1024 * 1024;
 const FAST_SKIP_THRESHOLD = 512;
@@ -45,6 +44,51 @@ const usageKeys = [
 const TOOL_CALL_TYPES = new Set(['function_call', 'custom_tool_call', 'web_search_call', 'mcp_call']);
 const END_EVENT_TYPES = new Set(['task_complete', 'turn_aborted']);
 const VALID_EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent', 'none']);
+
+function usageFields(usage) {
+  return Object.fromEntries(usageKeys.flatMap(field => {
+    const value = usage[field];
+    return Number.isSafeInteger(value) && value >= 0 ? [[field, value]] : [];
+  }));
+}
+
+// Older rollouts only carry token_count. Its last value can be a replay,
+// a context fill or a reset. Require an additive increment for every field.
+function counterIncrement(previous, total, last) {
+  if (!last || !total || !(last.total_tokens > 0)
+      || last.input_tokens + last.output_tokens !== last.total_tokens
+      || last.cached_input_tokens > last.input_tokens || last.reasoning_output_tokens > last.output_tokens) return null;
+  for (const field of usageKeys) {
+    if (last[field] === undefined && total[field] === undefined) continue;
+    const before = previous ? previous[field] : 0;
+    if (![before, total[field], last[field]].every(n => Number.isSafeInteger(n) && n >= 0)
+        || total[field] - before !== last[field]) return null;
+  }
+  return usageFields(last);
+}
+
+// A turn can reappear in another copy of the rollout, or acquire native
+// response IDs on the next read. In either case use only the native records.
+function preferNative(requests, counters, turn) {
+  const pending = counters.get(turn);
+  if (pending === null) return;
+  if (pending) for (const key of pending) requests.delete(key);
+  counters.set(turn, null);
+}
+
+function addRequest(requests, counters, id, record) {
+  if (record.source === 'token_count') {
+    const pending = counters.get(record.turn);
+    if (pending === null) return;
+    if (!pending) counters.set(record.turn, new Set([id]));
+    else pending.add(id);
+  } else {
+    preferNative(requests, counters, record.turn);
+  }
+  const prior = requests.get(id);
+  if (!prior || (prior.scope !== 'same' && record.scope === 'same')
+      || (prior.scope === record.scope && record.time < prior.time)) requests.set(id, record);
+}
 
 function effortIdentifier(value) {
   const name = typeof value === 'string' ? value.trim().toLowerCase() : null;
@@ -193,6 +237,9 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
     : verifiedByCatalog ? 'same' : 'unverified';
   const turns = new Map();
   const requests = new Map();
+  const counters = new Map();
+  let previousTotal;
+  let counterSegment = 0;
   const snapshots = [];
   const reference = id => createHmac('sha256', salt).update(id).digest('hex').slice(0, 16);
   const sessionRefCache = new Map();
@@ -208,6 +255,7 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
   let malformed = 0;
   let omittedRequests = 0;
   let activeTurnId = null;
+  let startedExplicitly = false;
   const skillContext = new WeakMap();
   const modelContext = new WeakMap();
   const pendingSkills = new Map();
@@ -240,11 +288,33 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
       return;
     }
 
-    if (event.type === 'event_msg' && payload.type === 'token_count' && payload.rate_limits) {
-      for (const quota of windowsFromLog(payload.rate_limits)) {
+    if (event.type === 'event_msg' && payload.type === 'token_count') {
+      for (const quota of payload.rate_limits ? windowsFromLog(payload.rate_limits) : []) {
         if (!quota.pool) continue;
         snapshots.push({ ...quota, time, source: 'rollout', plan: payload.rate_limits.plan_type ?? null });
       }
+      const total = payload.info?.total_token_usage;
+      if (!total) return;
+      const before = previousTotal;
+      previousTotal = total;
+      if (total.total_tokens < before?.total_tokens) counterSegment++;
+      if (!thread || !activeTurnId || (payload.turn_id && payload.turn_id !== activeTurnId)
+          || (payload.thread_id && payload.thread_id !== thread)) return;
+      const key = reference(thread + '/' + activeTurnId);
+      const turn = turns.get(key);
+      if (!turn || counters.get(key) === null) return;
+      const usage = counterIncrement(before, total, payload.info.last_token_usage);
+      if (!usage) return;
+      const context = modelContext.get(turn);
+      const id = reference('counter/' + key + '/' + counterSegment + '/' + total.total_tokens);
+      addRequest(requests, counters, id, {
+        turn: key, time, scope, usage, source: 'token_count',
+        ...(context?.model ? { model: context.model } : {}),
+        ...(context?.effort ? { effort: context.effort } : {}),
+      });
+      turn.first = Math.min(turn.first, time);
+      turn.last = Math.max(turn.last, time);
+      return;
     }
 
     const isRequest = event.type === 'token_usage_record';
@@ -267,8 +337,12 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
       && Array.isArray(chat?.content_item_kinds) ? injectedSkills(payload, chat.content_item_kinds) : [];
     if (!isToolCall && !isRequest && !isStart && !isEnd && !isContext && !isUser && !injected.length) return;
 
-    if (isStart && typeof payload.turn_id === 'string') activeTurnId = payload.turn_id;
-    else if (isContext && typeof payload.turn_id === 'string' && !activeTurnId) activeTurnId = payload.turn_id;
+    if (isStart && typeof payload.turn_id === 'string') {
+      activeTurnId = payload.turn_id;
+      startedExplicitly = true;
+    } else if (isContext && typeof payload.turn_id === 'string' && !startedExplicitly) {
+      activeTurnId = payload.turn_id;
+    }
 
     const turnId = isToolCall ? payload.turn_id ?? activeTurnId : isEventUser
       ? (typeof payload.turn_id === 'string' ? payload.turn_id : activeTurnId)
@@ -277,10 +351,16 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
         : payload.turn_id;
     const threadId = payload.thread_id ?? thread;
     if (typeof turnId !== 'string' || typeof threadId !== 'string') {
-      if (isRequest) omittedRequests++;
+      if (isRequest) {
+        omittedRequests++;
+        if (activeTurnId && threadId === thread) preferNative(requests, counters, reference(thread + '/' + activeTurnId));
+      }
       return;
     }
-    if (isEnd && activeTurnId === turnId) activeTurnId = null;
+    if (isEnd && activeTurnId === turnId) {
+      activeTurnId = null;
+      startedExplicitly = false;
+    }
 
     const key = reference(threadId + '/' + turnId);
     const effectiveSession = cachedSessionRef(parentThread ?? threadId);
@@ -367,13 +447,11 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
 
     if (!isRequest) return;
     if (typeof payload.response_id !== 'string' || !payload.response_id || !payload.usage) {
+      preferNative(requests, counters, key);
       omittedRequests++;
       return;
     }
-    const usage = Object.fromEntries(usageKeys.flatMap(field => {
-      const value = payload.usage[field];
-      return Number.isSafeInteger(value) && value >= 0 ? [[field, value]] : [];
-    }));
+    const usage = usageFields(payload.usage);
     const requestId = reference(threadId + '/' + payload.response_id);
     const context = modelContext.get(turn);
     const model = modelIdentifier(payload.model) ?? context?.model;
@@ -386,7 +464,7 @@ function createRolloutReader(head, accountId, salt, includePreviews, verifiedThr
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),
     };
-    if (!requests.has(requestId) || time < requests.get(requestId).time) requests.set(requestId, record);
+    addRequest(requests, counters, requestId, record);
   }
   return {
     add,
@@ -402,51 +480,61 @@ export function summarizeRollout(head, lines, accountId, salt, includePreviews =
   return reader.result();
 }
 
-async function appendSession(state, path, size) {
+// On Node 24 a Zstandard decoder can stop at a frame boundary inside a
+// chunk. Resume at the bytes actually consumed, not at the read-ahead offset.
+async function* sessionChunks(path, size, cursor = 0) {
   const compressed = path.endsWith('.zst');
-  if (!compressed && size <= state.cursor) return;
-  const source = createReadStream(
-    path,
-    compressed ? { highWaterMark: STREAM_CHUNK_BYTES } : { start: state.cursor, end: size - 1, highWaterMark: STREAM_CHUNK_BYTES },
-  );
-  const decoder = compressed ? createZstdDecompress() : null;
-  if (decoder) source.once('error', error => decoder.destroy(error));
-  const stream = decoder ? source.pipe(decoder) : source;
+  let start = compressed ? 0 : cursor;
+  while (start < size) {
+    const source = createReadStream(path, { start, end: size - 1, highWaterMark: STREAM_CHUNK_BYTES });
+    if (!compressed) {
+      yield* source;
+      return;
+    }
+    const decoder = createZstdDecompress({ chunkSize: STREAM_CHUNK_BYTES });
+    source.once('error', error => decoder.destroy(error));
+    try {
+      yield* source.pipe(decoder);
+      if (!decoder.bytesWritten) throw new Error('Archivo comprimido incompleto.');
+      start += decoder.bytesWritten;
+    } finally {
+      source.destroy();
+      decoder.destroy();
+    }
+  }
+}
+
+async function appendSession(state, path, size) {
   let parts = [];
   let length = 0;
   let cursor = state.cursor;
-  try {
-    for await (const chunk of stream) {
-      let start = 0;
-      for (let end = chunk.indexOf(10, start); end !== -1; end = chunk.indexOf(10, start)) {
-        const piece = chunk.subarray(start, end);
-        const totalLen = length + piece.length;
-        if (totalLen <= MAX_SESSION_LINE) {
-          state.reader.add(parts.length ? Buffer.concat([...parts, piece]) : piece);
-        } else {
-          state.reader.add(null);
-          state.skippedLines++;
-        }
-        cursor += totalLen + 1;
-        state.cursor = cursor;
-        parts = [];
-        length = 0;
-        start = end + 1;
+  for await (const chunk of sessionChunks(path, size, cursor)) {
+    let start = 0;
+    for (let end = chunk.indexOf(10, start); end !== -1; end = chunk.indexOf(10, start)) {
+      const piece = chunk.subarray(start, end);
+      const totalLen = length + piece.length;
+      if (totalLen <= MAX_SESSION_LINE) {
+        state.reader.add(parts.length ? Buffer.concat([...parts, piece]) : piece);
+      } else {
+        state.reader.add(null);
+        state.skippedLines++;
       }
-      if (start < chunk.length) {
-        const rest = chunk.subarray(start);
-        length += rest.length;
-        if (length <= MAX_SESSION_LINE) parts.push(rest);
-        else parts = [];
-      }
+      cursor += totalLen + 1;
+      state.cursor = cursor;
+      parts = [];
+      length = 0;
+      start = end + 1;
     }
-    if (compressed && length) {
-      if (length <= MAX_SESSION_LINE) state.reader.add(Buffer.concat(parts));
-      else state.skippedLines++;
+    if (start < chunk.length) {
+      const rest = chunk.subarray(start);
+      length += rest.length;
+      if (length <= MAX_SESSION_LINE) parts.push(rest);
+      else parts = [];
     }
-  } finally {
-    source.destroy();
-    if (compressed) stream.destroy();
+  }
+  if (path.endsWith('.zst') && length) {
+    if (length <= MAX_SESSION_LINE) state.reader.add(Buffer.concat(parts));
+    else state.skippedLines++;
   }
 }
 
@@ -480,7 +568,7 @@ function mtimeIso(mtime) {
   return new Date(mtime).toISOString();
 }
 
-async function readSessionHeader(path) {
+async function readSessionHeader(path, size) {
   if (!path.endsWith('.zst')) {
     const file = await open(path, 'r');
     try {
@@ -490,22 +578,14 @@ async function readSessionHeader(path) {
       await file.close();
     }
   }
-  const source = createReadStream(path);
-  const decoder = createZstdDecompress();
-  source.once('error', error => decoder.destroy(error));
   const parts = [];
   let bytes = 0;
-  try {
-    for await (const part of source.pipe(decoder)) {
-      parts.push(part.subarray(0, HEADER_BYTES - bytes));
-      bytes += parts.at(-1).length;
-      if (bytes >= HEADER_BYTES) break;
-    }
-    return plainRange(Buffer.concat(parts), bytes < HEADER_BYTES);
-  } finally {
-    source.destroy();
-    decoder.destroy();
+  for await (const part of sessionChunks(path, size)) {
+    parts.push(part.subarray(0, HEADER_BYTES - bytes));
+    bytes += parts.at(-1).length;
+    if (bytes >= HEADER_BYTES) break;
   }
+  return plainRange(Buffer.concat(parts), bytes < HEADER_BYTES);
 }
 
 export async function recentHistory(home, accountId, salt, includePreviews = false, workspace) {
@@ -540,6 +620,7 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
   files.sort((a, b) => b.mtime - a.mtime);
   const turns = new Map();
   const requests = new Map();
+  const counters = new Map();
   const snapshots = [];
   const coverage = {
     discoveredFiles: files.length, scannedFiles: 0, truncatedFiles: 0, skippedFiles: skipped,
@@ -567,9 +648,14 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
   }
   const recentCache = workspace?.recentCache;
   const headerCache = workspace?.headerCache;
+  const recentCutoff = Date.now() - QUOTA_HISTORY_MS;
   if (recentCache || headerCache) {
-    const known = new Set(files.map(file => file.absolute));
-    if (recentCache) for (const path of recentCache.keys()) if (!known.has(path)) recentCache.delete(path);
+    const known = new Map(files.map((file, index) => [file.absolute, index]));
+    for (const path of recentCache?.keys() ?? []) {
+      const index = known.get(path);
+      if (index === undefined || (index >= ALWAYS_SCAN_COUNT && files[index].mtime < recentCutoff))
+        recentCache.delete(path);
+    }
     if (headerCache) for (const path of headerCache.keys()) if (!known.has(path)) headerCache.delete(path);
   }
 
@@ -578,16 +664,17 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
     if (cached && cached.mtime === file.mtime && cached.size === file.size && cached.ino === file.ino) {
       return cached;
     }
-    const head = await readSessionHeader(file.absolute);
+    const head = await readSessionHeader(file.absolute, file.size);
     const meta = sessionMetadata(head);
     const entry = { mtime: file.mtime, size: file.size, ino: file.ino, head, meta };
     headerCache?.set(file.absolute, entry);
     return entry;
   }
 
-  const recentCutoff = Date.now() - RECENT_WINDOW_MS;
   const skippedInLoop = new Set();
-  const topSlice = files.slice(0, Math.min(files.length, MAX_FILES)).map((file, fileIndex) => ({ file, fileIndex }));
+  const count = recentFileCount(files, INITIAL_FILES, recentCutoff,
+    recentCache && (file => recentCache.has(file.absolute) ? null : file.size));
+  const topSlice = files.slice(0, count).map((file, fileIndex) => ({ file, fileIndex }));
   const scannedTop = await mapConcurrent(topSlice, 8, async ({ file, fileIndex }) => {
     const { absolute, mtime, size, ino } = file;
     const compressed = absolute.endsWith('.zst');
@@ -596,11 +683,6 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
         const hdr = await cachedHeader(file);
         return { kind: 'header', absolute, mtime, head: hdr.head, meta: hdr.meta };
       }
-      if (compressed && size > MAX_COMPRESSED) {
-        const hdr = workspace ? await cachedHeader(file) : null;
-        return { kind: 'skipped-large', absolute, mtime, head: hdr?.head ?? null, meta: hdr?.meta };
-      }
-
       const { head, meta: headMeta } = await cachedHeader(file);
       const headThread = headMeta?.id ?? headMeta?.session_id;
       const headParent = parentThreadOf(headMeta);
@@ -643,10 +725,6 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
   for (const item of scannedTop) {
     if (item.kind === 'header') {
       if (item.head) register(item.absolute, item.mtime, item.head, true, item.meta);
-    } else if (item.kind === 'skipped-large') {
-      coverage.skippedFiles++;
-      skippedInLoop.add(item.absolute);
-      if (item.head) register(item.absolute, item.mtime, item.head, true, item.meta);
     } else if (item.kind === 'scanned') {
       collected.push({ path: item.absolute, result: item.result, truncated: item.truncated, full: true });
       if (workspace && item.result.scope === 'same') register(item.absolute, item.mtime, item.head, item.truncated, item.headMeta);
@@ -657,7 +735,7 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
   }
 
   if (workspace?.projectIndex && accountId) {
-    const beyondSample = files.slice(MAX_FILES).filter(file =>
+    const beyondSample = files.slice(topSlice.length).filter(file =>
       workspace.projectIndex.files.has(projectPath(file.absolute)?.replace(/\.zst$/, '')));
     // Index these session headers only. Opening a session streams its body on demand.
     const beyondHeaders = await mapConcurrent(beyondSample, 8, async file => {
@@ -716,9 +794,19 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
     }
   }
 
-  const completePaths = new Set(collected.filter(({ result, truncated, full }) =>
-    full && (result.scope === 'different' ||
-      (!truncated && result.scope === 'same' && !result.malformed && !result.omittedRequests))).map(item => item.path));
+  // Ownership is separate from coverage. Fully parsed turns from an unknown
+  // account still block overlapping intervals in the turn index. They never
+  // contribute readings or weights, nor invalidate days before they started.
+  const completePaths = new Set(collected.filter(({ result, truncated, full }) => {
+    if (!full || result.scope === 'different') return full;
+    if (truncated || result.malformed || result.omittedRequests) return false;
+    if (result.scope === 'same') return true;
+    if (!result.turns.size) return false;
+    for (const turn of result.turns.values()) {
+      if (!Number.isFinite(turn.started ?? turn.first) || !Number.isFinite(turn.ended ?? turn.last)) return false;
+    }
+    return true;
+  }).map(item => item.path));
   coverage.quotaGapUnknown = quotaGapUnknown || skipped > 0;
   coverage.quotaGapThrough = files.find(file => !completePaths.has(file.absolute))?.mtime ?? null;
   for (const { result, truncated } of collected) {
@@ -768,11 +856,7 @@ export async function recentHistory(home, accountId, salt, includePreviews = fal
       prior.efforts = addLabels(prior.efforts, turn.efforts);
       if (turn.scope === 'same') prior.scope = 'same';
     }
-    for (const [key, record] of result.requests) {
-      const prior = requests.get(key);
-      if (!prior || (prior.scope !== 'same' && record.scope === 'same')
-          || (prior.scope === record.scope && record.time < prior.time)) requests.set(key, record);
-    }
+    for (const [key, record] of result.requests) addRequest(requests, counters, key, record);
     snapshots.push(...result.snapshots.map(row => ({ ...row, scope: result.scope })));
   }
   return refreshProjectFolders({

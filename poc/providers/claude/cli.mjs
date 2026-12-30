@@ -362,15 +362,19 @@ function activeWindow(window, time, now) {
   return time <= now && Date.parse(window.resetsAt) > now && now - time <= 14 * 86_400_000;
 }
 
-export async function readClaudeStatusLineQuota(dataFolder, fallbackPlan = 'Claude') {
+export function activeClaudeQuota(sample, now = Date.now()) {
+  if (!sample) return null;
+  const time = Date.parse(sample.observedAt);
+  const windows = sample.windows.filter(w => w.resetsAt
+    ? activeWindow(w, time, now) : Date.parse(sample.validUntil) > now);
+  return windows.length ? { ...sample, windows } : null;
+}
+
+export async function readClaudeStatusLineQuota(dataFolder, fallbackPlan = 'Claude', { includeExpired = false } = {}) {
   try {
     const raw = JSON.parse((await readFile(join(dataFolder, STATUSLINE_QUOTA_FILENAME), 'utf8')).replace(/^\uFEFF/, ''));
     const sample = parseClaudeRateLimits(raw, fallbackPlan, raw?.observedAt ?? raw?.timestamp ?? null);
-    if (!sample) return null;
-    const time = Date.parse(sample.observedAt);
-    const now = Date.now();
-    sample.windows = sample.windows.filter(w => activeWindow(w, time, now));
-    return sample.windows.length ? sample : null;
+    return includeExpired ? sample : activeClaudeQuota(sample);
   } catch {
     return null;
   }

@@ -34,13 +34,15 @@ internal static class ProjectPreparationChecks
         {
             Program.Layout(view, width, 700);
             Program.Layout(library, width, 700);
-            var top = view.SourceSwitch.TranslatePoint(new(), view).Y;
-            var origin = library.SourceSwitch.TranslatePoint(new(), library);
+            var top = view.Models.TranslatePoint(new(), view).Y;
+            var origin = library.Configurations.TranslatePoint(new(), library);
             var card = Program.Descendants<LabCandidateRow>(library).SingleOrDefault();
-            if (Math.Abs(top - origin.Y) > 1 || Math.Abs(origin.X - view.SourceSwitch.TranslatePoint(new(), view).X) > 10 ||
+            if (width >= 740 && card is { ActualHeight: > 140 })
+                throw new Exception("Una tarjeta de un solo esfuerzo debe dejar espacio para la prueba y los ajustes.");
+            if (Math.Abs(top - origin.Y) > 1 || Math.Abs(origin.X - view.Models.TranslatePoint(new(), view).X) > 10 ||
                 card == null || card.TranslatePoint(new(), library).Y <= origin.Y ||
                 card.TranslatePoint(new(), library).Y >= library.BenchmarkQueuePanel.TranslatePoint(new(), library).Y)
-                throw new Exception($"Las dos preparaciones deben empezar con las mismas pestañas y tarjetas a {width} px.");
+                throw new Exception($"Ambas preparaciones deben empezar con las tarjetas de modelos alineadas a {width} px.");
             var models = view.Models.CandidatesPanel.TranslatePoint(new(), view).Y;
             var folder = view.ProjectButton.TranslatePoint(new(), view).Y;
             var prompt = view.Prompt.TranslatePoint(new(), view).Y;
@@ -73,8 +75,8 @@ internal static class ProjectPreparationChecks
         if (view.ExecutionPicker.Notice.Text.Contains("Cuota compartida") || view.ExecutionPicker.Parallelism != 3 ||
             !view.SummaryCount.Text.Contains("3 a la vez"))
             throw new Exception("Cuatro grupos de cuota independientes deben admitir tres a la vez sin advertencias.");
-        CheckPickerLayout(view, view.ExecutionPicker, view.RoundsIncBtn);
-        CheckPickerLayout(library, library.ExecutionPicker, library.BenchmarkRoundsIncBtn);
+        CheckPickerLayout(view, view.ExecutionPicker, view.ExecutionPicker.RoundsIncBtn);
+        CheckPickerLayout(library, library.ExecutionPicker, library.ExecutionPicker.RoundsIncBtn);
         editor.BeginEditor([]);
         if (editor.LibraryChoices() is not [] || view.Prompt.Text != "Borrador compartido")
             throw new Exception("Limpiar los modelos no debe descartar la consigna ni restaurar opciones predeterminadas.");

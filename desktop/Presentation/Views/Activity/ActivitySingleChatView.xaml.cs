@@ -14,15 +14,18 @@ public partial class ActivitySingleChatView : UserControl
     {
         InitializeComponent();
         ChatCurve.ReadoutChanged += value => CurveValue.Text = value ?? "";
-        LastPromptButton.MouseEnter += (_, _) => ChatRing.HighlightedIndex = 0;
-        LastPromptButton.MouseLeave += (_, _) => ChatRing.HighlightedIndex = null;
-        InteractionsGrid.MouseEnter += (_, _) =>
-        {
-            if (Latest != null) ChatRing.HighlightedIndex = 1;
-        };
-        InteractionsGrid.MouseLeave += (_, _) => ChatRing.HighlightedIndex = null;
+        ChatDial.Content = Measurement.Dial();
+        AutomationProperties.SetName(ChatRing, "Cuota del chat por prompt");
+        Measurement.Changed += _ => HighlightPrompts();
+        PreviewKeyDown += Measurement.HandleEscape;
+        LastPromptButton.MouseEnter += (_, _) => Measurement.Preview(PromptIndex(Latest?.Row));
+        LastPromptButton.MouseLeave += (_, _) => Measurement.Preview(null);
+        LastPromptButton.IsKeyboardFocusWithinChanged += (_, _) =>
+            Measurement.Preview(LastPromptButton.IsKeyboardFocusWithin ? PromptIndex(Latest?.Row) : null);
     }
 
+    internal ActivityRing ChatRing => Measurement.Ring;
+    internal TextBlock ChatTotalAmount => Measurement.Amount;
     internal event Action<string>? PromptRequested;
     internal PromptPreview? Latest { get; private set; }
     private ActivityPeriod? summaryPeriod;
@@ -129,7 +132,7 @@ public partial class ActivitySingleChatView : UserControl
     {
         if (summaryPeriod is not { } period) return;
         var detail = new ActivityDetail();
-        detail.Attribution(period.Value, period.Estimated ?? 0);
+        detail.Attribution(period.Value, period.Estimated ?? 0, Measurement.PartialPp);
         detail.Note(period.Hint);
         if (period.DisplayValue > period.Account + .005)
             detail.Note("La cuota atribuida supera la lectura de la cuenta. No se puede separar el resto del consumo.");
@@ -154,19 +157,23 @@ public partial class ActivitySingleChatView : UserControl
         Latest = latest;
         LastPromptButton.Visibility = latest is null ? Visibility.Collapsed : Visibility.Visible;
         ChatSummary.Visibility = period is null ? Visibility.Collapsed : Visibility.Visible;
-        summaryPeriod = period;
+        ArrangeJournal(Journal.ActualWidth);
+        if (!ReferenceEquals(summaryPeriod, period) || !ReferenceEquals(summarySeries, series))
+        {
+            summaryPeriod = period;
+            summarySeries = series;
+            Measurement.Set(ChatQuotaSeries.Overview(period, series), series?.Segments ?? [], period?.Account);
+        }
+        else HighlightPrompts();
         if (period is null)
         {
-            ChatRing.SetSegments([]);
             ChatCurve.SetSeries([], [], null);
             selectInterval = null;
             return;
         }
 
         var measured = period.DisplayValue.HasValue;
-        ChatTotalAmount.Text = period.ValueLabel;
-        ChatTotalAmount.FontSize = measured ? 20 : 15;
-        ChatTotalStatus.Text = !measured ? "" : incomplete ? "Cuota parcial" : period.Estimated > 0 && period.Value is not > 0 ? "Estimado" : "de la cuota";
+        ChatPeriodHeading.Text = period.Weekly ? "Cuota semanal" : "Cuota de 5 h";
         ChatRing.Visibility = measured || period.HasBalance ? Visibility.Visible : Visibility.Collapsed;
         CurveHint.Text = measured ? "Faltan datos para distribuir el total en el tiempo."
             : "No hay lecturas que permitan atribuir el consumo a este chat.";
@@ -174,28 +181,13 @@ public partial class ActivitySingleChatView : UserControl
         ChatTotalButton.Visibility = explain ? Visibility.Visible : Visibility.Collapsed;
         AutomationProperties.SetHelpText(ChatTotalButton, period.Description);
         ShowBalance(period);
-        var slices = new List<ActivityRingSlice>();
-        if (series is not null && (series.Last.HasValue || series.Previous.HasValue))
-        {
-            // Search and interval filters never change the period split. Its targets
-            // are only active when the corresponding prompts are in the journal.
-            slices.Add(new(series.Last ?? 0, ActivityRing.ColorFor(0), series.LastLabel,
-                latest is null ? null : () => InspectLatest(this, new RoutedEventArgs())));
-            slices.Add(new(series.Previous ?? 0, ActivityRing.ColorFor(1), series.PreviousLabel,
-                latest is null ? null : () => ChatPromptsHeading.BringIntoView()));
-        }
-        else
-        {
-            slices.Add(new(period.DisplayValue ?? 0, ActivityRing.ColorFor(0), $"Total del chat · {period.ValueLabel}"));
-        }
-        ChatRing.SetSegments(slices, accountUsed: period.Account, showToolTips: false);
 
         if (latest is null) return;
         var onlyPrompt = !incomplete && series is { Last: not null, Previous: null };
         LastPromptHeading.Text = onlyPrompt ? "Único prompt del período" : period.Current ? "Último prompt" : "Último del período";
         LastPromptAmount.Visibility = onlyPrompt ? Visibility.Collapsed : Visibility.Visible;
         LastPromptAmount.Text = latest.Amount;
-        LastPromptAmount.FontSize = latest.Numeric ? 27 : 17;
+        LastPromptAmount.FontSize = latest.Numeric ? 18 : 14;
         LastPromptStamp.Text = latest.Stamp;
         LastPromptDuration.Text = latest.Duration;
         LastDuration.Visibility = latest.Duration is not null ? Visibility.Visible : Visibility.Collapsed;
@@ -204,6 +196,35 @@ public partial class ActivitySingleChatView : UserControl
         LastPromptModel.Effort = latest.Effort;
         LastPromptPrice.Text = latest.Price;
         AutomationProperties.SetHelpText(LastPromptButton, latest.Hint);
+    }
+
+    private ChatQuotaSeries? summarySeries;
+    private int? PromptIndex(object? row) => summarySeries?.IndexOf(row);
+
+    private void PreviewPromptRow(object sender, RoutedEventArgs e) => Measurement.Preview(PromptIndex(((DataGridRow)sender).Item));
+    private void LeavePromptRow(object sender, RoutedEventArgs e) => Measurement.Preview(null);
+    private void PreparePromptRow(object sender, DataGridRowEventArgs e) => MarkPrompt(e.Row);
+
+    private void MarkPrompt(DataGridRow row)
+    {
+        var index = PromptIndex(row.Item);
+        row.Tag = Measurement.Marker(index);
+        if (index != null && Measurement.Active == index && row.Tag is Brush color) row.Foreground = color;
+        else row.ClearValue(ForegroundProperty);
+    }
+
+    private void HighlightPrompts()
+    {
+        var index = PromptIndex(Latest?.Row);
+        var color = Measurement.Marker(index);
+        LastPromptMark.Fill = color;
+        LastPromptMarker.Visibility = color == null ? Visibility.Collapsed : Visibility.Visible;
+        LastPromptOutline.Stroke = Measurement.Active == index ? color : null;
+        if (color != null && Measurement.Active == index) LastPromptLabel.Foreground = color;
+        else LastPromptLabel.ClearValue(TextBlock.ForegroundProperty);
+        // Only the current page has realized containers.
+        for (int j = 0; j < InteractionsGrid.Items.Count; j++)
+            if (InteractionsGrid.ItemContainerGenerator.ContainerFromIndex(j) is DataGridRow row) MarkPrompt(row);
     }
 
     private void ShowBalance(ActivityPeriod period)
@@ -246,6 +267,7 @@ public partial class ActivitySingleChatView : UserControl
         PromptQuotaColumn.Width = new DataGridLength(expanded ? 108 : 92);
         SetSkillVisibility(hasSkills);
         ArrangeSections(ChatLayout.ActualWidth);
+        ArrangeJournal(Journal.ActualWidth);
     }
 
     private void FitLayout(object sender, SizeChangedEventArgs e)
@@ -255,7 +277,7 @@ public partial class ActivitySingleChatView : UserControl
 
     private void ArrangeSections(double width)
     {
-        var beside = ChatDetails.Content != null && width >= (Selector.GetIsSelected(ExpandPrompts) ? 1220 : 880);
+        var beside = ChatDetails.Content != null && width >= (Selector.GetIsSelected(ExpandPrompts) ? 1220 : 1030);
         DetailsWidth.Width = new GridLength(beside ? Math.Clamp(Math.Round(width / 3), 310, 430) + 63 : 0);
         Grid.SetColumn(SummaryDivider, beside ? 1 : 0);
         Grid.SetRow(SummaryDivider, beside ? 0 : 1);
@@ -279,11 +301,31 @@ public partial class ActivitySingleChatView : UserControl
         if (column.Header as string != title + arrow) column.Header = title + arrow;
     }
 
+    private void FitJournal(object sender, SizeChangedEventArgs e)
+    {
+        if (e.WidthChanged) ArrangeJournal(e.NewSize.Width);
+    }
+
+    private void ArrangeJournal(double width)
+    {
+        var expanded = Selector.GetIsSelected(ExpandPrompts);
+        var showQuota = ChatSummary.Visibility == Visibility.Visible;
+        var beside = showQuota && width >= (expanded ? 1000 : 645);
+        Grid.SetColumnSpan(ChatSummary, beside ? 1 : 2);
+        ChatSummary.BorderThickness = beside ? new Thickness(0, 0, 1, 0) : new Thickness(0);
+        ChatSummary.Padding = beside ? new Thickness(0, 0, 23, 0) : new Thickness(0, 0, 0, 15);
+        Grid.SetColumn(PromptList, beside ? 1 : 0);
+        Grid.SetColumnSpan(PromptList, beside ? 1 : 2);
+        Grid.SetRow(PromptList, beside ? 0 : 1);
+        PromptList.Margin = beside ? new Thickness(23, 0, 0, 0) : new Thickness(0);
+        PromptQuotaColumn.DisplayIndex = showQuota && !expanded ? 1 : 0;
+    }
+
     private void FitToolbar(object sender, SizeChangedEventArgs e)
     {
         if (!e.WidthChanged) return;
         var width = e.NewSize.Width;
-        var wrap = width < 535;
+        var wrap = width < 445;
         Grid.SetRow(ChatActions, wrap ? 1 : 0);
         Grid.SetColumn(ChatActions, wrap ? 0 : 1);
         Grid.SetColumnSpan(ChatActions, wrap ? 3 : 1);
@@ -292,12 +334,6 @@ public partial class ActivitySingleChatView : UserControl
         Grid.SetRow(LastPromptModel, wrap ? 1 : 0);
         Grid.SetRow(LastPromptPrice, wrap ? 1 : 0);
         LastPromptModel.Margin = wrap ? new Thickness(0, 5, 0, 0) : new Thickness(0);
-        var stack = width < 460;
-        Grid.SetColumnSpan(RingPanel, stack ? 2 : 1);
-        Grid.SetColumn(CurvePanel, stack ? 0 : 1);
-        Grid.SetColumnSpan(CurvePanel, stack ? 2 : 1);
-        Grid.SetRow(CurvePanel, stack ? 1 : 0);
-        CurvePanel.Margin = stack ? new Thickness(0, 18, 0, 0) : new Thickness(22, 0, 0, 0);
         SetHeading(PromptTextColumn, width < 780 ? "Prompt" : "Prompt y modelo");
     }
 

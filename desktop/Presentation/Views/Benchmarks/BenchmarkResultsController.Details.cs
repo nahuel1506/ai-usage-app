@@ -15,16 +15,48 @@ internal sealed partial class BenchmarkResultsController
 {
     private FrameworkElement? dialog;
     private ActivityDialogLayer? dialogLayer;
+    private Action? refreshDialogPrices;
 
     private void ShowDialog(FrameworkElement anchor, string title, string subtitle, Func<bool, FrameworkElement> build,
         double width)
     {
         dialogLayer = ActivityDialogLayer.For(anchor);
-        dialog = RankingDialog.Show(anchor, title, subtitle, build, width);
-        dialog.Unloaded += (_, _) =>
+        TrackDialog(RankingDialog.Show(anchor, title, subtitle, build, width));
+    }
+
+    private void TrackDialog(FrameworkElement content, Action? refreshPrices = null)
+    {
+        dialog = content;
+        refreshDialogPrices = refreshPrices;
+        content.Unloaded += (_, _) =>
         {
-            if (dialogLayer?.CurrentContent != dialog) { dialog = null; dialogLayer = null; }
+            if (dialog == content && dialogLayer?.CurrentContent != content) CloseDialog();
         };
+    }
+
+    private void ShowComparison(Button anchor, Row row) => ShowComparison(anchor, row, null);
+
+    private void ShowComparison(Button anchor, Row row, Row? alternative)
+    {
+        dialogLayer = ActivityDialogLayer.For(anchor);
+        var general = General ? board : History.Rank("");
+        var comparison = new ModelComparisonView(TaskName, CloseDialog);
+        comparison.Controller.Open(general, History.ComparisonRows(), scope, row.Id, alternative?.Id);
+        dialogLayer.Open(anchor, "Comparar modelos y esfuerzos", 920, comparison);
+        TrackDialog(comparison, () => comparison.Controller.Refresh(General ? board : History.Rank(""), History.ComparisonRows()));
+    }
+
+    private void ShowEvolution(object sender, RoutedEventArgs e)
+    {
+        var anchor = (Button)sender;
+        dialogLayer = ActivityDialogLayer.For(anchor);
+        var evolution = new ModelEvolutionView(scope, TaskName);
+        void Refresh() => evolution.Controller.Show(ModelPerformance.ByGeneration(History.ComparisonRows(), scope));
+        Refresh();
+        var detail = new ActivityDetail();
+        detail.Add(evolution);
+        detail.ShowModal(anchor, "Evolución de modelos", 810);
+        TrackDialog(dialogLayer.CurrentContent!, Refresh);
     }
 
     private void CloseDialog()
@@ -32,6 +64,7 @@ internal sealed partial class BenchmarkResultsController
         if (dialog != null && dialogLayer?.CurrentContent == dialog) dialogLayer.Close();
         dialog = null;
         dialogLayer = null;
+        refreshDialogPrices = null;
     }
 
     private DockPanel PendingEntry(Row row, bool narrow, bool dialog)
@@ -136,15 +169,6 @@ internal sealed partial class BenchmarkResultsController
             Add("Historial", "Seleccioná un modelo para ver qué corridas justifican su puesto. Las anteriores, las importadas, las tandas sin terminar y tus proyectos se conservan sin sumar puntos.");
             return panel;
         }, 650);
-
-    private void ShowPareto(object sender, RoutedEventArgs e)
-    {
-        if (board.Ranked.Length < 2) return;
-        var chosen = selected is { Rank: > 0 } ? selected : board.Ranked[0];
-        ShowDialog((FrameworkElement)sender, Quality ? "Costo y calidad" : "Costo y aciertos", "",
-            _ => new RankingComparison(board.Ranked, descriptions, chosen, General ? "General · 3 pruebas" : TaskName(scope),
-                Quality, FiveHours, Filter), 720);
-    }
 
     internal void ShowCompleted(BenchmarkRun[] runs)
     {

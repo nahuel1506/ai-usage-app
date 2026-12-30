@@ -232,6 +232,75 @@ function readFileSkill(fields) {
   catch { return null; }
 }
 
+// An invocation can also echo unrelated IDs in arguments, messages and
+// summaries. The child ID is the same structured field in both stored forms.
+export function parseSubagentId(metadata, payload) {
+  if (!payload?.length) return null;
+  const tool = decodeFields(metadata)?.find(f => f.field === 4 && f.wire === 2)?.buf;
+  let child;
+  if (!tool && payload.length <= 64) {
+    const legacy = Buffer.from(payload).toString('utf8');
+    if (legacy.startsWith('invoke_subagent:')) child = legacy.slice('invoke_subagent:'.length);
+  } else {
+    const name = decodeFields(tool)?.find(f => f.field === 2 && f.wire === 2)?.buf;
+    if (name?.toString('utf8') !== 'invoke_subagent') return null;
+    let node = payload;
+    for (const field of [140, 2, 3, 9, 5, 1]) {
+      node = decodeFields(node)?.find(f => f.field === field && f.wire === 2)?.buf;
+      if (!node) return null;
+    }
+    if (node.length === 36) child = node.toString('utf8');
+  }
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(child)
+    ? child.toLowerCase() : null;
+}
+
+// Planner metadata field 20 links a step to gen_metadata. Protobuf omits
+// zero-valued indices, including the first generation of each trajectory.
+function generationLink(fields) {
+  const link = decodeFields(fields.find(f => f.field === 20 && f.wire === 2)?.buf);
+  if (!link?.length) return null;
+  const trajectory = decodeUtf8(link.find(f => f.field === 1 && f.wire === 2)?.buf, 128);
+  const cascade = decodeUtf8(link.find(f => f.field === 4 && f.wire === 2)?.buf, 128);
+  const step = link.find(f => f.field === 2 && f.wire === 0)?.value ?? 0;
+  const index = link.find(f => f.field === 3 && f.wire === 0)?.value ?? 0;
+  return trajectory && cascade ? { trajectory, cascade, step, index } : null;
+}
+
+// A background tool can wake the planner in a new turn. Its notification
+// (step 101) names the original conversation and tool step in field 40.
+export function continuationLink(blob, index, cascade, trajectory, toolAt) {
+  const fields = decodeFields(blob);
+  if (!fields?.some(f => f.field === 3 && f.wire === 0 && f.value === 5)) return null;
+  const origin = decodeFields(fields.find(f => f.field === 40 && f.wire === 2)?.buf);
+  const step = origin?.find(f => f.field === 2 && f.wire === 0)?.value;
+  if (!(step >= 0 && step < index) || !origin.find(f => f.field === 1 && f.wire === 2)?.buf.equals(Buffer.from(cascade))) return null;
+  const matches = (link, idx) => link?.step === idx && link.trajectory === trajectory && link.cascade === cascade;
+  if (!matches(generationLink(fields), index)) return null;
+  const tool = decodeFields(toolAt(step));
+  if (!tool?.length || !matches(generationLink(tool), step)) return null;
+  const turn = rows => decodeUtf8(rows.find(f => f.field === 12 && f.wire === 2)?.buf, 128)?.trim();
+  const child = turn(fields), parent = turn(tool);
+  return child && parent && child !== parent ? { child, parent } : null;
+}
+
+// Generation fields 1.4 and 1.17 can repeat the step's counters. Use only
+// its verified display label, never a second charge or the prompt in 1.1.
+export function parseGenerationModel(blob, { turnId, usage }) {
+  const top = decodeFields(blob);
+  if (!turnId || !usage?.messageId || !top?.length) return null;
+  if (!top.find(f => f.field === 4 && f.wire === 2)?.buf.equals(Buffer.from(turnId))) return null;
+  const generation = decodeFields(top.find(f => f.field === 1 && f.wire === 2)?.buf);
+  if (!generation?.length) return null;
+  const counters = decodeFields(generation.find(f => f.field === 4 && f.wire === 2)?.buf);
+  if (counters?.find(f => f.field === 1 && f.wire === 0)?.value !== usage.modelEnum ||
+      !counters?.find(f => f.field === 7 && f.wire === 2)?.buf.equals(Buffer.from(usage.messageId))) return null;
+  const label = generation.find(f => f.field === 21 && f.wire === 2)?.buf;
+  if (!label?.length || label.length > 160) return null;
+  const name = label.toString('utf8');
+  return /^(?:Gemini|Claude|GPT)[ .-][a-z0-9 .-]+(?: \([a-z]+\))?$/i.test(name) ? name : null;
+}
+
 export function parseStepMetadata(blob, checkSkill = false) {
   const fields = decodeFields(blob);
   if (!fields) return null;
@@ -277,8 +346,10 @@ export function parseStepMetadata(blob, checkSkill = false) {
   }
 
   const skill = checkSkill ? readFileSkill(fields) : null;
+  const generation = usage?.messageId && !isKnownModelEnum(usage.modelEnum) ? generationLink(fields) : null;
   return {
     ...(skill ? { skill } : {}),
+    ...(generation ? { generation } : {}),
     createdAtMs,
     completedAtMs,
     modelEnum,

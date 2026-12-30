@@ -5,49 +5,38 @@ namespace QuotaLab.Presentation.Views.Benchmarks;
 
 public partial class LabView : UserControl
 {
-    public LabView()
-    {
-        InitializeComponent();
-        TimePreset.SelectionChanged += (_, _) =>
-        {
-            if (TimePreset.SelectedValue is not string value) return;
-            var custom = value == "custom";
-            CustomTimeout.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
-            if (!custom) TimeoutBox.Text = value;
-            else if (TimePreset.IsKeyboardFocusWithin)
-            {
-                TimeoutBox.Focus();
-                TimeoutBox.SelectAll();
-            }
-        };
-        TimeoutBox.TextChanged += (_, _) => MatchTimeout();
-        TimeoutBox.LostKeyboardFocus += (_, _) => MatchTimeout();
-        MatchTimeout();
-    }
+    public LabView() => InitializeComponent();
 
-    private void MatchTimeout()
+    private void FitSourceHeader(object sender, SizeChangedEventArgs e) =>
+        BenchmarkPreparationLayout.FitHeader(e.NewSize.Width, SourceButtons);
+
+    internal bool Embedded { get; private set; }
+
+    internal void SetEmbedded(bool active)
     {
-        // Don't collapse the custom field while a partially typed value matches a preset.
-        if (TimeoutBox.IsKeyboardFocused) return;
-        var item = TimePreset.Items.Cast<ComboBoxItem>().FirstOrDefault(i => Equals(i.Tag, TimeoutBox.Text));
-        TimePreset.SelectedValue = item?.Tag ?? "custom";
+        Embedded = active;
+        Models.Visibility = ProjectSchedule.Visibility = ProjectHeader.Visibility = RunActions.Visibility =
+            active ? Visibility.Collapsed : Visibility.Visible;
+        // A mixed batch has one set of models, one launch button and a single scrolling surface.
+        EditorScroll.VerticalScrollBarVisibility = active ? ScrollBarVisibility.Disabled : ScrollBarVisibility.Auto;
+        if (active) LoadButton.Visibility = Visibility.Collapsed;
+        FitWidth(Editor.ActualWidth);
     }
 
     private void FitForm(object sender, SizeChangedEventArgs e)
     {
         if (!e.WidthChanged) return;
-        var width = e.NewSize.Width;
+        FitWidth(e.NewSize.Width);
+    }
+
+    private void FitWidth(double width)
+    {
         var narrow = width < 640;
         var compact = width < 505;
         var side = BenchmarkPreparationLayout.SideMargin(width);
-        Preparation.Margin = new Thickness(side, 4, side, 14);
-        var alongside = width >= 850;
-        Grid.SetColumnSpan(ExecutionPicker, alongside ? 1 : 2);
-        Grid.SetRow(RoundsPanel, alongside ? 0 : 1);
-        Grid.SetColumn(RoundsPanel, alongside ? 1 : 0);
-        Grid.SetColumnSpan(RoundsPanel, alongside ? 1 : 2);
-        RoundsPanel.Margin = new Thickness(alongside ? 20 : 0, 6, 0, 0);
-        Footer.Padding = new Thickness(side, 10, side, 14);
+        Preparation.Margin = Embedded ? new Thickness() : new Thickness(side, 4, side, 14);
+        Footer.Padding = Embedded ? new Thickness(0, 6, 0, 0) : new Thickness(side, 10, side, 14);
+        Footer.BorderThickness = Embedded ? new Thickness() : new Thickness(0, 1, 0, 0);
         Grid.SetRow(DraftActions, compact ? 1 : 0);
         DraftActions.HorizontalAlignment = compact ? HorizontalAlignment.Left : HorizontalAlignment.Right;
         Grid.SetRow(Blind, narrow ? 1 : 0);
@@ -57,8 +46,7 @@ public partial class LabView : UserControl
         Grid.SetColumn(SourceActions, narrow ? 0 : 1);
         Grid.SetColumnSpan(SourceIdentity, narrow ? 2 : 1);
         SourceActions.HorizontalAlignment = narrow ? HorizontalAlignment.Left : HorizontalAlignment.Right;
-        TimeLabel.Visibility = width < 850 ? Visibility.Collapsed : Visibility.Visible;
-        Grid.SetRow(RunActions, width < 705 ? 1 : 0);
-        Grid.SetColumn(RunActions, width < 705 ? 0 : 1);
+        Grid.SetRow(RunActions, width < 540 ? 1 : 0);
+        Grid.SetColumn(RunActions, width < 540 ? 0 : 1);
     }
 }

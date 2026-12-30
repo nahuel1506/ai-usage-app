@@ -251,6 +251,7 @@ public partial class MainWindow
         RunUi.BenchmarkTaskId.Clear();
         ResetBenchmarkEvaluation();
         SelectPage("benchmarks");
+        BenchmarksUi.SetCombined(false);
         BenchmarksUi.BenchmarksTabControl.SelectedItem = BenchmarksUi.BmRunTab;
         RunUi.ShowPreparation();
         _ = Dispatcher.InvokeAsync(RunUi.BenchmarkCapture.BringIntoView, System.Windows.Threading.DispatcherPriority.Loaded);

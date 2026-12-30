@@ -59,12 +59,11 @@ internal sealed class LabModelCard : INotifyPropertyChanged
     public string SkillsName => $"Skills de {Label} · {SkillsCaption}";
     public LabModelLevel[] Levels { get; }
     public LabQuotaMeter[] Quota { get; private set; } = [];
-    public string QuotaCaption => Quota.Length > 0 ? "Disponible" : "Sin lectura de cuota";
+    public string QuotaCaption => Quota.Length > 0 ? "" : "Sin lectura de cuota";
     public string SkillsCaption { get; private set; } = "";
     public string SkillsHint { get; private set; } = "";
     internal IEnumerable<LabModelLevel> Active => Levels.Where(l => l.Selected);
     internal int Count => Active.Sum(l => l.Sets.Length);
-    public string CountLabel => Empty ? "Elegí un nivel" : $"{BenchmarkGuideSummary.RunsLabel(Count)} por ronda";
     public bool Empty => Count == 0;
     internal LabModelLevel[] EditableLevels => Empty ? Levels : Active.ToArray();
 

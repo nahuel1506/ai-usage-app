@@ -49,6 +49,12 @@ internal sealed record TaskTemplate(
     internal bool CanRunIsolated => NativeTask is not null || IsCustom || (HarborTask is not null && !NeedsLocalNetwork);
     internal bool IsHard51 => NativeTask?.StartsWith("hard51-", StringComparison.Ordinal) == true;
     internal bool UsesDocker => HarborTask is not null && NativeTask is null && !IsCustom;
+    internal bool Supports(ProviderKind provider) => provider switch
+    {
+        ProviderKind.ClaudeCode => !UsesDocker,
+        ProviderKind.Antigravity => SupportsAntigravity,
+        _ => true
+    };
     internal string? DigestKey => NativeTask is not null ? $"native/{NativeTask}" : UsesDocker ? $"terminal/{HarborTask}" : null;
     internal bool RequiresPython => RequiredRuntime.Equals("python", StringComparison.OrdinalIgnoreCase);
     internal bool RequiresNode => RequiredRuntime.Equals("node", StringComparison.OrdinalIgnoreCase);
@@ -103,6 +109,7 @@ internal sealed record BenchmarkRun(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] BenchmarkProtocol? Protocol = null)
 {
     internal const string Suite = "suite";
+    internal const string VisualReview = "Revisar visual";
     internal const string Capture = "capture";
     internal const string Imported = "imported";
 

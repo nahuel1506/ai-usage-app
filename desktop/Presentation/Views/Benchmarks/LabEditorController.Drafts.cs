@@ -16,11 +16,11 @@ internal sealed partial class LabEditorController
         draftName = name;
         view.SaveButton.Content = name == null ? "Guardar borrador" : "Guardar cambios";
         view.SaveButton.ToolTip = name;
-        if (name != null) view.LoadButton.Visibility = Visibility.Visible;
+        if (name != null && !view.Embedded) view.LoadButton.Visibility = Visibility.Visible;
     }
 
     private void CheckDrafts() => TryEdit(() =>
-        view.LoadButton.Visibility = service.Templates().Count > 0 ? Visibility.Visible : Visibility.Collapsed);
+        view.LoadButton.Visibility = !view.Embedded && service.Templates().Count > 0 ? Visibility.Visible : Visibility.Collapsed);
 
     private void SaveDraft() => SaveDraft(ReadSpec(), draftName);
 
@@ -104,9 +104,9 @@ internal sealed partial class LabEditorController
         criteria = [];
         view.Blind.IsChecked = false;
         view.ExecutionPicker.Parallelism = 1;
-        view.RoundsInput.Text = "1";
+        view.ExecutionPicker.RoundsInput.Text = "1";
         view.LegacyNotice.Visibility = Visibility.Collapsed;
-        view.TimeoutBox.Text = "0";
+        view.ExecutionPicker.TimeoutBox.Text = "0";
         view.Prompt.Text = prompt.Trim();
         ChangeProject(folder);
         ExperimentName = name;

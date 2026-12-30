@@ -47,7 +47,7 @@ internal sealed partial class LabEditorController
 
     internal void SetQuota(QuotaSample? sample, ProviderKind provider) => view.Models.SetQuota(sample, provider);
 
-    private void UseLibraryChoices(BenchmarkChoice[] choices)
+    internal void UseLibraryChoices(BenchmarkChoice[] choices)
     {
         var candidates = BenchmarkChoice.ForProject(choices)
             .Select(c => LabModelChoice.Candidate(c.Option, c.Skills)).ToArray();

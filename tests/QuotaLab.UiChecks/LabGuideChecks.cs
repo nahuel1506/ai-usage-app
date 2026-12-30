@@ -23,7 +23,7 @@ internal static class LabGuideChecks
         editor.LoadCatalog = (_, _) => Task.FromResult<(VersusOption[], SkillOption[], string)>(([
             new("a", ProviderKind.Codex, "gpt", "GPT", "Ejemplo", "low", "Bajo", "modelo"),
             new("b", ProviderKind.Codex, "gpt", "GPT", "Ejemplo", "medium", "Medio", "modelo")], [skillA, skillB], "Modelo nuevo en Codex · Ejemplo"));
-        T Find<T>(string name) where T : FrameworkElement => lab.FindName(name) as T
+        T Find<T>(string name) where T : FrameworkElement => (lab.FindName(name) ?? lab.ExecutionPicker.FindName(name)) as T
             ?? throw new Exception($"Falta {name} en el asistente de proyectos.");
         void Click(string name) => Find<Button>(name).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         void OpenDraft()
@@ -38,20 +38,20 @@ internal static class LabGuideChecks
             draft.RaiseEvent(new(Button.ClickEvent));
         }
         if (lab.StartButton.Content as string != "Iniciar prueba" || lab.StartButton.Visibility != Visibility.Visible ||
-            !lab.SourceSwitch.ProjectSelected || lab.StartButton.IsEnabled)
-            throw new Exception("El formulario debe ofrecer iniciar la prueba y volver a la biblioteca desde la primera vista.");
-        foreach (var element in new FrameworkElement[] { lab.ProjectButton, lab.Prompt, lab.RulesPanel, lab.TimePreset, lab.SaveButton, lab.Models.CandidatesPanel, lab.StartButton })
+            lab.FindName("SourceSwitch") != null || lab.StartButton.IsEnabled)
+            throw new Exception("El proyecto debe mostrar la acción de inicio sin repetir la navegación.");
+        foreach (var element in new FrameworkElement[] { lab.ProjectButton, lab.Prompt, lab.RulesPanel, lab.ExecutionPicker.TimePreset, lab.SaveButton, lab.Models.CandidatesPanel, lab.StartButton })
             for (FrameworkElement? parent = element; parent != null; parent = parent.Parent as FrameworkElement)
                 if (parent.Visibility != Visibility.Visible || parent is Expander { IsExpanded: false })
                     throw new Exception($"El formulario de proyecto oculta {element.Name} en otro paso.");
         var time = Find<ComboBox>("TimePreset");
-        if (time.SelectedValue as string != "0" || lab.TimeoutBox.Text != "0" ||
+        if (time.SelectedValue as string != "0" || lab.ExecutionPicker.TimeoutBox.Text != "0" ||
             time.SelectedItem is not ComboBoxItem { IsEnabled: true, Visibility: Visibility.Visible, Content: "Ilimitado" })
             throw new Exception("Cada ejecución debe empezar sin límite de tiempo.");
         time.SelectedValue = "300";
-        if (lab.TimeoutBox.Text != "300") throw new Exception("El selector no actualizó el límite de tiempo.");
-        lab.TimeoutBox.Text = "95";
-        if (time.SelectedValue as string != "custom" || lab.TimeoutBox.Text != "95" || lab.CustomTimeout.Visibility != Visibility.Visible)
+        if (lab.ExecutionPicker.TimeoutBox.Text != "300") throw new Exception("El selector no actualizó el límite de tiempo.");
+        lab.ExecutionPicker.TimeoutBox.Text = "95";
+        if (time.SelectedValue as string != "custom" || lab.ExecutionPicker.TimeoutBox.Text != "95" || lab.ExecutionPicker.CustomTimeout.Visibility != Visibility.Visible)
             throw new Exception("El selector perdió el tiempo personalizado.");
         time.SelectedValue = "0";
         if (lab.Blind.IsChecked == true || lab.CriteriaLabel.Text != "Agregar criterios")
@@ -100,13 +100,13 @@ internal static class LabGuideChecks
         OpenDraft();
         if (nativeSaved.Mode != "native" || nativeSaved.Timeout != 0 || nativeSaved.Image.Length != 0 || nativeSaved.CopiesDir != nativeCopiesDir)
             throw new Exception("El borrador nativo debe usar mode='native', sin imagen Docker y conservar la carpeta de copias elegida.");
-        lab.TimeoutBox.Text = "95";
+        lab.ExecutionPicker.TimeoutBox.Text = "95";
         Click("SaveButton");
         if (service.Templates().Single().Category != "Diseño y UX")
             throw new Exception("Actualizar un borrador anterior debe conservar su categoría histórica.");
         time.SelectedValue = "900";
         OpenDraft();
-        if (lab.TimeoutBox.Text != "95" || time.SelectedValue as string != "custom")
+        if (lab.ExecutionPicker.TimeoutBox.Text != "95" || time.SelectedValue as string != "custom")
             throw new Exception("El borrador debe restaurar el límite exacto, incluso si está fuera de la lista.");
         time.SelectedValue = "0";
         if (lab.BasePicker.SelectedIndex != 1 || lab.BasePicker.Visibility != Visibility.Collapsed)
@@ -173,7 +173,7 @@ internal static class LabGuideChecks
             throw new Exception("No se recuperó el editor al corregir la cantidad de rondas.");
         File.Delete(Path.Combine(AppConfig.Current.DataDir, "laboratory", "templates.json"));
 
-        lab.TimeoutBox.Text = "29";
+        lab.ExecutionPicker.TimeoutBox.Text = "29";
         if (lab.Message.Visibility != Visibility.Visible || !lab.Message.Text.Contains("7200"))
             throw new Exception("Un tiempo inválido debe explicarse antes de guardar o iniciar.");
         Click("SaveButton");
@@ -227,10 +227,9 @@ internal static class LabGuideChecks
             editor.SetCopiesDirectory(service.DefaultCopiesBaseDir);
         }
         finally { File.Delete(templates); }
-        lab.SourceSwitch.LibraryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         editor.BeginEditor();
         if (lab.Prompt.Text != "Reordenar los filtros" || lab.BasePicker.SelectedIndex != 1)
-            throw new Exception("Volver a la biblioteca perdió los datos del proyecto.");
+            throw new Exception("Volver a abrir el editor perdió los datos del proyecto.");
         var example = new LabExperiment
         {
             Id = Guid.NewGuid().ToString("N"),

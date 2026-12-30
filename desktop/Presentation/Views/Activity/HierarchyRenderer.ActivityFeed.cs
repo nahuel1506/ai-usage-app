@@ -18,7 +18,7 @@ internal static partial class HierarchyRenderer
         internal readonly DistributionRow[] Rows;
         internal readonly ActivityMoment[] Prompts;
         internal readonly double Maximum;
-        internal readonly ActivityRing Ring = new() { Width = 168, Height = 168 };
+        internal readonly ActivityMeasurement Measurement = new();
         internal readonly Action<string> Open;
         internal readonly Action<string> OpenChat;
         internal readonly ActivityDirectoryState State;

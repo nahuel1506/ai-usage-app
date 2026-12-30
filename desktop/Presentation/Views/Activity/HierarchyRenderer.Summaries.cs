@@ -11,6 +11,14 @@ namespace QuotaLab.Presentation.Views.Activity;
 
 internal static partial class HierarchyRenderer
 {
+    internal static readonly RoutedEvent SkillTrialRequested = EventManager.RegisterRoutedEvent(
+        nameof(SkillTrialRequested), RoutingStrategy.Bubble, typeof(RoutedEventHandler), typeof(HierarchyRenderer));
+
+    internal sealed class SkillTrialRequest(string? skill) : RoutedEventArgs(SkillTrialRequested)
+    {
+        internal string? Skill { get; } = skill;
+    }
+
     internal static FrameworkElement DirectorySummaries(ActivityDirectoryEntry[] entries, bool weekly,
         ActivityDirectoryState state, Func<AccountModelUsage, ModelQuotaHistory?> history,
         SkillHistory skills, Action<string?> selectSkill)
@@ -172,6 +180,7 @@ internal static partial class HierarchyRenderer
             }
             body.Children.Add(ModelLink(line, model, hasQuota, weekly, history));
         }
+        body.Children.Add(EffortLink(null, !hasQuota || weekly));
         return body;
     }
 
@@ -205,10 +214,10 @@ internal static partial class HierarchyRenderer
                     OpenTable(layer.IsAncestorOf(source) ? source : layer);
                 }
             }
-            void Filter()
+            void Filter(string name)
             {
                 layer.Close();
-                select(skill.Name);
+                select(name);
             }
             SkillCard.Open(layer, source, history, skill, selected, Back, Filter, chat);
         }
@@ -219,7 +228,13 @@ internal static partial class HierarchyRenderer
             context.Margin = new Thickness(0, 7, 0, 9);
             body.Children.Add(context);
         }
-        if (skills.Length == 0) return body;
+        void AddTrialLink() => body.Children.Add(BenchmarkAction("IconLabGeo", "Probar una skill", button =>
+            button.RaiseEvent(new SkillTrialRequest(selected ?? skills.FirstOrDefault()?.Name))));
+        if (skills.Length == 0)
+        {
+            AddTrialLink();
+            return body;
+        }
         Grid Row(string name, string manual, string agent, bool header)
         {
             var grid = new Grid { MinHeight = header ? 31 : 35 };
@@ -244,6 +259,7 @@ internal static partial class HierarchyRenderer
         var unknown = skills.Sum(s => s.Unknown);
         if (unknown > 0)
             body.Children.Add(SummaryText(CountLabel(unknown, "carga sin origen definido", "cargas sin origen definido"), muted: true));
+        AddTrialLink();
         return body;
     }
 }

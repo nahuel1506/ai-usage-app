@@ -18,6 +18,8 @@ internal sealed class LibraryModelController
     private bool compare;
 
     internal event Action<BenchmarkChoice[]>? Changed;
+    internal event Action? SelectionUpdated;
+    internal BenchmarkChoice[] Selection => choices;
     internal Func<long> RunsPerLevel { get; set; } = () => 0;
     internal Func<SkillOption[]> LoadSkills { get; set; } = () => [];
 
@@ -47,6 +49,7 @@ internal sealed class LibraryModelController
         this.locked = locked;
         choices = selected;
         Refresh();
+        SelectionUpdated?.Invoke();
     }
 
     private void Refresh()

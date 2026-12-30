@@ -13,6 +13,10 @@ public partial class MainWindow
     {
         var journal = view.Journal;
         WireBatchReport(view);
+        view.Library.EffortsButton.Click += (_, _) =>
+            OpenEffortGuide(view.Library.EffortsButton, null, weekly: true, view.Library.Ranking.SelectedTask);
+        view.Library.SkillTrialButton.Click += (_, _) =>
+            OpenSkillTrial(view.Library.SkillTrialButton, null, view.Library.Ranking.SelectedTask);
         view.Library.Ranking.TaskRequested += id => PrepareTasks([id]);
         view.Library.Ranking.CoreRequested += () => PrepareTasks(GeneralRanking.CoreTasks);
         view.Library.Ranking.ConfigurationRequested += PrepareHistoricConfiguration;
@@ -24,7 +28,31 @@ public partial class MainWindow
         };
         view.Library.Ranking.History.RunSelected += ShowHistoricAttempt;
         view.Library.PendingButton.Click += (_, _) => OpenTracking();
-        view.Library.ProjectRequested += OpenProjectWithSelection;
+        view.SwitchToProjectRequested += OpenProjectWithSelection;
+        view.SwitchToLibraryRequested += ReturnFromProject;
+        view.CanCombine = CanCombine;
+        view.CombinationChanged += () =>
+        {
+            if (view.IncludesProject)
+            {
+                labEditor.UseLibraryChoices(view.RunTab.LibraryModels.Selection);
+                view.LabTab.ExecutionPicker.CopyFrom(view.RunTab.ExecutionPicker);
+            }
+            UpdateBenchmarkControls();
+        };
+        view.RunTab.LibraryModels.SelectionUpdated += () =>
+        {
+            if (view.IncludesProject && !benchmarkSuiteRunning)
+                labEditor.UseLibraryChoices(view.RunTab.LibraryModels.Selection);
+        };
+        view.RunTab.ExecutionPicker.Changed += () =>
+        {
+            if (view.IncludesProject) view.LabTab.ExecutionPicker.CopyFrom(view.RunTab.ExecutionPicker);
+        };
+        view.LabTab.StartButton.IsEnabledChanged += (_, _) =>
+        {
+            if (view.IncludesProject && !benchmarkSuiteRunning) UpdateBenchmarkControls();
+        };
         view.TrackingRequested += OpenTracking;
         view.Library.FilesRequested += () =>
         {
@@ -71,6 +99,7 @@ public partial class MainWindow
 
     private void OpenCatalogPreparation()
     {
+        BenchmarksUi.SetCombined(false);
         preparedExperiment = null;
         RunUi.BenchmarkSetupError.Visibility = Visibility.Collapsed;
         BenchmarksUi.BmRunTab.IsSelected = true;
@@ -82,14 +111,24 @@ public partial class MainWindow
 
     private void OpenProjectWithSelection()
     {
-        var choices = ConfiguredVersusSlotEntries().Select(e =>
-            new BenchmarkChoice(e.Option, e.Slot.SkillPaths.ToArray(), e.Slot.CompareAB)).ToArray();
+        var choices = RunUi.LibraryModels.Selection;
+        BenchmarksUi.LabTab.ExecutionPicker.CopyFrom(RunUi.ExecutionPicker);
         BeginProjectBenchmark(keepProjectSelection || LoadingVersusCatalogs || choices.Length != versusSlots.Count ? null : choices);
+    }
+
+    private bool CanCombine()
+    {
+        if (!BenchmarksUi.BmLabTab.IsSelected) return true;
+        var choices = labEditor.LibraryChoices();
+        if (choices != null && !LoadingVersusCatalogs && CanUseInLibrary(choices, RunnableOptions())) return true;
+        labEditor.ShowMessage("Para sumar la biblioteca, elegí modelos y skills disponibles también fuera del proyecto.", true);
+        return false;
     }
 
     private void ReturnFromProject()
     {
         if (benchmarkSuiteRunning) { OpenTracking(); return; }
+        RunUi.ExecutionPicker.CopyFrom(BenchmarksUi.LabTab.ExecutionPicker);
         pendingProjectChoices = labEditor.LibraryChoices();
         keepProjectSelection = pendingProjectChoices == null;
         OpenCatalogPreparation();
@@ -101,15 +140,20 @@ public partial class MainWindow
     {
         if (pendingProjectChoices is not { } requested) return;
         pendingProjectChoices = null;
-        var options = available.ToDictionary(o => o.Key, StringComparer.OrdinalIgnoreCase);
-        if (requested.Any(c => !options.ContainsKey(c.Option.Key) ||
-            c.Skills.Any(path => !AvailableBenchmarkSkills().ContainsKey(path))))
+        if (!CanUseInLibrary(requested, available))
         {
             keepProjectSelection = true;
             DraftNotice("Se conservó la selección anterior. Hay modelos o skills que solo están disponibles en Mi proyecto.");
             return;
         }
         SetConfigurations(requested);
+    }
+
+    private bool CanUseInLibrary(BenchmarkChoice[] selection, VersusOption[] available)
+    {
+        var options = available.Select(o => o.Key).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return selection.All(c => options.Contains(c.Option.Key) &&
+            c.Skills.All(path => AvailableBenchmarkSkills().ContainsKey(path)));
     }
 
     private void OpenTracking()

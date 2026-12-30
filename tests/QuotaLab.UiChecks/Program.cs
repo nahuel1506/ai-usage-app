@@ -49,11 +49,14 @@ internal static class Program
         ActivityBucketsChecks.Run();
         ModelMetadataChecks.Run();
         ActivityRecentChecks.Run();
+        ActivityMeasurementChecks.Run();
         ActivityChartsChecks.Run();
         PromptChromeChecks.Run();
+        UnusualPromptChecks.Run();
         ActivitySummaryChecks.Run();
         ShellChecks.Run();
         AgentSourceChecks.Run();
+        QuotaDiagnosticChecks.Run();
         ClaudeReadingChecks.Run(dataDir);
         ModelCatalogChecks.Run();
         CheckPromptQuota();
@@ -72,8 +75,12 @@ internal static class Program
         LabConversationChecks.Run();
         MatrixChecks.Run();
         GeneralRankingChecks.Run();
+        ComparisonChecks.Run();
+        SkillTrialChecks.Run();
+        ModelPerformanceChecks.Run();
         CheckTabs();
         BenchControlsChecks.Run();
+        BenchmarkTaskLibraryChecks.Run();
         ChatOptionsChecks.Run();
         MeasurementsChecks.Run();
         BenchmarkChecksTests.Run(dataDir);
@@ -302,9 +309,8 @@ internal static class Program
                 var bounds = new List<Rect>();
                 var headers = new List<Button>();
                 if (view.Navigation.Visibility == Visibility.Visible)
-                    headers.AddRange([view.ModelsButton, view.ResultsButton]);
-                if (tab == view.BmRunTab)
-                    headers.AddRange([view.RunTab.SourceSwitch.LibraryButton, view.RunTab.SourceSwitch.ProjectButton]);
+                    headers.AddRange(new[] { view.PrepareButton, view.ResultsButton, view.TrackingButton }
+                        .Where(button => button.Visibility == Visibility.Visible));
                 if (tab == view.BmLibraryTab && view.Library.FilesButton.Visibility == Visibility.Visible)
                     headers.Add(view.Library.FilesButton);
                 foreach (var header in headers)

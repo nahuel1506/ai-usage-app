@@ -1,0 +1,124 @@
+<UserControl x:Class="QuotaLab.Presentation.Views.Benchmarks.EffortGuideView" x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="clr-namespace:QuotaLab.Presentation.Shared" Foreground="{DynamicResource TextPrimary}">
+    <DockPanel>
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,12">
+            <Button x:Name="Close" DockPanel.Dock="Right" Style="{StaticResource TitleIconButton}" AutomationProperties.Name="Cerrar">
+                <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconWinCloseGeo}"/>
+            </Button>
+            <Button x:Name="Back" Content="Volver a modelos" Style="{StaticResource ReadingLink}"
+                    ui:Ui.HeaderIcon="{StaticResource IconArrowLeftGeo}" ContentTemplate="{StaticResource ActionCaption}"/>
+            <TextBlock x:Name="Heading" Text="Comparar esfuerzos" FontWeight="SemiBold" FontSize="16" VerticalAlignment="Center"
+                       HorizontalAlignment="Right" Margin="12,0,16,0"/>
+        </DockPanel>
+        <TextBlock x:Name="Status" Style="{StaticResource Meta}" TextWrapping="Wrap" DockPanel.Dock="Top"
+                   Margin="0,6,0,12" AutomationProperties.LiveSetting="Polite"/>
+        <ScrollViewer x:Name="Body" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel Margin="0,0,3,0">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.2*"/>
+                        <ColumnDefinition/>
+                    </Grid.ColumnDefinitions>
+                    <ComboBox x:Name="Models" TextSearch.TextPath="Name" BorderBrush="{DynamicResource BorderSubtle}"
+                              Margin="0,0,14,0" AutomationProperties.Name="Modelo" FontSize="16">
+                        <ComboBox.ItemTemplate>
+                            <DataTemplate>
+                                <ui:ModelMetadata Model="{Binding Name}" IsEmphasized="True"/>
+                            </DataTemplate>
+                        </ComboBox.ItemTemplate>
+                    </ComboBox>
+                    <ComboBox x:Name="Tasks" Grid.Column="1" BorderBrush="{DynamicResource BorderSubtle}"
+                              FontSize="13" DisplayMemberPath="Name" AutomationProperties.Name="Prueba"/>
+                </Grid>
+                <DockPanel Margin="0,11,0,13">
+                    <Border x:Name="WindowChoice" DockPanel.Dock="Right" Style="{StaticResource SegmentedGroupBorder}">
+                        <StackPanel Orientation="Horizontal">
+                            <Button x:Name="Short" Style="{StaticResource SegmentButton}" Content="5 h"/>
+                            <Button x:Name="Week" Style="{StaticResource SegmentButton}" Content="Semanal"/>
+                        </StackPanel>
+                    </Border>
+                    <TextBlock x:Name="WeeklyOnly" DockPanel.Dock="Right" Text="Solo semanal" Style="{StaticResource Meta}"
+                               VerticalAlignment="Center"/>
+                    <WrapPanel VerticalAlignment="Center" x:Name="Context"/>
+                </DockPanel>
+                <Border Background="{DynamicResource BgCanvas}" Padding="14,11" CornerRadius="7">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition/>
+                            <ColumnDefinition Width="60"/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel Orientation="Horizontal">
+                            <Path Data="{StaticResource IconTargetGeo}" Style="{StaticResource MetadataGlyph}"
+                                  Stroke="{DynamicResource AccentPrimary}" Margin="0,0,7,0"/>
+                            <TextBlock x:Name="GoalLabel" FontSize="13" FontWeight="SemiBold" VerticalAlignment="Center"/>
+                        </StackPanel>
+                        <Slider x:Name="Goal" Grid.Column="1" Minimum="70" Maximum="100" Value="95" SmallChange="1" LargeChange="5"
+                                IsEnabled="False" IsMoveToPointEnabled="True" IsSnapToTickEnabled="True" TickFrequency="1"
+                                VerticalAlignment="Center" Margin="24,0,8,0" MaxWidth="340" HorizontalAlignment="Stretch"
+                                AutomationProperties.LabeledBy="{Binding ElementName=GoalLabel}">
+                            <Slider.Template>
+                                <ControlTemplate TargetType="Slider">
+                                    <Grid Background="Transparent" Height="22">
+                                        <Border Height="6" Background="{DynamicResource TrackBg}" CornerRadius="3"/>
+                                        <Track x:Name="PART_Track">
+                                            <Track.DecreaseRepeatButton>
+                                                <RepeatButton Command="{x:Static Slider.DecreaseLarge}" Focusable="False">
+                                                    <RepeatButton.Template>
+                                                        <ControlTemplate TargetType="RepeatButton">
+                                                            <Border Height="6" CornerRadius="3" Margin="0,0,-7,0"
+                                                                    Background="{DynamicResource AccentPrimary}"/>
+                                                        </ControlTemplate>
+                                                    </RepeatButton.Template>
+                                                </RepeatButton>
+                                            </Track.DecreaseRepeatButton>
+                                            <Track.Thumb>
+                                                <Thumb Width="16" Height="16">
+                                                    <Thumb.Template>
+                                                        <ControlTemplate TargetType="Thumb">
+                                                            <Ellipse Fill="{DynamicResource AccentPrimary}" Stroke="{DynamicResource BgCanvas}" StrokeThickness="1"/>
+                                                        </ControlTemplate>
+                                                    </Thumb.Template>
+                                                </Thumb>
+                                            </Track.Thumb>
+                                            <Track.IncreaseRepeatButton>
+                                                <RepeatButton Command="{x:Static Slider.IncreaseLarge}" Focusable="False">
+                                                    <RepeatButton.Template>
+                                                        <ControlTemplate TargetType="RepeatButton"><Border Background="Transparent"/></ControlTemplate>
+                                                    </RepeatButton.Template>
+                                                </RepeatButton>
+                                            </Track.IncreaseRepeatButton>
+                                        </Track>
+                                    </Grid>
+                                </ControlTemplate>
+                            </Slider.Template>
+                        </Slider>
+                        <TextBlock x:Name="GoalValue" Grid.Column="2" Foreground="{DynamicResource AccentPrimary}"
+                                   VerticalAlignment="Center" TextAlignment="Right" FontSize="16" FontWeight="SemiBold"/>
+                    </Grid>
+                </Border>
+                <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled" Margin="0,10,0,0">
+                    <StackPanel x:Name="Rows"/>
+                </ScrollViewer>
+                <StackPanel x:Name="Pages" HorizontalAlignment="Right" Orientation="Horizontal"/>
+                <Border Margin="0,13,0,10" Background="{DynamicResource BgSurfaceTint}" CornerRadius="7" Padding="13,11">
+                    <DockPanel>
+                        <Path Data="{StaticResource IconCompareGeo}" Style="{StaticResource MetadataGlyph}"
+                              Stroke="{DynamicResource AccentPrimary}" VerticalAlignment="Top" Margin="0,2,9,0"/>
+                        <StackPanel>
+                            <TextBlock x:Name="Choice" FontWeight="SemiBold" FontSize="14" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                            <TextBlock x:Name="Reason" Style="{StaticResource Meta}" Margin="0,5,0,0" TextWrapping="Wrap"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <DockPanel>
+                    <Button x:Name="Detail" DockPanel.Dock="Right" Style="{StaticResource ReadingLink}" Padding="10,6,0,6"
+                            ui:Ui.HeaderIcon="{StaticResource IconListGeo}" ContentTemplate="{StaticResource ActionCaption}"/>
+                    <TextBlock x:Name="Caption" Style="{StaticResource Meta}" VerticalAlignment="Center" TextWrapping="Wrap"/>
+                </DockPanel>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

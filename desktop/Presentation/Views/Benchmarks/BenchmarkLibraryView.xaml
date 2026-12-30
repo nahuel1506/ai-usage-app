@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:ui="clr-namespace:QuotaLab.Presentation.Shared"
+             xmlns:bm="clr-namespace:QuotaLab.Presentation.Views.Benchmarks"
              Background="{DynamicResource BgSurface}" Foreground="{DynamicResource TextPrimary}">
     <UserControl.Resources>
         <Style x:Key="ResultAction" TargetType="Button" BasedOn="{StaticResource ReadingLink}">
@@ -44,8 +45,12 @@
                                     Visibility="Collapsed" ui:Ui.HeaderIcon="{StaticResource IconPlayGeo}"/>
                             <Button x:Name="ProjectButton" Style="{StaticResource ResultAction}" Content="Probar en mi proyecto"
                                     Visibility="Collapsed" ui:Ui.HeaderIcon="{StaticResource IconFolderGeo}" Click="ChooseProject"/>
-                            <Button x:Name="ParetoButton" Style="{StaticResource ResultAction}" Content="Costo y aciertos"
-                                    Visibility="Collapsed" ui:Ui.HeaderIcon="{StaticResource IconTrendGeo}"/>
+                            <Button x:Name="EffortsButton" Style="{StaticResource ResultAction}" Content="Comparar esfuerzos"
+                                    ui:Ui.HeaderIcon="{StaticResource IconTargetGeo}"/>
+                            <Button x:Name="SkillTrialButton" Style="{StaticResource ResultAction}" Content="Probar una skill"
+                                    ui:Ui.HeaderIcon="{StaticResource IconBoltGeo}"/>
+                            <Button x:Name="EvolutionButton" Style="{StaticResource ResultAction}" Content="Evolución de modelos"
+                                    AutomationProperties.Name="Evolución de modelos" ui:Ui.HeaderIcon="{StaticResource IconLayersGeo}"/>
                             <Button x:Name="MethodButton" Style="{StaticResource ResultUtility}" Content="Cómo se calcula"
                                     ui:Ui.HeaderIcon="{StaticResource IconInfoGeo}"/>
                         </WrapPanel>
@@ -64,7 +69,13 @@
                         </WrapPanel>
                     </DockPanel>
                     <TextBlock x:Name="Summary" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,6,0,5"/>
-                    <StackPanel x:Name="RankingRows"/>
+                    <bm:RankingComparison x:Name="Comparison" Margin="0,8,0,2"/>
+                    <Grid x:Name="RankingRows">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                    </Grid>
                     <StackPanel x:Name="RankingPages" HorizontalAlignment="Right" Orientation="Horizontal"/>
                     <StackPanel x:Name="PendingRows"/>
                     <DockPanel x:Name="Empty" Margin="0,10,0,8" Visibility="Collapsed">

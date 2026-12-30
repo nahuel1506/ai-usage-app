@@ -9,6 +9,7 @@ import { aggregateCosts, normalizeTokens, pricingCatalogStatus } from './pricing
 import { activatesFromIdle, createResetReader, RESET_JITTER_MS } from './quota-periods.mjs';
 import { estimateSharedQuota } from './quota-estimates.mjs';
 import { promptQuotaProfile } from './quota-explorer.mjs';
+import { comparedQuota } from './prompt-comparison.mjs';
 import { mergeSkills } from '../shared/skill-usage.mjs';
 import { messageFullText } from '../shared/prompt-text.mjs';
 import { buildPeriodRollups } from './cost-analytics.mjs';
@@ -145,11 +146,15 @@ function quotaGroup({ reference, members, requests }, history, provider, until) 
     .sort((left, right) => left.time - right.time);
   const started = turn?.started ?? messages[0]?.time ?? null;
   const sent = question ? messages[0]?.time ?? started : null;
-  const memberEnds = [...members].map(key => history.turns.get(key)?.ended);
+  const memberTurns = [...members].map(key => history.turns.get(key));
+  const memberEnds = memberTurns.map(t => t?.ended);
   const knownEnd = memberEnds.every(time => Number.isFinite(time) && time <= until) ? Math.max(...memberEnds) : null;
   const firstActivity = requests[0]?.time ?? started ?? sent;
   const lastActivity = requests.at(-1)?.time ?? started ?? sent;
   if (firstActivity === null) return null;
+  // A follow-up can be the first visible message of an already running turn.
+  // Preserve its timestamp for display without losing the earlier calls.
+  const quotaStart = sent !== null && firstActivity < sent ? Math.min(started ?? firstActivity, firstActivity) : sent ?? started;
   const requestsByPool = provider === 'antigravity'
     ? Map.groupBy(requests, req => antigravityRequestPool(req, history.turns.get(req.turn)))
     : null;
@@ -162,10 +167,21 @@ function quotaGroup({ reference, members, requests }, history, provider, until) 
     // A partially unidentified turn can expose the known calls but cannot own a quota change.
     pools: pools.includes(null) ? [] : pools,
     knownPools: pools.filter(Boolean),
-    startedAt: (sent ?? started) === null ? null : new Date(sent ?? started).toISOString(),
+    startedAt: quotaStart === null ? null : new Date(quotaStart).toISOString(),
     endedAt: knownEnd === null ? null : new Date(knownEnd).toISOString(),
     firstRequest: firstActivity, lastRequest: lastActivity, until,
   };
+  if (requestsByPool && memberTurns.some(t => t?.continuation)) {
+    quotaTurn.runsByPool = new Map();
+    for (const [pool, calls] of requestsByPool) {
+      const ids = new Set(calls.map(req => req.turn));
+      const runs = memberTurns.filter(t => t && ids.has(t.key)).map(t => ({
+        start: t.started ?? t.first, end: t.ended ?? t.last,
+        startedAt: t.started != null, endedAt: t.ended != null && t.ended <= until,
+      })).filter(r => Number.isFinite(r.start) && r.end >= r.start && r.end <= until);
+      quotaTurn.runsByPool.set(pool, runs.sort((a, b) => a.start - b.start));
+    }
+  }
   // For mixed prompts, infer a missing skill pool only if that member's
   // own calls all belong to the same pool.
   let skillOwners;
@@ -431,6 +447,10 @@ export function analyticsSummary(history, until, provider = 'codex', live = [], 
   };
 }
 
+function actorKey(request, reference, history) {
+  return request.turn === reference ? reference : history.turns.get(request.turn)?.agentReference ?? request.turn;
+}
+
 function interactionCalls(reference, requests, history, provider, quotaTurn, quota) {
   const actors = new Map();
   const poolOwners = new Map();
@@ -441,7 +461,7 @@ function interactionCalls(reference, requests, history, provider, quotaTurn, quo
   for (const request of requests) {
     const turn = history.turns.get(request.turn);
     const main = request.turn === reference;
-    const key = main ? reference : turn?.agentReference ?? request.turn;
+    const key = actorKey(request, reference, history);
     if (!actors.has(key)) {
       const kind = main ? 'main' : turn?.agentReference ? 'subagent' : 'related';
       if (kind === 'subagent') subagentCount++;
@@ -600,7 +620,7 @@ export function interactionDetail(history, prepared, provider, reference) {
   const group = prepared.byReference.get(reference);
   if (!group) return null;
   return {
-    ...interactionRow(group, prepared.impacts.get(reference) ?? [], {
+    ...interactionRow(group, comparedQuota(history, prepared, provider, group, actorKey), {
       history, provider, until: group.quotaTurn.until, bySession: true, summariesOnly: false,
     }),
     session: group.quotaTurn.session ?? undefined,

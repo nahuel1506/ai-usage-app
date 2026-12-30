@@ -195,6 +195,14 @@ internal static class ActivitySummaryChecks
     private static void CheckLayout(FrameworkElement root, int width, bool horizontal)
     {
         Program.Layout(root, width, 1150);
+        Expect(root, "Comparar esfuerzos", "Probar una skill");
+        foreach (var label in new[] { "Comparar esfuerzos", "Probar una skill" })
+        {
+            var action = Link(root, label);
+            if (!action.Focusable || action.ActualWidth <= 0 ||
+                action.TranslatePoint(default, root).X + action.ActualWidth > width + 1)
+                throw new Exception($"Falta el acceso directo a {label} a {width} px.");
+        }
         var labels = new[] { "Modelos y esfuerzo", "Skills usadas", "Tokens y API" };
         var headers = labels.Select(label => Link(root, label)).ToArray();
         var positions = headers.Select(b => b.TranslatePoint(default, root)).ToArray();

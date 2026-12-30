@@ -128,7 +128,7 @@ internal static partial class HierarchyRenderer
             newer.IsEnabled = index > 0;
             latest.Visibility = index == 0 ? Visibility.Collapsed : Visibility.Visible;
             if (needsFocus) (index == 0 ? older : newer).Focus();
-            if (root.IsMouseOver) feed.Ring.HighlightedIndex = source.Index;
+            if (root.IsMouseOver) feed.Measurement.Preview(source.Index);
         }
         root.PreviewKeyDown += (_, e) =>
         {
@@ -136,8 +136,8 @@ internal static partial class HierarchyRenderer
             GoTo(index + (e.Key == Key.Left ? 1 : -1));
             e.Handled = true;
         };
-        root.MouseEnter += (_, _) => feed.Ring.HighlightedIndex = feed.Source(prompts[index]).Index;
-        root.MouseLeave += (_, _) => feed.Ring.HighlightedIndex = null;
+        root.MouseEnter += (_, _) => feed.Measurement.Preview(feed.Source(prompts[index]).Index);
+        root.MouseLeave += (_, _) => feed.Measurement.Preview(null);
         GoTo(index);
         return root;
     }

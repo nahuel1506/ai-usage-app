@@ -124,7 +124,7 @@ internal static partial class BenchmarkStore
         var runStatus = status switch
         {
             "ok" when pending.IsOptimization && evaluation.QualityPct is null => "Calidad ausente o inválida",
-            "ok" => passed is null ? "Revisar visual" : null,
+            "ok" => passed is null ? BenchmarkRun.VisualReview : null,
             "timeout" => "Tiempo agotado",
             _ => result.Text("error") ?? (exitCode.HasValue ? $"Error ({exitCode})" : "Error de ejecución"),
         };

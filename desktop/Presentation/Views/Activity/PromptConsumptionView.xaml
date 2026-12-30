@@ -1,0 +1,85 @@
+<UserControl x:Class="QuotaLab.Presentation.Views.Activity.PromptConsumptionView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:QuotaLab.Presentation.Shared"
+             AutomationProperties.Name="Comparación con prompts anteriores">
+    <StackPanel>
+        <Border Background="{DynamicResource BgCanvas}" CornerRadius="8" Padding="13,8,13,12">
+            <StackPanel>
+                <WrapPanel>
+                    <DockPanel VerticalAlignment="Center" Margin="0,0,14,0">
+                        <Path x:Name="Symbol" Style="{StaticResource MetadataGlyph}" Margin="0,0,6,0"/>
+                        <TextBlock x:Name="Verdict" FontSize="14" FontWeight="SemiBold" TextWrapping="Wrap"
+                                   Foreground="{DynamicResource TextPrimary}"/>
+                    </DockPanel>
+                    <Button x:Name="How" Click="ToggleExplanation" Style="{StaticResource ReadingLink}" Foreground="{DynamicResource AccentPrimary}"
+                            ContentTemplate="{StaticResource ActionCaption}" local:Ui.HeaderIcon="{StaticResource IconInfoGeo}"
+                            Content="Cómo se detecta" MinHeight="26"/>
+                </WrapPanel>
+                <TextBlock x:Name="Reason" Style="{StaticResource Meta}" Margin="0,4,0,0"/>
+                <Grid x:Name="Bars" Margin="0,7,0,0">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto"/>
+                        <RowDefinition Height="Auto"/>
+                    </Grid.RowDefinitions>
+                    <TextBlock Text="Este prompt" Style="{StaticResource Meta}" Margin="0,3,12,3"/>
+                    <TextBlock Grid.Row="1" Text="Mediana" Style="{StaticResource Meta}" Margin="0,3,12,3"/>
+                    <ProgressBar x:Name="PromptBar" Grid.Column="1" VerticalAlignment="Center" Height="6"
+                                 AutomationProperties.Name="Consumo del prompt"/>
+                    <ProgressBar x:Name="MedianBar" Grid.Row="1" Grid.Column="1" VerticalAlignment="Center" Height="6"
+                                 AutomationProperties.Name="Mediana histórica" Foreground="{DynamicResource TextMuted}"/>
+                    <TextBlock x:Name="PromptAmount" Grid.Column="2" HorizontalAlignment="Right" Margin="12,0,0,0"
+                               VerticalAlignment="Center" Foreground="{DynamicResource TextPrimary}" FontWeight="SemiBold"/>
+                    <TextBlock x:Name="MedianAmount" Grid.Row="1" Grid.Column="2" Style="{StaticResource Meta}"
+                               HorizontalAlignment="Right" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                </Grid>
+                <TextBlock x:Name="Rule" Style="{StaticResource Meta}" Margin="0,9,0,0" Visibility="Collapsed"/>
+            </StackPanel>
+        </Border>
+        <Expander x:Name="Activity" Margin="0,5,0,0">
+            <StackPanel>
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="1.2*"/>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="*"/>
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Text="Indicador" Style="{StaticResource Meta}"/>
+                    <TextBlock Grid.Column="1" x:Name="CurrentHeader" Text="Este prompt" Style="{StaticResource Meta}" TextAlignment="Right"/>
+                    <TextBlock Grid.Column="2" x:Name="TypicalHeader" Text="Mediana" Style="{StaticResource Meta}" TextAlignment="Right"/>
+                </Grid>
+                <ItemsControl x:Name="Metrics">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <Grid Margin="0,6,0,0">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="1.2*"/>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+                                <DockPanel Margin="0,0,6,0">
+                                    <Path Style="{StaticResource MetadataGlyph}" Stroke="{DynamicResource TextMuted}" Data="{Binding Icon}" Margin="0,0,5,0"/>
+                                    <TextBlock Text="{Binding Label}" Style="{StaticResource Meta}"/>
+                                </DockPanel>
+                                <TextBlock Grid.Column="1" x:Name="CurrentValue" Text="{Binding Current}" TextAlignment="Right" Style="{StaticResource Meta}"
+                                           Foreground="{DynamicResource TextPrimary}" FontWeight="SemiBold"/>
+                                <TextBlock Grid.Column="2" Text="{Binding Typical}" TextAlignment="Right" Style="{StaticResource Meta}" Margin="8,0,0,0"/>
+                            </Grid>
+                            <DataTemplate.Triggers>
+                                <DataTrigger Binding="{Binding Typical}" Value="{x:Null}">
+                                    <Setter TargetName="CurrentValue" Property="Grid.ColumnSpan" Value="2"/>
+                                </DataTrigger>
+                            </DataTemplate.Triggers>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+                <TextBlock x:Name="Note" Style="{StaticResource Meta}" Margin="0,9,0,0"/>
+            </StackPanel>
+        </Expander>
+    </StackPanel>
+</UserControl>

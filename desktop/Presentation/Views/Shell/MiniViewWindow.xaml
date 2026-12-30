@@ -13,9 +13,9 @@
     </shell:WindowChrome.WindowChrome>
     <Window.Resources>
         <Style x:Key="MiniAction" TargetType="Button" BasedOn="{StaticResource TitleIconButton}">
-            <Setter Property="Width" Value="38"/>
+            <Setter Property="Width" Value="34"/>
             <Setter Property="Height" Value="34"/>
-            <Setter Property="Margin" Value="4,0,0,0"/>
+            <Setter Property="Margin" Value="2,0,0,0"/>
         </Style>
         <Style x:Key="MiniIcon" TargetType="Path">
             <Setter Property="Height" Value="14"/>
@@ -28,22 +28,23 @@
             <Setter Property="StrokeLineJoin" Value="Round"/>
         </Style>
         <DataTemplate x:Key="Balance">
-            <StackPanel ToolTip="{Binding Hint}" VerticalAlignment="Center">
-                <StackPanel Orientation="Horizontal">
-                    <Path x:Name="Icon" Data="{StaticResource IconClockGeo}" Style="{StaticResource MiniIcon}"
-                          Stroke="{DynamicResource TextMuted}" Margin="0,0,8,0"/>
-                    <TextBlock x:Name="Label" Text="5 horas" FontSize="13" Foreground="{DynamicResource TextMuted}"/>
-                </StackPanel>
-                <TextBlock Text="{Binding Text}" FontSize="25" FontWeight="SemiBold" Margin="0,4,0,7"/>
-                <ProgressBar x:Name="Bar" Height="5" Value="{Binding Available,Mode=OneWay,TargetNullValue=0}"
-                             Maximum="100" Background="{DynamicResource BorderSubtle}" Foreground="{DynamicResource AccentPrimary}"/>
-                <TextBlock Text="{Binding Reset}" Style="{StaticResource Meta}" Margin="0,7,0,0"/>
+            <StackPanel VerticalAlignment="Center">
+                <DockPanel>
+                    <Path x:Name="Icon" Data="{StaticResource IconTimerGeo}" Style="{StaticResource MetadataGlyph}"
+                          Stroke="{DynamicResource AccentSecondary}" Margin="0,0,7,0"/>
+                    <TextBlock x:Name="Label" Text="5 horas" FontSize="14" VerticalAlignment="Center"/>
+                    <TextBlock Text="{Binding Text}" FontSize="19" FontWeight="SemiBold" HorizontalAlignment="Right"/>
+                </DockPanel>
+                <ProgressBar x:Name="Bar" Height="5" Value="{Binding Available,Mode=OneWay,TargetNullValue=0}" Margin="0,5,0,4"
+                             Maximum="100" Background="{DynamicResource TrackBg}" Foreground="{DynamicResource AccentSecondary}"/>
+                <TextBlock Text="{Binding Reset}" Style="{StaticResource Meta}"/>
             </StackPanel>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding Tag,RelativeSource={RelativeSource AncestorType=ContentControl}}" Value="Week">
                     <Setter TargetName="Icon" Property="Data" Value="{StaticResource IconCalendarGeo}"/>
+                    <Setter TargetName="Icon" Property="Stroke" Value="{DynamicResource AccentPrimary}"/>
                     <Setter TargetName="Label" Property="Text" Value="Semanal"/>
-                    <Setter TargetName="Bar" Property="Foreground" Value="{DynamicResource AccentSecondary}"/>
+                    <Setter TargetName="Bar" Property="Foreground" Value="{DynamicResource AccentPrimary}"/>
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
@@ -57,28 +58,152 @@
                 </DockPanel>
                 <ProgressBar x:Name="Bar" Height="5" Margin="0,6,0,0" Maximum="100"
                              Value="{Binding Available,Mode=OneWay,TargetNullValue=0}" Background="{DynamicResource BorderSubtle}"
-                             Foreground="{DynamicResource AccentPrimary}"/>
+                             Foreground="{DynamicResource AccentSecondary}"/>
             </StackPanel>
             <DataTemplate.Triggers>
                 <DataTrigger Binding="{Binding Tag,RelativeSource={RelativeSource AncestorType=ContentControl}}" Value="Week">
                     <Setter TargetName="Label" Property="Text" Value="7 d"/>
-                    <Setter TargetName="Bar" Property="Foreground" Value="{DynamicResource AccentSecondary}"/>
+                    <Setter TargetName="Bar" Property="Foreground" Value="{DynamicResource AccentPrimary}"/>
                 </DataTrigger>
             </DataTemplate.Triggers>
         </DataTemplate>
+        <DataTemplate x:Key="AccountMark">
+            <Grid Width="22" Height="22">
+                <Image x:Name="MainBrand" Width="19" Height="19" ui:Ui.BrandMarkKey="{Binding IconKey}"
+                       RenderOptions.BitmapScalingMode="HighQuality"/>
+                <Image x:Name="SecondBrand" Width="14" Height="14" Source="{DynamicResource OpenAiModelMark}"
+                       HorizontalAlignment="Right" VerticalAlignment="Bottom" Visibility="Collapsed"/>
+            </Grid>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Combined}" Value="True">
+                    <Setter TargetName="MainBrand" Property="HorizontalAlignment" Value="Left"/>
+                    <Setter TargetName="MainBrand" Property="VerticalAlignment" Value="Top"/>
+                    <Setter TargetName="MainBrand" Property="Width" Value="14"/>
+                    <Setter TargetName="MainBrand" Property="Height" Value="14"/>
+                    <Setter TargetName="SecondBrand" Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+        <GroupStyle x:Key="AccountGroup">
+            <GroupStyle.HeaderTemplate>
+                <DataTemplate>
+                    <DockPanel x:Name="Head" Margin="10,7,31,2">
+                        <TextBlock Style="{StaticResource Meta}" Text="{Binding Name}"/>
+                        <TextBlock x:Name="BalanceTitle" Style="{StaticResource Meta}" HorizontalAlignment="Right"/>
+                    </DockPanel>
+                    <DataTemplate.Triggers>
+                        <DataTrigger Binding="{Binding Name}" Value="">
+                            <Setter TargetName="Head" Property="Visibility" Value="Collapsed"/>
+                        </DataTrigger>
+                        <DataTrigger Binding="{Binding Items[0].FirstAccount}" Value="True">
+                            <Setter TargetName="BalanceTitle" Property="Text" Value="Saldo semanal"/>
+                        </DataTrigger>
+                    </DataTemplate.Triggers>
+                </DataTemplate>
+            </GroupStyle.HeaderTemplate>
+        </GroupStyle>
+        <DataTemplate x:Key="AccountOption">
+            <DockPanel ToolTip="{Binding Reading}">
+                <Grid Width="22" Margin="0,0,7,0">
+                    <ContentControl Content="{Binding Target}" ContentTemplate="{StaticResource AccountMark}"/>
+                    <Path x:Name="Automatic" Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconPulseGeo}"
+                          Stroke="{DynamicResource AccentPrimary}" Visibility="Collapsed"/>
+                </Grid>
+                <Path x:Name="Tick" Data="{StaticResource IconCheckGeo}" DockPanel.Dock="Right" Style="{StaticResource MetadataGlyph}"
+                      Stroke="{DynamicResource AccentPrimary}" Margin="6,0,0,0" Visibility="Hidden"/>
+                <TextBlock Text="{Binding Balance}" DockPanel.Dock="Right" FontSize="13" VerticalAlignment="Center"/>
+                <StackPanel VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Label}" FontSize="14"/>
+                    <TextBlock x:Name="AutoHint" Text="Sigue al último agente activo" Style="{StaticResource Meta}" Visibility="Collapsed"/>
+                </StackPanel>
+            </DockPanel>
+            <DataTemplate.Triggers>
+                <DataTrigger Binding="{Binding Target}" Value="{x:Null}">
+                    <Setter TargetName="Automatic" Property="Visibility" Value="Visible"/>
+                    <Setter TargetName="AutoHint" Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+                <DataTrigger Binding="{Binding IsSelected,RelativeSource={RelativeSource AncestorType=ComboBoxItem}}" Value="True">
+                    <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+                </DataTrigger>
+            </DataTemplate.Triggers>
+        </DataTemplate>
+        <Style x:Key="MiniPicker" TargetType="ComboBox">
+            <Setter Property="IsSynchronizedWithCurrentItem" Value="False"/>
+            <Setter Property="ItemTemplate" Value="{StaticResource AccountOption}"/>
+            <Setter Property="TextSearch.TextPath" Value="Label"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Foreground" Value="{DynamicResource TextPrimary}"/>
+            <EventSetter Event="SelectionChanged" Handler="PickAccount"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ComboBox">
+                        <Grid>
+                            <ToggleButton Focusable="False" ClickMode="Press"
+                                          IsChecked="{Binding IsDropDownOpen,Mode=TwoWay,RelativeSource={RelativeSource TemplatedParent}}">
+                                <ToggleButton.Template>
+                                    <ControlTemplate TargetType="ToggleButton">
+                                        <Border Background="Transparent"/>
+                                    </ControlTemplate>
+                                </ToggleButton.Template>
+                            </ToggleButton>
+                            <DockPanel Margin="0,2" IsHitTestVisible="False" VerticalAlignment="Center">
+                                <StackPanel x:Name="Mode" Orientation="Horizontal" DockPanel.Dock="Right" Margin="5,0,0,0">
+                                    <Path x:Name="ModeIcon" Data="{StaticResource IconPinGeo}" Style="{StaticResource MetadataGlyph}"
+                                          Stroke="{DynamicResource TextMuted}" Margin="0,0,5,0"/>
+                                    <TextBlock x:Name="ModeText" Text="Fijo" Style="{StaticResource Meta}" VerticalAlignment="Center"/>
+                                </StackPanel>
+                                <StackPanel Orientation="Horizontal">
+                                    <ContentControl Content="{Binding Target}" ContentTemplate="{StaticResource AccountMark}"/>
+                                    <TextBlock x:Name="Caption" Margin="6,0" Text="{Binding Label}" FontSize="16"
+                                               FontWeight="SemiBold" VerticalAlignment="Center"/>
+                                    <Path x:Name="Chevron" Style="{StaticResource NavigationChevron}">
+                                        <Path.LayoutTransform><RotateTransform Angle="90"/></Path.LayoutTransform>
+                                    </Path>
+                                </StackPanel>
+                            </DockPanel>
+                            <Popup x:Name="PART_Popup" Placement="Bottom" IsOpen="{TemplateBinding IsDropDownOpen}"
+                                   AllowsTransparency="True" Focusable="False">
+                                <Border MinWidth="246" Width="{TemplateBinding ActualWidth}" MaxHeight="{TemplateBinding MaxDropDownHeight}"
+                                        Padding="5" CornerRadius="9" Background="{DynamicResource BgSurface}"
+                                        BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1">
+                                    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                        <ItemsPresenter KeyboardNavigation.DirectionalNavigation="Contained"/>
+                                    </ScrollViewer>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsDropDownOpen" Value="True">
+                                <Setter TargetName="Chevron" Property="LayoutTransform"><Setter.Value><RotateTransform Angle="-90"/></Setter.Value></Setter>
+                            </Trigger>
+                            <Trigger Property="SelectedIndex" Value="0">
+                                <Setter TargetName="ModeText" Property="Text" Value="Automático"/>
+                                <Setter TargetName="ModeIcon" Property="Data" Value="{StaticResource IconPulseGeo}"/>
+                                <Setter TargetName="ModeIcon" Property="Stroke" Value="{DynamicResource AccentPrimary}"/>
+                            </Trigger>
+                            <Trigger Property="Tag" Value="Compact">
+                                <Setter TargetName="Mode" Property="Visibility" Value="Collapsed"/>
+                                <Setter TargetName="Caption" Property="FontSize" Value="12"/>
+                                <Setter TargetName="Caption" Property="FontWeight" Value="Medium"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
     </Window.Resources>
     <Border x:Name="Root" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1"
             Background="{DynamicResource BgSurface}" SizeChanged="FitContent">
         <Grid>
             <Grid.LayoutTransform><ScaleTransform x:Name="Zoom"/></Grid.LayoutTransform>
-            <Grid x:Name="FullView" Margin="12,0">
+            <Grid x:Name="FullView" Margin="14,0">
                 <Grid.RowDefinitions>
-                    <RowDefinition Height="54*" MinHeight="40"/>
-                    <RowDefinition Height="61*" MinHeight="44"/>
-                    <RowDefinition Height="127*" MinHeight="98"/>
-                    <RowDefinition Height="90*" MinHeight="68"/>
+                    <RowDefinition Height="47*" MinHeight="40"/>
+                    <RowDefinition Height="47*" MinHeight="38"/>
+                    <RowDefinition Height="36"/>
+                    <RowDefinition Height="258*"/>
                 </Grid.RowDefinitions>
-                <DockPanel LastChildFill="True">
+                <DockPanel SizeChanged="AdjustHeader">
                     <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
                         <Button x:Name="PinButton" Style="{StaticResource MiniAction}" Click="TogglePin"
                                 AutomationProperties.Name="Siempre visible" ToolTip="Fijar sobre otras ventanas">
@@ -95,54 +220,95 @@
                             <Path Style="{StaticResource MiniIcon}" Data="{StaticResource IconOpenHistoryGeo}"/>
                         </Button>
                     </StackPanel>
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="4,0,0,0">
+                    <StackPanel x:Name="Brand" Orientation="Horizontal" VerticalAlignment="Center" Margin="2,0,0,0" DockPanel.Dock="Left">
                         <Path Style="{StaticResource MiniIcon}" Data="{StaticResource QuotaLabBrandGeo}" Width="17" Height="17"
                               Stroke="{DynamicResource AccentPrimary}"/>
-                        <TextBlock Text="QuotaLab" Margin="8,0,0,0" FontSize="14" FontWeight="Medium"/>
+                        <TextBlock x:Name="BrandName" Text="QuotaLab" Margin="8,0,0,0" FontSize="14" FontWeight="Medium"/>
+                    </StackPanel>
+                    <StackPanel x:Name="ReadingStatus" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Margin="5,0,0,0" ToolTip="{Binding Reading}">
+                        <Ellipse x:Name="Dot" Width="6" Height="6" Margin="0,0,6,0"/>
+                        <TextBlock Text="{Binding CompactReading}" Style="{StaticResource Meta}"/>
                     </StackPanel>
                 </DockPanel>
                 <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Grid.Row="1">
-                    <DockPanel VerticalAlignment="Center">
-                        <Button x:Name="AccountButton" Style="{StaticResource TitleUtilityButton}" Click="SelectAccount"
-                                Height="38" Padding="5,0" ToolTip="Cambiar de cuenta" Foreground="{DynamicResource TextPrimary}">
-                            <StackPanel Orientation="Horizontal">
-                                <Path Style="{StaticResource ProviderMark}" Width="19" Height="19" Stretch="Uniform"/>
-                                <TextBlock Text="{Binding Label}" Margin="7,0,0,0" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                                <Ellipse x:Name="Dot" Width="6" Height="6" Margin="7,0,0,0"/>
-                                <Path x:Name="AccountArrow" Style="{StaticResource NavigationChevron}" Margin="6,0,0,0">
-                                    <Path.LayoutTransform><RotateTransform Angle="90"/></Path.LayoutTransform>
-                                </Path>
-                            </StackPanel>
-                        </Button>
-                        <TextBlock Text="{Binding Reading}" Style="{StaticResource Meta}" TextAlignment="Right" VerticalAlignment="Center"
-                                   ToolTip="{Binding Reading}" Margin="0,0,5,0"/>
-                    </DockPanel>
+                    <ComboBox x:Name="AccountPicker" Style="{StaticResource MiniPicker}" DropDownClosed="PickerClosed">
+                        <ComboBox.GroupStyle><StaticResource ResourceKey="AccountGroup"/></ComboBox.GroupStyle>
+                    </ComboBox>
                 </Border>
-                <Grid Grid.Row="2" Margin="5,0,5,6">
-                    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="24"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                    <ContentControl x:Name="ShortMeter" Content="{Binding Short}" ContentTemplate="{StaticResource Balance}"/>
-                    <Border x:Name="Divider" Grid.Column="1" Width="1" Background="{DynamicResource BorderSubtle}" Margin="0,7"/>
-                    <ContentControl x:Name="WeekMeter" Grid.Column="2" Tag="Week" Content="{Binding Week}" ContentTemplate="{StaticResource Balance}"/>
-                    <TextBlock x:Name="Unavailable" Grid.ColumnSpan="3" Text="Revisá la conexión en Configuración → Agentes." Style="{StaticResource Meta}"
-                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
-                </Grid>
-                <Border x:Name="PromptRow" Grid.Row="3" Margin="5,0" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderSubtle}">
-                    <Button x:Name="LastPrompt" Style="{StaticResource TitleUtilityButton}" Height="Auto"
-                            Margin="-5,3" Click="OpenPrompt" ToolTipService.ShowOnDisabled="True" Foreground="{DynamicResource TextPrimary}">
-                        <StackPanel Width="{Binding ActualWidth, ElementName=PromptRow}">
+                <Border Grid.Row="2" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,0,1">
+                    <StackPanel Orientation="Horizontal">
+                        <Button x:Name="BalancesButton" Content="Saldos" ui:Ui.HeaderIcon="{StaticResource IconPieGeo}"
+                                Style="{StaticResource WorkspaceLink}" Selector.IsSelected="True" Click="SelectPanel"/>
+                        <Button x:Name="ActivityButton" Content="Actividad" ui:Ui.HeaderIcon="{StaticResource IconPulseGeo}"
+                                Style="{StaticResource WorkspaceLink}" Click="SelectPanel"/>
+                    </StackPanel>
+                </Border>
+                <Grid Grid.Row="3" x:Name="BalancePanel">
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="177*"/>
+                        <RowDefinition Height="81*" MinHeight="57"/>
+                    </Grid.RowDefinitions>
+                    <Grid Margin="2,4">
+                        <Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+                        <ContentControl x:Name="ShortMeter" Content="{Binding Short}" ContentTemplate="{StaticResource Balance}"/>
+                        <ContentControl x:Name="WeekMeter" Tag="Week" Content="{Binding Week}" ContentTemplate="{StaticResource Balance}"/>
+                        <TextBlock x:Name="Unavailable" Grid.RowSpan="2" Text="Revisá la conexión en Configuración → Agentes."
+                                   Style="{StaticResource Meta}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Grid>
+                    <Border Grid.Row="1" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderSubtle}">
+                        <Button x:Name="LastPrompt" Style="{StaticResource ReadingLink}" Click="SelectPanel" Padding="2,0">
                             <DockPanel>
                                 <Path x:Name="PromptArrow" DockPanel.Dock="Right" Style="{StaticResource NavigationChevron}" Margin="8,0,0,0"/>
-                                <TextBlock Text="{Binding PromptValue}" DockPanel.Dock="Right" FontSize="19" FontWeight="Medium"
+                                <TextBlock Text="{Binding PromptValue}" DockPanel.Dock="Right" FontSize="18" FontWeight="Medium"
                                            Foreground="{DynamicResource AccentPrimary}" VerticalAlignment="Center"/>
-                                <TextBlock Text="Último prompt" FontSize="14" FontWeight="Medium" VerticalAlignment="Center"/>
+                                <StackPanel VerticalAlignment="Center">
+                                    <TextBlock Text="Último prompt" FontSize="14" FontWeight="Medium"/>
+                                    <TextBlock Text="{Binding PromptInfo}" Style="{StaticResource Meta}" Margin="0,3,7,0"/>
+                                </StackPanel>
                             </DockPanel>
-                            <WrapPanel Margin="0,2,0,0">
-                                <TextBlock Text="{Binding PromptInfo}" Style="{StaticResource Meta}" Margin="0,0,8,0" VerticalAlignment="Center"/>
-                                <ui:ModelMetadata Duration="{Binding Duration}" TextElement.FontSize="12"/>
-                            </WrapPanel>
-                        </StackPanel>
-                    </Button>
-                </Border>
+                        </Button>
+                    </Border>
+                </Grid>
+                <Grid Grid.Row="3" x:Name="ActivityPanel" Visibility="Collapsed" Margin="2,6,2,5">
+                    <TextBlock x:Name="EmptyActivity" Text="{Binding EmptyMessage}" Style="{StaticResource Meta}"
+                               HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    <Grid x:Name="ActivityDetails">
+                        <Grid.RowDefinitions>
+                            <RowDefinition Height="36*"/><RowDefinition Height="44*"/>
+                            <RowDefinition Height="50*"/><RowDefinition Height="74*"/><RowDefinition Height="Auto"/>
+                        </Grid.RowDefinitions>
+                        <DockPanel VerticalAlignment="Center">
+                            <ui:ModelMetadata Duration="{Binding Duration}" DockPanel.Dock="Right" TextElement.FontSize="12"/>
+                            <TextBlock Text="{Binding Prompt.Stamp,StringFormat=Último prompt · {0}}" TextWrapping="Wrap" FontSize="13"/>
+                        </DockPanel>
+                        <DockPanel Grid.Row="1" VerticalAlignment="Center">
+                            <StackPanel DockPanel.Dock="Right" VerticalAlignment="Center">
+                                <TextBlock Text="{Binding PromptPeriod}" Style="{StaticResource Meta}" HorizontalAlignment="Right"/>
+                                <TextBlock x:Name="PromptCaption" Text="{Binding Prompt.Prompt.Caption}" Style="{StaticResource Meta}" HorizontalAlignment="Right"/>
+                            </StackPanel>
+                            <Viewbox HorizontalAlignment="Left" StretchDirection="DownOnly" Margin="0,0,7,0">
+                                <TextBlock Text="{Binding PromptValue}" FontSize="25" FontWeight="SemiBold" Foreground="{DynamicResource AccentPrimary}"/>
+                            </Viewbox>
+                        </DockPanel>
+                        <ui:ModelMetadata Grid.Row="2" Model="{Binding Model}" Effort="{Binding Effort}" TextElement.FontSize="13"/>
+                        <Grid Grid.Row="3">
+                            <Grid.RowDefinitions><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+                            <Border BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderSubtle}"/>
+                            <DockPanel VerticalAlignment="Center">
+                                <Path Data="{StaticResource IconTaskGeo}" Style="{StaticResource MetadataGlyph}" Stroke="{DynamicResource TextMuted}" Margin="0,0,7,0"/>
+                                <TextBlock Text="Llamadas" Style="{StaticResource Meta}"/>
+                                <TextBlock x:Name="PromptCalls" Text="{Binding Calls}" HorizontalAlignment="Right" FontSize="13" FontWeight="Medium"/>
+                            </DockPanel>
+                            <DockPanel Grid.Row="1" VerticalAlignment="Center">
+                                <Path Data="{StaticResource IconDollarGeo}" Style="{StaticResource MetadataGlyph}" Stroke="{DynamicResource AccentSecondary}" Margin="0,0,7,0"/>
+                                <TextBlock Text="Equivalente API" Style="{StaticResource Meta}"/>
+                                <TextBlock x:Name="PromptPrice" Text="{Binding Price}" HorizontalAlignment="Right" FontSize="13" FontWeight="Medium" TextWrapping="Wrap"/>
+                            </DockPanel>
+                        </Grid>
+                        <Button x:Name="OpenLastPrompt" Content="Abrir en Chats" Click="OpenPrompt" Style="{StaticResource BenchmarkLink}"
+                                ui:Ui.HeaderIcon="{StaticResource IconOpenHistoryGeo}" HorizontalAlignment="Right" Grid.Row="4"/>
+                    </Grid>
+                </Grid>
             </Grid>
             <Grid x:Name="CompactStrip" Visibility="Collapsed" Margin="8,0">
                 <Grid.ColumnDefinitions>
@@ -150,12 +316,10 @@
                     <ColumnDefinition/><ColumnDefinition Width="36"/>
                 </Grid.ColumnDefinitions>
                 <StackPanel VerticalAlignment="Center" Margin="0,0,8,0">
-                    <StackPanel Orientation="Horizontal">
-                        <Path Style="{StaticResource ProviderMark}" Width="16" Height="16" Stretch="Uniform"/>
-                        <TextBlock Text="{Binding Label}" FontSize="13" VerticalAlignment="Center" Margin="7,0,0,0"/>
-                        <Ellipse x:Name="CompactDot" Width="5" Height="5" Margin="5,0,0,0"/>
-                    </StackPanel>
-                    <TextBlock Text="{Binding CompactReading}" Style="{StaticResource Meta}" Margin="0,6,0,0"/>
+                    <ComboBox x:Name="CompactPicker" Style="{StaticResource MiniPicker}" Tag="Compact" DropDownClosed="PickerClosed">
+                        <ComboBox.GroupStyle><StaticResource ResourceKey="AccountGroup"/></ComboBox.GroupStyle>
+                    </ComboBox>
+                    <TextBlock Text="{Binding CompactReading}" Style="{StaticResource Meta}" Margin="0,4,0,0" ToolTip="{Binding Reading}"/>
                 </StackPanel>
                 <ContentControl x:Name="CompactShort" Grid.Column="1" Content="{Binding Short}" ContentTemplate="{StaticResource SmallBalance}" VerticalAlignment="Center"/>
                 <ContentControl x:Name="CompactWeek" Grid.Column="3" Tag="Week" Content="{Binding Week}" ContentTemplate="{StaticResource SmallBalance}" VerticalAlignment="Center"/>

@@ -30,8 +30,6 @@ public partial class MainWindow
     private bool restoringBenchmarkPrefs;
     private bool benchmarkPrefsRestored;
     private bool versusSlotsRestored;
-    private int benchmarkRoundsValue = 1;
-    private int benchmarkTimeoutMinutesValue = 60;
     private int benchmarkTotalPlanned;
     private int benchmarkDoneCount;
     private int benchmarkPassedCount;
@@ -52,24 +50,10 @@ public partial class MainWindow
         restoringBenchmarkPrefs = true;
         try
         {
-            if (bm.Rounds is >= 1) benchmarkRoundsValue = bm.Rounds.Value;
             RunUi.ExecutionPicker.Parallelism = bm.Parallelism;
-            if (RunUi.BenchmarkRoundsInput is not null)
-                RunUi.BenchmarkRoundsInput.Text = benchmarkRoundsValue.ToString(CultureInfo.InvariantCulture);
-
-            var timeout = bm.NativeTimeoutSeconds is 0 or >= 300 and <= 21600
-                ? bm.NativeTimeoutSeconds.Value
-                : AppConfig.Current.Benchmarks.NativeAgentTimeoutSeconds;
-            if (timeout == 0) SelectTimeoutPresetByTag("0");
-            else
-            {
-                benchmarkTimeoutMinutesValue = Math.Clamp(timeout / 60, 5, 360);
-                if (!SelectTimeoutPresetByTag((benchmarkTimeoutMinutesValue * 60).ToString(CultureInfo.InvariantCulture)))
-                {
-                    SelectTimeoutPresetByTag("custom");
-                    RunUi.BenchmarkTimeoutInput.Text = benchmarkTimeoutMinutesValue.ToString(CultureInfo.InvariantCulture);
-                }
-            }
+            RunUi.ExecutionPicker.RoundsInput.Text = Math.Max(bm.Rounds ?? 1, 1).ToString(CultureInfo.InvariantCulture);
+            var timeout = bm.NativeTimeoutSeconds ?? AppConfig.Current.Benchmarks.NativeAgentTimeoutSeconds;
+            RunUi.ExecutionPicker.TimeoutBox.Text = (timeout is >= 30 and <= 21600 ? timeout : 0).ToString(CultureInfo.InvariantCulture);
 
             if (RunUi.BenchmarkQuotaPauseCheck is not null)
                 RunUi.BenchmarkQuotaPauseCheck.IsChecked = bm.QuotaPauseEnabled;
@@ -105,6 +89,7 @@ public partial class MainWindow
         var taskId = tasks.Length == 1 ? tasks[0].Id : null;
         var queuedIds = tasks.Where(t => !t.IsCustom).Select(t => t.Id).ToArray();
         var timeoutSec = SelectedNativeTimeoutSeconds();
+        if (timeoutSec < 0 || !TryReadRounds(out var rounds)) return;
         var qpEnabled = RunUi.BenchmarkQuotaPauseCheck?.IsChecked == true;
         var qpThreshold = SelectedQuotaPauseThresholdPct();
         var savedSlots = ConfiguredVersusSlotEntries()
@@ -127,7 +112,7 @@ public partial class MainWindow
                 s.Benchmarks.QueuedTaskIds = RunUi.BenchmarkQueuePanel.CustomSelected ? null : queuedIds;
             }
             s.Benchmarks.NativeTimeoutSeconds = timeoutSec;
-            s.Benchmarks.Rounds = benchmarkRoundsValue;
+            s.Benchmarks.Rounds = rounds;
             s.Benchmarks.Parallelism = RunUi.ExecutionPicker.Parallelism;
             s.Benchmarks.QuotaPauseEnabled = qpEnabled;
             s.Benchmarks.QuotaPauseThresholdPct = qpThreshold;
@@ -222,32 +207,7 @@ public partial class MainWindow
     }
 
     private bool TryReadRounds(out int value) =>
-        BenchmarkRounds.TryParse(RunUi.BenchmarkRoundsInput.Text, out value);
-
-    private void StepBenchmarkRounds(object sender, RoutedEventArgs e)
-    {
-        if (benchmarkSuiteRunning || sender is not Button { Tag: string raw } || !int.TryParse(raw, out var delta)) return;
-        benchmarkRoundsValue = BenchmarkRounds.Step(TryReadRounds(out var value) ? value : 0, delta);
-        RunUi.BenchmarkRoundsInput.Text = benchmarkRoundsValue.ToString(CultureInfo.InvariantCulture);
-        UpdateBenchmarkControls();
-        SaveBenchmarkPreferences();
-    }
-
-    private void EditBenchmarkRounds(object sender, TextChangedEventArgs e)
-    {
-        if (restoringBenchmarkPrefs || RunUi.BenchmarkRoundsInput is null) return;
-        if (TryReadRounds(out var parsed)) benchmarkRoundsValue = parsed;
-        UpdateBenchmarkControls();
-    }
-
-    private void CommitBenchmarkRounds(object sender, RoutedEventArgs e)
-    {
-        if (restoringBenchmarkPrefs || RunUi.BenchmarkRoundsInput is null || !TryReadRounds(out var rounds)) return;
-        benchmarkRoundsValue = rounds;
-        RunUi.BenchmarkRoundsInput.Text = benchmarkRoundsValue.ToString(CultureInfo.InvariantCulture);
-        UpdateBenchmarkControls();
-        SaveBenchmarkPreferences();
-    }
+        BenchmarkRounds.TryParse(RunUi.ExecutionPicker.RoundsInput.Text, out value);
 
     private static bool TrySelectPreset(ComboBox picker, string tag)
     {
@@ -257,67 +217,8 @@ public partial class MainWindow
         return true;
     }
 
-    private bool SelectTimeoutPresetByTag(string tag)
-    {
-        if (!TrySelectPreset(RunUi.BenchmarkTimeoutPreset, tag)) return false;
-        RunUi.BenchmarkTimeoutCustomBox.Visibility = VisibleWhen(tag == "custom");
-        return true;
-    }
-
-    private void SelectBenchmarkTimeoutPreset(object sender, SelectionChangedEventArgs e)
-    {
-        if (restoringBenchmarkPrefs || RunUi.BenchmarkTimeoutPreset?.SelectedValue is not string tag) return;
-        var isCustom = tag == "custom";
-        if (RunUi.BenchmarkTimeoutCustomBox is not null)
-            RunUi.BenchmarkTimeoutCustomBox.Visibility = VisibleWhen(isCustom);
-        if (isCustom && RunUi.BenchmarkTimeoutInput is not null)
-        {
-            RunUi.BenchmarkTimeoutInput.Text = benchmarkTimeoutMinutesValue.ToString(CultureInfo.InvariantCulture);
-            RunUi.BenchmarkTimeoutInput.Focus();
-            RunUi.BenchmarkTimeoutInput.SelectAll();
-        }
-        else if (int.TryParse(tag, out var sec) && sec >= 300)
-        {
-            benchmarkTimeoutMinutesValue = sec / 60;
-        }
-        UpdateBenchmarkControls();
-        SaveBenchmarkPreferences();
-    }
-
-    private int SelectedNativeTimeoutSeconds()
-    {
-        var tag = RunUi.BenchmarkTimeoutPreset?.SelectedValue as string;
-        if (tag == "0") return 0;
-        if (tag != "custom" && int.TryParse(tag, out var presetSec) && presetSec >= 300)
-            return presetSec;
-        if (int.TryParse(RunUi.BenchmarkTimeoutInput?.Text?.Trim(), out var mins))
-            return Math.Clamp(mins, 5, 360) * 60;
-        return Math.Clamp(benchmarkTimeoutMinutesValue, 5, 360) * 60;
-    }
-
-    private void EditBenchmarkTimeout(object sender, TextChangedEventArgs e)
-    {
-        if (restoringBenchmarkPrefs || RunUi.BenchmarkTimeoutInput is null) return;
-        if (int.TryParse(RunUi.BenchmarkTimeoutInput.Text.Trim(), out var mins) && mins is >= 5 and <= 360)
-            benchmarkTimeoutMinutesValue = mins;
-        UpdateBenchmarkControls();
-    }
-
-    private void CommitBenchmarkTimeout(object sender, RoutedEventArgs e)
-    {
-        if (restoringBenchmarkPrefs || RunUi.BenchmarkTimeoutInput is null) return;
-        benchmarkTimeoutMinutesValue = Math.Clamp(SelectedNativeTimeoutSeconds() / 60, 5, 360);
-        RunUi.BenchmarkTimeoutInput.Text = benchmarkTimeoutMinutesValue.ToString(CultureInfo.InvariantCulture);
-        UpdateBenchmarkControls();
-        SaveBenchmarkPreferences();
-    }
-
-    private void ChangeLibraryParallelism()
-    {
-        if (restoringBenchmarkPrefs || benchmarkSuiteRunning) return;
-        UpdateBenchmarkControls();
-        SaveBenchmarkPreferences();
-    }
+    private int SelectedNativeTimeoutSeconds() =>
+        int.TryParse(RunUi.ExecutionPicker.TimeoutBox.Text, out var timeout) && timeout is 0 or >= 30 and <= 21600 ? timeout : -1;
 
     private static bool UsesContainer(TaskTemplate task) => task.UsesDocker || task.IsHard51;
 
@@ -366,7 +267,12 @@ public partial class MainWindow
         var tasks = SelectedExecutionTasks();
         var primaryTask = tasks.FirstOrDefault();
         var anyDocker = tasks.Any(t => t.UsesDocker);
-        var allDocker = tasks.Length > 0 && tasks.All(t => t.UsesDocker);
+        var mixed = BenchmarksUi.IncludesProject;
+        var allDocker = !mixed && tasks.Length > 0 && tasks.All(t => t.UsesDocker);
+        var timeout = SelectedNativeTimeoutSeconds();
+        var timeError = allDocker || timeout >= 0 && (!mixed || timeout <= 7200) ? null
+            : mixed ? "Para incluir el proyecto elegí Ilimitado o entre 30 y 7200 segundos."
+            : "Elegí Ilimitado o entre 30 y 21600 segundos por ejecución.";
         var slotEntries = ConfiguredVersusSlotEntries();
         var slots = slotEntries.Select(e => (e.Option, e.Slot.SkillMode)).ToArray();
         var options = slotEntries.Select(e => e.Option).ToArray();
@@ -377,24 +283,15 @@ public partial class MainWindow
         var unique = conflict is null;
         var includesAntigravity = options.Any(o => o.Provider == ProviderKind.Antigravity);
         var includesClaude = options.Any(o => o.Provider == ProviderKind.ClaudeCode);
-        var supportsModels = tasks.All(t =>
-            (!includesAntigravity || t.SupportsAntigravity) &&
-            (!includesClaude || !t.UsesDocker));
+        var selectedProviders = options.Select(o => o.Provider).Distinct().ToArray();
+        var supportsModels = tasks.All(t => selectedProviders.All(t.Supports));
         var validRounds = TryReadRounds(out var rounds);
         if (!validRounds) rounds = 0;
-        RunUi.BenchmarkRoundsDecBtn.IsEnabled = !benchmarkSuiteRunning && rounds > 1;
-        RunUi.BenchmarkRoundsIncBtn.IsEnabled = !benchmarkSuiteRunning && rounds < int.MaxValue;
+        RunUi.ExecutionPicker.RoundsDecBtn.IsEnabled = !benchmarkSuiteRunning && rounds > 1;
+        RunUi.ExecutionPicker.RoundsIncBtn.IsEnabled = !benchmarkSuiteRunning && rounds < int.MaxValue;
 
         RunUi.Configurations.RefreshButton.IsEnabled = !LoadingVersusCatalogs && !benchmarkSuiteRunning;
-        if (RunUi.BenchmarkTimeoutPreset is not null)
-        {
-            RunUi.BenchmarkTimeoutPreset.IsEnabled = !benchmarkSuiteRunning && !allDocker;
-            RunUi.BenchmarkTimeoutPreset.ToolTip = allDocker
-                ? $"Las tareas Docker usan su propio límite local de {AppConfig.Current.Benchmarks.HarborAttemptTimeout.TotalHours:0.#} h."
-                : "Tiempo máximo por corrida nativa. El límite personalizado admite de 5 a 360 minutos.";
-        }
-        if (RunUi.BenchmarkTimeoutInput is not null)
-            RunUi.BenchmarkTimeoutInput.IsEnabled = !benchmarkSuiteRunning && !allDocker;
+        RunUi.ExecutionPicker.TimeSlot.IsEnabled = !benchmarkSuiteRunning && !allDocker;
         var comparisons = slots.LongCount(slot => slot.SkillMode == SkillMode.Compare);
         var sharesQuota = comparisons > 0 || BenchmarkExecutionPicker.SharesQuota(options);
         var perRound = slots.LongLength + comparisons;
@@ -402,7 +299,7 @@ public partial class MainWindow
         RunUi.ExecutionPicker.Update(perRound, !benchmarkSuiteRunning, sharesQuota,
             parallel ? ContainerNotice(tasks) : null);
         var notices = new List<string>();
-        if (tasks.Any(t => t.IsHard51) && SelectedNativeTimeoutSeconds() is <= 0 or > 3000)
+        if (tasks.Any(t => t.IsHard51) && timeout is <= 0 or > 3000)
             notices.Add("HARD-51 admite hasta 50 min por corrida.");
         if (anyDocker)
             notices.Add($"Harbor usa {AppConfig.Current.Benchmarks.HarborAttemptTimeout.TotalHours:0.#} h por corrida.");
@@ -410,28 +307,40 @@ public partial class MainWindow
         RunUi.TimeoutNotice.Visibility = VisibleWhen(notices.Count > 0);
         var guide = BenchmarkGuideSummary.Create(tasks, slots, rounds);
         var fitsQueue = CanPrepareQueue(guide.Total, slotEntries, tasks.Length, rounds);
-        RunUi.UpdateGuide(guide);
+        RunUi.UpdateGuide(mixed ? BenchmarkGuideSummary.Create(tasks, slots, rounds, includeProject: true) : guide);
+        if (mixed)
+        {
+            var copies = perRound * rounds;
+            var names = tasks.Take(3).Select(task => task.IsCustom ? "Prueba personalizada" : GuideTask.Describe(task).Name);
+            var title = tasks.Length == 0 ? "Elegí una prueba" : string.Join(" · ", names);
+            if (tasks.Length > 3) title += $" y {tasks.Length - 3} más";
+            RunUi.LibraryPlanText.Text = $"{title} · {BenchmarkGuideSummary.RunsLabel(guide.Total)}";
+            RunUi.ProjectPlan.Text = $"Después de Biblioteca · {(copies == 1 ? "1 copia aislada" : $"{copies} copias aisladas")} · Revisión manual, fuera del ranking";
+        }
         var windows = CombineWindows(options.Select(option => providers[option.Provider].QuotaFor(
             option.QuotaPool == ProviderKindExtensions.UnknownPool ? null : option.QuotaPool)));
         var limit = windows.Both ? "5 h o semanal" : windows.WeeklyOnly ? "semanal" : "5 h";
         RunUi.QuotaPausePanel.Visibility = VisibleWhen(windows.Any);
+        RunUi.BenchmarkQuotaPauseCheck.Content = mixed ? "Pausar Biblioteca si la cuota baja del" : "Pausar si la cuota baja del";
         RunUi.BenchmarkQuotaPauseCheck.ToolTip = $"Se comprueba la cuota ({limit}) antes de cada corrida y se espera al próximo reinicio si hace falta.";
         RunUi.BenchmarkQuotaPauseCheck.IsEnabled = !benchmarkSuiteRunning && windows.Any;
         if (RunUi.BenchmarkQuotaPausePct is not null)
             RunUi.BenchmarkQuotaPausePct.IsEnabled = !benchmarkSuiteRunning && windows.Any && RunUi.BenchmarkQuotaPauseCheck?.IsChecked == true;
 
         RunUi.BenchmarkRunButton.IsEnabled = validRounds && fitsQueue && !benchmarkSuiteRunning && !LoadingVersusCatalogs && !applyingUpdate && !closing
-            && tasks.Length > 0 && tasks.All(t => t.CanRunIsolated) && ready && unique && supportsModels && !missingSkills && !queueBlocked;
-        RunUi.NativeTimeLimit.Visibility = VisibleWhen(!allDocker);
+            && tasks.Length > 0 && tasks.All(t => t.CanRunIsolated) && ready && unique && supportsModels && !missingSkills && !queueBlocked
+            && timeError == null && (!mixed || BenchmarksUi.LabTab.StartButton.IsEnabled);
+        RunUi.ExecutionPicker.TimeSlot.Visibility = VisibleWhen(!allDocker);
         var estimate = validRounds && fitsQueue && ready && unique && supportsModels && !benchmarkSuiteRunning && !LoadingVersusCatalogs
             ? EstimateBenchmarkUsage(slotEntries, tasks, rounds, windows)
             : null;
-        RunUi.BenchmarkUsageEstimate.Text = estimate ?? "";
+        RunUi.BenchmarkUsageEstimate.Text = mixed && estimate != null ? $"Biblioteca · {estimate}" : estimate ?? "";
         RunUi.BenchmarkUsageEstimate.Visibility = VisibleWhen(estimate is not null);
 
         UpdateBenchmarkDepsBanner(tasks, options);
 
         RunUi.BenchmarkPlanText.Text = !validRounds ? BenchmarkRounds.InvalidMessage
+            : timeError != null ? timeError
             : !fitsQueue ? QueueTooLarge
             : LoadingVersusCatalogs ? "Buscando modelos disponibles…"
             : queueBlocked ? "Reanudá o descartá la tanda pendiente para iniciar otra."
@@ -444,6 +353,8 @@ public partial class MainWindow
             : !ready ? "Marcá un nivel de esfuerzo en al menos un modelo disponible."
             : conflict is not null ? conflict
             : !supportsModels ? (includesClaude && anyDocker ? "Claude Code requiere tareas [Nativo] o [Personalizado] (sin Docker)." : "Esta tarea requiere Codex.")
+            : mixed && !BenchmarksUi.LabTab.StartButton.IsEnabled && !benchmarkSuiteRunning
+                ? "Revisá la carpeta y la consigna del proyecto antes de iniciar."
             : primaryTask?.UsesDocker == true && tasks.Length == 1 && includesAntigravity
                 ? options.Any(option => option.Provider == ProviderKind.Codex)
                     ? "Docker · Antigravity entrega código en una respuesta. Codex trabaja en el contenedor."

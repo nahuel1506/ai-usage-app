@@ -10,6 +10,32 @@ namespace QuotaLab.Presentation.Views.Activity;
 
 internal static partial class HierarchyRenderer
 {
+    internal static readonly RoutedEvent EffortsRequested = EventManager.RegisterRoutedEvent(
+        nameof(EffortsRequested), RoutingStrategy.Bubble, typeof(RoutedEventHandler), typeof(HierarchyRenderer));
+
+    internal sealed class EffortRequest(string? model, bool weekly) : RoutedEventArgs(EffortsRequested)
+    {
+        internal string? Model { get; } = model;
+        internal bool Weekly { get; } = weekly;
+    }
+
+    private static Button EffortLink(string? model, bool weekly)
+        => BenchmarkAction("IconTargetGeo", "Comparar esfuerzos", button =>
+            button.RaiseEvent(new EffortRequest(model, weekly)));
+
+    private static Button BenchmarkAction(string icon, string title, Action<Button> open)
+    {
+        var label = new DockPanel { Children =
+        {
+            Ui.Icon(icon, "AccentPrimary", 15, new Thickness(0, 0, 6, 0)),
+            LinkText(title, size: 13)
+        }};
+        var action = ActivityLink(label, title + " en Benchmarks", open);
+        action.HorizontalAlignment = HorizontalAlignment.Left;
+        action.Padding = new Thickness(0, 9, 4, 2);
+        return action;
+    }
+
     internal static void AccountModels(StackPanel body, AccountModelUsage[] models, PaginatorState pager, Action redraw,
         bool hasQuota = true, string? scope = null, bool weekly = false, Func<AccountModelUsage, ModelQuotaHistory?>? history = null)
     {
@@ -59,6 +85,7 @@ internal static partial class HierarchyRenderer
         Draw(body.ActualWidth);
         table.SizeChanged += (_, e) => { if (e.WidthChanged) Draw(e.NewSize.Width); };
         if (page.Any(model => model.PartialCost)) body.Children.Add(Meta("* Precio parcial"));
+        body.Children.Add(EffortLink(null, !hasQuota || weekly));
     }
 
     private static Button ModelLink(FrameworkElement content, AccountModelUsage model, bool hasQuota,
@@ -121,6 +148,7 @@ internal static partial class HierarchyRenderer
                 detail.Metric("Cuota estimada", QuotaEstimate.Format(estimate));
             detail.Note("La mediana es el valor central del consumo por prompt. Solo incluye mediciones completas de este modelo y esfuerzo.");
         }
+        detail.Add(EffortLink(selected.Model, !hasQuota || weekly));
         detail.ShowModal(source, title, 480, AccountModelName(selected));
     }
 }

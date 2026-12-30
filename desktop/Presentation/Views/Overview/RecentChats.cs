@@ -43,10 +43,13 @@ internal sealed record RecentChatAmount(string Text, string Status, bool Estimat
     }
 }
 
+internal sealed record RecentPromptDetails(DateTimeOffset At, string? Model, string? Effort, long? Calls, ApiPriceCoverage Price);
+
 internal sealed record RecentChatRow(string Session, string Title, string Project, string Stamp, string Hint,
     RecentChatAmount Prompt, RecentChatAmount Total, bool CanOpen, string? PromptKey = null, long? DurationMs = null)
 {
     public string AccessibleName => $"Abrir chat {Title} · {Project} · {Stamp}";
+    internal RecentPromptDetails? Details { get; init; }
 }
 
 internal sealed record RecentChats(int? Minutes, RecentChatRow[] Rows, string Note)
@@ -68,26 +71,13 @@ internal sealed record RecentChats(int? Minutes, RecentChatRow[] Rows, string No
         if (state.QuotaRevision != state.AnalyticsRevision)
             return new(null, [], "Actualizando el historial de consumo…");
 
-        // A 5 h block may sit under a calendar week or an earlier official week.
-        // Only the block's own dates and reset determine whether it is current.
         RecentChats? emptyBlock = null;
         foreach (var minutes in preferFiveHours ? new[] { 300, 10080 } : new[] { 10080, 300 })
         {
             var weekly = minutes == 10080;
-            var live = sample.Window(minutes, pool);
-            var reset = live.Date("resetsAt");
-            if (live.Number("usedPercent") is null || reset <= now) continue;
-            var windows = weekly ? weeks.Where(w => w.Get("hasOfficialWeek").ValueKind == JsonValueKind.True)
-                : weeks.SelectMany(w => w.Rows("blocks5h"));
-            var jitter = TimeSpan.FromMinutes(weekly ? 15 : 2);
-            var matches = windows.Where(w => QuotaHierarchyService.IsCurrent(w) && w.Text("pool") == key &&
-                    w.Count("minutes") == minutes && w.Date("startsAt") <= now && now < w.Date("endsAt") &&
-                    (reset is null || w.Date("resetsAt") is { } end && (end - reset.Value).Duration() <= jitter) &&
-                    (w.Text("plan") is not { } plan || sample.Quota.Text("plan") is not { } current ||
-                        plan.Equals(current, StringComparison.OrdinalIgnoreCase)))
-                .DistinctBy(w => QuotaHierarchyService.WindowKey(w, minutes)).Take(2).ToArray();
-            if (matches.Length != 1) continue;
-            var projects = HierarchyRenderer.WindowProjects(matches[0], weekly, null);
+            var window = QuotaHierarchyService.CurrentWindow(weeks, sample, pool, minutes, now);
+            if (window.ValueKind == JsonValueKind.Undefined) continue;
+            var projects = HierarchyRenderer.WindowProjects(window, weekly, null);
             var rows = Latest(projects).Select(item =>
             {
                 var prompt = RecentChatAmount.For(item.Prompt, weekly, prompt: true);
@@ -95,7 +85,13 @@ internal sealed record RecentChats(int? Minutes, RecentChatRow[] Rows, string No
                 var total = RecentChatAmount.For(item.Chat, weekly, prompt: false, partialHistory: partial);
                 var hint = $"Último prompt · {prompt.Description}\nChat · {total.Description}";
                 return Row(state, item.Session, item.Chat.Text("title"), item.Project, item.At, now, hint, prompt, total)
-                    with { PromptKey = item.Prompt.Text("reference"), DurationMs = item.Prompt.Count("durationMs") };
+                    with
+                    {
+                        PromptKey = item.Prompt.Text("reference"),
+                        DurationMs = item.Prompt.Count("durationMs"),
+                        Details = new(item.At, item.Prompt.Text("model"), item.Prompt.Text("effort"),
+                            item.Prompt.Count("steps"), ApiPriceCoverage.Read(item.Prompt))
+                    };
             }).ToArray();
             var period = weekly ? "semanal" : "de 5 horas";
             var result = new RecentChats(minutes, rows, rows.Length == 0

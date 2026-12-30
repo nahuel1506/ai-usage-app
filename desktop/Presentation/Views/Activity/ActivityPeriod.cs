@@ -1,3 +1,5 @@
+using System.Text.Json;
+using QuotaLab.Core.Json;
 using QuotaLab.Core.Models;
 using static QuotaLab.Core.Formatting.Formatters;
 
@@ -5,7 +7,7 @@ namespace QuotaLab.Presentation.Views.Activity;
 
 internal sealed record ActivityPeriod(string Key, string Label, DateTimeOffset? Start, DateTimeOffset? End,
     bool Current, bool Weekly, double? Value, string Hint, bool Empty = false, double? Estimated = null, double? Account = null,
-    DateTimeOffset? EarlyResetObservedAt = null, bool CalendarWeek = false)
+    DateTimeOffset? EarlyResetObservedAt = null, bool CalendarWeek = false, string? ResetRange = null, double? PartialPp = null)
 {
     // Only the visual total combines the two amounts. The measured value stays independent.
     public double? DisplayValue => Empty ? null : Total(Value, Estimated.GetValueOrDefault());
@@ -43,8 +45,17 @@ internal sealed record ActivityPeriod(string Key, string Label, DateTimeOffset? 
         ? start.ToLocalTime().ToString("d MMM", Locale).TrimEnd('.') + " · " + Interval
         : Interval;
     public string HistoryLabel => Current ? DateLabel + " · Actual" : DateLabel;
-    public string? ResetLabel => !Current && EarlyResetObservedAt is { } reset
-        ? $"Reinicio anticipado · {reset.ToLocalTime():HH:mm}" : null;
+    public string? ResetLabel => Current ? null : ResetRange ?? (EarlyResetObservedAt is { } reset
+        ? $"Reinicio anticipado · {reset.ToLocalTime():HH:mm}" : null);
+
+    internal static string? FormatResetRange(JsonElement window)
+    {
+        var range = window.Get("earlyResetRange");
+        if (range.Date("from")?.ToLocalTime() is not { } from || range.Date("to")?.ToLocalTime() is not { } to || from >= to)
+            return null;
+        return from.Date == to.Date ? $"Reinicio entre {from:HH:mm} y {to:HH:mm}"
+            : $"Reinicio entre {from:dd/MM HH:mm} y {to:dd/MM HH:mm}";
+    }
 
     internal string Interval => FormatInterval(Start, End, Weekly, Label);
 

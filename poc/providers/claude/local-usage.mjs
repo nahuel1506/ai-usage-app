@@ -1,6 +1,7 @@
 import { lstat, readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { dirname, isAbsolute, join, relative } from 'node:path';
+import { QUOTA_HISTORY_MS } from '../../shared/quota-recordings.mjs';
 import { isDefaultClaudeHome, parseClaudeRateLimits } from './cli.mjs';
 
 // Desktop records utilization but not reset times. This is a freshness limit
@@ -40,15 +41,13 @@ function conflicts(expected, reported) {
 
 function cacheReading(config, auth, now) {
   const cache = config?.cachedUsageUtilization;
-  if (!Number.isFinite(cache?.fetchedAtMs) || cache.fetchedAtMs > now || now - cache.fetchedAtMs > 14 * 86400_000) return null;
+  if (!Number.isFinite(cache?.fetchedAtMs) || cache.fetchedAtMs > now || now - cache.fetchedAtMs > QUOTA_HISTORY_MS) return null;
   const owner = config.oauthAccount;
   if (conflicts(auth.accountUuid, owner?.accountUuid) || conflicts(auth.email, owner?.emailAddress)
       || conflicts(auth.organizationId, owner?.organizationUuid))
     return { reason: 'claude-account-mismatch' };
   const quota = parseClaudeRateLimits(cache.utilization, auth.plan, cache.fetchedAtMs);
   if (!quota) return null;
-  quota.windows = quota.windows.filter(w => Date.parse(w.resetsAt) > now);
-  if (!quota.windows.length) return null;
   quota.source = 'claude-cache';
   return { quota };
 }
@@ -59,19 +58,33 @@ function validPercent(value) {
 
 // Only consecutive observations of the same weekly counter provide a budget.
 // Keep both sides of a reset. Never bridge it or cross an account switch.
-function desktopIntervals(latest, auth, after) {
-  if (!auth.ok || !auth.organizationId || !(auth.accountUuid || auth.email) || latest.t <= after) return [];
-  const rows = latest.samples.filter(s => Number.isSafeInteger(s?.t) && s.t > after &&
-    s.t <= latest.t).sort((a, b) => a.t - b.t);
-  const matches = row => typeof row.org === 'string' && row.org.trim().toLowerCase() === auth.organizationId;
+function desktopIntervals(files, until, auth, after) {
+  if (!auth.ok || !auth.organizationId || !(auth.accountUuid || auth.email) || until <= after) return [];
+  // Store migrations may leave a disjoint or overlapping copy in another
+  // directory. A pair must have been observed together in at least one file.
+  const observations = new Map();
+  for (const [index, file] of files.entries()) {
+    if (!Array.isArray(file?.samples)) continue;
+    for (const sample of file.samples) {
+      const { t, org, u } = sample ?? {};
+      if (!Number.isSafeInteger(t) || t <= after || t > until) continue;
+      const matches = typeof org === 'string' && org.trim().toLowerCase() === auth.organizationId;
+      const previous = observations.get(t);
+      if (previous) {
+        previous.matches &&= matches;
+        if (previous.sd !== u?.sd) previous.sd = null;
+        previous.sources |= 1 << index;
+      } else observations.set(t, { t, matches, sd: u?.sd, sources: 1 << index });
+    }
+  }
+  const rows = [...observations.values()].sort((a, b) => a.t - b.t);
   const intervals = [];
   for (let i = rows.length - 1; i > 0; i--) {
     const left = rows[i - 1], right = rows[i];
-    if (!matches(left) || !matches(right)) break;
-    if (!validPercent(left.u?.sd) || !validPercent(right.u?.sd) || right.u.sd <= left.u.sd
-        || left.t === right.t || rows[i - 2]?.t === left.t || rows[i + 1]?.t === right.t
+    if (!left.matches || !right.matches) break;
+    if (!(left.sources & right.sources) || !validPercent(left.sd) || !validPercent(right.sd) || right.sd <= left.sd
         || right.t - left.t > 16 * 60_000) continue;
-    intervals.push({ start: left.t, time: right.t, pp: right.u.sd - left.u.sd });
+    intervals.push({ start: left.t, time: right.t, pp: right.sd - left.sd });
   }
   return intervals.reverse();
 }
@@ -95,7 +108,7 @@ function desktopReading(files, auth, now, after) {
         lastMismatch = Math.max(lastMismatch, t);
         continue;
       }
-      latest = { t, windows, org, samples: file.samples };
+      latest = { t, windows, org };
     }
   }
   if (lastMismatch > -Infinity && (!latest ||
@@ -107,7 +120,7 @@ function desktopReading(files, auth, now, after) {
     const empty = present.every(f => Array.isArray(f?.samples) && f.samples.length === 0);
     return { reason: empty ? 'claude-desktop-waiting' : 'claude-desktop-unreadable' };
   }
-  const intervals = desktopIntervals(latest, auth, Math.max(after, now - 30 * 86400_000));
+  const intervals = desktopIntervals(files, latest.t, auth, Math.max(after, now - 30 * 86400_000));
   if (latest.t + DESKTOP_LIFETIME <= now)
     return { reason: 'claude-desktop-stale', lastReportAt: new Date(latest.t).toISOString(), intervals };
   const sameOrganization = Boolean(auth.ok && auth.organizationId && typeof latest.org === 'string'

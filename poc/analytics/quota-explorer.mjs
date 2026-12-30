@@ -2,6 +2,7 @@
 // Isolated from providers and I/O; operates strictly on normalized quota windows and prompt maps.
 
 import { antigravityRequestPool, isIsolatedObservation, quotaWindowDates, summarizeQuotaWindow } from './interaction-quota.mjs';
+import { AGY_REPLICA_JITTER_PP } from './quota-periods.mjs';
 
 export function localDayKey(ms) {
   const d = new Date(ms);
@@ -180,6 +181,10 @@ function unassignedReasons(window, records, rest) {
         if (record.simultaneous) simultaneousTurns++;
       } else if (status === 'unavailable' || status === 'coverage-incomplete') missingReadings++;
     }
+    if (impact?.ranges && Number.isFinite(deltaPp)) {
+      for (const { before, after } of impact.ranges) measured.push([before.usedPercent, after.usedPercent]);
+      continue;
+    }
     const left = impact?.before?.usedPercent;
     const right = impact?.after?.usedPercent;
     if (!(Number.isFinite(left) && Number.isFinite(right) && left >= 0 && right > left && right <= window.usedPct)) continue;
@@ -192,7 +197,15 @@ function unassignedReasons(window, records, rest) {
   const samples = window.samples ?? [];
   const monotonic = samples.every((s, i) => Number.isFinite(s.usedPercent) && s.accountComparable !== false &&
     (!i || s.usedPercent >= samples[i - 1].usedPercent));
-  const initialPp = monotonic ? round(Math.min(rest, samples[0]?.usedPercent ?? 0)) : 0;
+  // Replica jitter does not erase the balance already observed at the start.
+  // Compare to the running peak, so several small drops cannot hide a reset.
+  let peak = 0;
+  const knownStart = monotonic || samples.every(s => {
+    if (s.source !== 'agy-cli' || s.accountComparable === false || !Number.isFinite(s.usedPercent)) return false;
+    peak = Math.max(peak, s.usedPercent);
+    return peak - s.usedPercent <= AGY_REPLICA_JITTER_PP;
+  });
+  const initialPp = knownStart ? round(Math.min(rest, samples[0]?.usedPercent ?? 0)) : 0;
   const sharedPp = monotonic && shared.length
     ? round(Math.min(rest - initialPp, coveredQuota([...measured, ...shared]) - coveredQuota(measured))) : 0;
   return { sharedTurns, simultaneousTurns, missingReadings, crossedResets, initialPp, sharedPp, unknownPp: round(rest - initialPp - sharedPp) };

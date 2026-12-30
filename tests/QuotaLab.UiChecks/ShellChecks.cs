@@ -125,10 +125,10 @@ internal static class ShellChecks
             Navigate(window, "BenchmarksNav");
             if (panel.Visibility != Visibility.Visible || panel.Mounted is not { } view)
                 throw new InvalidOperationException("La primera visita no creó la pantalla de benchmarks.");
-            var library = view.ModelsButton;
+            var library = view.LibraryButton;
             var ranking = view.ResultsButton;
             if (view.Navigation.Visibility != Visibility.Visible || !System.Windows.Controls.Primitives.Selector.GetIsSelected(library))
-                throw new InvalidOperationException("Modelos debe identificarse como el destino activo.");
+                throw new InvalidOperationException("Biblioteca debe identificarse como el destino activo.");
             foreach (var width in new[] { 480, 662, 842, 1140 })
             {
                 Program.Layout(title, width, 42);
@@ -160,7 +160,7 @@ internal static class ShellChecks
             library.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Program.Layout(window.WindowChromeBorder, 960, 720);
             window.Dispatcher.Invoke(() => { }, System.Windows.Threading.DispatcherPriority.ApplicationIdle);
-            var projectButton = view.RunTab.SourceSwitch.ProjectButton;
+            var projectButton = view.ProjectButton;
             var icon = Program.Descendants<System.Windows.Shapes.Path>(projectButton).Single();
             if (icon.Data != projectButton.FindResource("IconFolderGeo") || icon.RenderedGeometry.Bounds.IsEmpty)
                 throw new InvalidOperationException($"La acción Usar mi proyecto perdió su icono ({icon.GetBindingExpression(System.Windows.Shapes.Path.DataProperty)?.Status}).");

@@ -3,6 +3,7 @@ using QuotaLab.Core.Config;
 using QuotaLab.Modules.Benchmarks.Storage;
 using QuotaLab.Core.Models;
 using QuotaLab.Presentation.Shared;
+using QuotaLab.Presentation.Views.Activity;
 using QuotaLab.Presentation.Views.Benchmarks;
 
 namespace QuotaLab;
@@ -34,6 +35,10 @@ public partial class MainWindow
 
     private void RefreshBenchmarkData(ProviderKind provider, BenchmarkChange change)
     {
+        if (change == BenchmarkChange.Scope && ActivityDialogs.CurrentContent is SkillCardView card)
+            LoadSkillBenchmarks(card);
+        if (change == BenchmarkChange.Scope && ActivityDialogs.CurrentContent is EffortGuideView guide)
+            LoadEffortGuide(guide);
         if (IsPlanVisible && provider == planProvider)
         {
             if (change == BenchmarkChange.Reading) RenderSimulation();
@@ -85,18 +90,16 @@ public partial class MainWindow
         view.SelectBenchmarkTabRequested += SelectBenchmarkTab;
 
         view.RunTab.LibraryModels.Changed += ApplyConfigurations;
-        view.RunTab.LibraryModels.RunsPerLevel = () => TryReadRounds(out var rounds) ? SelectedExecutionTasks().LongLength * rounds : 0;
+        view.RunTab.LibraryModels.RunsPerLevel = () => TryReadRounds(out var rounds) ? (SelectedExecutionTasks().LongLength + (view.IncludesProject ? 1 : 0)) * rounds : 0;
         view.RunTab.LibraryModels.LoadSkills = () => AvailableBenchmarkSkills().Values.ToArray();
         view.RunTab.AddVersusContenderRequested += AddVersusContender;
         view.RunTab.SweepBaseModelEffortsRequested += SweepBaseModelEfforts;
         view.RunTab.ResetVersusSlotsRequested += ResetVersusSlots;
-        view.RunTab.SelectBenchmarkTimeoutPresetRequested += SelectBenchmarkTimeoutPreset;
-        view.RunTab.StepBenchmarkRoundsRequested += StepBenchmarkRounds;
-        view.RunTab.EditBenchmarkRoundsRequested += EditBenchmarkRounds;
-        view.RunTab.CommitBenchmarkRoundsRequested += CommitBenchmarkRounds;
-        view.RunTab.EditBenchmarkTimeoutRequested += EditBenchmarkTimeout;
-        view.RunTab.CommitBenchmarkTimeoutRequested += CommitBenchmarkTimeout;
-        view.RunTab.ExecutionPicker.Changed += ChangeLibraryParallelism;
+        view.RunTab.ExecutionPicker.Changed += () =>
+        {
+            if (!restoringBenchmarkPrefs && !benchmarkSuiteRunning) UpdateBenchmarkControls();
+        };
+        view.RunTab.ExecutionPicker.Committed += SaveBenchmarkPreferences;
         view.RunTab.BrowseCustomBaseDirRequested += BrowseCustomBaseDir;
         view.RunTab.BrowseCustomEvalDirRequested += BrowseCustomEvalDir;
         view.RunTab.CancelBenchmarkAttemptRequested += CancelBenchmarkAttempt;
@@ -118,9 +121,6 @@ public partial class MainWindow
         view.RunTab.SelectBenchmarkQuotaPausePctRequested += SelectBenchmarkQuotaPausePct;
         view.RunTab.BenchmarkQueuePanel.Changed += OnQueueSelectionChanged;
         view.RunTab.BenchmarkQueuePanel.CriteriaRequested += (button, task) => ShowBenchmarkCriteria(button, [task]);
-        view.RunTab.SourceSwitch.ProjectButton.Click += (_, _) => OpenProjectWithSelection();
-        view.RunTab.SourceSwitch.LibraryButton.Click += (_, _) => view.RunTab.BenchmarkQueuePanel.SetCustom(false);
-        view.LabTab.SourceSwitch.LibraryButton.Click += (_, _) => ReturnFromProject();
         view.RunTab.SelectCustomEvalModeRequested += SelectCustomEvalMode;
         view.RunTab.SelectManualBenchmarkTaskRequested += SelectManualBenchmarkTask;
 

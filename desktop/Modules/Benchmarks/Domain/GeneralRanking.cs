@@ -25,9 +25,12 @@ internal sealed record GeneralRanking(string[] Tasks, GeneralRanking.Row[] Ranke
         // The same skill bundle may be labelled as an entire group on one machine and a subset on another.
         var bundle = run.Protocol?.SkillsDigest is { Length: > 0 } digest ? "digest:" + digest
             : a.SkillsHash is { Length: > 0 } hash ? "hash:" + hash : "label:" + a.NormalizedSkills;
-        return BenchmarkProtocol.Fingerprint(Scope(run), run.Origin ?? "", a.Model, run.Protocol?.Variant ?? "",
-            NormalizeEffortKey(a.Effort), bundle);
+        return ModelConfiguration(run, bundle);
     }
+
+    internal static string ModelConfiguration(BenchmarkRun run, string bundle = "") =>
+        BenchmarkProtocol.Fingerprint(Scope(run), run.Origin ?? "", run.Attempt.Model, run.Protocol?.Variant ?? "",
+            NormalizeEffortKey(run.Attempt.Effort), bundle);
 
     internal static (string? Version, int? Tests, string? Method) Revision(BenchmarkRun run) =>
         (run.TaskVersion, run.Evaluation?.Total, run.Evaluation?.Method switch

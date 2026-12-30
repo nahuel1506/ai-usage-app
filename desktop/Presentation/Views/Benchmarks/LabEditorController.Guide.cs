@@ -30,15 +30,11 @@ internal sealed partial class LabEditorController
 
     private void InitializeForm()
     {
-        view.Models.EffortHelp.Text = "Cada nivel de esfuerzo genera su propia copia. Después, abrí y probá cada una.";
+        view.Models.EffortHelp.Text = "Cada nivel de esfuerzo se ejecuta en una copia independiente.";
         view.ExecutionPicker.Changed += UpdateSummary;
-        view.RoundsInput.TextChanged += (_, _) => UpdateSummary();
-        view.RoundsDecBtn.Click += (_, _) => StepRounds(-1);
-        view.RoundsIncBtn.Click += (_, _) => StepRounds(1);
         view.Prompt.TextChanged += (_, _) => view.StartButton.IsEnabled = CanStart;
-        view.TimeoutBox.TextChanged += (_, _) =>
+        view.ExecutionPicker.TimeoutBox.TextChanged += (_, _) =>
         {
-            view.StartButton.IsEnabled = CanStart;
             if (!TryTimeLimit(out _)) ShowMessage(TimeError, true);
             else if (view.Message.Text == TimeError) ShowMessage();
         };
@@ -49,10 +45,8 @@ internal sealed partial class LabEditorController
 
     private const string TimeError = "Elegí Ilimitado o un tiempo entre 30 y 7200 segundos por ejecución.";
 
-    private int Rounds => BenchmarkRounds.TryParse(view.RoundsInput.Text, out var rounds) ? rounds : 0;
+    private int Rounds => BenchmarkRounds.TryParse(view.ExecutionPicker.RoundsInput.Text, out var rounds) ? rounds : 0;
     private string? RoundsError => BenchmarkRounds.ProjectError(Rounds, ExecutionCount);
-
-    private void StepRounds(int delta) => view.RoundsInput.Text = BenchmarkRounds.Step(Rounds, delta).ToString();
 
     private void UpdateSummary()
     {
@@ -62,11 +56,10 @@ internal sealed partial class LabEditorController
         view.ProjectNameLabel.Text = source.Length == 0 ? "Carpeta del proyecto" : ProjectName(source);
         view.SourceBox.Visibility = source.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         var error = RoundsError;
-        view.RoundsDecBtn.IsEnabled = Rounds > 1;
-        view.RoundsIncBtn.IsEnabled = Rounds < int.MaxValue;
-        view.RoundsHint.Text = error ?? (Rounds > 1
-            ? "La siguiente ronda empieza cuando termina la anterior. Cada ejecución usa una copia nueva de la misma base."
-            : "Cada ronda repite todas las configuraciones en copias nuevas de la misma base.");
+        view.ExecutionPicker.RoundsDecBtn.IsEnabled = Rounds > 1;
+        view.ExecutionPicker.RoundsIncBtn.IsEnabled = Rounds < int.MaxValue;
+        view.RoundsHint.Text = error ?? "";
+        view.RoundsHint.Visibility = error == null ? Visibility.Collapsed : Visibility.Visible;
         view.RoundsHint.SetResourceReference(TextBlock.ForegroundProperty, error == null ? "TextMuted" : "AccentDanger");
         view.SaveButton.IsEnabled = CanEditModels && CandidateError == null && error == null;
         view.CopiesButton.IsEnabled = error == null;

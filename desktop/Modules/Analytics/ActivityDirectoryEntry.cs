@@ -10,6 +10,8 @@ internal sealed record ActivityDirectoryEntry(
     int Prompts, double? Measured, double Estimated, ActivityReading Reading, string? SelectedSkill = null)
 {
     internal double? Total => Estimated > 0 ? Measured.GetValueOrDefault() + Estimated : Measured;
+    internal double Partial { get; private init; }
+    internal QuotaBreakdown Breakdown => QuotaBreakdown.FromTotals(Measured, Partial, Estimated);
     internal bool IsOnlyPrompt(double? value) => Prompts == 1 && Total is { } total &&
         value is { } amount && Math.Abs(total - amount) < .005;
     internal ActivityMoment? Latest { get; } = Moments.Where(m => m.At.HasValue).MaxBy(m => m.At);
@@ -58,7 +60,11 @@ internal sealed record ActivityDirectoryEntry(
         return new(source, chat ? source.Text("session") : source.Text("projectReference") ?? source.Text("project"),
             (chat ? source.Text("title") ?? "Chat local" : source.Text("project") ?? "Sin proyecto").ReplaceLineEndings(" "),
             chatCount, moments, (int)Math.Max(moments.Length, source.Count("prompts") ?? 0),
-            measured, estimated, ActivityAllocationData.ScopeState(source, chat, weekly, measured));
+            measured, estimated, ActivityAllocationData.ScopeState(source, chat, weekly, measured))
+        {
+            Partial = source.Number(weekly ? "partialWeekPp" : "partial5hPp")
+                ?? moments.Where(m => m.Quota.Reading == ActivityReading.Partial).Sum(m => m.Quota.Measured ?? 0)
+        };
     }
 
     // A filter can use only the selected prompts, never the source's aggregate.
@@ -67,6 +73,7 @@ internal sealed record ActivityDirectoryEntry(
     {
         double? measured = null;
         double estimated = 0;
+        double partial = 0;
         var complete = true;
         var shared = false;
         var chats = 0;
@@ -77,12 +84,13 @@ internal sealed record ActivityDirectoryEntry(
             if (previous != moment.ChatIndex) chats++;
             previous = moment.ChatIndex;
             if (moment.Quota.Measured is { } value) measured = (measured ?? 0) + value;
+            if (moment.Quota.Reading == ActivityReading.Partial) partial += moment.Quota.Measured ?? 0;
             estimated += moment.Quota.Estimated;
             complete &= moment.Quota.Reading == ActivityReading.Complete;
             shared |= moment.Quota.Reading == ActivityReading.Shared;
         }
         var reading = measured.HasValue ? (complete ? ActivityReading.Complete : ActivityReading.Partial)
             : shared ? ActivityReading.Shared : ActivityReading.Missing;
-        return new(source, id, title, chats, moments, moments.Length, measured, estimated, reading, skill);
+        return new(source, id, title, chats, moments, moments.Length, measured, estimated, reading, skill) { Partial = partial };
     }
 }

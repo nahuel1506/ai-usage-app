@@ -16,46 +16,75 @@
                 </Setter.Value>
             </Setter>
         </Style>
+        <Style x:Key="ChartLink" TargetType="Button" BasedOn="{StaticResource ReadingLink}">
+            <Setter Property="Foreground" Value="{DynamicResource AccentPrimary}"/>
+            <Setter Property="ContentTemplate" Value="{StaticResource ActionCaption}"/>
+            <Setter Property="Padding" Value="0,6"/>
+            <Setter Property="FontSize" Value="12.5"/>
+        </Style>
     </UserControl.Resources>
-    <StackPanel>
-        <DockPanel>
-            <ComboBox x:Name="AxisPicker" Width="158" FontSize="13" DockPanel.Dock="Right" VerticalAlignment="Center"
-                      SelectionChanged="ChangeAxis" AutomationProperties.Name="Comparación horizontal"/>
-            <StackPanel VerticalAlignment="Center" Margin="0,0,7,0">
-                <TextBlock x:Name="ScoreTitle" FontSize="14" FontWeight="SemiBold"/>
-                <TextBlock x:Name="Scope" Style="{StaticResource Meta}" Margin="0,5,0,0" TextWrapping="Wrap"/>
-            </StackPanel>
-        </DockPanel>
-        <Border x:Name="ChartHost" Margin="0,6,0,0"/>
-        <StackPanel x:Name="Legend" Orientation="Horizontal" HorizontalAlignment="Center" Margin="0,0,0,7">
-            <Ellipse Height="8" Width="8" Fill="{DynamicResource AccentSecondary}" VerticalAlignment="Center"/>
-            <TextBlock Text="Frontera de Pareto" Style="{StaticResource Meta}" Margin="6,0,16,0"/>
-            <Ellipse Height="8" Width="8" Fill="{DynamicResource AccentPrimary}" VerticalAlignment="Center"/>
-            <TextBlock Text="Selección" Style="{StaticResource Meta}" Margin="6,0,0,0"/>
-        </StackPanel>
-        <TextBlock x:Name="Note" Style="{StaticResource Meta}" Margin="0,0,0,7" TextWrapping="Wrap"/>
-        <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1" Margin="0,6,0,9" Padding="0,12">
-            <StackPanel>
-                <WrapPanel>
-                    <ComboBox x:Name="ModelPicker" Width="296" FontSize="13" Margin="0,0,9,0" SelectionChanged="ChangeModel"
-                              AutomationProperties.Name="Modelo en el gráfico"/>
-                    <TextBlock x:Name="Amount" FontWeight="SemiBold" VerticalAlignment="Center"
-                               AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap"/>
+    <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1" Padding="0,11,0,12">
+        <StackPanel SizeChanged="Fit">
+            <DockPanel Margin="0,0,0,10">
+                <WrapPanel x:Name="Controls" DockPanel.Dock="Right" HorizontalAlignment="Right">
+                    <ComboBox x:Name="AxisPicker" MinWidth="162" FontSize="13"
+                              SelectionChanged="ChangeAxis" AutomationProperties.Name="Métrica del eje horizontal"/>
+                    <ComboBox x:Name="AccountPicker" Width="232" FontSize="13" Visibility="Collapsed"
+                              SelectionChanged="ChangeAccount" AutomationProperties.Name="Cuenta, plan y grupo de cuota"/>
+                    <TextBlock x:Name="Account" Style="{StaticResource Meta}" TextWrapping="Wrap" Visibility="Collapsed"
+                               VerticalAlignment="Center"/>
                 </WrapPanel>
-                <DockPanel x:Name="Meaning" Margin="0,8,0,0">
-                    <Path x:Name="Check" Width="15" Height="15" VerticalAlignment="Center" Data="{StaticResource IconCheckGeo}"
-                          Stroke="{DynamicResource AccentSuccess}" StrokeThickness="1.5" Margin="0,0,6,0"/>
-                    <TextBlock x:Name="Efficiency" FontSize="12.5" TextWrapping="Wrap"/>
-                </DockPanel>
-            </StackPanel>
-        </Border>
-        <DockPanel>
-            <Button DockPanel.Dock="Right" x:Name="HistoryButton" Content="Ver corridas"
-                    Foreground="{DynamicResource AccentPrimary}" ContentTemplate="{StaticResource ActionCaption}"
-                    ui:Ui.HeaderIcon="{StaticResource IconResetGeo}" Style="{StaticResource ReadingLink}" Padding="6,6"
-                    Click="ViewHistory"/>
-            <TextBlock Text="Los números identifican las configuraciones." Style="{StaticResource Meta}"
-                       TextWrapping="Wrap" VerticalAlignment="Center"/>
-        </DockPanel>
-    </StackPanel>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Path Data="{StaticResource IconTrendGeo}" Width="16" Height="16" Stretch="Uniform"
+                          Stroke="{DynamicResource AccentPrimary}" StrokeThickness="1.6" Margin="0,0,8,0"/>
+                    <TextBlock x:Name="Heading" FontSize="16" FontWeight="SemiBold"/>
+                </StackPanel>
+            </DockPanel>
+            <DockPanel>
+                <Border x:Name="Inspector" BorderBrush="{DynamicResource BorderSubtle}" DockPanel.Dock="Right"
+                        Width="266" BorderThickness="1,0,0,0" Padding="18,2,0,0" Margin="15,0,0,0">
+                    <DockPanel>
+                        <WrapPanel DockPanel.Dock="Bottom" Margin="0,6,0,0">
+                            <Button x:Name="CompareButton" Content="Comparar ambos" Style="{StaticResource ChartLink}"
+                                    ui:Ui.HeaderIcon="{StaticResource IconCompareGeo}" Margin="0,0,16,0" Click="Compare"/>
+                            <Button x:Name="HistoryButton" Content="Ver corridas" Style="{StaticResource ChartLink}"
+                                    ui:Ui.HeaderIcon="{StaticResource IconResetGeo}" Click="ViewHistory"/>
+                        </WrapPanel>
+                        <StackPanel>
+                            <ui:ModelMetadata x:Name="Model" IsEmphasized="True" TextElement.FontSize="14"/>
+                            <TextBlock x:Name="Variant" Margin="0,3,0,0" Style="{StaticResource Meta}" TextWrapping="Wrap"/>
+                            <WrapPanel Margin="0,11,0,10">
+                                <StackPanel Margin="0,0,24,0">
+                                    <TextBlock x:Name="ScoreLabel" Style="{StaticResource Meta}"/>
+                                    <TextBlock x:Name="ScoreValue" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                </StackPanel>
+                                <StackPanel>
+                                    <TextBlock x:Name="CostLabel" Style="{StaticResource Meta}"/>
+                                    <TextBlock x:Name="CostValue" FontSize="18" FontWeight="SemiBold" TextWrapping="Wrap"/>
+                                </StackPanel>
+                            </WrapPanel>
+                            <TextBlock x:Name="Difference" TextWrapping="Wrap" FontSize="13" AutomationProperties.LiveSetting="Polite"/>
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+                <StackPanel>
+                    <DockPanel>
+                        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal"
+                                    ToolTip="Los rombos indican las opciones que nadie supera en puntaje con igual o menor gasto, ni iguala gastando menos.">
+                            <Rectangle Width="8" Height="8" Fill="{DynamicResource AccentPrimary}" Margin="2,0,7,0">
+                                <Rectangle.LayoutTransform><RotateTransform Angle="45"/></Rectangle.LayoutTransform>
+                            </Rectangle>
+                            <TextBlock Text="Frontera de Pareto" Style="{StaticResource Meta}"/>
+                            <Path Data="{StaticResource IconInfoGeo}" Width="13" Height="13" Stretch="Uniform"
+                                  Stroke="{DynamicResource TextMuted}" StrokeThickness="1.3" Margin="6,0,2,0"/>
+                        </StackPanel>
+                        <TextBlock x:Name="ScoreTitle" Style="{StaticResource Meta}"/>
+                    </DockPanel>
+                    <Border x:Name="ChartHost"/>
+                    <TextBlock x:Name="AxisTitle" Style="{StaticResource Meta}" HorizontalAlignment="Right"/>
+                </StackPanel>
+            </DockPanel>
+            <TextBlock x:Name="Note" Style="{StaticResource Meta}" Margin="0,6,0,0" TextWrapping="Wrap"/>
+        </StackPanel>
+    </Border>
 </UserControl>

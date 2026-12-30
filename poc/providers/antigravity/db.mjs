@@ -8,9 +8,12 @@ import { readdir, stat } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import {
+  continuationLink,
   isKnownModelEnum,
   modelLabelFromEnum,
+  parseGenerationModel,
   parseStepMetadata,
+  parseSubagentId,
   parseTrajectoryMeta,
   parseUserText,
   splitModelAndEffort,
@@ -21,18 +24,38 @@ import { resolveAntigravityHome } from '../../shared/config.mjs';
 import { projectPath, refreshProjectFolders, trackProjectRoot } from '../../shared/projects.mjs';
 import { addSkill, requestedSkills } from '../../shared/skill-usage.mjs';
 import { antigravityRequestPool } from '../../shared/quota-pool.mjs';
+import { QUOTA_HISTORY_MS, recentFileCount } from '../../shared/quota-recordings.mjs';
 
-const MAX_DBS = 256;
+const INITIAL_DBS = 256;
 const EMPTY_CATALOG = new Map();
 const STAT_CONCURRENCY = 16;
 const STEP_USER_INPUT = 14;
 const STEP_PLANNER_RESPONSE = 15;
 const STEP_SUMMARY_CALL = 23;
+const STEP_NOTIFICATION = 101;
 const STEP_TOOL = 132;
-const UUID_RE = /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
 
 function reference(salt, value) {
   return createHmac('sha256', salt).update(value).digest('hex').slice(0, 16);
+}
+
+function attachContinuations(turns, parents, cascade, salt) {
+  const get = id => turns.get(reference(salt, `${cascade}/${id}`));
+  for (const [child, parent] of parents) {
+    const turn = get(child);
+    if (!turn || turn.composer) continue;
+    const seen = new Set([child]);
+    let id = parent;
+    while (id && !seen.has(id) && !get(id)?.composer) {
+      seen.add(id);
+      id = parents.get(id);
+    }
+    const root = id && get(id);
+    if (!root?.composer || !(root.started <= turn.started)) continue;
+    root.family ??= reference(salt, `ag-root/${cascade}/${id}`);
+    turn.family = root.family;
+    turn.continuation = true;
+  }
 }
 
 function defaultAntigravityHome() {
@@ -138,18 +161,23 @@ async function dbFingerprint(dbPath) {
 }
 
 function attachRequestModels(turns, steps, labels) {
-  // Reuse a label for an enum only when all observed responses agree.
+  // Cross-step inference requires consistent transcript labels. A verified
+  // generation belongs to its own message, even if another code matches.
   const byCode = new Map();
   if (labels) {
-    for (const { index, code } of steps) {
+    for (const { index, code, generationModel } of steps) {
       const name = labels.get(index);
+      if (generationModel && generationModel !== name) {
+        byCode.set(code, null);
+        continue;
+      }
       if (!name || !code || isKnownModelEnum(code)) continue;
       byCode.set(code, byCode.has(code) && byCode.get(code) !== name ? null : name);
     }
   }
-  for (const { index, code, request } of steps) {
+  for (const { index, code, request, generationModel } of steps) {
     const label = isKnownModelEnum(code) ? modelLabelFromEnum(code)
-      : labels?.get(index) ?? byCode.get(code) ?? modelLabelFromEnum(code);
+      : generationModel ?? labels?.get(index) ?? byCode.get(code) ?? modelLabelFromEnum(code);
     const { model, effort } = splitModelAndEffort(label);
     request.model = model;
     request.effort = effort;
@@ -170,9 +198,11 @@ export function readConversationDb(dbPath, salt, includePreviews = false, home =
     } catch { /* Table may be absent in older/partial DBs. */ }
 
     let cascadeId = meta.cascadeId || fallbackId;
+    let trajectoryId;
     try {
-      const tmeta = db.prepare('SELECT cascade_id FROM trajectory_meta LIMIT 1').get();
+      const tmeta = db.prepare('SELECT * FROM trajectory_meta LIMIT 1').get();
       if (tmeta?.cascade_id) cascadeId = tmeta.cascade_id;
+      trajectoryId = tmeta?.trajectory_id;
     } catch { /* Optional table. */ }
 
     const parentRawId = meta.parentConversationId && meta.parentConversationId !== cascadeId
@@ -189,7 +219,28 @@ export function readConversationDb(dbPath, salt, includePreviews = false, home =
     const turnRawIds = new Map();
     const requests = new Map();
     const modelSteps = [];
+    let generationQuery;
+    function linkedModel(index, parsed) {
+      const link = parsed.generation;
+      if (!link || link.step !== index || link.cascade !== cascadeId) return null;
+      // Only read generation blobs on demand for unfamiliar model codes.
+      if (generationQuery === undefined) {
+        try {
+          generationQuery = db.prepare(`SELECT g.data FROM gen_metadata g
+            JOIN trajectory_meta t ON t.trajectory_id = ? AND t.cascade_id = ?
+            WHERE g.idx = ?`);
+        } catch { generationQuery = null; } // Older DBs may have no generation table.
+      }
+      const row = generationQuery?.get(link.trajectory, cascadeId, link.index);
+      return row?.data ? parseGenerationModel(row.data, parsed) : null;
+    }
     const subagentLinks = new Map();
+    const continuations = new Map();
+    let toolQuery;
+    const toolAt = index => {
+      toolQuery ??= db.prepare('SELECT metadata FROM steps WHERE idx = ? AND step_type = ?');
+      return toolQuery.get(index, STEP_TOOL)?.metadata;
+    };
     const requestedByTurn = new Map();
     let malformed = 0;
     let firstTs = meta.startedAtMs ?? Infinity;
@@ -201,11 +252,12 @@ export function readConversationDb(dbPath, salt, includePreviews = false, home =
     // previews are off. Field 4 already identifies file reads. Avoid loading
     // their potentially large file contents or treating embedded UUIDs as links.
     const fileRead = "instr(metadata, 'read_file') > 0";
-    const linkPayload = isSubagent ? '' : `OR (step_type = ${STEP_TOOL} AND NOT (${fileRead}))`;
+    const link = "(instr(metadata, 'invoke_subagent') > 0 OR length(step_payload) <= 64)";
+    const linkPayload = isSubagent ? '' : `OR (step_type = ${STEP_TOOL} AND ${link})`;
     const sql = `SELECT idx, step_type, status, metadata,
       CASE WHEN step_type = ${STEP_USER_INPUT} ${linkPayload} THEN step_payload END AS payload
-      FROM steps WHERE step_type IN (${STEP_USER_INPUT}, ${STEP_PLANNER_RESPONSE}, ${STEP_SUMMARY_CALL})
-      OR (step_type = ${STEP_TOOL} ${isSubagent ? 'AND ' + fileRead : ''}) ORDER BY idx ASC`;
+      FROM steps WHERE step_type IN (${STEP_USER_INPUT}, ${STEP_PLANNER_RESPONSE}, ${STEP_SUMMARY_CALL}, ${STEP_NOTIFICATION})
+      OR (step_type = ${STEP_TOOL} AND (${fileRead} ${isSubagent ? '' : 'OR ' + link})) ORDER BY idx ASC`;
 
     let rows = [];
     try {
@@ -216,9 +268,17 @@ export function readConversationDb(dbPath, salt, includePreviews = false, home =
 
     for (const row of rows) {
       if (!row.metadata) continue;
+      if (row.step_type === STEP_NOTIFICATION) {
+        if (!isSubagent && trajectoryId) {
+          const link = continuationLink(row.metadata, row.idx, cascadeId, trajectoryId, toolAt);
+          if (link && !turns.has(reference(salt, `${cascadeId}/${link.child}`))) {
+            const conflict = continuations.has(link.child) && continuations.get(link.child) !== link.parent;
+            continuations.set(link.child, conflict ? null : link.parent);
+          }
+        }
+        continue;
+      }
       if (row.step_type === STEP_TOOL) {
-        const matches = row.payload?.length >= 36 ? Buffer.from(row.payload).toString('latin1').match(UUID_RE) : null;
-        if (row.payload && !matches) continue;
         const metaParsed = parseStepMetadata(row.metadata, row.status === 3);
         const parentTurnId = metaParsed?.turnId;
         if (!parentTurnId) continue;
@@ -233,12 +293,9 @@ export function readConversationDb(dbPath, salt, includePreviews = false, home =
           }
           continue;
         }
-        if (!matches) continue;
-        for (const uuid of matches) {
-          const lower = uuid.toLowerCase();
-          if (lower !== cascadeId.toLowerCase() && !subagentLinks.has(lower)) {
-            subagentLinks.set(lower, parentTurnId);
-          }
+        const childId = parseSubagentId(row.metadata, row.payload);
+        if (childId && childId !== cascadeId.toLowerCase() && !subagentLinks.has(childId)) {
+          subagentLinks.set(childId, parentTurnId);
         }
         continue;
       }
@@ -341,13 +398,15 @@ export function readConversationDb(dbPath, salt, includePreviews = false, home =
       if (!requests.has(reqId)) {
         const request = { turn: turnKey, time: reqTime, usage: parsed.usage.counts, scope: 'same' };
         requests.set(reqId, request);
-        modelSteps.push({ index: row.idx, code: parsed.usage.modelEnum ?? parsed.modelEnum, request });
+        const generationModel = row.step_type === STEP_PLANNER_RESPONSE ? linkedModel(row.idx, parsed) : null;
+        modelSteps.push({ index: row.idx, code: parsed.usage.modelEnum ?? parsed.modelEnum, request, generationModel });
       }
     }
 
-    const transcript = modelSteps.some(step => !isKnownModelEnum(step.code))
+    const transcript = modelSteps.some(step => !step.generationModel && !isKnownModelEnum(step.code))
       ? readModelTranscript(home, cascadeId, previousTranscript) : null;
     attachRequestModels(turns, modelSteps, transcript?.labels);
+    attachContinuations(turns, continuations, cascadeId, salt);
 
     return {
       rawId: cascadeId,
@@ -403,9 +462,12 @@ export async function recentAntigravityHistory(home = defaultAntigravityHome(), 
 
   files.sort((a, b) => b.mtime - a.mtime);
   const catalog = await readConversationCatalogCached(home, salt, includePreviews, workspace);
-  const topFiles = files.slice(0, MAX_DBS);
+  const cache = workspace?.dbCache;
+  const count = recentFileCount(files, INITIAL_DBS, Date.now() - QUOTA_HISTORY_MS,
+    cache && (file => cache.has(file.path) ? null : file.size + file.walSize));
+  const topFiles = files.slice(0, count);
   const wanted = selected ?? [...catalog].sort((a, b) => (b[1].updatedAt ?? '').localeCompare(a[1].updatedAt ?? ''))[0]?.[0];
-  const selectedFile = wanted && files.slice(MAX_DBS).find(file =>
+  const selectedFile = wanted && files.slice(count).find(file =>
     reference(salt, 'ag-session/' + basename(file.path, '.db')) === wanted);
   if (selectedFile) topFiles.push(selectedFile);
 
@@ -423,9 +485,8 @@ export async function recentAntigravityHistory(home = defaultAntigravityHome(), 
     return refreshProjectFolders({ ...cachedResult, selectedSession }, workspace.mergedCache.projectRoots);
   }
 
-  const cache = workspace?.dbCache;
   if (cache) {
-    const known = new Set(files.map(f => f.path));
+    const known = new Set(topFiles.map(f => f.path));
     for (const key of cache.keys()) if (!known.has(key)) cache.delete(key);
   }
 
@@ -582,19 +643,22 @@ export async function recentAntigravityHistory(home = defaultAntigravityHome(), 
       }
     }
 
-    // Time-based fallback if parent step_type=132 link wasn't found
+    // Without a launch record, only one enclosing turn is a usable candidate.
+    // The most recent earlier prompt can be hours or days away.
     if (!parentTurnRawId && Number.isFinite(parsed.firstTs)) {
       const candidates = parentUserTurns.get(rootLower) ?? [];
-      const enclosing = candidates.find(t => t.start - 5000 <= parsed.firstTs && t.end + 5000 >= parsed.firstTs)
-        ?? candidates.filter(t => t.start <= parsed.firstTs).at(-1);
-      if (enclosing) parentTurnRawId = enclosing.rawTurnId;
+      const enclosing = candidates.filter(t => t.start - 5000 <= parsed.firstTs && t.end + 5000 >= parsed.firstTs);
+      if (enclosing.length === 1) parentTurnRawId = enclosing[0].rawTurnId;
     }
 
-    const familyKey = parentTurnRawId ? reference(salt, `ag-root/${rootRawId}/${parentTurnRawId}`) : null;
+    let familyKey = parentTurnRawId ? reference(salt, `ag-root/${rootRawId}/${parentTurnRawId}`) : null;
     if (familyKey && parentTurnRawId) {
       const parentTurnKey = reference(salt, `${rootRawId}/${parentTurnRawId}`);
       const parentTurn = turns.get(parentTurnKey);
-      if (parentTurn) parentTurn.family = familyKey;
+      if (parentTurn) {
+        parentTurn.family ??= familyKey;
+        familyKey = parentTurn.family;
+      }
     }
 
     for (const [key, turn] of parsed.turns) {

@@ -142,6 +142,23 @@ internal sealed class RankingTable(bool compact, bool singleTask, bool quality, 
         : ["Semanal", "Equiv. API", "Tiempo"];
     private string ScoreHeading => quality ? "Calidad" : "Aciertos";
 
+    internal static Button CompareAction(Row row, Action<Button, Row> open)
+    {
+        var caption = new StackPanel { Orientation = Orientation.Horizontal };
+        caption.Children.Add(Text("Comparar", 12.5, "AccentPrimary"));
+        caption.Children.Add(Ui.Icon("IconChevronRightGeo", "TextMuted", 13, new Thickness(5, 0, 0, 0)));
+        var button = new Button
+        {
+            Content = caption, Style = Ui.FindStyle("ReadingLink"), CommandParameter = row.Id,
+            Padding = new Thickness(12, 5, 4, 5), BorderThickness = new Thickness(0, 0, 0, 1),
+            VerticalAlignment = VerticalAlignment.Stretch
+        };
+        button.SetResourceReference(Control.BorderBrushProperty, "BorderSubtle");
+        AutomationProperties.SetName(button, "Comparar " + Name(row));
+        button.Click += (_, _) => open(button, row);
+        return button;
+    }
+
     internal Border Header()
     {
         var header = Cells(Text("Modelo y esfuerzo", 12, "TextMuted"), Text(ScoreHeading, 12, "TextMuted"), null);

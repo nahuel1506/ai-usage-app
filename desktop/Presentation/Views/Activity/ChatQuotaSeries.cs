@@ -10,9 +10,21 @@ internal sealed record ChatQuotaSeries(double? Last, double? Previous,
     ActivityBuckets? Buckets, double?[] Increments, string[] Labels)
 {
     internal int? FirstEstimatedIndex { get; init; }
-    internal string LastLabel { get; init; } = "";
-    internal string PreviousLabel { get; init; } = "";
+    internal double PartialPp { get; init; }
+    internal MeasurementItem[] Segments { get; init; } = [];
+    private readonly Dictionary<InteractionRow, int> promptIndices = new(ReferenceEqualityComparer.Instance);
     internal int[] PromptCounts { get; init; } = [];
+
+    internal int? IndexOf(object? item) =>
+        item is InteractionRow row && promptIndices.TryGetValue(row, out var index) ? index : null;
+
+    internal static MeasurementItem? Overview(ActivityPeriod? period, ChatQuotaSeries? series)
+    {
+        if (period == null) return null;
+        var partial = period.PartialPp ?? series?.PartialPp ?? 0;
+        var parts = QuotaBreakdown.FromTotals(period.Value, partial, period.Estimated ?? 0);
+        return new("Todo el chat", period.ValueLabel, period.DisplayValue.HasValue ? "en el chat" : "", parts);
+    }
 
     internal string IntervalLabel(ActivityPeriod period, int index)
     {
@@ -35,22 +47,35 @@ internal sealed record ChatQuotaSeries(double? Last, double? Previous,
         var latest = rows.MaxBy(r => r.At);
         var last = latest?.Quota.Attributed;
         double? previous = null;
-        var hasPreviousEstimate = false;
+        double estimated = 0, partial = 0;
         foreach (var row in rows)
         {
-            if (ReferenceEquals(row, latest) || row.Quota.Attributed is not { } value) continue;
-            previous = previous.GetValueOrDefault() + value;
-            hasPreviousEstimate |= row.Quota.Estimate != null;
+            if (row.Quota.Attributed is not { } value) continue;
+            if (!ReferenceEquals(row, latest)) previous = previous.GetValueOrDefault() + value;
+            if (row.Quota.Partial) partial += value;
+            else if (!row.Quota.Complete) estimated += value;
         }
         if ((last is null && previous is null) ||
+            Math.Abs(estimated - period.Estimated.GetValueOrDefault()) > .005 ||
+            period.PartialPp is { } recorded && Math.Abs(partial - recorded) > .005 ||
             Math.Abs(total - last.GetValueOrDefault() - previous.GetValueOrDefault()) > .005)
             return new(null, null, null, [], []);
 
         var series = new ChatQuotaSeries(last, previous, null, [], [])
         {
-            LastLabel = $"Último prompt · {latest?.Quota.ListAmount}",
-            PreviousLabel = "Prompts anteriores · " + (hasPreviousEstimate ? QuotaEstimate.Format(previous.GetValueOrDefault()) : Percent(previous))
+            PartialPp = partial, Segments = new MeasurementItem[rows.Length]
         };
+        // Use the same row identities after filtering, sorting or paging the journal.
+        foreach (var prompt in rows.OrderByDescending(row => row.At))
+        {
+            var i = series.promptIndices.Count;
+            series.promptIndices.Add(prompt, i);
+            var split = QuotaBreakdown.FromPrompt(prompt.Quota);
+            var amount = prompt.Quota.Attributed.HasValue
+                ? ActivityPeriod.FormatTotal(split.Complete + split.Partial, split.Estimated) : prompt.Quota.Status;
+            var name = i == 0 ? "Último prompt" : PromptPreview.ShortStamp(prompt.At);
+            series.Segments[i] = new(prompt.Label, amount, "en el prompt", split, AccessibleName: $"{name} · {prompt.Label}");
+        }
         if (period.Start is not { } start || period.End is not { } end) return series;
         var cutoff = period.Current ? through : null;
         var buckets = ActivityBuckets.Create(start, end, period.Weekly, cutoff);

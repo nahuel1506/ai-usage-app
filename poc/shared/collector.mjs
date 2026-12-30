@@ -1,10 +1,8 @@
-import { appendFile, mkdir } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { analyticsSummary, interactionSummary, prepareQuotaReport, requestSummary } from '../analytics/report.mjs';
 import { createMonitorLifecycle, createPricingSyncController } from './collector-runtime.mjs';
 import { MonitorStream } from './monitor-stream.mjs';
-import { monthlyRecordingPath, quotaReadingFrame } from './quota-recordings.mjs';
-
-const MAX_LIVE_POINTS = 80_000;
+import { createQuotaRecorder, MAX_CAPTURE_COUNT, monthlyRecordingPath, quotaReadingFrame } from './quota-recordings.mjs';
 
 function chatIndex(snapshot, selection, summariesOnly, pricedCache) {
   const { history, since, until, quotaPoints, quotaOptions, prepared } = snapshot;
@@ -28,12 +26,14 @@ function selectCachedSession(snapshot, session) {
 export async function runCollector(options, source, services = {}) {
   const { provider, watch, intervalMs, stopOnStdinClose, sessionView, details, hours } = options;
   const { workspace, quotaOptions } = source;
+  // Disk stores whole captures. In memory each pool and time scale is a separate point.
+  const maxLivePoints = MAX_CAPTURE_COUNT * (quotaOptions?.buckets?.length ?? 2);
   const stream = services.stream ?? (options.desktopStream ? new MonitorStream() : null);
   const pricingSync = services.pricingSync ?? await createPricingSyncController(options.dataFolder);
-  const output = watch ? monthlyRecordingPath(options.recordingsFolder, provider) : null;
-  if (output) {
+  const record = watch ? createQuotaRecorder(options.recordingsFolder, provider, source.recordFailures) : null;
+  if (watch) {
     await mkdir(options.recordingsFolder, { recursive: true, mode: 0o700 });
-    if (source.announceRecording) console.error('Grabación local: ' + output);
+    if (source.announceRecording) console.error('Grabación local: ' + monthlyRecordingPath(options.recordingsFolder, provider));
   }
 
   const lifecycle = createMonitorLifecycle({
@@ -49,6 +49,7 @@ export async function runCollector(options, source, services = {}) {
   let lastSnapshot;
   let account;
   const live = [];
+  const latestByMeter = new Map();
   function selection() {
     return sessionView ? {
       requestedSession: workspace.selected ?? null, selectionId: workspace.selectionId,
@@ -79,40 +80,44 @@ export async function runCollector(options, source, services = {}) {
     stream.publishChats(chatIndex(snapshot, requested, true), { history, prepared: snapshot.prepared, provider });
   }
 
-  // A monitor can refresh chats more frequently than the provider publishes a
-  // balance. Record each observation once, keeping per-attempt reconciliation intact.
-  let lastObservation;
-  async function record(frame) {
-    if (!output) return;
-    const quota = frame.quota;
-    const key = !source.recordFailures && quota?.observedAt
-      ? JSON.stringify([frame.accountScope, frame.accountComparable, quota.source, quota.observedAt]) : null;
-    if (key && key === lastObservation) return;
-    await appendFile(output, JSON.stringify(frame) + '\n', { mode: 0o600 });
-    lastObservation = key;
-  }
-
   function render(frame) {
     if (!stream) console.log(JSON.stringify(frame, null, watch || options.json ? undefined : 2));
   }
 
   async function fullCycle() {
-    let frame;
+    let frame, observationPoints, pending, saved = false;
     function begin(reading, points, identity = reading.accountScope) {
       if (identity !== account) {
         account = identity;
         live.length = 0;
+        latestByMeter.clear();
         lastSnapshot = null;
       }
-      // A valid quota reading is useful even if local chat analysis fails.
-      live.push(...points);
-      if (live.length > MAX_LIVE_POINTS) live.splice(0, live.length - MAX_LIVE_POINTS);
-      stream?.begin(reading);
+      // A cache may return the same event for hours. Preserve independent
+      // samples at equal percentages, but don't evict history on a reread.
+      for (const point of points) {
+        const key = `${point.source}/${point.pool}/${point.minutes}`;
+        const last = latestByMeter.get(key);
+        if (last && last.time === point.time && last.usedPercent === point.usedPercent
+            && last.resetsAt === point.resetsAt && last.plan === point.plan
+            && last.accountComparable === point.accountComparable && last.scope === point.scope) continue;
+        latestByMeter.set(key, point);
+        live.push(point);
+      }
+      if (live.length > maxLivePoints) live.splice(0, live.length - maxLivePoints);
       frame = reading;
+      observationPoints = points;
+      // Write the desktop meter immediately. A slow history scan, cancellation
+      // or a failed report must not erase it. CLI recordings retain their summary.
+      if (record && options.desktopStream) {
+        pending = record(frame, points).then(() => { saved = true; }, error => { console.error(error.message); });
+      }
+      stream?.begin(reading);
     }
     try {
       await pricingSync.maybeRefresh();
       const sample = await source.collect({ begin, readHistory });
+      await pending;
       const { history, selection: requested } = sample;
       // Share prices for this account and revision only. The UI may keep the snapshot
       // for a session change, so the price cache must never be part of the snapshot.
@@ -128,13 +133,15 @@ export async function runCollector(options, source, services = {}) {
         ...sample.evidence,
       };
       const reading = { ...frame, ...evidence };
-      if (!source.recordFailures && frame.type === 'sample') await record(reading);
+      if (!saved && record) {
+        await record(reading, observationPoints);
+        saved = true;
+      }
       if (index) stream?.publishChats(index, { history, prepared, provider });
       const analytics = analyticsSummary(history, until, provider, quotaPoints, quotaOptions, prepared, {
         desktopLean: Boolean(stream), accountUsage: sample.accountUsage, pricedCache,
       });
       stream?.report('analytics', { analytics, ...evidence });
-      if (source.recordFailures) await record(reading);
       render({ ...reading, ...(index ? { interactionDetails: index } : {}), analytics });
     } catch (error) {
       lastSnapshot = null;
@@ -143,7 +150,8 @@ export async function runCollector(options, source, services = {}) {
       if (stream && frame) stream.report('analysis-error', { reason: 'analysis-unavailable' });
       else if (stream) stream.begin(failure);
       else render(failure);
-      if (source.recordFailures) await record(failure);
+      await pending;
+      if (!saved && record) await record(frame ?? failure, observationPoints);
       console.error(error.message);
       await source.onFailure?.();
     }

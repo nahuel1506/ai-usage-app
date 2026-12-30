@@ -1,5 +1,6 @@
 using System.Text.Json;
 using QuotaLab.Core.Json;
+using QuotaLab.Core.Models;
 
 namespace QuotaLab.Modules.Analytics;
 
@@ -22,6 +23,30 @@ internal static class QuotaHierarchyService
 
     internal static bool IsCurrent(JsonElement window) =>
         window.Get("active").ValueKind == JsonValueKind.True;
+
+    // A 5 h block may sit under a calendar week or an earlier official week.
+    // Only the block's own dates and reset determine whether it is current.
+    internal static IEnumerable<JsonElement> OfficialWindows(JsonElement[] weeks, int minutes) =>
+        minutes == 10080 ? weeks.Where(w => w.Get("hasOfficialWeek").ValueKind == JsonValueKind.True)
+            : weeks.SelectMany(w => w.Rows("blocks5h"));
+
+    internal static JsonElement CurrentWindow(JsonElement[] weeks, QuotaSample sample, string? pool,
+        int minutes, DateTimeOffset now)
+    {
+        var live = sample.Window(minutes, pool);
+        var reset = live.Date("resetsAt");
+        if (live.Number("usedPercent") is null || reset <= now) return default;
+        var key = pool ?? sample.Provider.DefaultPool();
+        var jitter = TimeSpan.FromMinutes(minutes == 10080 ? 15 : 2);
+        var matches = OfficialWindows(weeks, minutes)
+            .Where(w => IsCurrent(w) && w.Text("pool") == key &&
+                w.Count("minutes") == minutes && w.Date("startsAt") <= now && now < w.Date("endsAt") &&
+                (reset is null || w.Date("resetsAt") is { } end && (end - reset.Value).Duration() <= jitter) &&
+                (w.Text("plan") is not { } plan || sample.Quota.Text("plan") is not { } current ||
+                    plan.Equals(current, StringComparison.OrdinalIgnoreCase)))
+            .DistinctBy(w => WindowKey(w, minutes)).Take(2).ToArray();
+        return matches.Length == 1 ? matches[0] : default;
+    }
 
     internal static JsonElement[] WeekProjects(JsonElement week, string? filter) =>
         ProjectRows(week, week.Get("hasOfficialWeek").ValueKind == JsonValueKind.True ? "weeklyProjects" : "directProjects", filter);

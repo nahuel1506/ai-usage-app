@@ -41,7 +41,13 @@
                         <TextBlock x:Name="WeekAmount" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,4,0,0"/>
                     </StackPanel>
                 </UniformGrid>
-                <TextBlock x:Name="Method" Style="{StaticResource Meta}" Margin="0,6,0,0" TextWrapping="Wrap"/>
+                <WrapPanel Margin="0,4,0,0">
+                    <TextBlock x:Name="Method" Style="{StaticResource Meta}" VerticalAlignment="Center" Margin="0,0,14,0" TextWrapping="Wrap"/>
+                    <Button x:Name="CompareConsumption" Content="Comparar consumo" Style="{StaticResource ReadingLink}" MinHeight="26"
+                            Foreground="{DynamicResource AccentPrimary}" ContentTemplate="{StaticResource ActionCaption}"
+                            ui:Ui.HeaderIcon="{StaticResource IconCompareGeo}"
+                            AutomationProperties.HelpText="Compará la cuota con la de prompts anteriores del mismo modelo y esfuerzo."/>
+                </WrapPanel>
             </StackPanel>
             <Border Style="{StaticResource Divider}"/>
             <StackPanel Orientation="Horizontal">

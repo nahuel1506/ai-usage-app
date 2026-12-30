@@ -24,14 +24,21 @@ internal sealed record RankingAmounts(double? FiveHours, double? Weekly, double?
 
     internal static RankingAmounts Unavailable { get; } = new(null, null, null, null, null);
 
-    internal static RankingAmounts Mean(BenchmarkRun[] runs, IReadOnlyDictionary<string, BenchmarkApiCost>? costs)
+    internal static RankingAmounts Mean(BenchmarkRun[] runs, IReadOnlyDictionary<string, BenchmarkApiCost>? costs) =>
+        Aggregate(runs, costs, values => values.Average());
+
+    internal static RankingAmounts Median(BenchmarkRun[] runs, IReadOnlyDictionary<string, BenchmarkApiCost>? costs) =>
+        Aggregate(runs, costs, BenchmarkLeaderboardEngine.Median);
+
+    private static RankingAmounts Aggregate(BenchmarkRun[] runs, IReadOnlyDictionary<string, BenchmarkApiCost>? costs,
+        Func<IEnumerable<double>, double> aggregate)
     {
         var samples = runs.Select(run => From(run, costs)).ToArray();
         if (samples.Length == 1) return samples[0];
         double? Complete(Func<RankingAmounts, double?> metric)
         {
             if (samples.Length == 0 || samples.Any(s => !metric(s).HasValue)) return null;
-            var value = samples.Average(s => metric(s)!.Value);
+            var value = aggregate(samples.Select(s => metric(s)!.Value));
             return double.IsFinite(value) ? value : null;
         }
         var high = Complete(s => s.ApiHigh);

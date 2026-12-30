@@ -36,7 +36,7 @@ internal sealed class GeneralParetoChart : Canvas
         this.formatCost = formatCost;
         this.onSelect = onSelect;
         AutomationProperties.SetName(this, $"Frontera de Pareto según {axisLabel}");
-        Height = this.points.Length == 0 ? 50 : 182;
+        Height = this.points.Length == 0 ? 70 : 196;
         ClipToBounds = true;
         SizeChanged += (_, _) => Draw();
     }
@@ -57,7 +57,7 @@ internal sealed class GeneralParetoChart : Canvas
         marks.Clear();
         if (points.Length == 0)
         {
-            AddText("Sin mediciones comparables en este eje.", ActualWidth / 2, 10);
+            AddText("Sin mediciones comparables en este eje.", ActualWidth / 2, 27);
             return;
         }
         double width = ActualWidth - Left - Right, height = ActualHeight - Top - Bottom;
@@ -66,7 +66,7 @@ internal sealed class GeneralParetoChart : Canvas
         double min = points.Min(p => p.Cost), max = points.Max(p => p.Cost);
         // Keep close prices distinct, with a real zero for free or equal-cost runs.
         double start = min == max || min < max * .8 ? 0 : Math.Max(0, min - (max - min) * 0.1);
-        int ticks = width > 240 ? 2 : 1;
+        int ticks = width >= 500 ? 4 : width >= 330 ? 3 : width >= 206 ? 2 : 1;
         double end = max == 0 ? 1 : max;
         if (start == 0 && max is > .000001 and < 1e12)
         {
@@ -95,9 +95,19 @@ internal sealed class GeneralParetoChart : Canvas
             previous = caption;
         }
         var path = new Polyline { IsHitTestVisible = false, StrokeThickness = 1.7, StrokeLineJoin = PenLineJoin.Round };
-        path.SetResourceReference(Shape.StrokeProperty, "AccentSecondary");
+        path.SetResourceReference(Shape.StrokeProperty, "AccentPrimary");
         foreach (var p in Frontier)
-            path.Points.Add(new Point(X(p.Cost), Y(p.Score)));
+        {
+            // A score becomes attainable only at the cost of the next measured configuration.
+            var next = new Point(X(p.Cost), Y(p.Score));
+            if (path.Points.Count > 0)
+            {
+                var last = path.Points[^1];
+                if (last == next) continue;
+                path.Points.Add(new Point(next.X, last.Y));
+            }
+            path.Points.Add(next);
+        }
         if (path.Points.Count > 1) Children.Add(path);
 
         var occupied = new List<Rect>();
@@ -140,7 +150,11 @@ internal sealed class GeneralParetoChart : Canvas
     private void AddMarker(Point position, (string Id, string Label, double Cost, double Score) point)
     {
         bool efficient = efficientIds.Contains(point.Id);
-        var dot = new Ellipse { Width = 11, Height = 11, StrokeThickness = 1.8 };
+        Shape dot = efficient
+            ? new Rectangle { Width = 10, Height = 10, RadiusX = 1.5, RadiusY = 1.5,
+                RenderTransformOrigin = new Point(.5, .5), RenderTransform = new RotateTransform(45) }
+            : new Ellipse { Width = 10, Height = 10 };
+        dot.SetResourceReference(Shape.FillProperty, efficient ? "AccentPrimary" : "TextMuted");
         var ring = new Border { Child = dot, Padding = new Thickness(2), CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(1.5) };
         string hint = $"{captions[point.Id]} · {point.Score.ToString("0.##", Formatters.Locale)} % · {axisLabel} {formatCost(point.Cost)}"
             + (efficient ? " · Frontera de Pareto" : "");
@@ -152,9 +166,7 @@ internal sealed class GeneralParetoChart : Canvas
         // Update the previous and next marks without rebuilding the axes.
         marks[point.Id] = selected =>
         {
-            dot.SetResourceReference(Shape.StrokeProperty, selected ? "AccentPrimary" : efficient ? "AccentSecondary" : "TextMuted");
-            dot.SetResourceReference(Shape.FillProperty, selected ? "AccentPrimary" : efficient ? "AccentSecondary" : "TextMuted");
-            if (selected) ring.SetResourceReference(Border.BorderBrushProperty, "AccentPrimary");
+            if (selected) ring.SetResourceReference(Border.BorderBrushProperty, efficient ? "AccentPrimary" : "TextPrimary");
             else ring.ClearValue(Border.BorderBrushProperty);
             AutomationProperties.SetName(marker, selected ? hint + " · Selección" : hint);
             SetZIndex(marker, selected ? 2 : 1);
@@ -176,11 +188,7 @@ internal sealed class GeneralParetoChart : Canvas
         {
             var a = path[i - 1];
             var b = path[i];
-            if (a.X >= b.X || a.X > bounds.Right || b.X < bounds.Left) continue;
-            double slope = (b.Y - a.Y) / (b.X - a.X);
-            double yLeft = a.Y + slope * (Math.Max(bounds.Left, a.X) - a.X);
-            double yRight = a.Y + slope * (Math.Min(bounds.Right, b.X) - a.X);
-            if (yLeft >= bounds.Top && yRight <= bounds.Bottom) return true;
+            if (new Rect(a, b).IntersectsWith(bounds)) return true;
         }
         return false;
     }
@@ -199,7 +207,7 @@ internal sealed class GeneralParetoChart : Canvas
         var before = position.X - size.Width - 13;
         var after = position.X + 13;
         var middle = position.Y - size.Height / 2;
-        foreach (var (x, y) in new[] { (center, above), (center, below), (before, middle), (after, middle),
+        foreach (var (x, y) in new[] { (before, middle), (after, middle), (center, above), (center, below),
             (before, above), (after, above), (before, below), (after, below), (center, above - 17) })
         {
             var bounds = new Rect(new Point(x, y), size);

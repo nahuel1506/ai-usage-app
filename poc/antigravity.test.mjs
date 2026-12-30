@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -17,6 +17,26 @@ import { readConversationDb, recentAntigravityHistory } from './providers/antigr
 import { parseAgyModels, parseAgyUsageJson, readAgyUsage } from './providers/antigravity/cli.mjs';
 import { analyticsSummary, interactionSummary, interactionDetail, prepareQuotaReport } from './analytics/report.mjs';
 import { antigravityQuotaPoints, quotaReadingFrame, readAntigravityRecordings } from './shared/quota-recordings.mjs';
+
+test('Antigravity mantiene la cobertura reciente al superar las 256 conversaciones', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'agy-history-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const dir = join(home, 'conversations');
+  await mkdir(dir);
+  const file = join(dir, '0.db');
+  const db = new DatabaseSync(file);
+  try {
+    db.exec('CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB, step_payload BLOB)');
+  } finally { db.close(); }
+  for (let i = 1; i < 260; i++) await copyFile(file, join(dir, i + '.db'));
+  const salt = randomBytes(32);
+  const workspace = { dbCache: new Map() };
+  const first = await recentAntigravityHistory(home, salt, false, workspace);
+  assert.equal(first.coverage.scannedFiles, 260);
+  assert.equal(first.coverage.quotaGapThrough, null);
+  const second = await recentAntigravityHistory(home, salt, false, workspace);
+  assert.equal(second.turns, first.turns);
+});
 
 test('Antigravity revalida varias carpetas del proyecto sin cambios en las bases de datos', async t => {
   const home = await mkdtemp(join(tmpdir(), 'agy-folders-'));
@@ -345,6 +365,67 @@ test('lee SQLite de Antigravity, agrupa turnos por turn_id, deduplica llamadas y
   }
 });
 
+test('la generación vinculada identifica el grupo de cuota sin duplicar pasos ni reutilizar datos de otra llamada', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'ag-generation-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const conv = join(home, 'conversations');
+  await mkdir(conv);
+  const file = join(conv, 'chat.db');
+  const db = new DatabaseSync(file);
+  try {
+    db.exec(`
+      CREATE TABLE trajectory_meta (trajectory_id TEXT PRIMARY KEY, cascade_id TEXT);
+      INSERT INTO trajectory_meta VALUES ('trajectory', 'chat');
+      CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB, step_payload BLOB);
+      CREATE TABLE gen_metadata (idx INTEGER PRIMARY KEY, data BLOB, size INTEGER);
+    `);
+    const step = db.prepare('INSERT INTO steps VALUES (?, ?, 3, ?, NULL)');
+    const gen = db.prepare('INSERT INTO gen_metadata VALUES (?, ?, NULL)');
+    for (const [i, label] of ['Claude Opus 6.1 (High)', 'Gemini 5 Iris (Low)', 'Claude Opus 6.1 (High)',
+      'Gemini 5 Iris (Low)', 'Claude Opus 6.1 (High)', 'Gemini 5 Iris (Low)'].entries()) {
+      const turn = 'turn-' + i;
+      const start = 1795000010 + i * 60;
+      const idx = i * 2 + 1;
+      const code = i === 2 ? 1900 : 1900 + i; // Same code as a valid link, different message.
+      const usage = id => Buffer.concat([fVarint(1, code), fVarint(2, 55), fVarint(3, 21), fBytes(7, id)]);
+      const link = Buffer.concat([
+        fBytes(1, i === 4 ? 'other-trajectory' : 'trajectory'), fVarint(2, idx),
+        ...(i ? [fVarint(3, i)] : []), fBytes(4, 'chat'),
+      ]);
+      step.run(idx - 1, 14, Buffer.concat([fTimestamp(1, start), fBytes(12, turn)]));
+      step.run(idx, 15, Buffer.concat([fTimestamp(1, start + 1), fTimestamp(8, start + 5),
+        fBytes(9, usage('msg-' + i)), fBytes(12, turn), fBytes(20, link)]));
+      const counters = usage(i === 2 ? 'other-message' : 'msg-' + i);
+      const generation = Buffer.concat([
+        fBytes(1, 'texto privado'), fVarint(3, code), fBytes(4, counters),
+        fBytes(17, fBytes(2, counters)), fBytes(21, label),
+      ]);
+      gen.run(i, i === 5 ? Buffer.from([0xff]) : Buffer.concat([
+        fBytes(1, generation), fBytes(4, i === 3 ? 'other-turn' : turn),
+      ]));
+    }
+  } finally { db.close(); }
+
+  const salt = randomBytes(32);
+  const hist = await recentAntigravityHistory(home, salt);
+  const requests = [...hist.requests.values()];
+  assert.deepEqual(requests.map(r => [r.model, r.effort]), [
+    ['Claude Opus 6.1', 'high'], ['Gemini 5 Iris', 'low'], ['MODEL_M900', null],
+    ['MODEL_M903', null], ['MODEL_M904', null], ['MODEL_M905', null],
+  ]);
+  assert.doesNotMatch(JSON.stringify(requests), /texto privado|msg-|turn-/);
+  assert.deepEqual(hist.snapshots, []);
+  const buckets = ['gemini', 'claude_gpt'].map(pool => ({ pool, minutes: 300 }));
+  const live = buckets.flatMap(bucket => [0, 1].map(index => ({
+    ...bucket, time: 1795000005000 + index * 15000, scope: 'same', source: 'agy-cli',
+    usedPercent: 10 + index * (bucket.pool === 'gemini' ? 4 : 2), resetsAt: new Date(1795018000000).toISOString(),
+  })));
+  const [first] = interactionSummary(hist, 0, 1795000030000, live, true, { buckets }).turns;
+  assert.equal(first.observedRequests, 1);
+  assert.equal(first.quota.find(q => q.pool === 'claude_gpt')?.deltaPp, 2);
+  assert.ok(!first.quota.some(q => q.pool === 'gemini' && q.deltaPp > 0));
+});
+
 test('identifica un modelo nuevo por paso aunque el registro llegue después, sin usar texto del usuario', async t => {
   const home = await mkdtemp(join(tmpdir(), 'ag-models-'));
   t.after(() => rm(home, { recursive: true, force: true }));
@@ -503,6 +584,79 @@ test('una herramienta de cuota ausente se distingue de una lectura sin datos', a
   await assert.rejects(readAgyUsage('quotalab-fixture-no-agy-executable'), { reason: 'agy-missing' });
 });
 
+test('las continuaciones de Antigravity siguen la herramienta de origen, sin cobrar el tiempo entre turnos', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'ag-continuations-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  await mkdir(join(home, 'conversations'));
+  const db = new DatabaseSync(join(home, 'conversations', 'chat.db'));
+  const base = 1795000000;
+  try {
+    db.exec(`CREATE TABLE trajectory_meta (trajectory_id TEXT PRIMARY KEY, cascade_id TEXT);
+      INSERT INTO trajectory_meta VALUES ('traj', 'chat');
+      CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB, step_payload BLOB);`);
+    const insert = db.prepare('INSERT INTO steps VALUES (?, ?, 3, ?, NULL)');
+    const step = (idx, type, turn, sec, parent, cascade = 'chat') => {
+      const meta = [fTimestamp(1, base + sec), fTimestamp(8, base + sec + 1), fBytes(12, turn),
+        fBytes(20, Buffer.concat([fBytes(1, 'traj'), fVarint(2, idx), fBytes(4, 'chat')]))];
+      if (parent) meta.push(fVarint(3, 5), fBytes(40, Buffer.concat([fBytes(1, cascade), fVarint(2, parent)])));
+      if (type === 15) meta.push(fBytes(9, Buffer.concat([fVarint(1, 1533), fVarint(2, 100),
+        fVarint(3, 20), fBytes(7, 'msg-' + idx)])));
+      insert.run(idx, type, Buffer.concat(meta));
+    };
+    step(0, 14, 'question', 5);
+    step(1, 15, 'question', 10);
+    step(2, 132, 'question', 12);
+    step(3, 101, 'resume', 610, 2);
+    step(4, 15, 'resume', 620);
+    step(5, 132, 'resume', 625);
+    step(6, 101, 'second', 630, 5);
+    step(7, 15, 'second', 640);
+    step(8, 101, 'unrelated', 800, 2, 'another-chat');
+    step(9, 15, 'unrelated', 802);
+    step(10, 101, 'not-a-tool', 860, 4);
+    step(11, 15, 'not-a-tool', 870);
+  } finally { db.close(); }
+
+  const h = await recentAntigravityHistory(home, randomBytes(32));
+  const buckets = [{ pool: 'gemini', minutes: 300 }];
+  const live = [[1, 10], [14, 12], [500, 40], [600, 40], [645, 43]].map(([s, usedPercent]) => ({
+    ...buckets[0], time: (base + s) * 1000, scope: 'same', source: 'agy-cli', usedPercent,
+    resetsAt: new Date((base + 17000) * 1000).toISOString(),
+  }));
+  const report = prepareQuotaReport(h, (base + 900) * 1000, 'antigravity', live, { buckets });
+  const user = report.groups.filter(g => g.quotaTurn.question);
+  assert.equal(user.length, 1);
+  assert.equal(user[0].requests.length, 3);
+  assert.equal(report.groups.length, 3);
+  const row = report.windows[0].records.find(r => r.question);
+  assert.equal(row.deltaPp, 5, 'dos puntos antes de la pausa y tres al volver, sin los 28 intermedios');
+  assert.equal(row.status, 'partial');
+  assert.equal(report.impacts.get(row.reference)[0].deltaPp, 5);
+});
+
+test('solo la respuesta estructurada de invoke_subagent vincula la cuota al turno que lo lanzó', async t => {
+  const home = await mkdtemp(join(tmpdir(), 'ag-link-'));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const file = join(home, 'parent.db');
+  const child = '11111111-2222-3333-4444-555555555555';
+  const unrelated = '66666666-7777-8888-9999-aaaaaaaaaaaa';
+  const db = new DatabaseSync(file);
+  try {
+    db.exec('CREATE TABLE steps (idx INTEGER PRIMARY KEY, step_type INTEGER, status INTEGER, metadata BLOB, step_payload BLOB)');
+    const insert = db.prepare('INSERT INTO steps VALUES (?, 132, ?, ?, ?)');
+    const metadata = (name, turn) => Buffer.concat([
+      fBytes(4, Buffer.concat([fBytes(2, name), fBytes(3, '{"info":"read_file"}')])), fBytes(12, turn),
+    ]);
+    const invocation = fBytes(9, fBytes(5, Buffer.concat([fBytes(1, child), fBytes(4, unrelated)])));
+    const response = fBytes(140, fBytes(2, Buffer.concat([fBytes(1, unrelated), fBytes(3, invocation)])));
+    insert.run(1, 3, Buffer.concat([fBytes(4, fBytes(2, 'list_files')), fBytes(12, 'other-turn')]), fBytes(140, child));
+    insert.run(2, 5, metadata('invoke_subagent', 'parent-turn'), response);
+    insert.run(3, 3, metadata('invoke_subagent', 'malformed'), fBytes(140, unrelated));
+  } finally { db.close(); }
+  const { subagentLinks } = readConversationDb(file, randomBytes(32));
+  assert.deepEqual([...subagentLinks], [[child, 'parent-turn']]);
+});
+
 test('integra subagentes de Antigravity en el chat y turno padre sin duplicar chats ni marcar cuota compartida', async () => {
   const root = await mkdtemp(join(tmpdir(), 'ag-subagent-test-'));
   const convDir = join(root, 'conversations');
@@ -633,6 +787,21 @@ test('integra subagentes de Antigravity en el chat y turno padre sin duplicar ch
     assert.equal(an.periods['24h'].observedRequests, 3);
     assert.equal(an.periods['24h'].quotaAverages.measured5hTurns, 1);
     assert.equal(an.periods['24h'].quotaAverages.avg5hPerTurnPp, 5);
+
+    // When the launch record is missing, the previous turn can be unrelated.
+    const previous = new DatabaseSync(join(convDir, `${parentId}.db`));
+    try {
+      previous.exec('DELETE FROM steps WHERE idx = 2');
+      const nearby = await recentAntigravityHistory(root, salt);
+      const nearbyRoot = [...nearby.turns.values()].find(turn => turn.composer);
+      assert.ok(nearbyRoot.family);
+      assert.equal([...nearby.turns.values()].find(turn => turn.child).family, nearbyRoot.family);
+      previous.exec('DELETE FROM steps WHERE idx > 0');
+      previous.prepare('UPDATE steps SET metadata = ? WHERE idx = 0')
+        .run(Buffer.concat([fTimestamp(1, 1794900000), fBytes(12, parentTurnId)]));
+      const distant = await recentAntigravityHistory(root, salt);
+      assert.equal([...distant.turns.values()].find(turn => turn.child).family, undefined);
+    } finally { previous.close(); }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

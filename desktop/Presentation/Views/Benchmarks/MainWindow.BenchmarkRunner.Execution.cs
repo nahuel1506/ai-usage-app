@@ -145,11 +145,26 @@ public partial class MainWindow
             QueueSetupError(QueueTooLarge);
             return;
         }
+        // Freeze the project before writing the library queue. Resuming a saved queue
+        // must never run a prompt or folder from a different editing session.
+        LabSpec? project = null;
+        if (BenchmarksUi.IncludesProject)
+        {
+            BenchmarksUi.LabTab.ExecutionPicker.CopyFrom(RunUi.ExecutionPicker);
+            labEditor.UseLibraryChoices(RunUi.LibraryModels.Selection);
+            project = labEditor.PrepareRun();
+            if (project == null) return;
+            if ((Int128)project.AttemptCount * tasksToRun.Length != total)
+            {
+                QueueSetupError("Cambió la selección de modelos. Revisá las variantes antes de iniciar la tanda.");
+                return;
+            }
+        }
         SaveBenchmarkPreferences();
         var skillsBySlot = slotEntries.Select(e => e.Slot.SkillPaths.ToArray()).ToArray();
         var digests = slotEntries.Select(e => e.Slot.SkillPaths.Count == 0 ? null :
             BenchmarkStore.SelectedSkillsDigest(ResolveSlotSkills(e.Slot))).ToArray();
-        var nativeTimeoutSeconds = SelectedNativeTimeoutSeconds();
+        var nativeTimeoutSeconds = Math.Max(0, SelectedNativeTimeoutSeconds());
         var quotaPauseEnabled = RunUi.QuotaPausePanel.Visibility == Visibility.Visible && RunUi.BenchmarkQuotaPauseCheck.IsChecked == true;
         var quotaPauseThreshold = SelectedQuotaPauseThresholdPct();
         var schedule = VersusEngine.BuildSchedule(slots, rounds);
@@ -212,7 +227,8 @@ public partial class MainWindow
             }
         }
 
-        await ExecutePersistedQueueAsync(persistedQueue, customSpec);
+        await ExecutePersistedQueueAsync(persistedQueue, customSpec,
+            project == null ? null : new PendingProject(project, queueItems.Length));
     }
 
     private void RefreshPendingQueueBanner()
@@ -343,7 +359,7 @@ public partial class MainWindow
         }
     }
 
-    private async Task ExecutePersistedQueueAsync(PersistedBenchmarkQueue queue, CustomBenchmarkSpec? customSpec)
+    private async Task ExecutePersistedQueueAsync(PersistedBenchmarkQueue queue, CustomBenchmarkSpec? customSpec, PendingProject? next = null)
     {
         var pendingItems = queue.Items
             .Where(i => string.Equals(i.Status, "pending", StringComparison.OrdinalIgnoreCase))
@@ -358,6 +374,7 @@ public partial class MainWindow
         if (queue.RunsInParallel) hooks = hooks with { ParallelQuota = new ParallelQuotaSession() };
         var persistUpdates = customSpec is null;
         var totalPlanned = pendingItems.Length;
+        LabSpec? project = null;
 
         benchmarkTotalPlanned = totalPlanned;
         benchmarkDoneCount = 0;
@@ -376,6 +393,8 @@ public partial class MainWindow
         var offset = 0;
         liveTrialTrackers = [];
         RunUi.BeginTracking(plan, queue.Rounds, customSpec?.EvalMode == "visual", ToggleSingleTrialPause);
+        if (next != null)
+            RunUi.TrackingCaption.Text += $" · Después, {BenchmarkGuideSummary.RunsLabel(next.Attempts)} en el proyecto";
         SetBenchmarkRunnerState(true);
         RenderLiveProgressStrip();
         RunUi.BenchmarkRunScroll.ScrollToTop();
@@ -496,6 +515,7 @@ public partial class MainWindow
                         if (persistUpdates)
                             BenchmarkQueueStore.MarkItemStatus(queue.QueueId, item.ItemId, result.Passed == true ? "completed" : "failed");
 
+                        next?.Record(result);
                         Interlocked.Increment(ref benchmarkDoneCount);
                         if (result.Passed == true) Interlocked.Increment(ref benchmarkPassedCount);
                         else if (result.Passed == false) Interlocked.Increment(ref benchmarkFailedCount);
@@ -543,8 +563,15 @@ public partial class MainWindow
             RunUi.BenchmarkRunStatus.Text = stopBenchmarkSuite && done < totalPlanned
                 ? $"Prueba detenida. {done} de {totalPlanned} corridas guardadas (cola restante conservada para reanudar)."
                 : $"{done} de {totalPlanned} {(done == 1 ? "corrida guardada" : "corridas guardadas")}.";
-            pendingCompletion = done == totalPlanned;
-            NotifyBenchmarkSuiteFinished(done, totalPlanned, passed, stopBenchmarkSuite && done < totalPlanned);
+            project = next?.AfterLibrary(stopBenchmarkSuite || closing, token);
+            pendingCompletion = done == totalPlanned && next == null;
+            if (project == null)
+            {
+                if (next != null)
+                    RunUi.BenchmarkRunStatus.Text += stopBenchmarkSuite
+                        ? " El proyecto quedó sin iniciar." : " No se inició el proyecto porque faltan entregas de Biblioteca.";
+                NotifyBenchmarkSuiteFinished(done, totalPlanned, passed, stopBenchmarkSuite && (next != null || done < totalPlanned));
+            }
         }
         catch (OperationCanceledException)
         {
@@ -588,12 +615,27 @@ public partial class MainWindow
             RefreshPendingQueueBanner();
             UpdateBenchmarkControls();
             if (MountedBenchmarks?.Library.Community.IsVisible == true) community?.Refresh();
-            else if (activePage == "benchmarks")
+            else if (project == null && activePage == "benchmarks")
             {
                 // No interrumpir al usuario si ya está revisando otra corrida o cambió de página.
                 if (pendingCompletion && BenchmarksUi.BmRunTab.IsSelected) OpenBenchmarkLibrary();
                 else RenderBenchmarks();
             }
+        }
+
+        if (project != null)
+        {
+            var view = BenchmarksUi;
+            view.SetCombined(false);
+            if (view.BmRunTab.IsSelected) view.BmLabTab.IsSelected = true;
+            await labEditor.RunPreparedAsync(project);
+            if (closing) return;
+            // Reuse the same draft when returning from the project review.
+            if (view.BmLabTab.IsSelected) view.BmRunTab.IsSelected = true;
+            view.SetCombined(true);
+            RunUi.ShowPreparation();
+            pendingCompletion = true;
+            if (activePage == "benchmarks") RenderBenchmarks();
         }
     }
 
@@ -623,12 +665,9 @@ public partial class MainWindow
             FlushBenchmarkLogUi();
         }
         RunUi.BenchmarkFinishedButton.Visibility = VisibleWhen(!running && benchmarkDoneCount > 0);
-        RunUi.BenchmarkRoundsInput.IsEnabled = RunUi.BenchmarkCustomPanel.IsEnabled = !running;
-        RunUi.SourceSwitch.IsEnabled = RunUi.BenchmarkQueuePanel.IsEnabled = !running;
-        if (RunUi.BenchmarkTimeoutPreset is not null)
-            RunUi.BenchmarkTimeoutPreset.IsEnabled = !running && !SelectedExecutionTasks().All(t => t.UsesDocker);
-        if (RunUi.BenchmarkTimeoutInput is not null)
-            RunUi.BenchmarkTimeoutInput.IsEnabled = !running && !SelectedExecutionTasks().All(t => t.UsesDocker);
+        RunUi.ExecutionPicker.RoundsInput.IsEnabled = RunUi.BenchmarkCustomPanel.IsEnabled = !running;
+        RunUi.BenchmarkQueuePanel.IsEnabled = !running;
+        RunUi.ExecutionPicker.TimeSlot.IsEnabled = !running;
         AgentNavigation.IsEnabled = !running;
         RunUi.BenchmarkPauseAllButton.IsEnabled = RunUi.BenchmarkStopButton.IsEnabled = RunUi.BenchmarkCancelButton.IsEnabled = running;
         RunUi.BenchmarkPauseAllButton.Visibility = RunUi.BenchmarkStopButton.Visibility = RunUi.BenchmarkCancelButton.Visibility = running ? Visibility.Visible : Visibility.Collapsed;

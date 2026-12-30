@@ -26,17 +26,88 @@ public partial class BenchmarkExecutionPicker : UserControl
             parallel = Mode.SelectedItem == ParallelOption;
             Refresh();
             Changed?.Invoke();
+            Committed?.Invoke();
         };
         Limit.SelectionChanged += (_, _) =>
         {
             if (syncing || Limit.SelectedValue is not int value) return;
             limit = value;
             Changed?.Invoke();
+            Committed?.Invoke();
         };
+        TimePreset.SelectionChanged += (_, _) =>
+        {
+            if (TimePreset.SelectedValue is not string value) return;
+            var custom = value == "custom";
+            CustomTimeout.Visibility = custom ? Visibility.Visible : Visibility.Collapsed;
+            if (!custom)
+            {
+                if (TimeoutBox.Text == value) return;
+                TimeoutBox.Text = value;
+                Committed?.Invoke();
+            }
+            else if (TimePreset.IsKeyboardFocusWithin)
+            {
+                TimeoutBox.Focus();
+                TimeoutBox.SelectAll();
+            }
+        };
+        TimeoutBox.TextChanged += (_, _) => MatchTimeout();
+        TimeoutBox.LostKeyboardFocus += (_, _) => MatchTimeout();
+        MatchTimeout();
+        RoundsDecBtn.Click += (_, _) => StepRounds(-1);
+        RoundsIncBtn.Click += (_, _) => StepRounds(1);
+        RoundsInput.LostFocus += (_, _) => Committed?.Invoke();
+        TimeoutBox.LostFocus += (_, _) => Committed?.Invoke();
+        RoundsInput.TextChanged += (_, _) => Changed?.Invoke();
+        TimeoutBox.TextChanged += (_, _) => Changed?.Invoke();
         Update(0, false, false);
     }
 
     internal event Action? Changed;
+
+    private void MatchTimeout()
+    {
+        // Don't collapse the custom field while a partially typed value matches a preset.
+        if (TimeoutBox.IsKeyboardFocused) return;
+        var item = TimePreset.Items.Cast<ComboBoxItem>().FirstOrDefault(i => Equals(i.Tag, TimeoutBox.Text));
+        TimePreset.SelectedValue = item?.Tag ?? "custom";
+    }
+
+    private void StepRounds(int delta)
+    {
+        BenchmarkRounds.TryParse(RoundsInput.Text, out var current);
+        RoundsInput.Text = BenchmarkRounds.Step(current, delta).ToString();
+        Committed?.Invoke();
+    }
+
+    internal void CopyFrom(BenchmarkExecutionPicker other)
+    {
+        Parallelism = other.Parallelism;
+        RoundsInput.Text = other.RoundsInput.Text;
+        TimeoutBox.Text = other.TimeoutBox.Text;
+    }
+
+    internal event Action? Committed;
+
+    private void FitSchedule(object sender, SizeChangedEventArgs e)
+    {
+        if (!e.WidthChanged) return;
+        var grid = (Grid)sender;
+        var wide = e.NewSize.Width >= 890;
+        var stacked = e.NewSize.Width < 585;
+        grid.ColumnDefinitions[0].Width = wide ? GridLength.Auto : new(1, GridUnitType.Star);
+        grid.ColumnDefinitions[2].Width = wide ? GridLength.Auto : new(0);
+        Grid.SetColumnSpan(RoundsSlot, stacked ? 3 : 1);
+        Grid.SetRow(ExecutionMode, wide ? 0 : 1);
+        Grid.SetColumn(ExecutionMode, wide ? 1 : 0);
+        Grid.SetColumnSpan(ExecutionMode, wide ? 1 : 3);
+        Grid.SetRow(TimeSlot, stacked ? 2 : 0);
+        Grid.SetColumn(TimeSlot, wide ? 2 : stacked ? 0 : 1);
+        Grid.SetColumnSpan(TimeSlot, stacked ? 3 : 1);
+        ExecutionMode.HorizontalAlignment = wide ? HorizontalAlignment.Center : HorizontalAlignment.Left;
+        TimeSlot.HorizontalAlignment = stacked ? HorizontalAlignment.Left : HorizontalAlignment.Right;
+    }
 
     internal static bool SharesQuota(IEnumerable<VersusOption> options) =>
         options.GroupBy(o => o.Provider).Any(group => group.Skip(1).Any() &&
@@ -86,15 +157,13 @@ public partial class BenchmarkExecutionPicker : UserControl
                 Limit.SelectedValue = limit >= runs ? 0 : limit;
             }
             var warning = concurrent && shared;
-            Note.Visibility = runs == 0 ? Visibility.Collapsed : Visibility.Visible;
+            Note.Visibility = concurrent ? Visibility.Visible : Visibility.Collapsed;
             Note.SetResourceReference(Border.BackgroundProperty, warning ? "BgWarningTint" : "BgCanvas");
             NoticeIcon.SetResourceReference(Path.DataProperty, warning ? "SharedQuotaIcon" : "IconInfoGeo");
             NoticeIcon.SetResourceReference(Shape.StrokeProperty, warning ? "AccentAmber" : "AccentPrimary");
             Notice.Text = warning
                 ? "Cuota compartida. Si se superponen ejecuciones del mismo grupo, se mide el consumo conjunto. En los resultados podés estimar el reparto si hay precios API y lecturas comparables."
-                : runs == 1 ? "Agregá otro modelo o nivel de esfuerzo para ejecutar en paralelo."
-                : concurrent ? "La cuota se mide por separado si hay lecturas válidas y no hay otra actividad."
-                : "Cada ejecución empieza cuando termina la anterior.";
+                : "La cuota se mide por separado si hay lecturas válidas y no hay otra actividad.";
         }
         finally { syncing = false; }
     }

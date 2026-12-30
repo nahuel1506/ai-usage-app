@@ -1,0 +1,56 @@
+<UserControl x:Class="QuotaLab.Presentation.Views.Benchmarks.ModelEvolutionView" x:ClassModifier="internal"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="clr-namespace:QuotaLab.Presentation.Shared" Foreground="{DynamicResource TextPrimary}">
+    <StackPanel>
+        <TextBlock x:Name="Empty" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,0,0,8"/>
+        <StackPanel x:Name="Body">
+            <Grid Margin="0,0,0,13">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <ComboBox x:Name="Families" TextSearch.TextPath="Name" BorderBrush="{DynamicResource BorderSubtle}"
+                          FontSize="16" AutomationProperties.Name="Familia del modelo" Margin="0,0,16,0">
+                    <ComboBox.ItemTemplate>
+                        <DataTemplate>
+                            <ui:ModelMetadata Model="{Binding Name}" IsEmphasized="True"/>
+                        </DataTemplate>
+                    </ComboBox.ItemTemplate>
+                </ComboBox>
+                <StackPanel Grid.Column="1" Orientation="Horizontal">
+                    <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconEffortGeo}"
+                          Stroke="{DynamicResource AccentPurple}" Margin="0,0,8,0"/>
+                    <ComboBox x:Name="Levels" DisplayMemberPath="Name" MinWidth="130" SelectedValuePath="Id"
+                              AutomationProperties.Name="Esfuerzo" BorderBrush="{DynamicResource BorderSubtle}"/>
+                </StackPanel>
+            </Grid>
+            <DockPanel Margin="0,0,0,13">
+                <Border Style="{StaticResource SegmentedGroupBorder}" DockPanel.Dock="Left" Margin="0,0,10,0">
+                    <WrapPanel x:Name="Metrics">
+                        <Button x:Name="Accuracy" Tag="score" Content="Aciertos" Style="{StaticResource SegmentButton}"/>
+                        <Button x:Name="Short" Tag="5h" Content="5 h" Style="{StaticResource SegmentButton}"/>
+                        <Button Tag="week" Content="Semanal" Style="{StaticResource SegmentButton}"/>
+                        <Button Tag="time" Content="Duración" Style="{StaticResource SegmentButton}"/>
+                        <Button Tag="api" Content="Equiv. API" Style="{StaticResource SegmentButton}"/>
+                    </WrapPanel>
+                </Border>
+                <TextBlock x:Name="Scope" Style="{StaticResource Meta}" TextWrapping="Wrap" VerticalAlignment="Center"
+                           TextAlignment="Right"/>
+            </DockPanel>
+            <Border CornerRadius="8" Background="{DynamicResource BgCanvas}" Padding="5,7,5,9">
+                <ScrollViewer x:Name="PlotScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled">
+                    <Grid x:Name="Chart">
+                        <Canvas x:Name="Lines" IsHitTestVisible="False"/>
+                        <UniformGrid x:Name="Points" Rows="1"/>
+                    </Grid>
+                </ScrollViewer>
+            </Border>
+            <StackPanel x:Name="Results" Margin="0,11,0,12" AutomationProperties.LiveSetting="Polite"/>
+            <DockPanel>
+                <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconInfoGeo}" Margin="0,1,7,0" VerticalAlignment="Top"/>
+                <TextBlock x:Name="Note" TextWrapping="Wrap" Style="{StaticResource Meta}"/>
+            </DockPanel>
+        </StackPanel>
+    </StackPanel>
+</UserControl>

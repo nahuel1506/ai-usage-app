@@ -2,7 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:local="clr-namespace:QuotaLab.Presentation.Shared"
-             Margin="6,0,6,12" AutomationProperties.Name="{Binding Label}">
+             Margin="6,0,6,8" AutomationProperties.Name="{Binding Label}">
     <UserControl.Resources>
         <Style x:Key="DownArrow" TargetType="Path" BasedOn="{StaticResource NavigationChevron}">
             <Setter Property="Margin" Value="9,0,3,0"/>
@@ -10,14 +10,13 @@
             <Setter Property="RenderTransform"><Setter.Value><RotateTransform Angle="90"/></Setter.Value></Setter>
         </Style>
     </UserControl.Resources>
-    <Border BorderThickness="1" CornerRadius="14" BorderBrush="{DynamicResource BorderTint}"
-            Background="{DynamicResource BgSurface}" Padding="16,15,16,15">
+    <Border BorderThickness="1" CornerRadius="11" BorderBrush="{DynamicResource BorderTint}"
+            Background="{DynamicResource BgSurface}" Padding="12,8">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
                 <RowDefinition Height="Auto"/>
-                <RowDefinition/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <DockPanel>
@@ -26,21 +25,7 @@
                         ToolTip="{Binding RemoveName}">
                     <Path Style="{StaticResource MetadataGlyph}" Data="M4,4 L12,12 M4,12 L12,4"/>
                 </Button>
-                <Button x:Name="ModelButton" HorizontalAlignment="Left" Style="{StaticResource ReadingLink}"
-                        AutomationProperties.Name="{Binding ModelName}" ToolTip="{Binding ModelName}" MinHeight="28">
-                    <DockPanel>
-                        <Image Width="23" Height="23" local:Ui.BrandMarkKey="{Binding IconKey}"
-                               RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,10,0"/>
-                        <Path DockPanel.Dock="Right" Style="{StaticResource DownArrow}"/>
-                        <TextBlock Text="{Binding Label}" VerticalAlignment="Center" FontSize="17.5"
-                                   TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
-                    </DockPanel>
-                </Button>
-            </DockPanel>
-            <DockPanel Grid.Row="1" Margin="33,1,0,0">
-                <TextBlock Text="{Binding Provider}" Style="{StaticResource Meta}" FontSize="12.5"
-                           Margin="0,0,8,0" VerticalAlignment="Center"/>
-                <Button x:Name="PickSkillsButton" Style="{StaticResource ReadingLink}" HorizontalAlignment="Right"
+                <Button x:Name="PickSkillsButton" DockPanel.Dock="Right" MaxWidth="116" Margin="4,0,0,0" FontSize="12" Style="{StaticResource ReadingLink}" HorizontalAlignment="Right"
                         AutomationProperties.Name="{Binding SkillsName}" ToolTip="{Binding SkillsHint}" MinHeight="24">
                     <DockPanel>
                         <Path Style="{StaticResource MetadataGlyph}" Stroke="{DynamicResource AccentPurple}"
@@ -49,75 +34,79 @@
                         <TextBlock Text="{Binding SkillsCaption}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                     </DockPanel>
                 </Button>
+                <Button x:Name="ModelButton" HorizontalAlignment="Left" Style="{StaticResource ReadingLink}"
+                        AutomationProperties.Name="{Binding ModelName}" ToolTip="{Binding ModelName}" MinHeight="28">
+                    <DockPanel>
+                        <Image Width="19" Height="19" local:Ui.BrandMarkKey="{Binding IconKey}"
+                               RenderOptions.BitmapScalingMode="HighQuality" Margin="0,0,8,0"/>
+                        <Path DockPanel.Dock="Right" Style="{StaticResource DownArrow}"/>
+                        <TextBlock Text="{Binding Label}" VerticalAlignment="Center" FontSize="15.5"
+                                   TextTrimming="CharacterEllipsis" FontWeight="SemiBold"/>
+                    </DockPanel>
+                </Button>
             </DockPanel>
-            <DockPanel Grid.Row="2" Margin="0,13,0,5">
-                <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconEffortGeo}" Margin="0,0,6,0"/>
-                <TextBlock Text="Esfuerzo" FontSize="13.5" FontWeight="SemiBold" VerticalAlignment="Center"/>
-                <TextBlock Text="{Binding CountLabel}" HorizontalAlignment="Right" VerticalAlignment="Center"
-                           FontSize="13" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap">
-                    <TextBlock.Style>
-                        <Style TargetType="TextBlock">
-                            <Setter Property="Foreground" Value="{DynamicResource AccentPrimary}"/>
-                            <Style.Triggers>
-                                <DataTrigger Binding="{Binding Empty}" Value="True">
-                                    <Setter Property="Foreground" Value="{DynamicResource AccentDanger}"/>
-                                </DataTrigger>
-                            </Style.Triggers>
-                        </Style>
-                    </TextBlock.Style>
-                </TextBlock>
-            </DockPanel>
-            <ItemsControl Grid.Row="3" ItemsSource="{Binding Levels}" VerticalAlignment="Top">
-                <ItemsControl.ItemsPanel>
-                    <ItemsPanelTemplate><WrapPanel SizeChanged="FitLevels"/></ItemsPanelTemplate>
-                </ItemsControl.ItemsPanel>
-                <ItemsControl.ItemTemplate>
-                    <DataTemplate>
-                        <CheckBox Tag="{Binding Option}" IsChecked="{Binding Selected, Mode=OneWay}" IsEnabled="{Binding CanToggle}"
-                                  AutomationProperties.Name="{Binding AccessibleName}"
-                                  ToolTipService.ShowOnDisabled="True" MinHeight="29">
-                            <TextBlock Text="{Binding Label}" VerticalAlignment="Center" TextWrapping="Wrap"
-                                       FontSize="13">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
-                                        <Setter Property="Margin" Value="0,0,4,0"/>
-                                        <Style.Triggers>
-                                            <DataTrigger Binding="{Binding ItemWidth, RelativeSource={RelativeSource AncestorType=WrapPanel}}" Value="NaN">
-                                                <Setter Property="Margin" Value="0,0,17,0"/>
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding Selected}" Value="True">
-                                                <Setter Property="FontWeight" Value="SemiBold"/>
-                                            </DataTrigger>
-                                            <DataTrigger Binding="{Binding Option}" Value="{x:Null}">
-                                                <Setter Property="Foreground" Value="{DynamicResource AccentDanger}"/>
-                                            </DataTrigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
-                        </CheckBox>
-                    </DataTemplate>
-                </ItemsControl.ItemTemplate>
-            </ItemsControl>
-            <Border Grid.Row="4" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource BorderSubtle}"
-                    Margin="0,13,0,0" Padding="0,11,0,0">
-                <DockPanel>
-                    <TextBlock Text="{Binding QuotaCaption}" Style="{StaticResource Meta}" VerticalAlignment="Center" FontSize="11.5"/>
-                    <ItemsControl ItemsSource="{Binding Quota}">
-                        <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Rows="1"/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate>
-                                <DockPanel Margin="9,0,0,0" ToolTip="{Binding Hint}">
-                                    <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMuted}" Text="{Binding Label}"/>
-                                    <TextBlock DockPanel.Dock="Right" FontSize="11.5" FontWeight="SemiBold" Text="{Binding Percent}"/>
-                                    <ProgressBar Value="{Binding Left, Mode=OneWay}" Margin="5,0" Height="5" VerticalAlignment="Center"
-                                                 Foreground="{DynamicResource AccentSecondary}" AutomationProperties.Name="{Binding Hint}"/>
-                                </DockPanel>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </DockPanel>
+            <WrapPanel Grid.Row="1" Margin="27,0,0,9" VerticalAlignment="Top">
+                <TextBlock Text="{Binding Provider}" Style="{StaticResource Meta}" VerticalAlignment="Center" Margin="0,0,9,0"/>
+                <TextBlock Text="{Binding QuotaCaption}" Style="{StaticResource Meta}" VerticalAlignment="Center"/>
+                <ItemsControl ItemsSource="{Binding Quota}">
+                    <ItemsControl.ItemsPanel><ItemsPanelTemplate><WrapPanel/></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <StackPanel Orientation="Horizontal" Margin="0,0,12,0" ToolTip="{Binding Hint}">
+                                <TextBlock Style="{StaticResource Meta}" Text="{Binding Label}"/>
+                                <ProgressBar Value="{Binding Left, Mode=OneWay}" Width="38" Margin="5,0" Height="4" VerticalAlignment="Center"
+                                             Foreground="{DynamicResource AccentSecondary}" AutomationProperties.Name="{Binding Hint}"/>
+                                <TextBlock FontSize="11.5" Foreground="{DynamicResource TextMuted}" Text="{Binding Percent}"/>
+                            </StackPanel>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </WrapPanel>
+            <Border Grid.Row="2" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="0,6,0,0">
+                <ItemsControl AutomationProperties.Name="Esfuerzo" ItemsSource="{Binding Levels}" VerticalAlignment="Top">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><WrapPanel SizeChanged="FitLevels"/></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate>
+                            <CheckBox Tag="{Binding Option}" IsChecked="{Binding Selected, Mode=OneWay}" IsEnabled="{Binding CanToggle}"
+                                      AutomationProperties.Name="{Binding AccessibleName}"
+                                      ToolTipService.ShowOnDisabled="True" MinHeight="26">
+                                <TextBlock Text="{Binding Label}" VerticalAlignment="Center" TextWrapping="Wrap"
+                                           FontSize="12.5">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Setter Property="Margin" Value="0,0,4,0"/>
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding ItemWidth, RelativeSource={RelativeSource AncestorType=WrapPanel}}" Value="NaN">
+                                                    <Setter Property="Margin" Value="0,0,8,0"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Selected}" Value="True">
+                                                    <Setter Property="FontWeight" Value="SemiBold"/>
+                                                </DataTrigger>
+                                                <DataTrigger Binding="{Binding Option}" Value="{x:Null}">
+                                                    <Setter Property="Foreground" Value="{DynamicResource AccentDanger}"/>
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                            </CheckBox>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
             </Border>
+            <TextBlock Grid.Row="3" Text="Elegí al menos un esfuerzo" Foreground="{DynamicResource AccentDanger}" TextWrapping="Wrap"
+                       FontSize="12" AutomationProperties.LiveSetting="Polite">
+                <TextBlock.Style>
+                    <Style TargetType="TextBlock">
+                        <Setter Property="Visibility" Value="Collapsed"/>
+                        <Style.Triggers><DataTrigger Binding="{Binding Empty}" Value="True">
+                            <Setter Property="Visibility" Value="Visible"/>
+                        </DataTrigger></Style.Triggers>
+                    </Style>
+                </TextBlock.Style>
+            </TextBlock>
         </Grid>
     </Border>
 </UserControl>

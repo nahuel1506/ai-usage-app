@@ -57,7 +57,11 @@ internal static partial class HierarchyRenderer
             {
                 var overview = DirectoryTotal(allocation, window, period, accountUsage, feed);
                 var split = SplitArea(overview, table, new GridLength(24, GridUnitType.Star), 755, 0, 28);
-                var comparison = WindowLine(split);
+                var distribution = new StackPanel();
+                distribution.Children.Add(split);
+                distribution.Children.Add(feed.Measurement);
+                distribution.PreviewKeyDown += feed.Measurement.HandleEscape;
+                var comparison = WindowLine(distribution);
                 comparison.BorderThickness = new Thickness(0, feed.Prompts.Length > 0 ? 1 : 0, 0, 0);
                 comparison.Padding = new Thickness(0, 16, 0, 24);
                 directory.Children.Add(comparison);
@@ -174,7 +178,7 @@ internal static partial class HierarchyRenderer
         return label;
     }
 
-    private static Button ActivityLink(FrameworkElement content, string name, Action<Button>? action = null, bool muted = false)
+    private static Button ActivityLink(FrameworkElement? content, string name, Action<Button>? action = null, bool muted = false)
     {
         var button = new Button
         {

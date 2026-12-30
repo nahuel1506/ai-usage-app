@@ -18,6 +18,7 @@ public partial class PromptDetailModalView : UserControl
     {
         InitializeComponent();
         Summary.SkillEvents.SkillRequested += ShowSkill;
+        Summary.CompareConsumption.Click += ShowComparison;
         DetailTabs.SelectionChanged += Shared.Motion.FollowTabSelection;
         DetailTabs.SelectionChanged += (_, e) =>
         {
@@ -48,19 +49,28 @@ public partial class PromptDetailModalView : UserControl
 
     private void ShowSkill(string name)
     {
-        if (!Expanded)
-        {
-            SetExpanded(true);
-            ModeChanged?.Invoke();
-        }
+        ChangeMode(true);
         if (SkillsTab.Visibility != Visibility.Visible) return;
         SkillsTab.IsSelected = true;
         TechnicalSkills.ShowDocument(name);
     }
 
-    private void ToggleMode(object sender, RoutedEventArgs e)
+    private void ShowComparison(object sender, RoutedEventArgs e)
     {
-        SetExpanded(!Expanded);
+        ChangeMode(true);
+        PromptConsumption.Activity.IsExpanded = true;
+        Dispatcher.InvokeAsync(() =>
+        {
+            if (Expanded && PromptConsumption.IsVisible) PromptConsumption.BringIntoView();
+        }, DispatcherPriority.Loaded);
+    }
+
+    private void ToggleMode(object sender, RoutedEventArgs e) => ChangeMode(!Expanded);
+
+    private void ChangeMode(bool expanded)
+    {
+        if (expanded == Expanded) return;
+        SetExpanded(expanded);
         ModeChanged?.Invoke();
     }
 
@@ -126,6 +136,7 @@ public partial class PromptDetailModalView : UserControl
 
     internal void ResetDetail()
     {
+        PromptConsumption.Reset();
         TechnicalSkills.ClearSelection();
         ModalScroll.ScrollToTop();
         messagesExpanded = false;

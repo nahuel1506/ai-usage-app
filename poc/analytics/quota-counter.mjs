@@ -1,30 +1,19 @@
 // Decide whether two readings can be compared. Attribution to a prompt, account
 // coverage and activity overlap belong to interaction-quota, not to counter arithmetic.
-import { activatesFromIdle, createResetReader, CROSS_RESET_MAX_BLIND_MS, RESET_JITTER_MS } from './quota-periods.mjs';
+import { activatesFromIdle, AGY_REPLICA_JITTER_PP, createResetReader, CROSS_RESET_MAX_BLIND_MS, RESET_JITTER_MS } from './quota-periods.mjs';
 
-const AGY_REPLICA_JITTER_PP = 1.0;
 const CROSS_RESET_EXACT_GAP_MS = 95_000;
+const ROLLOUT_ECHO_MS = 45_000;
 
-function idleChange({ right, rightReset, intervalRows, agyEndpoints, parseReset }) {
-  let sawPositive = false;
-  let fluctuated = false;
-  const usedBySource = new Map();
-  for (const row of intervalRows) {
-    const rReset = parseReset(row.resetsAt);
-    if (row.usedPercent === 0) {
-      if (sawPositive) return null;
-      continue;
-    }
-    sawPositive = true;
-    const decreased = row.usedPercent < (usedBySource.get(row.source) ?? -Infinity);
-    fluctuated ||= decreased;
-    if (!Number.isFinite(rReset) || Math.abs(rReset - rightReset) > RESET_JITTER_MS || rReset <= row.time
-        || (decreased && !agyEndpoints)) {
-      return null;
-    }
-    usedBySource.set(row.source, row.usedPercent);
-  }
-  return sawPositive ? { delta: right.usedPercent, activatedFromIdle: true, fluctuated } : null;
+function idleChange(interval) {
+  // Only the initial zeroes have sliding deadlines. Once charged, require
+  // the same evidence as for any other part of the active counter.
+  const first = interval.intervalRows.findIndex(row => row.usedPercent > 0);
+  if (first < 0) return null;
+  const change = withinPeriod({
+    ...interval, reset: interval.rightReset, intervalRows: interval.intervalRows.slice(first), activatedFromIdle: true,
+  });
+  return change && { ...change, activatedFromIdle: true };
 }
 
 function scheduledChange({ left, right, reset, rightReset, intervalRows, agyEndpoints, parseReset }) {
@@ -67,7 +56,7 @@ function scheduledChange({ left, right, reset, rightReset, intervalRows, agyEndp
   };
 }
 
-function withinPeriod({ left, right, reset, rightReset, intervalRows, agyEndpoints, parseReset }) {
+function withinPeriod({ left, right, reset, rightReset, intervalRows, agyEndpoints, parseReset, activatedFromIdle }) {
   const usedBySource = new Map();
   let fluctuated = false;
   if (right.usedPercent < left.usedPercent) {
@@ -84,15 +73,17 @@ function withinPeriod({ left, right, reset, rightReset, intervalRows, agyEndpoin
     const nextReset = parseReset(row.resetsAt);
     const previous = usedBySource.get(row.source);
     const decreased = row.usedPercent < previous?.usedPercent;
-    // Concurrent Codex streams sometimes repeat an older integer value. Only
-    // accept a short, bounded echo confirmed within this very measurement.
+    // Time the regression from the stale reading itself. The previous good
+    // sample may precede a long tool call. Never excuse a server regression.
     const echo = decreased && row.source === 'rollout' && previous.usedPercent - row.usedPercent === 1
-      && intervalRows.slice(index + 1, index + 5).some(next => next.source === 'rollout'
-        && next.time - previous.time <= 45_000 && next.usedPercent === previous.usedPercent);
+      && intervalRows.slice(index + 1, index + 5).some(next =>
+        (next.source === 'rollout' || next.source === 'app-server')
+        && next.time - row.time <= ROLLOUT_ECHO_MS && next.usedPercent === previous.usedPercent);
+    if (activatedFromIdle && row.usedPercent === 0 && !echo) return null;
     fluctuated ||= decreased;
     const differs = !Number.isFinite(reset) || !Number.isFinite(nextReset) ||
       Math.abs(nextReset - reset) > RESET_JITTER_MS || nextReset <= row.time ||
-      (decreased && !agyEndpoints && !echo);
+      (decreased && !echo && (!agyEndpoints || previous.usedPercent - row.usedPercent > AGY_REPLICA_JITTER_PP));
     if (differs) return null;
     if (!echo) usedBySource.set(row.source, row);
   }

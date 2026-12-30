@@ -74,12 +74,10 @@ internal static partial class HierarchyRenderer
         }
 
         var table = new StackPanel();
-        var linked = new Dictionary<int, TextBlock>();
-        feed.Ring.Hovered += active =>
+        var linked = new Dictionary<int, Action<bool>>();
+        feed.Measurement.Changed += active =>
         {
-            foreach (var pair in linked)
-                if (active == pair.Key) pair.Value.SetResourceReference(TextBlock.ForegroundProperty, "AccentPrimary");
-                else pair.Value.ClearValue(TextBlock.ForegroundProperty);
+            foreach (var (index, highlight) in linked) highlight(active == index);
         };
         body.Children.Add(table);
         var bars = feed.Rows.Any(r => r.Bars.Length > 0);
@@ -127,10 +125,12 @@ internal static partial class HierarchyRenderer
             foreach (var item in page)
             {
                 var height = page.Length >= 4 ? 51 : page.Length == 3 ? 62 : 72;
-                var row = WindowLine(DirectoryLine(feed, item, sizes, height, hasWeekly, out var title));
-                row.MouseEnter += (_, _) => feed.Ring.HighlightedIndex = item.Index;
-                row.MouseLeave += (_, _) => feed.Ring.HighlightedIndex = null;
-                linked[item.Index] = title;
+                var row = WindowLine(DirectoryLine(feed, item, sizes, height, hasWeekly, out var highlight));
+                row.MouseEnter += (_, _) => feed.Measurement.Preview(item.Index);
+                row.MouseLeave += (_, _) => feed.Measurement.Preview(null);
+                row.IsKeyboardFocusWithinChanged += (_, _) => feed.Measurement.Preview(row.IsKeyboardFocusWithin ? item.Index : null);
+                linked[item.Index] = highlight;
+                highlight(feed.Measurement.Active == item.Index);
                 table.Children.Add(row);
             }
             if (feed.Rows.Length <= state.Entries.PageSize) return;
@@ -171,19 +171,23 @@ internal static partial class HierarchyRenderer
     }
 
     private static Grid DirectoryLine(ActivityFeed feed, DistributionRow item, DirectoryWidths widths, int height,
-        bool hasWeekly, out TextBlock linkedTitle)
+        bool hasWeekly, out Action<bool> highlight)
     {
         var entry = item.Entry;
         var last = entry.Latest;
         var line = widths.Grid(height);
         var primary = widths.Grid(height, 0, 3);
         var title = new DockPanel { Margin = new Thickness(1, 0, 7, last is not null ? 21 : 0) };
-        title.Children.Add(new Ellipse { Width = 9, Height = 9, Fill = item.Color, Margin = new Thickness(1, 0, 10, 0) });
+        var marker = new Ellipse { Width = 15, Height = 15, Stroke = item.Color, StrokeThickness = 1.3 };
+        var dot = new Grid { Margin = new Thickness(-2, 0, 7, 0) };
+        dot.Children.Add(marker);
+        dot.Children.Add(new Ellipse { Width = 9, Height = 9, Fill = item.Color });
+        title.Children.Add(dot);
         var identity = new Grid();
         identity.ColumnDefinitions.Add(new ColumnDefinition());
         identity.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         identity.HorizontalAlignment = HorizontalAlignment.Left;
-        linkedTitle = LinkText(entry.Title, bold: true, size: 14.5);
+        var linkedTitle = LinkText(entry.Title, bold: true, size: 14.5);
         SetCell(identity, linkedTitle, 0);
         var count = feed.Chats ? CountLabel(entry.Prompts, "prompt") : CountLabel(entry.Chats, "chat");
         var suffix = AccountText("  ·  " + count, muted: true);
@@ -196,6 +200,14 @@ internal static partial class HierarchyRenderer
         var price = Money(entry.Usage.Cost) + (entry.Usage.PartialCost ? "*" : "");
         if (widths.Price > 0) SetCell(primary, AccountText(price.TrimStart('$')), 2, true);
         var total = QuotaLabel(entry.Measured, entry.Estimated, TotalCaption(entry));
+        var original = total.Foreground;
+        highlight = selected =>
+        {
+            marker.Opacity = selected ? 1 : 0;
+            total.Foreground = selected ? item.Color : original;
+            if (selected) linkedTitle.Foreground = item.Color;
+            else linkedTitle.ClearValue(TextBlock.ForegroundProperty);
+        };
         total.Margin = new Thickness(0, 0, 2, 0);
         SetCell(primary, total, 3, true);
         var entity = feed.Chats ? "chat" : "proyecto";
@@ -274,7 +286,7 @@ internal static partial class HierarchyRenderer
         return string.Join(Environment.NewLine, lines);
     }
 
-    private static FrameworkElement QuotaLabel(double? measured, double estimated, string missing = "—")
+    private static TextBlock QuotaLabel(double? measured, double estimated, string missing = "—")
     {
         if (!measured.HasValue && estimated <= 0) return AccountText(missing, muted: true);
         var text = AccountText(ActivityPeriod.FormatTotal(measured, estimated), bold: true);

@@ -21,12 +21,12 @@ internal static class BenchmarkGuideChecks
         view.BenchmarkQueuePanel.SetCatalog([task], [task.Id], null);
         view.UpdateGuide(BenchmarkGuideSummary.Create([task], [(option, BenchmarkSkillMode.Without)], 1));
         Layout(view, 940);
-        if (!Shown(view, view.BenchmarkQueuePanel) || !Shown(view, view.SourceSwitch) ||
-            !Shown(view, view.Configurations) || !Shown(view, view.BenchmarkRoundsInput) || !Shown(view, view.BenchmarkTimeoutPreset) ||
+        if (!Shown(view, view.BenchmarkQueuePanel) || view.FindName("SourceSwitch") != null ||
+            !Shown(view, view.Configurations) || !Shown(view, view.ExecutionPicker.RoundsInput) || !Shown(view, view.ExecutionPicker.TimePreset) ||
             !Shown(view, view.BenchmarkRunButton) || !Equals(view.BenchmarkRunButton.Content, "Iniciar 1 ejecución") ||
-            !view.LibraryPanel.IsAncestorOf(view.BenchmarkRoundsInput) || !view.LibraryPanel.IsAncestorOf(view.BenchmarkTimeoutPreset) ||
+            !view.LibraryPanel.IsAncestorOf(view.ExecutionPicker.RoundsInput) || !view.LibraryPanel.IsAncestorOf(view.ExecutionPicker.TimePreset) ||
             view.FindName("SettingsToggle") != null || view.BenchmarkSelectionSummary.Text != "1 modelo × 1 prueba")
-            throw new InvalidOperationException("La preparación debe mostrar juntos modelos, origen, pruebas y resumen del lote.");
+            throw new InvalidOperationException("La preparación debe mostrar juntos modelos, pruebas y resumen del lote, sin otra navegación.");
         if (view.AdvancedConfigurations.TranslatePoint(new(), view.Configurations).Y - view.Configurations.ActualHeight > 24)
             throw new InvalidOperationException("Las variantes avanzadas deben estar junto a los modelos.");
         var launches = 0;
@@ -141,21 +141,21 @@ internal static class BenchmarkGuideChecks
         }
         if (!library.SelectTasks(previous) || picker.Restriction.Visibility == Visibility.Visible)
             throw new Exception("Cambiar de tarea debe actualizar el aviso de recursos del paralelo.");
-        editor.BenchmarkRoundsInput.Text = "3";
+        editor.ExecutionPicker.RoundsInput.Text = "3";
         if (editor.BenchmarkRunButton.Content as string != "Iniciar 12 ejecuciones" || editor.BenchmarkSelectionSummary.Text != "2 esfuerzos × 1 prueba × con y sin skills × 3 rondas")
             throw new Exception("El resumen debe seguir la edición de las rondas con y sin skills.");
-        var rounds = editor.BenchmarkRoundsInput;
+        var rounds = editor.ExecutionPicker.RoundsInput;
         rounds.Text = "20";
-        Click(editor, "BenchmarkRoundsIncBtn");
+        Click(editor, "RoundsIncBtn");
         if (rounds.Text != "21" || !editor.BenchmarkRunButton.IsEnabled || !Equals(editor.BenchmarkRunButton.Content, "Iniciar 84 ejecuciones"))
             throw new Exception("Sumar una ronda a veinte debe preparar 21 rondas con y sin skills.");
         rounds.Text = "123";
         rounds.RaiseEvent(new RoutedEventArgs(UIElement.LostFocusEvent));
-        Click(editor, "BenchmarkRoundsDecBtn");
+        Click(editor, "RoundsDecBtn");
         if (rounds.MaxLength is > 0 and < 10 || rounds.Text != "122" || !editor.BenchmarkSelectionSummary.Text.EndsWith("122 rondas"))
             throw new Exception("El campo y los botones de rondas deben admitir cantidades de tres o más cifras.");
         rounds.Text = "2147483647";
-        Click(editor, "BenchmarkRoundsIncBtn");
+        Click(editor, "RoundsIncBtn");
         Layout(editor, 1040);
         if (rounds.ExtentWidth > rounds.ViewportWidth + 1)
             throw new Exception("La cantidad de rondas debe verse completa antes de iniciar una tanda.");
@@ -172,10 +172,10 @@ internal static class BenchmarkGuideChecks
             if (editor.BenchmarkRunButton.IsEnabled || editor.BenchmarkSelectionSummary.Text.Contains("×"))
                 throw new Exception("Un valor de rondas inválido no debe iniciar otra cantidad de ejecuciones.");
         }
-        editor.BenchmarkRoundsInput.Clear();
+        editor.ExecutionPicker.RoundsInput.Clear();
         if (editor.BenchmarkRunButton.IsEnabled || editor.BenchmarkSelectionSummary.Text.Contains("×"))
             throw new Exception("Un número de rondas inválido no debe dejar un cálculo anterior listo para iniciar.");
-        editor.BenchmarkRoundsInput.Text = "2";
+        editor.ExecutionPicker.RoundsInput.Text = "2";
         if (editor.BenchmarkRunButton.Content as string != "Iniciar 8 ejecuciones" || !editor.BenchmarkRunButton.IsEnabled)
             throw new Exception("Corregir las rondas debe actualizar la cantidad real de corridas.");
         Toggle(Level("low-id"));
@@ -284,6 +284,9 @@ internal static class BenchmarkGuideChecks
         if (view.BenchmarkRunButton.Content as string != "Iniciar 18 ejecuciones" || view.BenchmarkSelectionSummary.Text != "3 configuraciones × 2 pruebas × 3 rondas" ||
             view.BenchmarkSelectionSummary.Visibility != Visibility.Visible)
             throw new InvalidOperationException("El formulario debe resumir todas las tareas, condiciones A/B y ajustes del lote.");
+        var mixed = BenchmarkGuideSummary.Create([task, task], [(low, BenchmarkSkillMode.Compare), (medium, BenchmarkSkillMode.Without)], 3, includeProject: true);
+        if (mixed.Total != 27 || !mixed.Formula.Contains("2 pruebas + 1 proyecto"))
+            throw new InvalidOperationException("La ficha debe contar cada variante de skills una vez por prueba, proyecto y ronda.");
         var large = BenchmarkGuideSummary.Create([task, task], [(low, BenchmarkSkillMode.Compare), (medium, BenchmarkSkillMode.Without)], int.MaxValue);
         if (large.Total != 12_884_901_882L)
             throw new InvalidOperationException("El total de rondas, pruebas y variantes debe calcularse sin desbordar.");
@@ -335,7 +338,7 @@ internal static class BenchmarkGuideChecks
     }
 
     private static void Click(BenchmarkRunTabView view, string name) =>
-        ((Button)view.FindName(name)).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        ((Button)(view.FindName(name) ?? view.ExecutionPicker.FindName(name))).RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
 
     private static bool Shown(BenchmarkRunTabView view, FrameworkElement element)
     {

@@ -59,7 +59,7 @@ internal static class ProjectWorkflowChecks
         Program.Layout(layer, 1024, 790);
         if (view.Models.CandidatesPanel.Items.Count != 2 || view.SummaryCount.Text != "2 modelos · 3 copias aisladas" ||
             view.StartButton.Content as string != "Iniciar 3 ejecuciones" || view.SourceBox.Text != source ||
-            view.BasePicker.SelectedIndex != 1 || view.TimeoutBox.Text != "0")
+            view.BasePicker.SelectedIndex != 1 || view.ExecutionPicker.TimeoutBox.Text != "0")
             throw new Exception("Dos niveles del mismo modelo y otro modelo deben producir tres copias sin límite.");
         Click(view.PreviewMessageButton);
         var message = Dialog<TextBox>("FullMessage").Text;
@@ -91,7 +91,7 @@ internal static class ProjectWorkflowChecks
         editor.ImportProject(saved with { Mode = "session", Tests = "npm test", Setup = "no copiar", HiddenDir = "privado" });
         if (view.LegacyNotice.Visibility != Visibility.Visible)
             throw new Exception("Falta el aviso para una prueba con comandos anteriores.");
-        view.TimePreset.SelectedValue = "120";
+        view.ExecutionPicker.TimePreset.SelectedValue = "120";
         editor.ChangeProject(other);
         try
         {
@@ -102,11 +102,11 @@ internal static class ProjectWorkflowChecks
         service.SaveTemplate(saved with { Name = "Otro título", Source = Path.Combine(source, ".") }, originalName: saved.Name);
         if (new LabService(null!).Templates().Single().Name != "Otro título")
             throw new Exception("Cambiar el título generó un duplicado.");
-        if (view.LegacyNotice.Visibility == Visibility.Visible || view.TimeoutBox.Text != "120" ||
+        if (view.LegacyNotice.Visibility == Visibility.Visible || view.ExecutionPicker.TimeoutBox.Text != "120" ||
             view.Prompt.Text != saved.Prompt || editor.ExecutionCount != 3 || view.RulesPanel.ApplyTo(new()).ProjectRules is not ["Usá la nueva API."])
             throw new Exception("Cambiar de carpeta debe conservar modelos y consigna sin arrastrar comandos ni reglas.");
         editor.ImportProject(saved);
-        if (view.TimeoutBox.Text != "0" || view.RulesPanel.ApplyTo(new()).ProjectRules is not ["Mantené la API."] ||
+        if (view.ExecutionPicker.TimeoutBox.Text != "0" || view.RulesPanel.ApplyTo(new()).ProjectRules is not ["Mantené la API."] ||
             view.ProjectNameLabel.Text != "Rentora")
             throw new Exception("No se recuperaron las reglas de la prueba original.");
         if (Directory.EnumerateFileSystemEntries(source).Any() || Directory.EnumerateFileSystemEntries(other).Any())

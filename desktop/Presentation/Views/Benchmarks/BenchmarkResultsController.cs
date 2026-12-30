@@ -24,6 +24,7 @@ internal sealed partial class BenchmarkResultsController
     private bool compact, updatingPicker;
     private bool General => scope.Length == 0;
     private bool Projects => scope == LibraryHistory.Projects;
+    internal string? SelectedTask => General || Projects ? null : scope;
     private bool Quality => BenchmarkRun.IsOptimizationTask(scope);
     private bool FiveHours => board.Ranked.Any(r => r.Runs.Any(run => run.Attempt.Short.Status != "unavailable"));
 
@@ -41,7 +42,16 @@ internal sealed partial class BenchmarkResultsController
         this.view = view;
         view.DismissButton.Click += Dismiss;
         view.ViewBatchButton.Click += ViewBatch;
-        view.ParetoButton.Click += ShowPareto;
+        view.Comparison.PointSelected += row => Filter(row);
+        view.Comparison.ScopeChanged += () =>
+        {
+            rankPages.Reset();
+            if (selected is { Rank: > 0 } && !view.Comparison.Rows.Contains(selected)) Filter(null);
+            else RenderRanking();
+        };
+        view.Comparison.HistoryRequested += row => Filter(row, scrollToHistory: true);
+        view.Comparison.CompareRequested += ShowComparison;
+        view.EvolutionButton.Click += ShowEvolution;
         view.MethodButton.Click += Explain;
         view.ScopePicker.SelectionChanged += ChangeScope;
         view.TaskButton.Click += ChooseTask;
@@ -69,6 +79,8 @@ internal sealed partial class BenchmarkResultsController
             if (completed.Any(r => !History.Eligible(History.Resolve(r)))) ClearCompletion();
             if (rankingChanged) CloseDialog();
             board = History.Rank(scope);
+            if (pricesChanged && dialog != null && dialogLayer?.CurrentContent == dialog)
+                refreshDialogPrices?.Invoke();
             var all = board.Ranked.Concat(board.Pending).ToArray();
             descriptions = Descriptions(all);
             ranked = new(board.Ranked.SelectMany(r => r.Runs), ReferenceEqualityComparer.Instance);
@@ -77,6 +89,15 @@ internal sealed partial class BenchmarkResultsController
             {
                 selected = all.FirstOrDefault(r => r.Id == selected.Id);
                 if (selected == null) historyPages.Reset();
+            }
+            if (!Projects)
+            {
+                view.Comparison.Show(board.Ranked, descriptions, selected, Quality, FiveHours);
+                if (selected is { Rank: > 0 } && !view.Comparison.Rows.Contains(selected))
+                {
+                    selected = null;
+                    historyPages.Reset();
+                }
             }
         }
         entries = History.For(scope, selected);
@@ -127,8 +148,8 @@ internal sealed partial class BenchmarkResultsController
         view.Title.Text = Projects ? "Resultados" : "Ranking";
         view.MethodButton.Visibility = view.Summary.Visibility = Visible(!Projects);
         view.ProjectButton.Visibility = Visible(Projects);
-        view.ParetoButton.Visibility = Visible(board.Ranked.Length > 1);
-        view.ParetoButton.Content = Quality ? "Costo y calidad" : "Costo y aciertos";
+        view.EvolutionButton.Visibility = view.EffortsButton.Visibility = view.SkillTrialButton.Visibility = Visible(!Projects);
+        view.Comparison.Visibility = Visible(!Projects);
         var count = board.Ranked.FirstOrDefault()?.Runs[0].Evaluation?.Total;
         view.Summary.Text = General ? "SQL, B+Tree y Reservas · Promedios por prueba"
             : "Última corrida válida por configuración" + (count is > 0 ? $" · {CountLabel(count.Value, "caso")}" : "");
@@ -144,15 +165,35 @@ internal sealed partial class BenchmarkResultsController
     private void RenderRanking()
     {
         view.RankingRows.Children.Clear();
+        view.RankingRows.RowDefinitions.Clear();
         view.PendingRows.Children.Clear();
-        var rows = Page(view.RankingPages, rankPages, board.Ranked, "resultados", RenderRanking);
+        var rankedRows = Projects ? board.Ranked : view.Comparison.Rows;
+        var rows = Page(view.RankingPages, rankPages, rankedRows, "resultados", RenderRanking);
         if (rows.Length > 0)
         {
+            bool compare = board.Ranked.Length > 1;
             var table = new RankingTable(compact, !General, Quality, FiveHours);
+            view.RankingRows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             view.RankingRows.Children.Add(table.Header());
             foreach (var row in rows)
-                view.RankingRows.Children.Add(table.Entry(row, descriptions[row.Id], selected == row,
-                    () => Filter(selected == row ? null : row)));
+            {
+                var index = view.RankingRows.RowDefinitions.Count;
+                view.RankingRows.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+                var entry = table.Entry(row, descriptions[row.Id], selected == row, () => Filter(selected == row ? null : row));
+                if (view.Comparison.FocusedRow == row)
+                {
+                    entry.SetResourceReference(Control.BackgroundProperty, "BgSelected");
+                    entry.SetResourceReference(Control.BorderBrushProperty, "AccentPrimary");
+                    entry.BorderThickness = new Thickness(2, 0, 0, 0);
+                }
+                Grid.SetRow(entry, index);
+                view.RankingRows.Children.Add(entry);
+                if (!compare) continue;
+                var action = RankingTable.CompareAction(row, ShowComparison);
+                Grid.SetRow(action, index);
+                Grid.SetColumn(action, 1);
+                view.RankingRows.Children.Add(action);
+            }
         }
         if (board.Pending.Length > 0)
         {
@@ -161,16 +202,20 @@ internal sealed partial class BenchmarkResultsController
         }
     }
 
-    private void Filter(Row? row)
+    private void Filter(Row? row, bool scrollToHistory = false)
     {
         CloseDialog();
         selected = row;
-        if (row is { Rank: > 0 }) rankPages.Page = Array.IndexOf(board.Ranked, row) / rankPages.PageSize;
+        if (row is { Rank: > 0 })
+        {
+            view.Comparison.Select(row);
+            rankPages.Page = Array.IndexOf(view.Comparison.Rows, row) / rankPages.PageSize;
+        }
         historyPages.Reset();
         entries = History.For(scope, selected);
         RenderRanking();
         RenderHistory();
-        if (row != null && view.ContentScroll.ScrollableHeight > 0 && view.HistoryList.Children.Count > 0)
+        if (scrollToHistory && view.ContentScroll.ScrollableHeight > 0 && view.HistoryList.Children.Count > 0)
             ((FrameworkElement)view.HistoryList.Children[0]).BringIntoView();
     }
 

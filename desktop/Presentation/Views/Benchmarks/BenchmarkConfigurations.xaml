@@ -6,9 +6,9 @@
              Foreground="{DynamicResource TextPrimary}" SizeChanged="FitActions"
              AutomationProperties.Name="Modelos a comparar">
     <StackPanel>
-        <Grid Margin="0,21,0,0">
+        <Grid Margin="0,10,0,0">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-            <TextBlock Text="Modelos a comparar" FontSize="23" FontWeight="SemiBold" VerticalAlignment="Center"/>
+            <TextBlock Text="Modelos a comparar" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center"/>
             <WrapPanel x:Name="ModelActions" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
                 <Button x:Name="RefreshButton" Style="{StaticResource TitleIconButton}" AutomationProperties.Name="Actualizar modelos y skills"
                         ToolTip="Actualizar modelos y skills" Margin="0,0,10,0">
@@ -28,8 +28,8 @@
                 <Button x:Name="AddButton" Content="Agregar modelo" Style="{StaticResource BenchmarkLink}" IsEnabled="False" local:Ui.HeaderIcon="M2,8 H14 M8,2 V14"/>
             </WrapPanel>
         </Grid>
-        <TextBlock x:Name="EffortHelp" Foreground="{DynamicResource TextMuted}" FontSize="13" TextWrapping="Wrap" Margin="0,5,0,18"
-                   Text="Cada nivel de esfuerzo que marques genera una ejecución por prueba y ronda."/>
+        <TextBlock x:Name="EffortHelp" Foreground="{DynamicResource TextMuted}" FontSize="12.5" TextWrapping="Wrap" Margin="0,3,0,12"
+                   Text="Cada nivel de esfuerzo se ejecuta por separado."/>
         <TextBlock x:Name="CatalogHint" Style="{StaticResource Meta}" Margin="0,0,0,8" TextWrapping="Wrap"
                    Visibility="Collapsed" AutomationProperties.LiveSetting="Polite"/>
         <ItemsControl x:Name="CandidatesPanel" Margin="-6,0,-6,0">

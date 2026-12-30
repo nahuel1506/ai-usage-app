@@ -37,6 +37,7 @@ internal static class ExperimentChecks
             var attempt = new BenchmarkCandidate(end.AddSeconds(-30), end, "Codex", "Pro", "codex",
                 "gpt-demo", "Alto", 30000, 1, BenchmarkReading.Unavailable, reading, Scope: "Suite");
             var local = new BenchmarkRun("ejemplo", true, attempt, BatchId: "lote", Origin: BenchmarkRun.Suite);
+            CheckMixedBatch(local);
             var second = local with { RunId = "second", Attempt = attempt with { Week = reading with { Status = "shared", Drop = null }, SkillsHash = "1234567890", SkillsLabel = "ejemplo" } };
             var captured = local with { Task = "manual", BatchId = null, Origin = BenchmarkRun.Capture, Attempt = attempt with { Scope = "Chat", Sent = end.AddHours(-5) } };
             var imported = local with { Task = "externa", Origin = BenchmarkRun.Imported };
@@ -139,7 +140,7 @@ internal static class ExperimentChecks
             if (view.Library.Community.Child != shared)
                 throw new InvalidOperationException("El cambio de fuente reconstruyó Comunidad y descartó su estado.");
             Click(view.Library.PersonalButton);
-            Click(view.ModelsButton);
+            Click(view.LibraryButton);
             if (!view.BmRunTab.IsSelected) throw new InvalidOperationException("No se puede volver a preparar una prueba.");
             view.BmDetailTab.IsSelected = true;
             if (!view.BmDetailTab.IsSelected) throw new InvalidOperationException("No se puede volver a la Bitácora.");
@@ -263,7 +264,7 @@ internal static class ExperimentChecks
         lab.Prompt.Text = "Borrador sin guardar";
         Layout();
         if (lab.FindName("SettingsToggle") != null || lab.FindName("Delivery") != null ||
-            !lab.Footer.IsAncestorOf(lab.TimePreset) || !lab.TimePreset.IsVisible || !lab.RulesPanel.IsVisible)
+            !lab.ProjectSchedule.IsAncestorOf(lab.ExecutionPicker.TimePreset) || !lab.ExecutionPicker.TimePreset.IsVisible || !lab.RulesPanel.IsVisible)
             throw new Exception("La consigna, reglas y tiempo deben estar a la vista.");
         lab.PreviewMessageButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Layout();
@@ -272,37 +273,37 @@ internal static class ExperimentChecks
         Layout();
         if (layer.IsOpen || !view.BmLabTab.IsSelected || lab.Prompt.Text != "Borrador sin guardar")
             throw new Exception("Escape en una vista previa cambió el borrador.");
-        lab.TimeoutBox.Text = "95";
-        Escape(lab.TimeoutBox);
+        lab.ExecutionPicker.TimeoutBox.Text = "95";
+        Escape(lab.ExecutionPicker.TimeoutBox);
         if (layer.IsOpen || view.TryDismissEditor() || !view.BmLabTab.IsSelected || lab.Prompt.Text != "Borrador sin guardar")
             throw new Exception("Escape debe mantener la preparación y conservar el borrador.");
-        if (!lab.CriteriaButton.IsVisible || !lab.Blind.IsVisible || lab.TimeoutBox.Text != "95")
+        if (!lab.CriteriaButton.IsVisible || !lab.Blind.IsVisible || lab.ExecutionPicker.TimeoutBox.Text != "95")
             throw new Exception("Los criterios y la votación deben estar a la vista sin perder el tiempo elegido.");
         lab.Blind.IsChecked = true;
         lab.EditorScroll.ScrollToEnd();
         Layout();
-        lab.TimeoutBox.Text = "1";
+        lab.ExecutionPicker.TimeoutBox.Text = "1";
         lab.SaveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Layout();
-        var top = lab.TimeoutBox.TranslatePoint(new(), lab.Footer).Y;
-        if (!lab.TimeoutBox.IsKeyboardFocused || !lab.Message.Text.Contains("7200") || top < 0 ||
-            top + lab.TimeoutBox.ActualHeight > lab.Footer.ActualHeight || layer.IsOpen)
+        var top = lab.ExecutionPicker.TimeoutBox.TranslatePoint(new(), lab.EditorScroll).Y;
+        if (!lab.ExecutionPicker.TimeoutBox.IsKeyboardFocused || !lab.Message.Text.Contains("7200") || top < 0 ||
+            top + lab.ExecutionPicker.TimeoutBox.ActualHeight > lab.EditorScroll.ActualHeight || layer.IsOpen)
             throw new Exception("La validación debe enfocar el tiempo de ejecución y mantenerlo en pantalla.");
         view.BmRunTab.IsSelected = true;
         Layout();
-        view.RunTab.BenchmarkRoundsInput.Text = "3";
+        view.RunTab.ExecutionPicker.RoundsInput.Text = "3";
         view.BmLabTab.IsSelected = true;
         Layout();
-        if (lab.Blind.IsChecked != true || lab.TimeoutBox.Text != "1" || lab.Prompt.Text != "Borrador sin guardar")
+        if (lab.Blind.IsChecked != true || lab.ExecutionPicker.TimeoutBox.Text != "1" || lab.Prompt.Text != "Borrador sin guardar")
             throw new Exception("Cambiar de origen perdió los campos del proyecto.");
         view.BmRunTab.IsSelected = true;
         Layout();
-        Escape(view.RunTab.BenchmarkRoundsInput);
-        if (!view.BmRunTab.IsSelected || view.RunTab.BenchmarkRoundsInput.Text != "3")
+        Escape(view.RunTab.ExecutionPicker.RoundsInput);
+        if (!view.BmRunTab.IsSelected || view.RunTab.ExecutionPicker.RoundsInput.Text != "3")
             throw new Exception("Escape debe conservar las rondas del borrador y la preparación.");
         view.SetRunning(true, false);
         Layout();
-        Escape(view.RunTab.BenchmarkRoundsInput);
+        Escape(view.RunTab.ExecutionPicker.RoundsInput);
         if (!view.BmRunTab.IsSelected || view.TryDismissEditor())
             throw new Exception("Escape no debe cerrar el seguimiento activo.");
         surface.RootVisual = null;
@@ -338,9 +339,9 @@ internal static class ExperimentChecks
         if (library.SelectedTasks() is not [{ NativeTask: "sql-engine-forensics" }])
             throw new InvalidOperationException("Marcar SQL no agregó exactamente una prueba.");
         Click(view.ResultsButton);
-        Click(view.ModelsButton);
+        Click(view.LibraryButton);
         if (!view.BmRunTab.IsSelected || library.Search.Text != "depuracion" || library.SelectedTasks().Length != 1)
-            throw new InvalidOperationException("Volver a Modelos debe conservar la búsqueda y las pruebas elegidas.");
+            throw new InvalidOperationException("Volver a Biblioteca debe conservar la búsqueda y las pruebas elegidas.");
         if (library.CustomButton.Visibility != Visibility.Visible)
             throw new InvalidOperationException("La tarea personalizada debe tener acceso directo.");
         Click(library.CustomButton);
@@ -350,16 +351,16 @@ internal static class ExperimentChecks
         Click(library.CoreButton);
         if (!library.SelectedTasks().Select(t => t.Id).ToHashSet().SetEquals(GeneralRanking.CoreTasks))
             throw new InvalidOperationException("La selección general debe coincidir con las pruebas que respaldan el ranking.");
-        Click(editor.SourceSwitch.ProjectButton);
+        Click(view.ProjectButton);
         if (!view.BmLabTab.IsSelected) throw new InvalidOperationException("Mi proyecto no abrió el editor.");
         Layout();
         view.LabTab.Prompt.Text = "Consigna en edición";
         Click(view.ResultsButton);
         if (!view.BmLibraryTab.IsSelected) throw new InvalidOperationException("Falta Resultados desde el proyecto.");
-        Click(view.ModelsButton);
+        Click(view.ProjectButton);
         if (!view.BmLabTab.IsSelected || view.LabTab.Prompt.Text != "Consigna en edición")
-            throw new InvalidOperationException("Se perdió la consigna del proyecto al volver a Modelos.");
-        Click(view.LabTab.SourceSwitch.LibraryButton);
+            throw new InvalidOperationException("Se perdió la consigna del proyecto al volver desde Resultados.");
+        Click(view.LibraryButton);
         if (!view.BmRunTab.IsSelected || !library.SelectedTasks().Select(t => t.Id).ToHashSet().SetEquals(GeneralRanking.CoreTasks))
             throw new InvalidOperationException("Al cambiar de origen se perdieron las pruebas marcadas.");
     }
@@ -409,7 +410,7 @@ internal static class ExperimentChecks
         var effort = Program.Descendants<CheckBox>(editor.Configurations)
             .SingleOrDefault(level => level.Tag is VersusOption && level.IsChecked == true)?.Tag as VersusOption;
         if (!view.BmRunTab.IsSelected || editor.BenchmarkSetup.Visibility != Visibility.Visible
-            || editor.BenchmarkRunButton.Content as string != "Iniciar 2 ejecuciones" || editor.BenchmarkRoundsInput.Text != "2" || editor.BenchmarkQueuePanel.Search.Text != ""
+            || editor.BenchmarkRunButton.Content as string != "Iniciar 2 ejecuciones" || editor.ExecutionPicker.RoundsInput.Text != "2" || editor.BenchmarkQueuePanel.Search.Text != ""
             || !window.SelectedExecutionTasks().Select(t => t.Id).SequenceEqual([task.Id])
             || effort?.VariantId != "high-id" || editor.TrackingPanel.Visibility != Visibility.Collapsed
             || BenchmarkStore.ReadResultScopes().Local.Length != 1)
@@ -442,7 +443,7 @@ internal static class ExperimentChecks
         if (editor.ExecutionPicker.Parallelism != 4 || editor.ExecutionPicker.Note.Visibility != Visibility.Visible ||
             !editor.ExecutionPicker.Notice.Text.Contains("Cuota compartida"))
             throw new InvalidOperationException("Repetir debe recuperar el paralelo y avisar si las ejecuciones comparten cuota.");
-        if (editor.BenchmarkRoundsInput.Text != "25" || !editor.BenchmarkRunButton.IsEnabled ||
+        if (editor.ExecutionPicker.RoundsInput.Text != "25" || !editor.BenchmarkRunButton.IsEnabled ||
             !Equals(editor.BenchmarkRunButton.Content, "Iniciar 675 ejecuciones") ||
             editor.Configurations.Cards.Count != 27 || !editor.AddVersusContenderBtn.IsEnabled ||
             !Program.Descendants<Button>(editor.VersusPickersGrid).Any(b => AutomationProperties.GetName(b) == "Otra variante de 27" && b.IsEnabled))
@@ -454,18 +455,55 @@ internal static class ExperimentChecks
         var project = (LabEditorController)Field("labEditor").GetValue(window)!;
         var options = VersusEngine.CollectOptions(new Dictionary<ProviderKind, JsonElement>(), [], catalogs);
         project.LoadCatalog = (_, _) => Task.FromResult((options, Array.Empty<SkillOption>(), ""));
-        editor.SourceSwitch.ProjectButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        editor.ExecutionPicker.TimePreset.SelectedValue = "900";
+        view.ResultsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        view.ProjectButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         view.LabTab.Models.RefreshButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         Program.Layout(view.LabTab, 1040, 740);
+        if (view.LabTab.ExecutionPicker.RoundsInput.Text != "25" || view.LabTab.ExecutionPicker.Parallelism != 4 ||
+            view.LabTab.ExecutionPicker.TimeoutBox.Text != "900")
+            throw new InvalidOperationException("Al cambiar de prueba se deben conservar rondas, paralelo y tiempo.");
+        view.LabTab.ExecutionPicker.TimeoutBox.Text = "3600";
+        view.LabTab.ExecutionPicker.Parallelism = 2;
         if (!view.BmLabTab.IsSelected || !project.CurrentChoices().Select(c => c.Option.VariantId).SequenceEqual(models.Select(m => m.Id)))
             throw new InvalidOperationException("Al pasar a Mi proyecto deben aparecer todos los modelos de Biblioteca.");
         Program.Descendants<LabCandidateRow>(view.LabTab.Models).First().RemoveButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-        view.LabTab.SourceSwitch.LibraryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        view.ResultsButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+        view.LibraryButton.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
         ShellChecks.Navigate(window, "BenchmarksNav");
-        if (!view.BmRunTab.IsSelected || !editor.Configurations.Cards.Select(c => c.Label).SequenceEqual(models.Skip(1).Select(m => m.Label)) ||
+        if (!view.BmRunTab.IsSelected || editor.ExecutionPicker.Parallelism != 2 || !Equals(editor.ExecutionPicker.TimePreset.SelectedValue, "3600") ||
+            !editor.Configurations.Cards.Select(c => c.Label).SequenceEqual(models.Skip(1).Select(m => m.Label)) ||
             !Equals(editor.BenchmarkRunButton.Content, "Iniciar 675 ejecuciones"))
             throw new InvalidOperationException("Al volver a Biblioteca deben respetarse los cambios de Mi proyecto y las rondas.");
+        Program.ClickAndLayout(view, editor.IncludeProjectButton);
+        if (!view.IncludesProject || !Equals(editor.BenchmarkRunButton.Content, "Iniciar 1350 ejecuciones") ||
+            project.ExecutionCount != 675 || editor.BenchmarkRunButton.IsEnabled)
+            throw new InvalidOperationException("La tanda debe contar las copias y bloquear el inicio si falta la carpeta.");
+        editor.ExecutionPicker.RoundsInput.Text = "2";
+        if (project.ExecutionCount != 54 || !Equals(editor.BenchmarkRunButton.Content, "Iniciar 108 ejecuciones"))
+            throw new InvalidOperationException("Las rondas deben afectar a las dos partes de la tanda.");
+        Program.ClickAndLayout(view, editor.RemoveProjectButton);
+        if (view.IncludesProject || !editor.BenchmarkRunButton.IsEnabled || !Equals(editor.BenchmarkRunButton.Content, "Iniciar 54 ejecuciones"))
+            throw new InvalidOperationException("Quitar el proyecto no debe bloquear las pruebas de biblioteca.");
     }
+    private static void CheckMixedBatch(BenchmarkRun sample)
+    {
+        var project = new LabSpec { Prompt = "Usar el mismo filtro", Rounds = 3, Parallelism = 2 };
+        var batch = new PendingProject(project, 2);
+        batch.Record(sample);
+        if (batch.AfterLibrary(false, CancellationToken.None) != null)
+            throw new Exception("Mi proyecto comenzó antes de terminar la biblioteca.");
+        batch.Record(sample with { Passed = false });
+        if (batch.AfterLibrary(true, CancellationToken.None) != null ||
+            batch.AfterLibrary(false, new CancellationToken(true)) != null ||
+            batch.AfterLibrary(false, CancellationToken.None) != project)
+            throw new Exception("Solo una tanda terminada, incluso con tests fallidos, permite iniciar el proyecto.");
+        var failed = new PendingProject(project, 1);
+        failed.Record(sample with { Passed = null, RunStatus = "Error de ejecución" });
+        if (failed.AfterLibrary(false, CancellationToken.None) != null)
+            throw new Exception("Un fallo del agente no debe iniciar otra fase.");
+    }
+
     private static void CheckProjectResult(MainWindow window, BenchmarksView view)
     {
         var id = Guid.NewGuid().ToString("N");

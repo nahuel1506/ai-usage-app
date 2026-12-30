@@ -7,32 +7,73 @@
         <Geometry x:Key="SharedQuotaIcon">M7,2 Q8,0.5 9,2 L15,13 Q15.5,14.5 14,14.5 H2 Q0.5,14.5 1,13 Z M8,6 V9 M8,11.5 V11.8</Geometry>
     </UserControl.Resources>
     <StackPanel>
-        <WrapPanel>
-            <ContentControl Content="Ejecución" Style="{StaticResource SectionHeading}" Margin="0,5,16,5"
-                            local:Ui.HeaderIcon="{StaticResource IconSettingsGeo}"/>
-            <WrapPanel VerticalAlignment="Center">
+        <Grid SizeChanged="FitSchedule">
+            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+            <DockPanel x:Name="RoundsSlot" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="0,4">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
+                    <Button x:Name="RoundsDecBtn" Content="−" Width="36" Padding="0" MinHeight="30" FontSize="13"
+                            FontWeight="SemiBold" AutomationProperties.Name="Restar una ronda"/>
+                    <TextBox x:Name="RoundsInput" Text="1" MinWidth="70" MaxWidth="110" HorizontalContentAlignment="Center"
+                             Margin="3,0" AutomationProperties.Name="Rondas por configuración"/>
+                    <Button x:Name="RoundsIncBtn" Content="+" Width="36" Padding="0" MinHeight="30" FontSize="13"
+                            FontWeight="SemiBold" AutomationProperties.Name="Sumar una ronda"/>
+                </StackPanel>
+                <ContentControl Style="{StaticResource SettingCaption}" Content="Rondas" Margin="0,0,0,0" local:Ui.HeaderIcon="{StaticResource IconRefreshGeo}"/>
+            </DockPanel>
+            <WrapPanel x:Name="ExecutionMode" Grid.Column="1" HorizontalAlignment="Center">
+                <ContentControl Content="Ejecución" Style="{StaticResource SettingCaption}" VerticalAlignment="Center" Margin="0,0,10,0"
+                                local:Ui.HeaderIcon="{StaticResource IconPlayGeo}"/>
                 <bm:LabChoiceList x:Name="Mode" Style="{StaticResource InlineChoices}" SelectedIndex="0"
-                                  AutomationProperties.Name="Modo de ejecución" Margin="0,5,10,5">
-                    <ListBoxItem x:Name="SerialOption" AutomationProperties.Name="En serie">
+                                  AutomationProperties.Name="Modo de ejecución" Margin="0,4,0,4">
+                    <ListBoxItem x:Name="SerialOption" AutomationProperties.Name="En serie"
+                                 ToolTip="Cada ejecución empieza cuando termina la anterior.">
                         <DockPanel>
-                            <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconListGeo}" Margin="0,0,6,0"/>
+                            <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconSerialGeo}" Margin="0,0,6,0"/>
                             <TextBlock Text="En serie" VerticalAlignment="Center"/>
                         </DockPanel>
                     </ListBoxItem>
-                    <ListBoxItem x:Name="ParallelOption" AutomationProperties.Name="En paralelo">
+                    <ListBoxItem x:Name="ParallelOption" AutomationProperties.Name="En paralelo"
+                                 ToolTip="Varias ejecuciones de la misma ronda pueden correr a la vez.">
                         <DockPanel>
-                            <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconColumnsGeo}" Margin="0,0,6,0"/>
+                            <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconParallelGeo}" Margin="0,0,6,0"/>
                             <TextBlock Text="En paralelo" VerticalAlignment="Center"/>
                         </DockPanel>
                     </ListBoxItem>
                 </bm:LabChoiceList>
                 <TextBlock x:Name="Pair" Text="2 a la vez" Style="{StaticResource Meta}" Visibility="Collapsed"
-                           VerticalAlignment="Center" Margin="0,5,0,5"/>
+                           VerticalAlignment="Center" Margin="8,5,0,5"/>
                 <ComboBox x:Name="Limit" SelectedValuePath="Count" DisplayMemberPath="Label" Visibility="Collapsed"
-                          MinWidth="142" Margin="0,4,0,4" VerticalAlignment="Center" MaxDropDownHeight="280"
+                          MinWidth="128" Margin="8,4,0,4" VerticalAlignment="Center" MaxDropDownHeight="280"
                           AutomationProperties.Name="Ejecuciones simultáneas"/>
             </WrapPanel>
-        </WrapPanel>
+            <StackPanel x:Name="TimeSlot" Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4">
+                <Path Style="{StaticResource BenchmarkGlyph}" Data="{StaticResource IconTimerGeo}" Stroke="{DynamicResource AccentSecondary}" Margin="0"/>
+                <TextBlock Text="Tiempo por ejecución" Foreground="{DynamicResource TextMuted}" FontSize="12"
+                           VerticalAlignment="Center" Margin="6,0,0,0"/>
+                <StackPanel VerticalAlignment="Center" Margin="8,0,0,0">
+                    <ComboBox x:Name="TimePreset" SelectedValuePath="Tag" MinWidth="114"
+                              AutomationProperties.Name="Tiempo por ejecución">
+                        <ComboBoxItem Content="Ilimitado" Tag="0"/>
+                        <ComboBoxItem Content="2 min" Tag="120"/>
+                        <ComboBoxItem Content="5 min" Tag="300"/>
+                        <ComboBoxItem Content="15 min" Tag="900"/>
+                        <ComboBoxItem Content="25 min" Tag="1500"/>
+                        <ComboBoxItem Content="30 min" Tag="1800"/>
+                        <ComboBoxItem Content="45 min" Tag="2700"/>
+                        <ComboBoxItem Content="1 h" Tag="3600"/>
+                        <ComboBoxItem Content="1 h 30 min" Tag="5400"/>
+                        <ComboBoxItem Content="2 h" Tag="7200"/>
+                        <ComboBoxItem Content="Personalizado" Tag="custom"/>
+                    </ComboBox>
+                    <StackPanel x:Name="CustomTimeout" Orientation="Horizontal" Visibility="Collapsed" HorizontalAlignment="Center">
+                        <TextBox x:Name="TimeoutBox" Text="0" MaxLength="5" Width="61" HorizontalContentAlignment="Center"
+                                 AutomationProperties.Name="Tiempo máximo en segundos por ejecución"/>
+                        <TextBlock Text="segundos" Style="{StaticResource Meta}" VerticalAlignment="Center" Margin="5,0,0,0"/>
+                    </StackPanel>
+                </StackPanel>
+            </StackPanel>
+        </Grid>
         <TextBlock x:Name="Restriction" Style="{StaticResource Meta}" TextWrapping="Wrap" Foreground="{DynamicResource AccentAmber}"
                    AutomationProperties.LiveSetting="Polite" Margin="0,4,0,4" Visibility="Collapsed"/>
         <Border x:Name="Note" CornerRadius="8" Padding="10,8" Margin="0,4,0,4" Visibility="Collapsed">

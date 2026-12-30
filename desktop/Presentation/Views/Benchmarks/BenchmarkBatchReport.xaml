@@ -24,6 +24,7 @@
             </DockPanel>
             <bm:BenchmarkQuotaNotice x:Name="QuotaNotice"/>
             <StackPanel x:Name="AccountTotals"/>
+            <Border x:Name="SkillComparison"/>
             <TextBlock x:Name="Caption" Margin="0,9,0,12" TextWrapping="Wrap" Style="{StaticResource Meta}"/>
             <Border BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0">
                 <StackPanel x:Name="Models"/>

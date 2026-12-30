@@ -107,13 +107,13 @@ async function main() {
         accountUsage = null;
         usageRefreshAt = 0;
       }
+      begin(quotaReadingFrame('codex', current.sample, accountScope), liveQuotaPoints([current], account), account);
       if (Date.now() >= usageRefreshAt) {
         accountUsage = await client.accountUsage() || accountUsage;
         usageRefreshAt = Date.now() + 300_000;
       }
-      begin(quotaReadingFrame('codex', current.sample, accountScope), liveQuotaPoints([current], account), account);
       if (changed) {
-        recordings = accountScope && options.details ? await readQuotaRecordings(options.recordingsFolder) : [];
+        recordings = accountScope && options.details ? await readQuotaRecordings(options.recordingsFolder, accountScope) : [];
         // Unscoped legacy readings must be checked against this history on each refresh.
         recorded = recordings.some(r => r.accountScope === undefined) ? null : recordedQuotaPoints(recordings, accountScope, null);
       }

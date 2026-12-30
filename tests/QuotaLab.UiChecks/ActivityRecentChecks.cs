@@ -48,7 +48,7 @@ internal static class ActivityRecentChecks
         if (Named("Modelos y esfuerzo").ToolTip != null || Named("Ir al chat Importar contratos").ToolTip != null ||
             Named("Ir al chat Importar contratos").HorizontalAlignment != HorizontalAlignment.Left)
             throw new Exception("Los enlaces de lectura deben respetar la extensión del texto y evitar avisos que repiten el título.");
-        if (!Has("Cuota de la cuenta") || !Has("64 %") || !Has("Reparto por proyecto") ||
+        if (!Has("Cuota semanal") || !Has("Toda la cuenta") || !Has("64 %") || !Has("Reparto por proyecto") ||
             !Has("Importar contratos") || !Has("≈ 7,4 %") || !Has("Evitá duplicados") ||
             !Has("≈ 1,4 %") || Has("91 %") || !Has("Incluido en el total") ||
             First() != "Abrir proyecto Otros" || Program.Descendants<SparkBars>(host).Count() != 2)

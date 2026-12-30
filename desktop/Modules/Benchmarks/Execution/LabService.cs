@@ -392,12 +392,17 @@ internal sealed partial class LabService(BenchmarkRunHooks hooks)
         }
     }
 
-    private async Task<LabExperiment> RunCoreAsync(LabSpec spec, IProgress<LabRunUpdate> progress, CancellationToken token)
+    internal void ValidateRun(LabSpec spec)
     {
         if (spec.Mode != "native" || spec.ReviewOnly || spec.HasLegacyCommands)
             throw new InvalidOperationException("Abrí la prueba en Mi proyecto para crear copias locales con las opciones actuales.");
         CheckSchedule(spec);
         Check(spec);
+    }
+
+    private async Task<LabExperiment> RunCoreAsync(LabSpec spec, IProgress<LabRunUpdate> progress, CancellationToken token)
+    {
+        ValidateRun(spec);
         var id = Guid.NewGuid().ToString("N");
         var binaries = new Dictionary<string, string?>();
         foreach (var candidate in spec.Candidates)

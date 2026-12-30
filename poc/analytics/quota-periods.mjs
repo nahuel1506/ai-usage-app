@@ -3,6 +3,7 @@
 export const BEFORE_MS = 180_000;
 export const RESET_JITTER_MS = 2000;
 export const CROSS_RESET_MAX_BLIND_MS = 120_000;
+export const AGY_REPLICA_JITTER_PP = 1;
 const PREMATURE_SWITCH_MS = 120_000;
 const WEEKLY_RESET_JITTER_MS = 15 * 60_000;
 const STALE_ROLLOUT_ECHO_SPAN_MS = 15 * 60_000;
@@ -44,6 +45,52 @@ export function periodResetJitterMs(minutes) {
 function samePlan(a, b) {
   if (!a || !b) return true;
   return String(a).toLowerCase() === String(b).toLowerCase();
+}
+
+function sameReading(a, b) {
+  return a?.usedPercent > 0 && a.usedPercent === b.usedPercent && a.resetsAt === b.resetsAt
+    && a.plan === b.plan && a.accountComparable !== false && b.accountComparable !== false
+    && b.time > a.time && b.time - a.time <= CROSS_RESET_MAX_BLIND_MS && Date.parse(a.resetsAt) > b.time;
+}
+
+// Use two matching, nearby readings as anchors. This also protects
+// endpoints: a lagging rollout must not become the baseline of the next turn.
+export function filterCodexEchoes(samples) {
+  if (samples[0]?.pool !== 'codex') return samples;
+  const skip = new Set();
+  let previous = -1, before = -1;
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    // Concurrent sessions can flush a one-tick-old copy of the counter
+    // just as a turn ends. Require an immediate return to the same value.
+    if (s.source === 'rollout' && s.accountComparable !== false) {
+      const a = samples[i - 1], b = samples[i + 1];
+      if (a?.source === 'rollout' && b?.source === 'rollout' && a.usedPercent - s.usedPercent === 1
+          && a.time < s.time && s.time < b.time && b.time - s.time <= 2_000
+          && a.plan === s.plan && a.resetsAt === s.resetsAt && sameReading(a, b)) skip.add(s);
+    }
+    if (s.source !== 'app-server') continue;
+    const last = samples[previous];
+    if (sameReading(last, s)) {
+      for (let j = previous + 1; j < i; j++) {
+        const row = samples[j];
+        if (row.source === 'rollout' && row.accountComparable !== false && row.usedPercent < s.usedPercent && row.plan === s.plan
+            && row.resetsAt === s.resetsAt && row.time > last.time && row.time < s.time) skip.add(row);
+      }
+    } else if (s.minutes === 10080 && last?.usedPercent === 0 && last.accountComparable !== false
+        && last.plan === s.plan && sameReading(samples[before], s)
+        && samples[before].time < last.time && last.time < s.time
+        && Date.parse(last.resetsAt) > Date.parse(s.resetsAt) + WEEKLY_RESET_JITTER_MS) {
+      // A single idle week sometimes appears between reads of the old one.
+      // Keep a reset corroborated by any other source.
+      const confirmed = samples.slice(before + 1, i).some(row => row !== last
+        && Math.abs(Date.parse(row.resetsAt) - Date.parse(last.resetsAt)) <= WEEKLY_RESET_JITTER_MS);
+      if (!confirmed) skip.add(last);
+    }
+    before = previous;
+    previous = i;
+  }
+  return skip.size ? samples.filter(s => !skip.has(s)) : samples;
 }
 
 function isPrematureResetJump(prevReset, prevUsed, nextReset, nextUsed, nextTime, minutes) {
@@ -148,6 +195,50 @@ function attachIdleAnchors(periods, group) {
   }
 }
 
+// A provider can refill the allowance without changing the scheduled deadline.
+// Require two distinct official readings of the lower counter, starting at zero.
+// A repeated response or a stale session log alone cannot confirm a refill.
+function appendCounterSegments(confirmed, period) {
+  const { samples } = period;
+  let first = 0;
+  let previous, zeroIndex = -1;
+  const segment = () => first === 0 ? period : {
+    ...period, start: samples[first].time, episode: `${period.episode}-refill-${samples[first].time}`,
+  };
+  for (let i = 0; i < samples.length; i++) {
+    const row = samples[i];
+    if (row.source !== 'agy-cli' && row.source !== 'app-server') continue;
+    const noise = row.source === 'agy-cli' ? AGY_REPLICA_JITTER_PP : 0;
+    if (row.accountComparable === false) {
+      previous = undefined;
+      zeroIndex = -1;
+      continue;
+    }
+    if (zeroIndex !== -1) {
+      const zero = samples[zeroIndex];
+      if (row.time === zero.time && row.usedPercent === 0) continue;
+      if (row.source === zero.source && row.time > zero.time && row.time - zero.time <= BEFORE_MS
+          && row.usedPercent + noise < previous.usedPercent) {
+        const gap = zero.time - previous.time > CROSS_RESET_MAX_BLIND_MS;
+        const from = new Date(previous.time).toISOString();
+        const to = new Date(zero.time).toISOString();
+        confirmed.push({
+          ...segment(), samples: samples.slice(first, zeroIndex), end: zero.time,
+          ...(gap ? { earlyResetRange: { from, to } } : { earlyResetObservedAt: to }),
+        });
+        first = zeroIndex;
+      }
+      zeroIndex = -1;
+    } else if (row.usedPercent === 0 && previous?.usedPercent > noise && row.source === previous.source
+        && row.time > previous.time && row.time < period.time - RESET_JITTER_MS) {
+      zeroIndex = i;
+      continue;
+    }
+    previous = row;
+  }
+  confirmed.push(first === 0 ? period : { ...segment(), samples: samples.slice(first) });
+}
+
 function appendConfirmedPeriods(confirmed, periods, minutes) {
   for (const period of periods) {
     const segments = [];
@@ -167,7 +258,7 @@ function appendConfirmedPeriods(confirmed, periods, minutes) {
     for (const segment of segments) {
       if (segment.samples.some(sample => sample.usedPercent > 0) ||
           (minutes !== 300 && (segment.samples.at(-1)?.time - segment.samples[0]?.time) > RESET_JITTER_MS)) {
-        confirmed.push(segment);
+        appendCounterSegments(confirmed, segment);
       }
     }
   }

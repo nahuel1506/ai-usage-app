@@ -1,0 +1,73 @@
+<UserControl x:Class="QuotaLab.Presentation.Views.Settings.QuotaDiagnosticView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:local="clr-namespace:QuotaLab.Presentation.Shared"
+             Foreground="{DynamicResource TextPrimary}">
+    <UserControl.Resources>
+        <DrawingBrush x:Key="EstimateStripes" TileMode="Tile" Viewport="0,0,6,6" ViewportUnits="Absolute"
+                      Viewbox="0,0,6,6" ViewboxUnits="Absolute">
+            <DrawingBrush.Drawing>
+                <DrawingGroup>
+                    <GeometryDrawing Brush="{DynamicResource TrackBg}" Geometry="M0,0 H6 V6 H0 Z"/>
+                    <GeometryDrawing Geometry="M-6,6 L0,0 M0,6 L6,0 M6,6 L12,0">
+                        <GeometryDrawing.Pen>
+                            <Pen Brush="{DynamicResource AccentSecondary}" Thickness="2.8"/>
+                        </GeometryDrawing.Pen>
+                    </GeometryDrawing>
+                </DrawingGroup>
+            </DrawingBrush.Drawing>
+        </DrawingBrush>
+    </UserControl.Resources>
+    <StackPanel Margin="3,10,3,14">
+        <DockPanel>
+            <Border DockPanel.Dock="Right" x:Name="Limits" Style="{StaticResource SegmentedGroupBorder}">
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="Weekly" Style="{StaticResource SegmentButton}" Tag="10080"
+                            AutomationProperties.Name="Ver cuota semanal">
+                        <DockPanel>
+                            <Path Data="{StaticResource IconCalendarGeo}" Style="{StaticResource MetadataGlyph}" Margin="0,0,5,0"/>
+                            <TextBlock Text="Semanal"/>
+                        </DockPanel>
+                    </Button>
+                    <Button x:Name="FiveHours" Style="{StaticResource SegmentButton}" Tag="300"
+                            AutomationProperties.Name="Ver cuota de 5 horas">
+                        <DockPanel>
+                            <Path Data="{StaticResource IconClockGeo}" Style="{StaticResource MetadataGlyph}" Margin="0,0,5,0"/>
+                            <TextBlock Text="5 horas"/>
+                        </DockPanel>
+                    </Button>
+                </StackPanel>
+            </Border>
+            <TextBlock x:Name="SingleLimit" DockPanel.Dock="Right" Style="{StaticResource Meta}" VerticalAlignment="Center"/>
+            <Path Style="{StaticResource ProviderMark}" Width="17" Height="17" Stretch="Uniform" Margin="0,0,7,0"/>
+            <TextBlock x:Name="Agent" Style="{StaticResource CardTitle}" VerticalAlignment="Center"/>
+            <Border x:Name="Pools" Style="{StaticResource SegmentedGroupBorder}" HorizontalAlignment="Left">
+                <StackPanel Orientation="Horizontal">
+                    <Button x:Name="Gemini" Content="Gemini" Tag="gemini" Style="{StaticResource SegmentButton}"/>
+                    <Button x:Name="ClaudeGpt" Content="Claude/GPT" Tag="claude_gpt" Style="{StaticResource SegmentButton}"/>
+                </StackPanel>
+            </Border>
+        </DockPanel>
+        <DockPanel Margin="0,14,0,8" AutomationProperties.LiveSetting="Polite">
+            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="6,0,0,0">
+                <Path x:Name="StatusIcon" Style="{StaticResource MetadataGlyph}" Margin="0,0,6,0"/>
+                <TextBlock x:Name="Status" Style="{StaticResource Meta}"/>
+            </StackPanel>
+            <TextBlock x:Name="Used" FontSize="26" FontWeight="SemiBold" VerticalAlignment="Bottom"/>
+            <TextBlock x:Name="Scope" Style="{StaticResource Meta}" VerticalAlignment="Bottom" Margin="7,0,0,4"/>
+        </DockPanel>
+        <Grid x:Name="Bar" Height="10" Margin="0,0,0,8"/>
+        <UniformGrid x:Name="Legend" Rows="1" Margin="0,0,0,5"/>
+        <DockPanel x:Name="LogHeading" Margin="0,17,0,7">
+            <TextBlock x:Name="Period" DockPanel.Dock="Right" Style="{StaticResource Meta}" VerticalAlignment="Center"/>
+            <ContentControl Content="Registro de cuota" Style="{StaticResource SectionHeading}"
+                            local:Ui.HeaderIcon="{StaticResource IconPulseGeo}"/>
+        </DockPanel>
+        <StackPanel x:Name="Events"/>
+        <DockPanel Margin="0,12,0,0">
+            <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconInfoGeo}" Margin="0,1,7,0"
+                  Stroke="{DynamicResource TextMuted}" VerticalAlignment="Top"/>
+            <TextBlock x:Name="Note" Style="{StaticResource Meta}"/>
+        </DockPanel>
+    </StackPanel>
+</UserControl>

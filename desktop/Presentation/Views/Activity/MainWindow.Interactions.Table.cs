@@ -169,7 +169,7 @@ public partial class MainWindow
                 (selectedSkill is null || row.Skills.Any(skill => skill.Name.Equals(selectedSkill, StringComparison.OrdinalIgnoreCase))) &&
                 (query.Length == 0 || ChatPromptRows.Matches(row, query))), latest);
             ChatUi.ShowSummary(period, latest is null ? null : new PromptPreview(latest), partialQuota, series);
-            RenderPromptCount(rows.Length, session.Partial, quota.Any, latest != null);
+            RenderPromptCount(rows.Length, session.Partial, quota.Any);
             RenderPromptPage();
         };
         refreshPromptList();
@@ -230,11 +230,11 @@ public partial class MainWindow
             : "Este chat todavía no tiene prompts.";
     }
 
-    private void RenderPromptCount(int total, bool incomplete, bool hasQuota, bool pinned)
+    private void RenderPromptCount(int total, bool incomplete, bool hasQuota)
     {
         var rows = promptRows;
-        ChatUi.ChatPromptsHeading.Text = !pinned ? "Prompts" : total == 1 ? "1 prompt" : "Prompts anteriores";
-        ChatUi.ChatPromptsCount.Text = pinned ? "" : rows.Count == total
+        ChatUi.ChatPromptsHeading.Text = ChatUi.ChatSummary.Visibility == Visibility.Visible ? "Consumo por prompt" : "Prompts";
+        ChatUi.ChatPromptsCount.Text = rows.Count == total
             ? CountLabel(total, "prompt") : $"{Number(rows.Count)} de {Number(total)}";
         var hints = new List<string>();
         if (rows.Count > 0 && hasQuota)

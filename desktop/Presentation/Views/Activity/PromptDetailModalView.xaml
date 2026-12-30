@@ -91,8 +91,20 @@
                                 <Button x:Name="BenchmarkUsePrompt" DockPanel.Dock="Right" Style="{StaticResource MutedReadingLink}" Click="UseBenchmarkPrompt"
                                         MinHeight="28" Content="Usar en benchmark" ContentTemplate="{StaticResource ActionCaption}"
                                         local:Ui.HeaderIcon="{StaticResource IconNavBenchmarksGeo}"/>
-                                <local:ModelMetadata x:Name="TechnicalModel" VerticalAlignment="Center"
-                                                     IsEmphasized="True" Margin="0,0,14,2"/>
+                                <WrapPanel VerticalAlignment="Center">
+                                    <local:ModelMetadata x:Name="TechnicalModel" VerticalAlignment="Center"
+                                                         IsEmphasized="True" Margin="0,0,14,2"/>
+                                    <DockPanel x:Name="ApiSummary" Margin="0,0,14,2" Visibility="Collapsed">
+                                        <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconDollarGeo}"
+                                              Stroke="{DynamicResource AccentSecondary}" Margin="0,0,5,0"/>
+                                        <TextBlock x:Name="ApiValue" VerticalAlignment="Center" Style="{StaticResource Meta}"/>
+                                    </DockPanel>
+                                    <DockPanel x:Name="CallsSummary" Margin="0,0,14,2" Visibility="Collapsed">
+                                        <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconListGeo}"
+                                              Stroke="{DynamicResource AccentPurple}" Margin="0,0,5,0"/>
+                                        <TextBlock x:Name="TotalCalls" VerticalAlignment="Center" Style="{StaticResource Meta}"/>
+                                    </DockPanel>
+                                </WrapPanel>
                             </DockPanel>
                             <Border x:Name="ImpactStrip" Style="{StaticResource FlatGroup}" Margin="0,0,0,12">
                                 <Grid>
@@ -124,6 +136,7 @@
                                     </Border>
                                 </Grid>
                             </Border>
+                            <act:PromptConsumptionView x:Name="PromptConsumption" Margin="0,0,0,6" Visibility="Collapsed"/>
                             <TextBlock x:Name="TurnDetailStatus" Style="{StaticResource Meta}" Margin="0,4,0,6" Visibility="Collapsed"/>
                             <TabControl x:Name="DetailTabs" Style="{StaticResource ChatTabs}" Margin="0,4,0,0" AutomationProperties.Name="Ejecución y datos técnicos">
                                 <TabItem x:Name="ExecutionTimeline" local:Ui.HeaderIcon="{StaticResource IconClockGeo}" Header="Cronología" Visibility="Collapsed">

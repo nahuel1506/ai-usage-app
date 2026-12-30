@@ -14,13 +14,13 @@
             <RowDefinition/>
         </Grid.RowDefinitions>
         <Border x:Name="Navigation" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,0,1" Padding="22,0">
-            <DockPanel LastChildFill="False" Height="44">
+            <DockPanel LastChildFill="False" Height="40" MaxWidth="1220">
+                <Button x:Name="PrepareButton" Content="Volver a preparar" Visibility="Collapsed"
+                        Style="{StaticResource BenchmarkLink}" local:Ui.HeaderIcon="{StaticResource IconArrowLeftGeo}"/>
                 <Button x:Name="TrackingButton" Content="En curso" DockPanel.Dock="Right" Visibility="Collapsed"
                         Style="{StaticResource ReadingLink}" ContentTemplate="{StaticResource ActionCaption}"
                         local:Ui.HeaderIcon="{StaticResource IconPulseGeo}" Click="Track"/>
-                <Button x:Name="ModelsButton" Content="Probar modelos" Style="{StaticResource WorkspaceLink}"
-                        local:Ui.HeaderIcon="{StaticResource IconModelGeo}" Click="OpenPreparation"/>
-                <Button x:Name="ResultsButton" Content="Resultados" Style="{StaticResource WorkspaceLink}"
+                <Button x:Name="ResultsButton" Content="Resultados" DockPanel.Dock="Right" Style="{StaticResource BenchmarkLink}"
                         local:Ui.HeaderIcon="{StaticResource IconBarChartGeo}" Click="ReturnToResults"/>
             </DockPanel>
         </Border>
@@ -32,10 +32,10 @@
             <TabItem x:Name="BmDetailTab" Header="Detalle">
                 <bm:ExperimentJournalView x:Name="Journal"/>
             </TabItem>
-            <TabItem x:Name="BmRunTab" Header="Probar modelos" local:Ui.HeaderIcon="{StaticResource IconPlayGeo}">
+            <TabItem x:Name="BmRunTab" Header="Preparar prueba" local:Ui.HeaderIcon="{StaticResource IconLayersGeo}">
                 <bm:BenchmarkRunTabView x:Name="RunTab"/>
             </TabItem>
-            <TabItem x:Name="BmLabTab" Header="Mi proyecto" local:Ui.HeaderIcon="{StaticResource IconLabGeo}">
+            <TabItem x:Name="BmLabTab" Header="Mi proyecto" local:Ui.HeaderIcon="{StaticResource IconFolderGeo}">
                 <bm:LabView x:Name="LabTab"/>
             </TabItem>
             <TabItem x:Name="BmReportTab" Header="Resultado de la tanda">

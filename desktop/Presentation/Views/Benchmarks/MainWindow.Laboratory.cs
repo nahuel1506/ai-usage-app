@@ -11,6 +11,12 @@ public partial class MainWindow
 
     internal IReadOnlyList<LabJournalItem> GetLabJournal() => labEditor?.Journal() ?? [];
 
+    private VersusOption[] AvailableEditorModels() => VersusEngine.CollectOptions(AnalyticsByProvider(), [], versusLiveCatalogs)
+        .Where(o => o.VariantId is not null && CanRunProvider(o.Provider))
+        .OrderByDescending(o => o.Provider == Current.Kind)
+        .ThenByDescending(o => o.EffortRaw == "medium")
+        .ToArray();
+
     private void BeginProjectBenchmark(BenchmarkChoice[]? choices)
     {
         if (benchmarkSuiteRunning) { OpenTracking(); return; }
@@ -25,6 +31,7 @@ public partial class MainWindow
         labEditor.EditRequested += spec =>
         {
             if (benchmarkSuiteRunning) { OpenTracking(); return; }
+            workspace.SetCombined(false);
             workspace.BmLabTab.IsSelected = true;
             labEditor.ImportProject(spec);
         };
@@ -48,12 +55,7 @@ public partial class MainWindow
         {
             var skills = DiscoverSkills(projectFolder);
             await Task.WhenAll(EnsureVersusCatalogsAsync(reload), skills);
-            var options = VersusEngine.CollectOptions(AnalyticsByProvider(), [], versusLiveCatalogs)
-                .Where(o => o.VariantId is not null && CanRunProvider(o.Provider))
-                .OrderByDescending(o => o.Provider == Current.Kind)
-                .ThenByDescending(o => o.EffortRaw == "medium")
-                .ToArray();
-            return (options, await skills, catalogNotice);
+            return (AvailableEditorModels(), await skills, catalogNotice);
         };
         labEditor.RunningChanged += running =>
         {

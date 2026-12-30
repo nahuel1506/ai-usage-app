@@ -1,6 +1,6 @@
 import { antigravityRequestPool } from '../shared/quota-pool.mjs';
 import {
-  BEFORE_MS, createResetReader, lowerBound,
+  AGY_REPLICA_JITTER_PP, BEFORE_MS, createResetReader, filterCodexEchoes, lowerBound,
   periodResetJitterMs, quotaPeriods, RESET_JITTER_MS,
 } from './quota-periods.mjs';
 import { counterChange } from './quota-counter.mjs';
@@ -8,6 +8,10 @@ export { antigravityRequestPool };
 
 const WINDOWS = [300, 10080];
 const AFTER_MS = 90_000;
+const CODEX_CLOSE_MS = 250;
+// The opt-in Claude /usage poll runs every five minutes. Allow one cycle
+// plus a minute of scheduling drift, never a second missed poll.
+const CLAUDE_POLL_GAP_MS = 360_000;
 
 function point(sample) {
   return {
@@ -34,7 +38,7 @@ function dedupeSortedSamples(samples, preferAgy) {
       - Number(left.source === 'app-server' || (preferAgy && left.source === 'agy-cli')));
   // Official readings sort first. Only timestamp ties can be duplicates.
   const seen = new Set();
-  return samples.filter((sample, index) => {
+  const unique = samples.filter((sample, index) => {
     if (sample.time !== samples[index - 1]?.time) {
       if (sample.time !== samples[index + 1]?.time) return true;
       seen.clear();
@@ -44,6 +48,7 @@ function dedupeSortedSamples(samples, preferAgy) {
     seen.add(key);
     return true;
   });
+  return filterCodexEchoes(unique);
 }
 
 export function quotaObservations(history, live, until, options = {}) {
@@ -78,7 +83,9 @@ export function quotaObservations(history, live, until, options = {}) {
 function buildTurnIndex(history) {
   const { turns } = history;
   const pools = new Map();
+  const lastRequests = new Map();
   for (const req of history.requests?.values() ?? []) {
+    lastRequests.set(req.turn, Math.max(lastRequests.get(req.turn) ?? -Infinity, req.time));
     const pool = antigravityRequestPool(req, turns.get(req.turn));
     pools.set(req.turn, pools.has(req.turn) && pools.get(req.turn) !== pool ? null : pool);
   }
@@ -89,6 +96,7 @@ function buildTurnIndex(history) {
       pool: pools.get(turn.key),
       start: turn.started ?? turn.first,
       end: turn.ended ?? turn.last,
+      lastRequest: turn.ended != null ? lastRequests.get(turn.key) : undefined,
     });
   }
   list.sort((a, b) => a.start - b.start);
@@ -123,27 +131,37 @@ function firstEndingAfter(ends, from) {
   return low;
 }
 
-function overlappingTurns({ list, maxEnd }, members, from, to, pool) {
+// Codex can write the final token_count just before task_complete. Use it
+// only if there were no further calls and the turn really finished.
+function closesTurn(turn, time, source) {
+  return source === 'rollout' && turn.lastRequest <= time
+    && time <= turn.end && turn.end - time <= CODEX_CLOSE_MS;
+}
+
+// Only Antigravity partitions an account by model name. A native Claude
+// turn must still compete with every other turn in that Claude account.
+function competesForQuota(turn, pool) {
+  return pool !== 'gemini' && pool !== 'claude_gpt' || !turn.pool || turn.pool === pool;
+}
+
+function overlappingTurns({ list, maxEnd }, members, from, to, pool, source, nextTurnStart = Infinity) {
   let count = 0;
   for (let i = firstEndingAfter(maxEnd, from); i < list.length; i++) {
     const item = list[i];
     if (item.start > to) break;
-    if (item.end > from && !members.has(item.key) && (!pool || !item.pool || item.pool === pool)) count++;
+    if (item.end <= nextTurnStart && closesTurn(item, from, source)) continue;
+    if (item.end > from && !members.has(item.key) && competesForQuota(item, pool)) count++;
   }
   return count;
 }
 
-function findNextStart({ list }, members, end, pool) {
-  let low = 0;
-  let high = list.length;
-  while (low < high) {
-    const mid = (low + high) >>> 1;
-    if (list[mid].start < end) low = mid + 1;
-    else high = mid;
-  }
-  for (let i = low; i < list.length; i++) {
+// A competing turn still running at close is just as relevant as one
+// starting afterwards. Do not extend this turn through the other's work.
+function findNextStart({ list, maxEnd }, members, end, pool) {
+  for (let i = firstEndingAfter(maxEnd, end - 1); i < list.length; i++) {
     const item = list[i];
-    if (!members.has(item.key) && (!pool || !item.pool || item.pool === pool)) return item.start;
+    if (item.end < end) continue;
+    if (!members.has(item.key) && competesForQuota(item, pool)) return item.start;
   }
   return Infinity;
 }
@@ -156,6 +174,22 @@ function latestReadingInRange(samples, low, high) {
 
 function latestReading(samples) {
   return latestReadingInRange(samples, 0, samples.length);
+}
+
+// Antigravity replicas can alternate between two recent values. Reuse the
+// latest observed peak in the boundary interval so its return is not billed
+// twice. Keep the original reading and timestamp, and flag partial evidence.
+function boundaryReading(samples, low, high) {
+  const latest = latestReadingInRange(samples, low, high);
+  if (latest?.source !== 'agy-cli') return latest;
+  let peak = latest;
+  for (let i = high - 2; i >= low; i--) {
+    const row = samples[i];
+    if (row.source !== latest.source || row.accountComparable === false || row.plan !== latest.plan
+        || row.resetsAt !== latest.resetsAt || Math.abs(row.usedPercent - latest.usedPercent) > AGY_REPLICA_JITTER_PP) break;
+    if (row.usedPercent > peak.usedPercent) peak = row;
+  }
+  return peak;
 }
 
 function turnBounds(turn) {
@@ -175,27 +209,73 @@ function hasCoverageGap(coverage, from) {
 
 // A gap or an overlapping turn without a matching span leaves part of the
 // account drop unexplained. Do not give it to the remaining visible chats.
-export function coversSharedInterval(history, members, from, to, pool) {
+export function coversSharedInterval(history, members, from, to, pool, source) {
   return !hasCoverageGap(history.coverage, from)
-    && !overlappingTurns(getTurnIndex(history), members, from, to, pool === 'codex' ? null : pool);
+    && !overlappingTurns(getTurnIndex(history), members, from, to, pool, source);
 }
 
 function measureWindow(minutes, samples, turn, turnIndex, pool = null) {
+  const work = turn.runsByPool?.get(pool);
+  if (!work?.length) return measureSpan(minutes, samples, turn, turnIndex, pool);
+  // A background completion may resume the prompt much later. Once the
+  // before/after buffers are disjoint, never bill the intervening balance.
+  const runs = [];
+  for (const run of work) {
+    const last = runs.at(-1);
+    if (!last || run.start - last.end > BEFORE_MS + AFTER_MS) runs.push({ ...run });
+    else if (run.end > last.end) {
+      last.end = run.end;
+      last.endedAt = run.endedAt;
+    }
+  }
+  const spans = runs.map(run => measureSpan(minutes, samples, { ...turn, ...run }, turnIndex, pool));
+  if (spans.length === 1) return spans[0];
+  const isolated = spans.filter(measuredDrop);
+  if (!isolated.length) {
+    const shared = spans.filter(s => s.otherTurns && Number.isFinite(s.deltaPp));
+    if (shared.length === 1) return shared[0];
+    return { minutes, pool, status: 'unavailable', deltaPp: null, before: null, after: null, otherTurns: 0 };
+  }
+  const last = isolated.at(-1);
+  if (isolated.some(s => s.resetsAt !== last.resetsAt || s.plan !== last.plan)) {
+    return { minutes, pool, status: 'discontinuity', deltaPp: null, before: null, after: null, otherTurns: 0 };
+  }
+  // Preserve disjoint evidence for overlap checks and the estimation budget.
+  // A single before/after pair would imply that the pause also belonged here.
+  const deltaPp = Number(isolated.reduce((sum, s) => sum + s.deltaPp, 0).toFixed(6));
+  return { ...last, status: 'partial', hasStart: false, before: null, deltaPp,
+    ranges: isolated.map(({ before, after }) => ({ before, after })) };
+}
+
+function measureSpan(minutes, samples, turn, turnIndex, pool) {
   const members = turn.members ?? new Set([turn.reference]);
   const { start, end } = turn;
   const relStart = lowerBound(samples, start - BEFORE_MS);
   const relEnd = lowerBound(samples, end + AFTER_MS + 1, relStart);
   const beforeEnd = lowerBound(samples, start + 1, relStart, relEnd);
-  const before = latestReadingInRange(samples, relStart, beforeEnd);
+  const before = boundaryReading(samples, relStart, beforeEnd);
   const afterStart = lowerBound(samples, end, relStart, relEnd);
   const nextStart = findNextStart(turnIndex, members, end, pool);
   const beforeNextEnd = lowerBound(samples, nextStart, afterStart, relEnd);
-  const after = latestReadingInRange(samples, afterStart, beforeNextEnd)
-    ?? (afterStart < relEnd ? samples[afterStart] : undefined);
   const insideStart = lowerBound(samples, start, relStart, relEnd);
   const insideEnd = lowerBound(samples, end + 1, insideStart, relEnd);
-  const left = before ?? (insideStart < insideEnd ? samples[insideStart] : undefined);
-  const right = after ?? latestReadingInRange(samples, insideStart, insideEnd);
+  const lastInside = latestReadingInRange(samples, insideStart, insideEnd);
+  const closedInside = turn.endedAt && lastInside && closesTurn(turn, lastInside.time, lastInside.source);
+  const after = boundaryReading(samples, afterStart, beforeNextEnd)
+    ?? (afterStart < relEnd && !closedInside ? samples[afterStart] : undefined);
+  let left = before ?? (insideStart < insideEnd ? samples[insideStart] : undefined);
+  let right = after ?? lastInside;
+  let betweenPolls = false;
+  if (pool === 'claude' && (!left || !right) && !lastInside && turn.startedAt && turn.endedAt) {
+    const a = samples[insideStart - 1], b = samples[insideStart];
+    if (a?.source === 'claude-usage' && b?.source === 'claude-usage' && b.time > end
+        && b.time - a.time <= CLAUDE_POLL_GAP_MS && a.resetsAt === b.resetsAt
+        && a.plan === b.plan && b.usedPercent > a.usedPercent) {
+      left = a;
+      right = b;
+      betweenPolls = true;
+    }
+  }
   const result = {
     ...(pool ? { pool } : {}),
     minutes, status: 'unavailable', deltaPp: null, before: left ? point(left) : null,
@@ -208,8 +288,8 @@ function measureWindow(minutes, samples, turn, turnIndex, pool = null) {
   if (left.plan && right.plan && left.plan !== right.plan) return { ...result, status: 'discontinuity' };
 
   const agyEndpoints = left.source === 'agy-cli' && right.source === 'agy-cli';
-  const intervalStart = lowerBound(samples, left.time, relStart, relEnd);
-  const intervalEnd = lowerBound(samples, right.time + 1, intervalStart, relEnd);
+  const intervalStart = lowerBound(samples, left.time, betweenPolls ? 0 : relStart, relEnd);
+  const intervalEnd = lowerBound(samples, right.time + 1, intervalStart, betweenPolls ? samples.length : relEnd);
   const intervalRows = [];
   for (let i = intervalStart; i < intervalEnd; i++) {
     const row = samples[i];
@@ -223,17 +303,21 @@ function measureWindow(minutes, samples, turn, turnIndex, pool = null) {
 
   const resetsAt = change.crossedReset || change.activatedFromIdle ? right.resetsAt : left.resetsAt;
   const plan = right.plan ?? left.plan;
-  const otherTurns = overlappingTurns(turnIndex, members, left.time, right.time, pool);
+  const otherTurns = overlappingTurns(turnIndex, members, left.time, right.time, pool, before?.source, start);
   if (!otherTurns && hasCoverageGap(turnIndex.coverage, left.time))
     return { ...result, status: 'coverage-incomplete', resetsAt, plan };
 
-  const status = !result.hasStart || !result.hasEnd || change.partial ? 'partial' : otherTurns ? 'shared' : 'observed';
+  const adjusted = agyEndpoints && (before && before.time < samples[beforeEnd - 1].time
+    || after && beforeNextEnd > afterStart && after.time < samples[beforeNextEnd - 1].time);
+  const status = betweenPolls ? 'shared'
+    : !result.hasStart || !result.hasEnd || change.partial || adjusted ? 'partial' : otherTurns ? 'shared' : 'observed';
   return {
     ...result, status, deltaPp: Number(change.delta.toFixed(6)), otherTurns,
+    ...(betweenPolls && { betweenPolls: true }),
     ...(change.activatedFromIdle && { activatedFromIdle: true }),
     ...(change.crossedReset && { crossedReset: true }),
     resetsAt, plan,
-    ...(change.fluctuated && { fluctuated: true }),
+    ...((change.fluctuated || adjusted) && { fluctuated: true }),
   };
 }
 
@@ -253,25 +337,27 @@ function measurePeriod(period, turns, turnIndex, from = period.start, to = perio
   const samples = first === 0 && last === period.samples.length ? period.samples : period.samples.slice(first, last);
   const records = turns.map(turn => {
     const impact = measureWindow(period.minutes, samples, turn, turnIndex, period.pool === 'codex' ? null : period.pool);
-    const compatibleTotal = !(impact.after?.usedPercent > period.usedPct);
-    const measured = Number.isFinite(impact.deltaPp) && !impact.otherTurns && compatibleTotal;
+    const compatibleTotal = !(impact.after?.usedPercent > period.usedPct)
+      && !impact.ranges?.some(r => r.after.usedPercent > period.usedPct);
+    const measured = Number.isFinite(impact.deltaPp) && !impact.otherTurns && !impact.betweenPolls && compatibleTotal;
     return { turn, impact, measured, compatibleTotal };
   });
-  const measured = records.filter(record => record.measured);
+  const measured = records.filter(record => record.measured)
+    .flatMap(record => (record.impact.ranges ?? [record.impact]).map(range => ({ record, range })));
   const rejectOverlaps = (start, end, candidates) => {
     let furthest = null;
-    for (const record of candidates.sort((a, b) => start(a) - start(b))) {
-      if (furthest && start(record) < end(furthest)) {
-        furthest.measured = false;
-        record.measured = false;
+    for (const part of candidates.sort((a, b) => start(a) - start(b))) {
+      if (furthest && start(part) < end(furthest)) {
+        furthest.record.measured = false;
+        part.record.measured = false;
       }
-      if (!furthest || end(record) > end(furthest)) furthest = record;
+      if (!furthest || end(part) > end(furthest)) furthest = part;
     }
   };
   // Adjacent readings can coincide. A span of either time or used quota can only contribute once.
-  rejectOverlaps(r => Date.parse(r.impact.before.at), r => Date.parse(r.impact.after.at), measured);
-  rejectOverlaps(r => r.impact.before.usedPercent, r => r.impact.after.usedPercent,
-    measured.filter(r => r.measured && r.impact.deltaPp > 0));
+  rejectOverlaps(r => Date.parse(r.range.before.at), r => Date.parse(r.range.after.at), measured);
+  rejectOverlaps(r => r.range.before.usedPercent, r => r.range.after.usedPercent,
+    measured.filter(r => r.record.measured && r.range.after.usedPercent > r.range.before.usedPercent));
   return records.map(({ turn, impact, measured, compatibleTotal }) => {
     const status = !compatibleTotal ? 'discontinuity'
       : impact.otherTurns || (!measured && Number.isFinite(impact.deltaPp)) ? 'shared'
@@ -288,6 +374,7 @@ function measurePeriod(period, turns, turnIndex, from = period.start, to = perio
           period.pool === 'codex' ? null : period.pool) > 0,
       // This flag is evidence of a boundary, never a delta across two counters.
       spansWindowReset: (turn.start < period.previousReset && period.previousReset <= turn.end) ||
+        (Boolean(period.earlyResetObservedAt || period.earlyResetRange) && turn.start < period.end && period.end <= turn.end) ||
         (turn.start < period.time && period.time <= turn.end && Math.abs(period.end - (period.maxReset ?? period.time)) <= periodResetJitterMs(period.minutes)),
     };
   });
@@ -363,6 +450,7 @@ export function quotaWindowHistory(series, quotaTurns, history, until) {
       const jitterMs = periodResetJitterMs(minutes);
       if (previous && Math.abs(previous.end - (previous.maxReset ?? previous.time)) <= jitterMs &&
           previous.time <= period.samples[0].time) window.previousReset = previous.time;
+      if (previous?.earlyResetObservedAt || previous?.earlyResetRange) window.previousReset = period.start;
       window.records = measurePeriod(window, groups[index], turnIndex);
       if (minutes === 300) fiveHourTurns.set(window, groups[index]);
       windows.push(window);
@@ -375,7 +463,9 @@ export function quotaWindowHistory(series, quotaTurns, history, until) {
         const from = Math.max(week.start, window.start);
         const to = Math.min(week.end, window.end);
         const turns = eligible.filter(turn => turn.end >= from && turn.start < to);
-        return { time: week.time, usedPct: week.usedPct, records: measurePeriod(week, turns, turnIndex, from, to) };
+        // Short blocks need distinct weekly slices even if the refill kept the same deadline.
+        const time = week.earlyResetObservedAt || week.earlyResetRange ? week.end : week.time;
+        return { time, start: week.start, usedPct: week.usedPct, records: measurePeriod(week, turns, turnIndex, from, to) };
       });
   }
   return windows.sort((a, b) => Number(b.active) - Number(a.active) || b.start - a.start || a.pool.localeCompare(b.pool));
@@ -392,6 +482,7 @@ export function quotaWindowDates(window) {
     startsAt: new Date(window.start).toISOString(), endsAt: new Date(window.end).toISOString(),
     resetsAt: new Date(window.time).toISOString(),
     ...(window.earlyResetObservedAt && { earlyResetObservedAt: window.earlyResetObservedAt }),
+    ...(window.earlyResetRange && { earlyResetRange: window.earlyResetRange }),
   };
 }
 

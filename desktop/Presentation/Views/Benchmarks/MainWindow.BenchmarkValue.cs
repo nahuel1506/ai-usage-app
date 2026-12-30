@@ -8,6 +8,7 @@ using QuotaLab.Modules.Benchmarks.Domain;
 using QuotaLab.Modules.Benchmarks.Execution;
 using QuotaLab.Modules.Benchmarks.Storage;
 using QuotaLab.Modules.Pricing;
+using QuotaLab.Presentation.Views.Activity;
 using QuotaLab.Presentation.Views.Benchmarks;
 using static QuotaLab.Core.Formatting.Formatters;
 
@@ -78,6 +79,10 @@ public partial class MainWindow
                 if (priced[i] is { } cost && eligible[i].RunId is { } id)
                     benchmarkApiCosts[id] = cost;
             }
+            if (ActivityDialogs.CurrentContent is SkillCardView card && card.BenchmarkSlot.Child is SkillComparisonView skill)
+                skill.UpdatePrices(benchmarkApiCosts);
+            if (ActivityDialogs.CurrentContent is EffortGuideView guide)
+                guide.Controller.UpdatePrices(benchmarkApiCosts);
             if (activePage == "benchmarks")
             {
                 if (IsVersusVisible) RenderVersus();

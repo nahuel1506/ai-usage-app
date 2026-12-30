@@ -1,0 +1,110 @@
+<UserControl x:Class="QuotaLab.Presentation.Views.Benchmarks.SkillTrialView"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:ui="clr-namespace:QuotaLab.Presentation.Shared"
+             Foreground="{DynamicResource TextPrimary}" AutomationProperties.Name="Probar una skill">
+    <DockPanel Margin="0,0,0,-6">
+        <DockPanel DockPanel.Dock="Top" Margin="0,0,0,14">
+            <Button x:Name="Close" DockPanel.Dock="Right" Style="{StaticResource TitleIconButton}" AutomationProperties.Name="Cerrar">
+                <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconWinCloseGeo}"/>
+            </Button>
+            <Button x:Name="Back" Content="Volver a la ficha" Style="{StaticResource ReadingLink}"
+                    ui:Ui.HeaderIcon="{StaticResource IconArrowLeftGeo}" ContentTemplate="{StaticResource ActionCaption}"/>
+            <TextBlock x:Name="Heading" Text="Probar una skill" HorizontalAlignment="Right" VerticalAlignment="Center"
+                       FontSize="16" FontWeight="SemiBold" Margin="0,0,16,0"/>
+        </DockPanel>
+        <Border DockPanel.Dock="Bottom" Padding="0,12,0,0" Margin="0,16,0,0" BorderThickness="0,1,0,0"
+                BorderBrush="{DynamicResource BorderSubtle}">
+            <StackPanel>
+                <TextBlock Visibility="{Binding Visibility, ElementName=Form}" TextWrapping="Wrap"
+                           Text="Esto reemplaza la selección de Biblioteca. Podés revisarla antes de iniciar la prueba."
+                           Style="{StaticResource Meta}" Margin="0,0,0,10"/>
+                <DockPanel>
+                    <Button x:Name="Apply" Content="Revisar en Biblioteca" Style="{StaticResource PrimaryButton}"
+                            IsEnabled="False" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0"/>
+                    <StackPanel VerticalAlignment="Center">
+                        <TextBlock x:Name="Count" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite"/>
+                        <TextBlock x:Name="Note" Text="Buscando modelos y skills instaladas…" Style="{StaticResource Meta}"
+                                   TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                    </StackPanel>
+                </DockPanel>
+            </StackPanel>
+        </Border>
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+            <StackPanel>
+                <Border CornerRadius="7" Padding="14,11" Background="{DynamicResource BgCanvas}">
+                    <Grid>
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition/>
+                        </Grid.ColumnDefinitions>
+                        <StackPanel>
+                            <TextBlock Text="Referencia" Style="{StaticResource Meta}" Margin="0,0,0,4"/>
+                            <TextBlock Text="Sin skills" FontWeight="SemiBold"/>
+                        </StackPanel>
+                        <Path Grid.Column="1" Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconCompareGeo}"
+                              Margin="12,0,24,0" Stroke="{DynamicResource TextMuted}"/>
+                        <StackPanel Grid.Column="2">
+                            <TextBlock Text="Única skill habilitada" Style="{StaticResource Meta}" Margin="0,0,0,4"/>
+                            <DockPanel>
+                                <Path Style="{StaticResource MetadataGlyph}" Data="{StaticResource IconBoltGeo}"
+                                      Stroke="{DynamicResource AccentPurple}" Margin="0,0,6,0"/>
+                                <Grid>
+                                    <TextBlock x:Name="NameLabel" TextWrapping="Wrap" FontWeight="SemiBold"/>
+                                    <ComboBox x:Name="SkillPicker" AutomationProperties.Name="Skill a probar"
+                                              Visibility="Collapsed" IsTextSearchEnabled="True"/>
+                                    <TextBlock Text="Elegí una skill" VerticalAlignment="Center"
+                                               IsHitTestVisible="False" Margin="10,0,28,0" TextTrimming="CharacterEllipsis">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock" BasedOn="{StaticResource Meta}">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                                <Style.Triggers>
+                                                    <MultiDataTrigger>
+                                                        <MultiDataTrigger.Conditions>
+                                                            <Condition Binding="{Binding Visibility, ElementName=SkillPicker}" Value="Visible"/>
+                                                            <Condition Binding="{Binding SelectedIndex, ElementName=SkillPicker}" Value="-1"/>
+                                                        </MultiDataTrigger.Conditions>
+                                                        <Setter Property="Visibility" Value="Visible"/>
+                                                    </MultiDataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                </Grid>
+                            </DockPanel>
+                        </StackPanel>
+                    </Grid>
+                </Border>
+                <StackPanel x:Name="Form" Visibility="Collapsed">
+                    <StackPanel x:Name="SourceRow" Visibility="Collapsed">
+                        <TextBlock Text="Versión local" Style="{StaticResource Meta}" Margin="0,13,0,4"/>
+                        <ComboBox x:Name="Origins" AutomationProperties.Name="Versión local de la skill" DisplayMemberPath="Label"/>
+                        <TextBlock x:Name="OriginPath" Style="{StaticResource Meta}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+                    </StackPanel>
+                    <DockPanel Margin="0,16,0,14">
+                        <StackPanel DockPanel.Dock="Right" Margin="16,0,0,0">
+                            <TextBlock Text="Rondas" Style="{StaticResource Meta}" Margin="0,0,0,4"/>
+                            <StackPanel Orientation="Horizontal">
+                                <Button x:Name="Minus" Width="34" Content="−" AutomationProperties.Name="Restar una ronda" Padding="0"/>
+                                <TextBox x:Name="Rounds" Text="3" MinWidth="64" MaxWidth="108" HorizontalContentAlignment="Center"
+                                         Margin="3,0" AutomationProperties.Name="Rondas por variante"/>
+                                <Button x:Name="Plus" Width="34" Content="+" AutomationProperties.Name="Sumar una ronda" Padding="0"/>
+                            </StackPanel>
+                        </StackPanel>
+                        <StackPanel>
+                            <TextBlock Text="Prueba de la Biblioteca" Style="{StaticResource Meta}" Margin="0,0,0,4"/>
+                            <ComboBox x:Name="Tests" DisplayMemberPath="Label" SelectedValuePath="Id"
+                                      AutomationProperties.Name="Prueba de la Biblioteca"/>
+                        </StackPanel>
+                    </DockPanel>
+                    <DockPanel>
+                        <TextBlock Text="Modelo" Style="{StaticResource Meta}"/>
+                        <TextBlock Text="Esfuerzo" Style="{StaticResource Meta}" HorizontalAlignment="Right"/>
+                    </DockPanel>
+                    <StackPanel x:Name="Models" Margin="0,5,0,0"/>
+                    <TextBlock Text="Misma consigna y copias independientes. Ejecución en serie."
+                               TextWrapping="Wrap" Style="{StaticResource Meta}" Margin="0,8,0,0"/>
+                </StackPanel>
+            </StackPanel>
+        </ScrollViewer>
+    </DockPanel>
+</UserControl>

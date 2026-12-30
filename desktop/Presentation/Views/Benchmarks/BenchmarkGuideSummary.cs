@@ -17,13 +17,14 @@ internal sealed record BenchmarkGuideSummary(Int128 Total, string Formula)
     }
 
     internal static BenchmarkGuideSummary Create(TaskTemplate[] tasks, (VersusOption Option, BenchmarkSkillMode SkillMode)[] slots,
-        int rounds)
+        int rounds, bool includeProject = false)
     {
         if (rounds < 1) return new(0, BenchmarkRounds.InvalidMessage);
         var count = slots.LongLength + slots.Count(s => s.SkillMode == BenchmarkSkillMode.Compare);
-        var total = (Int128)tasks.Length * count * rounds;
+        var total = ((Int128)tasks.Length + (includeProject ? 1 : 0)) * count * rounds;
         var models = Participants(slots.Select(s => (s.Option.Provider.ToString(), s.Option.Model, s.Option.EffortRaw)).ToArray());
         var tests = tasks.Length == 1 ? "1 prueba" : $"{tasks.Length} pruebas";
+        if (includeProject) tests = $"({tests} + 1 proyecto)";
         var formula = count == slots.Length ? $"{models} × {tests}"
             : count == slots.LongLength * 2 ? $"{models} × {tests} × con y sin skills"
             : $"{count} configuraciones × {tests}";

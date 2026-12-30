@@ -23,31 +23,23 @@
             <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
             <ScrollViewer x:Name="EditorScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                 <StackPanel x:Name="Preparation" Margin="24,4,24,14" MaxWidth="1220">
-                    <bm:BenchmarkSourceSwitch x:Name="SourceSwitch" ProjectSelected="True"/>
                     <bm:BenchmarkConfigurations x:Name="Models"/>
                     <TextBlock x:Name="CandidateWarning" Style="{StaticResource Meta}" Foreground="{DynamicResource AccentAmber}"
                                TextWrapping="Wrap" Visibility="Collapsed" Margin="0,0,0,6" AutomationProperties.LiveSetting="Polite"/>
-                    <Grid Margin="0,5,0,4">
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="2*"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                        <bm:BenchmarkExecutionPicker x:Name="ExecutionPicker" Grid.ColumnSpan="2"/>
-                        <StackPanel x:Name="RoundsPanel" Grid.Row="1" Grid.ColumnSpan="2" Margin="0,6,0,0">
-                            <DockPanel>
-                                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="10,0,0,0">
-                                    <Button x:Name="RoundsDecBtn" Content="−" Width="36" Padding="0" MinHeight="30" FontSize="13"
-                                            FontWeight="SemiBold" AutomationProperties.Name="Restar una ronda"/>
-                                    <TextBox x:Name="RoundsInput" Text="1" MinWidth="70" MaxWidth="110" HorizontalContentAlignment="Center"
-                                             Margin="3,0" AutomationProperties.Name="Rondas por configuración"/>
-                                    <Button x:Name="RoundsIncBtn" Content="+" Width="36" Padding="0" MinHeight="30" FontSize="13"
-                                            FontWeight="SemiBold" AutomationProperties.Name="Sumar una ronda"/>
-                                </StackPanel>
-                                <ContentControl Style="{StaticResource SettingCaption}" Content="Rondas" local:Ui.HeaderIcon="{StaticResource IconRefreshGeo}"/>
-                            </DockPanel>
-                            <TextBlock x:Name="RoundsHint" Style="{StaticResource Meta}" Margin="0,8,0,4" TextWrapping="Wrap"
-                                       AutomationProperties.LiveSetting="Polite"/>
-                        </StackPanel>
-                    </Grid>
-
+                    <Border x:Name="ProjectHeader" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Margin="0,12,0,0" Padding="0,10,0,0">
+                        <Grid x:Name="SourceHeader" SizeChanged="FitSourceHeader">
+                            <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+                            <ContentControl Content="Mi proyecto" Style="{StaticResource SectionHeading}" VerticalAlignment="Center"
+                                            local:Ui.HeaderIcon="{StaticResource IconFolderGeo}"/>
+                            <WrapPanel x:Name="SourceButtons" HorizontalAlignment="Right">
+                                <Button x:Name="IncludeLibraryButton" Content="Sumar biblioteca" Style="{StaticResource BenchmarkLink}"
+                                        local:Ui.HeaderIcon="M8,2 V14 M2,8 H14" Margin="0,0,15,0"/>
+                                <Button x:Name="UseLibraryButton" Content="Usar la biblioteca" ContentTemplate="{StaticResource ActionCaption}"
+                                        Foreground="{DynamicResource AccentPrimary}" BorderBrush="{DynamicResource BorderTint}"
+                                        local:Ui.HeaderIcon="{StaticResource IconLayersGeo}" Padding="12,5" MinHeight="30"/>
+                            </WrapPanel>
+                        </Grid>
+                    </Border>
                     <Border Background="{DynamicResource BgCanvas}" Padding="14,12" Margin="0,8,0,0" CornerRadius="10">
                         <StackPanel>
                             <Grid>
@@ -139,6 +131,13 @@
                                       HorizontalAlignment="Right" VerticalAlignment="Center"/>
                         </Grid>
                     </Border>
+                    <Border x:Name="ProjectSchedule" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0"
+                            Margin="0,14,0,0" Padding="0,10,0,0">
+                        <StackPanel>
+                            <bm:BenchmarkExecutionPicker x:Name="ExecutionPicker"/>
+                            <TextBlock x:Name="RoundsHint" Style="{StaticResource Meta}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite"/>
+                        </StackPanel>
+                    </Border>
                 </StackPanel>
             </ScrollViewer>
             <Border Grid.Row="1" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,1,0,0" Padding="24,10,24,14" x:Name="Footer">
@@ -160,27 +159,6 @@
                             </DockPanel>
                         </Button>
                         <WrapPanel Grid.Column="1" x:Name="RunActions" HorizontalAlignment="Right" Orientation="Horizontal">
-                            <Path Style="{StaticResource BenchmarkGlyph}" Data="{StaticResource IconTimerGeo}" Stroke="{DynamicResource AccentSecondary}" Margin="0"/>
-                            <TextBlock x:Name="TimeLabel" Text="Tiempo por ejecución" Foreground="{DynamicResource TextMuted}" FontSize="12"
-                                       VerticalAlignment="Center" Margin="6,0,0,0"/>
-                            <StackPanel VerticalAlignment="Center" Margin="0,0,15,0">
-                                <ComboBox x:Name="TimePreset" SelectedValuePath="Tag" Style="{StaticResource LabSelector}" MinWidth="131"
-                                          AutomationProperties.Name="Tiempo por ejecución">
-                                    <ComboBoxItem Content="Ilimitado" Tag="0"/>
-                                    <ComboBoxItem Content="2 min" Tag="120"/>
-                                    <ComboBoxItem Content="5 min" Tag="300"/>
-                                    <ComboBoxItem Content="15 min" Tag="900"/>
-                                    <ComboBoxItem Content="30 min" Tag="1800"/>
-                                    <ComboBoxItem Content="1 h" Tag="3600"/>
-                                    <ComboBoxItem Content="2 h" Tag="7200"/>
-                                    <ComboBoxItem Content="Personalizado" Tag="custom"/>
-                                </ComboBox>
-                                <StackPanel x:Name="CustomTimeout" Orientation="Horizontal" Visibility="Collapsed" HorizontalAlignment="Center">
-                                    <TextBox x:Name="TimeoutBox" Text="0" MaxLength="4" Width="61" HorizontalContentAlignment="Center"
-                                             AutomationProperties.Name="Tiempo máximo en segundos por ejecución" ToolTip="Entre 30 y 7200 segundos"/>
-                                    <TextBlock Text="segundos" Style="{StaticResource Meta}" VerticalAlignment="Center" Margin="5,0,0,0"/>
-                                </StackPanel>
-                            </StackPanel>
                             <Button x:Name="StartButton" Content="Iniciar prueba" Style="{StaticResource PrimaryButton}" IsEnabled="False" MinHeight="40"
                                     local:Ui.HeaderIcon="{StaticResource IconPlayGeo}" ContentTemplate="{StaticResource ActionCaption}" Padding="16,8"/>
                         </WrapPanel>

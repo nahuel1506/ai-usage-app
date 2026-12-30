@@ -9,11 +9,13 @@ import { createReadStream } from 'node:fs';
 import { readdir, stat } from 'node:fs/promises';
 import { basename, join, win32 } from 'node:path';
 import { mapConcurrent } from '../../shared/async.mjs';
+import { QUOTA_HISTORY_MS, recentFileCount } from '../../shared/quota-recordings.mjs';
 import { projectPath, refreshProjectFolders, trackProjectRoot } from '../../shared/projects.mjs';
 import { addSkill, requestedSkills, skillFromPath } from '../../shared/skill-usage.mjs';
 import { claudeTimestamp, parseClaudeRateLimits } from './cli.mjs';
+import { linkSubagents, subagentFiles, subagentMetaVersion, subagentToolId } from './subagents.mjs';
 
-const MAX_FILES = 256;
+const INITIAL_FILES = 256;
 const STAT_CONCURRENCY = 16;
 const MAX_FILE_BYTES = 128 * 1024 * 1024;
 const VALID_EFFORTS = new Set(['minimal', 'low', 'medium', 'high', 'xhigh', 'max']);
@@ -110,9 +112,16 @@ function detectEffort(record, message) {
   return null;
 }
 
-function createInitialFileState(filePath, dirName) {
+function agentKey(salt, sessionId, agentId) {
+  return reference(salt, `claude-agent/${sessionId}/${agentId}`);
+}
+
+function createInitialFileState({ path, dirName, sessionId, agentId }, salt) {
   return {
-    sessionId: basename(filePath, '.jsonl'),
+    sessionId: sessionId ?? basename(path, '.jsonl'),
+    agentId,
+    agentReference: agentId && agentKey(salt, sessionId, agentId),
+    agentLinks: [],
     sessionRefId: null,
     sessionRef: null,
     dirName,
@@ -145,7 +154,7 @@ function finalizeFileState(state, salt) {
   const updatedAt = Number.isFinite(state.lastTs) ? new Date(state.lastTs).toISOString() : undefined;
 
   return {
-    rawId: state.sessionId,
+    agentLinks: state.agentLinks,
     malformed: state.malformed,
     turns: state.turns,
     requests: state.requests,
@@ -173,7 +182,7 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
     let rec = preParsed;
     if (rec === undefined) {
       const line = rawLine.trim();
-      if (!line || line[0] !== '{') return;
+      if (!line) return;
       try {
         rec = JSON.parse(line);
       } catch {
@@ -182,6 +191,10 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
       }
     }
     if (!rec || typeof rec !== 'object') return;
+    // A fork can replay its parent's transcript. Only accept messages belonging
+    // to this sidechain, and never follow a replay into a different session.
+    if (state.agentId && (rec.isSidechain === false || rec.sessionId && rec.sessionId !== state.sessionId
+        || rec.agentId && rec.agentId !== state.agentId || !rec.agentId && !rec.isSidechain)) return;
     if (typeof rec.sessionId === 'string' && rec.sessionId.trim()) state.sessionId = rec.sessionId.trim();
     if (!state.cwd && typeof rec.cwd === 'string' && rec.cwd.trim()) state.cwd = rec.cwd.trim();
 
@@ -215,6 +228,14 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
     if (isUser) {
       const content = rec.message?.content ?? rec.content;
       confirmSkillTools(state, content, salt);
+      const agentId = rec.toolUseResult?.agentId;
+      if (typeof agentId === 'string' && agentId && Array.isArray(content)) {
+        const results = content.filter(b => b?.type === 'tool_result' && b.tool_use_id && !b.is_error);
+        if (results.length === 1) state.agentLinks.push([agentKey(salt, state.sessionId, agentId),
+          reference(salt, `tool/${state.sessionId}/${results[0].tool_use_id}`)]);
+      }
+      // Agent instructions are never questions by the human.
+      if (state.agentId) return;
       // A slash command can be a built-in. Require the matching provider-injected skill body.
       if (rec.isMeta && state.slashSkill && Number.isFinite(ts)) {
         const body = Array.isArray(content) ? content.find(item => item?.type === 'text')?.text : content;
@@ -273,7 +294,7 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
 
     if (isAssistant) {
       const msg = rec.message ?? rec;
-      const turnKey = state.activeTurnKey ?? reference(salt, `${state.sessionId}/orphan-${rec.uuid ?? ++state.turnSeq}`);
+      const turnKey = state.agentReference ?? state.activeTurnKey ?? reference(salt, `${state.sessionId}/orphan-${rec.uuid ?? ++state.turnSeq}`);
       state.activeTurnKey = turnKey;
       const turn = state.turns.get(turnKey) ?? {
         key: turnKey,
@@ -284,6 +305,7 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
         first: time,
         last: time,
         composer: false,
+        ...(state.agentReference && { child: true, agentReference: state.agentReference }),
         messages: new Map(),
         models: [],
         efforts: [],
@@ -366,7 +388,7 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
     while (end > start && (slice[end - 1] <= 0x20)) end--;
     if (end <= start) return false;
     if (slice[start] !== 0x7b || slice[end - 1] !== 0x7d) return true;
-    return slice.includes('"user"') || slice.includes('"assistant"')
+    return !slice.includes('"type"') || slice.includes('"user"') || slice.includes('"assistant"')
       || slice.includes('rate_limit') || slice.includes('rateLimits');
   };
 
@@ -406,54 +428,70 @@ async function ingestClaudeSessionBytes(filePath, state, salt, includePreviews, 
 }
 
 async function discoverClaudeJsonlFiles(projectsDir) {
+  let quotaGapUnknown = false;
   let dirs;
   try {
     dirs = await readdir(projectsDir, { withFileTypes: true });
-  } catch {
-    return [];
+  } catch (error) {
+    return { files: [], quotaGapUnknown: error.code !== 'ENOENT' };
   }
 
   const subDirs = dirs.filter(d => d.isDirectory());
+  const sessionDirs = [];
   const perDir = await mapConcurrent(subDirs, 8, async dirEntry => {
     const subPath = join(projectsDir, dirEntry.name);
     try {
       const entries = await readdir(subPath, { withFileTypes: true });
+      for (const entry of entries) {
+        if (entry.isDirectory()) sessionDirs.push({ path: join(subPath, entry.name),
+          sessionId: entry.name, dirName: dirEntry.name });
+      }
       return entries
         .filter(e => e.isFile() && e.name.endsWith('.jsonl'))
         .map(e => ({ path: join(subPath, e.name), dirName: dirEntry.name }));
     } catch {
+      quotaGapUnknown = true;
       return [];
     }
   });
   const candidates = perDir.flat();
+  const nested = await mapConcurrent(sessionDirs, STAT_CONCURRENCY, async dir => {
+    try { return await subagentFiles(dir); }
+    catch { quotaGapUnknown = true; return []; }
+  });
+  for (const entries of nested) candidates.push(...entries);
 
   const stats = await mapConcurrent(candidates, STAT_CONCURRENCY, async item => {
     try {
       const info = await stat(item.path);
-      if (info.size === 0 || info.size > MAX_FILE_BYTES) return null;
+      if (info.size === 0) return null;
       return {
         ...item,
-        mtimeMs: info.mtimeMs,
+        metaVersion: await subagentMetaVersion(item.metaPath),
+        mtime: info.mtimeMs,
         size: info.size,
         ino: info.ino,
       };
     } catch {
+      quotaGapUnknown = true;
       return null;
     }
   });
 
-  return stats
-    .filter(Boolean)
-    .sort((a, b) => b.mtimeMs - a.mtimeMs);
+  return { files: stats.filter(Boolean).sort((a, b) => b.mtime - a.mtime), quotaGapUnknown };
 }
 
 export async function recentClaudeHistory(claudeHome, salt, includePreviews = false, workspace = null) {
   const projectsDir = join(claudeHome, 'projects');
-  const discovered = await discoverClaudeJsonlFiles(projectsDir);
-  const toScan = discovered.slice(0, MAX_FILES);
+  const { files: discovered, quotaGapUnknown } = await discoverClaudeJsonlFiles(projectsDir);
+  const cache = workspace?.fileCache ?? new Map();
+  const count = recentFileCount(discovered, INITIAL_FILES, Date.now() - QUOTA_HISTORY_MS,
+    workspace?.fileCache && (f => cache.has(f.path) || f.size > MAX_FILE_BYTES ? null : f.size));
+  const toScan = discovered.slice(0, count);
+  let quotaGapThrough = discovered[count]?.mtime ?? null;
   const mergedKey = workspace
-    ? `${discovered.length}|${includePreviews ? 1 : 0}|`
-      + toScan.map(f => `${f.path}:${f.mtimeMs}:${f.size}:${f.ino}`).join('\n')
+    ? `${discovered.length}|${includePreviews ? 1 : 0}|${quotaGapUnknown}|${quotaGapThrough}|`
+      + toScan.map(f => `${f.path}:${f.mtime}:${f.size}:${f.ino}:${f.metaVersion}`).join('\n')
     : null;
   if (workspace?.mergedCache && workspace.mergedCache.key === mergedKey && workspace.mergedCache.salt === salt) {
     const cachedResult = workspace.mergedCache.result;
@@ -464,15 +502,15 @@ export async function recentClaudeHistory(claudeHome, salt, includePreviews = fa
     return refreshProjectFolders({ ...cachedResult, selectedSession }, workspace.mergedCache.projectRoots);
   }
 
-  const cache = workspace?.fileCache ?? new Map();
   const activePaths = new Set(toScan.map(f => f.path));
   for (const key of cache.keys()) {
     if (!activePaths.has(key)) cache.delete(key);
   }
 
   const parsedEntries = await mapConcurrent(toScan, 8, async file => {
+    if (file.size > MAX_FILE_BYTES) return null;
     const cached = cache.get(file.path);
-    if (cached && cached.mtimeMs === file.mtimeMs && cached.size === file.size &&
+    if (cached && cached.mtimeMs === file.mtime && cached.size === file.size && cached.metaVersion === file.metaVersion &&
         cached.ino === file.ino && cached.includePreviews === includePreviews && cached.salt === salt) {
       return cached.parsed;
     }
@@ -481,12 +519,17 @@ export async function recentClaudeHistory(claudeHome, salt, includePreviews = fa
       const canAppend = cached && cached.state && cached.ino === file.ino &&
         cached.includePreviews === includePreviews && cached.salt === salt &&
         file.size > cached.size && file.size >= cached.state.cursor;
-      const state = canAppend ? cached.state : createInitialFileState(file.path, file.dirName);
+      const state = canAppend ? cached.state : createInitialFileState(file, salt);
       const startByte = canAppend ? state.cursor : 0;
       await ingestClaudeSessionBytes(file.path, state, salt, includePreviews, startByte, file.size);
       const parsed = finalizeFileState(state, salt);
+      const toolId = await subagentToolId(file);
+      if (toolId) parsed.agentLinks = [...state.agentLinks, [state.agentReference,
+        reference(salt, `tool/${state.sessionId}/${toolId}`)]];
+      parsed.session.partial = state.cursor < file.size || state.malformed > 0;
       cache.set(file.path, {
-        mtimeMs: file.mtimeMs,
+        mtimeMs: file.mtime,
+        metaVersion: file.metaVersion,
         size: file.size,
         ino: file.ino,
         includePreviews,
@@ -496,6 +539,7 @@ export async function recentClaudeHistory(claudeHome, salt, includePreviews = fa
       });
       return parsed;
     } catch {
+      cache.delete(file.path);
       return null;
     }
   });
@@ -503,18 +547,26 @@ export async function recentClaudeHistory(claudeHome, salt, includePreviews = fa
   const turns = new Map();
   const requests = new Map();
   const snapshots = [];
+  const agentLinks = [];
   const sessionsMap = new Map();
   const projectsMap = new Map();
   let malformedLines = 0;
   let scannedFiles = 0;
 
-  for (const parsed of parsedEntries) {
+  for (const [index, parsed] of parsedEntries.entries()) {
+    if (!parsed || parsed.session.partial)
+      quotaGapThrough = Math.max(quotaGapThrough ?? 0, toScan[index].mtime);
     if (!parsed) continue;
     scannedFiles++;
     malformedLines += parsed.malformed;
     for (const [k, t] of parsed.turns) turns.set(k, t);
-    for (const [k, r] of parsed.requests) requests.set(k, r);
+    for (const [k, r] of parsed.requests) {
+      const prior = requests.get(k);
+      if (!prior || r.usage.total_tokens > prior.usage.total_tokens) requests.set(k, r);
+    }
     for (const s of parsed.snapshots) snapshots.push(s);
+    for (const link of parsed.agentLinks) agentLinks.push(link);
+    if (toScan[index].agentId) continue;
 
     const session = parsed.session;
     const prev = sessionsMap.get(session.reference);
@@ -523,6 +575,7 @@ export async function recentClaudeHistory(claudeHome, salt, includePreviews = fa
     }
   }
 
+  linkSubagents(turns, agentLinks);
   const projectRoots = new Map();
   const sessionCatalog = [...sessionsMap.values()]
     .sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
@@ -544,6 +597,8 @@ export async function recentClaudeHistory(claudeHome, salt, includePreviews = fa
     coverage: {
       discoveredFiles: discovered.length,
       scannedFiles,
+      quotaGapThrough,
+      quotaGapUnknown,
       malformedLines,
     },
     turns,
@@ -553,7 +608,7 @@ export async function recentClaudeHistory(claudeHome, salt, includePreviews = fa
     selectedSession,
     projects,
   };
-  if (workspace && mergedKey !== null) {
+  if (workspace && mergedKey !== null && scannedFiles === count) {
     workspace.mergedCache = { key: mergedKey, salt, result, projectRoots };
   }
   return refreshProjectFolders(result, projectRoots);

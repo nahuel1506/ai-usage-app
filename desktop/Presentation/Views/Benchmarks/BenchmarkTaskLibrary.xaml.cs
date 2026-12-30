@@ -8,10 +8,10 @@ namespace QuotaLab.Presentation.Views.Benchmarks;
 
 public partial class BenchmarkTaskLibrary : UserControl
 {
-    public const double RowHeight = 33;
+    public const double RowHeight = 31;
 
     internal void FitRows(double available) =>
-        Viewport.MaxHeight = Math.Clamp(Math.Floor(available / RowHeight), 5, 17) * RowHeight;
+        Viewport.MaxHeight = Math.Clamp(Math.Floor(available / RowHeight), 4, 9) * RowHeight;
 
     // La búsqueda cambia las filas visibles, nunca la selección que se va a ejecutar.
     private sealed class Choice(TaskTemplate task, bool selected, Action changed) : INotifyPropertyChanged
@@ -19,6 +19,7 @@ public partial class BenchmarkTaskLibrary : UserControl
         public TaskTemplate Task { get; } = task;
         private GuideTask Guide { get; } = GuideTask.Describe(task);
         public string Name => Guide.Name;
+        public int? Cases => int.TryParse(Guide.Verification.Split(' ')[0], out var count) ? count : null;
         public string Detail => Task.IsHard51 ? "Docker" : Guide.Verification switch
         {
             "Harbor" => "Harbor",
@@ -130,21 +131,29 @@ public partial class BenchmarkTaskLibrary : UserControl
 
     private void UpdateSummary()
     {
-        var count = choices.Count(c => c.Selected);
+        var cases = choices.Where(c => c.Selected).Select(c => c.Cases).ToArray();
+        var count = cases.Length;
         var hidden = count - visible.Count(c => c.Selected);
         Summary.Text = visible.Length == 0 ? OnlySelected.IsChecked == true && count == 0
-            ? "Desactivá «Elegidas» para ver las pruebas." : "Sin coincidencias." : "";
+            ? "Desactivá «Solo elegidas» para ver las pruebas." : "Sin coincidencias." : "";
         if (hidden > 0)
             Summary.Text += (Summary.Text.Length > 0 ? " " : "") + (hidden == 1
                 ? "Se ejecutará 1 prueba fuera de la búsqueda." : $"Se ejecutarán {hidden} pruebas fuera de la búsqueda.");
         Summary.Visibility = Summary.Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         ClearButton.IsEnabled = count > 0;
+        var total = count > 0 && cases.All(n => n.HasValue) ? cases.Sum() : null;
+        Evaluation.Text = total switch
+        {
+            null => "Evaluación automática",
+            1 => "Evaluación automática · 1 caso por variante",
+            _ => $"Evaluación automática · {total} casos por variante"
+        };
         var core = GeneralRanking.CoreTasks;
         CoreButton.Visibility = core.All(id => choices.Any(c => c.Task.Id == id)) ? Visibility.Visible : Visibility.Collapsed;
-        var isCore = count == core.Count && choices.Where(c => c.Selected).All(c => core.Contains(c.Task.Id));
-        CoreButton.Content = !isCore ? $"Elegir las {core.Count} del ranking general"
-            : OnlySelected.IsChecked == true ? "Ver toda la biblioteca" : "Ver pruebas del ranking general";
+        CoreButton.Content = $"{(CoreSelected() ? "Desmarcar" : "Marcar")} las {core.Count} del ranking";
     }
+
+    private bool CoreSelected() => GeneralRanking.CoreTasks.All(id => choices.Any(c => c.Selected && c.Task.Id == id));
 
     private void Filter(object sender, RoutedEventArgs e) => FilterRows();
     private void ResetSearch(object sender, RoutedEventArgs e) => Search.Clear();
@@ -152,17 +161,24 @@ public partial class BenchmarkTaskLibrary : UserControl
     private void UseCore(object sender, RoutedEventArgs e)
     {
         var core = GeneralRanking.CoreTasks;
-        if (!core.ToHashSet().SetEquals(SelectedTasks().Select(t => t.Id)))
-        {
-            SelectTasks(core);
-            return;
-        }
-        Search.Clear();
-        OnlySelected.IsChecked = OnlySelected.IsChecked != true;
+        var selected = SelectedTasks().Select(t => t.Id);
+        SelectTasks((CoreSelected() ? selected.Except(core) : selected.Union(core)).ToArray());
     }
     private void UseCustom(object sender, RoutedEventArgs e) => SetCustom(true);
     private void Inspect(object sender, RoutedEventArgs e)
     {
         if (sender is Button { Tag: TaskTemplate task } button) CriteriaRequested?.Invoke(button, task);
+    }
+}
+
+// Cada fila de categorías toma la altura de su grupo más largo, sin agrandar las demás.
+internal sealed class BenchmarkCategoryPanel : WrapPanel
+{
+    protected override Size MeasureOverride(Size availableSize)
+    {
+        var maxColumns = Math.Clamp(InternalChildren.Count, 1, 3);
+        var columns = Math.Clamp((int)(availableSize.Width / 284), 1, maxColumns);
+        ItemWidth = double.IsFinite(availableSize.Width) ? availableSize.Width / columns : double.NaN;
+        return base.MeasureOverride(availableSize);
     }
 }

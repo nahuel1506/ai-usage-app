@@ -62,8 +62,9 @@ public partial class MainWindow
                 CurrentActivityWindow()?.Key != period.Key || IsSingleChatSelected()) return;
             OpenChatFromExplorer(session, pool, prompt);
         };
+        var reset = period.IsCurrent ? window.Date("resetsAt") : period.End;
         chatTimeline.Show(timeline, selection, state.AvailableSessions,
-            period.CalendarWeek ? null : window.Date("resetsAt"));
+            period.CalendarWeek ? null : reset, ActivityPeriod.FormatResetRange(window));
         AggregateUi.TimelineHost.Visibility = Visibility.Visible;
     }
 }

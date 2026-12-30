@@ -63,7 +63,7 @@ internal static class ActivityAccountChecks
             var projectRow = Row("Abrir proyecto Rentora");
             if (!Cell(projectRow, "≈ 7,25 %") || Cell(projectRow, "6 %") || Cell(projectRow, "≈ 1,25 %"))
                 throw new Exception("La fila debe mostrar una sola cuota que combine la medición y la estimación.");
-            if (!Has("Cuota de la cuenta") || !Cell(budget, "52 %") || !AutomationProperties.GetHelpText(budget).Contains("≈ 7,25 %") ||
+            if (!Has("Cuota semanal") || !Has("Toda la cuenta") || !Cell(budget, "52 %") || !AutomationProperties.GetHelpText(budget).Contains("≈ 7,25 %") ||
                 !AutomationProperties.GetHelpText(budget).Contains("52 %") ||
                 !AutomationProperties.GetHelpText(budget).Contains("48 %") ||
                 !Has("Reparto por proyecto") || !Has("US$1,50 · parcial") || !Has("Modelos y esfuerzo") ||
@@ -122,7 +122,7 @@ internal static class ActivityAccountChecks
         {
             Draw(JsonSerializer.SerializeToElement(new { hasOfficialWeek = true, usedPct = used }), true);
             var quotaTotal = Row("Ver mediciones de la cuenta");
-            if (!Cell(quotaTotal, $"{used} %") || !Has("Cuota de la cuenta"))
+            if (!Cell(quotaTotal, $"{used} %") || !Has("Cuota semanal") || !Has("Toda la cuenta"))
                 throw new Exception("Sin proyectos, la lectura debe identificar la cuenta incluso con 0 o 100 %.");
         }
         Draw(JsonSerializer.Deserialize<JsonElement>("""
@@ -138,7 +138,7 @@ internal static class ActivityAccountChecks
         var mixed = Program.ReadDetail(Row("Ver mediciones de la cuenta"));
         if (!Has("52 %") || !Has("48 % disponible") || mixed.Contains("52 %") || mixed.Contains("48 %"))
             throw new Exception("El uso y el saldo ya figuran en el gráfico de la cuenta.");
-        foreach (var value in new[] { "≈ 7,25 %", "6 %", "≈ 1,25 %", "44,75 %" })
+        foreach (var value in new[] { "≈ 7,25 %", "Medición completa", "2 %", "Medición parcial", "4 %", "≈ 1,25 %", "44,75 %" })
             if (!mixed.Contains(value)) throw new Exception("Falta un importe en el desglose mixto. " + value);
 
         CheckModelHistory();

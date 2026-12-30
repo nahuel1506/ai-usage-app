@@ -18,6 +18,7 @@ internal static class GeneralRankingChecks
         CheckOptimization();
         CheckComparisonRules();
         CheckNavigation();
+        CheckInlinePareto();
         CheckLabelsAndMethod();
         CheckScopeChanges();
         CheckPending();
@@ -287,6 +288,69 @@ internal static class GeneralRankingChecks
             throw new InvalidOperationException("Las pruebas manuales solo corresponden si coinciden modelo, esfuerzo y skills sin romper una evaluación ciega.");
     }
 
+    private static void CheckInlinePareto()
+    {
+        var runs = GeneralRanking.CoreTasks.SelectMany((task, index) => new[]
+        {
+            Trial(task, "Astra", 3*index+1, 20, 20, 2),
+            Trial(task, "Sonnet", 3*index+2, 19, 20, 1),
+            Trial(task, "Luna", 3*index+3, 17, 20, null)
+        }).ToArray();
+        var view = View(runs);
+        var layer = ActivityDialogLayer.For(view);
+        var graph = Program.Descendants<RankingComparison>(view).SingleOrDefault();
+        if (graph == null || graph.Visibility != Visibility.Visible || layer.IsOpen)
+            throw new Exception("El ranking general debe mostrar Pareto sin abrir una ventana.");
+        var prices = runs.ToDictionary(r => r.RunId!, r => r.Attempt.Model switch
+        {
+            "Astra" => new BenchmarkApiCost(2, 2),
+            "Sonnet" => new BenchmarkApiCost(1, 1),
+            _ => new BenchmarkApiCost(3, 3)
+        });
+        view.Ranking.History.Update(runs, runs, [], prices, 2);
+        graph.AxisPicker.SelectedValue = "api";
+        Program.Layout(layer, 940, 680);
+        var chart = (GeneralParetoChart)graph.ChartHost.Child;
+        if (chart.Frontier.Length != 2 || Program.Descendants<Button>(chart).Count() != 3)
+            throw new Exception("La frontera debe usar los mismos importes del ranking y conservar los puntos dominados.");
+        var target = GeneralRanking.ConfigurationId(runs[1]);
+        Program.ClickAndLayout(layer, Program.Descendants<Button>(chart).Single(b => Equals(b.Tag, target)));
+        if (layer.IsOpen || view.ContentScroll.VerticalOffset != 0 ||
+            !view.RankingRows.Children.OfType<Button>().Any(b => Equals(b.Tag, target) && System.Windows.Controls.Primitives.Selector.GetIsSelected(b)))
+            throw new Exception("Elegir un punto debe seleccionar su fila sin desplazar u ocultar el gráfico.");
+        var steps = chart.Children.OfType<System.Windows.Shapes.Polyline>().Single().Points;
+        if (steps.Count != 3 || steps[0].Y != steps[1].Y || steps[1].X != steps[2].X)
+            throw new Exception("La frontera no debe interpolar resultados entre configuraciones disponibles.");
+        Program.ClickAndLayout(layer, graph.CompareButton);
+        var comparison = (ModelComparisonView)layer.CurrentContent!;
+        if (!Equals(comparison.Reference.SelectedValue, target) ||
+            !Equals(comparison.Alternative.SelectedValue, GeneralRanking.ConfigurationId(runs[0])))
+            throw new Exception("Comparar ambos debe abrir la pareja señalada por la frontera.");
+        layer.Close();
+        foreach (var axis in new[] { "time", "week", "5h" })
+        {
+            graph.AxisPicker.SelectedValue = axis;
+            Program.Layout(layer, 575, 680);
+            if (graph.FocusedRow?.Id != target || graph.ActualWidth <= 0 ||
+                Program.Descendants<Button>(graph.ChartHost).Count() != (axis == "time" ? 3 : 2))
+                throw new Exception("Cambiar el eje debe conservar la selección y omitir los puntos sin medición.");
+        }
+        var luna = GeneralRanking.ConfigurationId(runs[2]);
+        Program.ClickAndLayout(layer, view.RankingRows.Children.OfType<Button>().Single(b => Equals(b.Tag, luna)));
+        if (graph.FocusedRow?.Id != luna || graph.CostValue.Text != "Sin lectura" ||
+            graph.CompareButton.Visibility == Visibility.Visible || view.ContentScroll.VerticalOffset != 0)
+            throw new Exception("Una fila sin cuota no debe pasar por consumo cero ni desplazar el gráfico.");
+        graph.AxisPicker.SelectedValue = "api";
+        var recalculated = prices.ToDictionary(p => p.Key, _ => new BenchmarkApiCost(0, 0));
+        view.Ranking.History.Update(runs, runs, [], recalculated, 3);
+        Program.Layout(layer, 900, 720);
+        if (graph.FocusedRow?.Id != luna || graph.CostValue.Text != "US$0" ||
+            ((GeneralParetoChart)graph.ChartHost.Child).Frontier.Length != 1)
+            throw new Exception("Actualizar las tarifas debe redibujar Pareto sin perder la selección.");
+        view.Ranking.OpenProjects();
+        if (graph.Visibility == Visibility.Visible) throw new Exception("El voto manual no es un puntaje comparable.");
+    }
+
     private static void CheckScopeChanges()
     {
         var a = Trial(Sql, "sol", 1, 18, 20, 0) with { AccountKey = new string('a', 64) };
@@ -295,17 +359,19 @@ internal static class GeneralRankingChecks
         var view = View([a, b, c]);
         var layer = ActivityDialogLayer.For(view);
         view.Ranking.Open(Sql);
-        Program.ClickAndLayout(layer, view.ParetoButton);
-        var comparison = Program.Descendants<RankingComparison>(layer.CurrentContent!).Single();
+        var comparison = view.Comparison;
+        if (comparison.Rows.Length != 3) throw new Exception("La vista inicial debe incluir todas las cuentas.");
         comparison.AxisPicker.SelectedValue = "week";
         Program.Layout(layer, 880, 680);
         var chart = (GeneralParetoChart)comparison.ChartHost.Child;
         if (Program.Descendants<Button>(chart).Count() != 1)
             throw new InvalidOperationException("El gráfico de cuota mezcló dos cuentas del mismo proveedor.");
-        comparison.ModelPicker.SelectedIndex = 1;
+        comparison.AccountPicker.SelectedIndex = 1;
         Program.Layout(layer, 880, 680);
         chart = (GeneralParetoChart)comparison.ChartHost.Child;
-        if (Program.Descendants<Button>(chart).Count() != 2 || chart.Frontier.Length != 2)
+        if (Program.Descendants<Button>(chart).Count() != 2 || chart.Frontier.Length != 2 ||
+            comparison.Rows.Length != 2 || view.RankingRows.Children.OfType<Button>().Any(button =>
+                Equals(button.Tag, GeneralRanking.ConfigurationId(b))))
             throw new InvalidOperationException("No se actualizó la frontera al cambiar de cuenta o se excluyó el consumo cero.");
         Program.ClickAndLayout(layer, Program.Descendants<Button>(chart).Single(b => Equals(b.Tag, GeneralRanking.ConfigurationId(a))));
         Program.ClickAndLayout(layer, comparison.HistoryButton);
@@ -314,6 +380,17 @@ internal static class GeneralRankingChecks
         view.Ranking.History.Update([a, b, c], [c], [], new Dictionary<string, BenchmarkApiCost>(), 2);
         if (view.RankingRows.Children.OfType<Button>().Count() != 1 || view.HistoryList.Children.OfType<Button>().Count() != 3)
             throw new InvalidOperationException("El cambio de cuenta debe conservar el historial y quitar el filtro que ya no corresponde.");
+
+        var weekly = b with { Attempt = b.Attempt with { Short = new("unavailable", null, null, null, null) } };
+        view.Ranking.History.Update([a, weekly, c], [a, weekly, c], [], new Dictionary<string, BenchmarkApiCost>(), 3);
+        comparison.AxisPicker.SelectedValue = "time";
+        Program.ClickAndLayout(layer, view.RankingRows.Children.OfType<Button>().Single(button =>
+            Equals(button.Tag, GeneralRanking.ConfigurationId(weekly))));
+        comparison.AxisPicker.SelectedValue = "5h";
+        Program.Layout(layer, 880, 680);
+        if (comparison.Rows.Length != 2 || comparison.FocusedRow?.QuotaScope != comparison.Rows[0].QuotaScope
+            || comparison.AccountPicker.Items.Count != 1 || view.HistoryModel.Visibility == Visibility.Visible)
+            throw new InvalidOperationException("Una cuenta solo semanal no debe ocultar las mediciones de 5 h de otra cuenta.");
     }
 
     private static void CheckPending()
@@ -321,9 +398,10 @@ internal static class GeneralRankingChecks
         var incomplete = Enumerable.Range(1, 18).Select(i => Trial(i % 2 == 0 ? Sql : Tree, $"modelo {i}", i, 1, 2, 0)).ToArray();
         var view = View(incomplete);
         var layer = ActivityDialogLayer.For(view);
-        if (view.RankingRows.Children.OfType<Button>().Any() || view.PendingRows.Children.Count != 1
-            || view.ParetoButton.Visibility != Visibility.Collapsed)
-            throw new InvalidOperationException("Un resultado incompleto no debe inventar un puesto ni ofrecer Pareto.");
+        if (view.RankingRows.Children.OfType<Button>().Any() || view.PendingRows.Children.Count != 1 ||
+            view.Comparison.Visibility != Visibility.Visible || view.Comparison.Rows.Length != 0 ||
+            Program.Descendants<Button>(view.Comparison.ChartHost).Any())
+            throw new InvalidOperationException("Un resultado incompleto no debe inventar un puesto ni un punto en el gráfico.");
         BenchmarkRun? selected = null;
         string[] tasks = [];
         view.Ranking.ConfigurationRequested += (run, missing) => (selected, tasks) = (run, missing);

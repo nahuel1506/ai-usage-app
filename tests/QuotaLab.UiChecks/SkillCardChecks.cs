@@ -60,7 +60,7 @@ internal static class SkillCardChecks
 
             SkillCardView Open()
             {
-                SkillCard.Open(layer, button, history, skill, name, layer.Back, layer.Close, chat: true);
+                SkillCard.Open(layer, button, history, skill, name, layer.Back, _ => layer.Close(), chat: true);
                 Program.Layout(layer, 840, 520);
                 var view = (SkillCardView)layer.CurrentContent!;
                 Program.ClickAndLayout(layer, view.DocumentTab);

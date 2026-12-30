@@ -50,10 +50,10 @@ public partial class BenchmarkLibraryView : UserControl
     {
         if (!e.WidthChanged) return;
         var narrow = e.NewSize.Width < CompactWidth;
-        bool stacked = narrow || PendingButton.Visibility == Visibility.Visible && e.NewSize.Width < 840;
+        bool stacked = e.NewSize.Width < (PendingButton.Visibility == Visibility.Visible ? 1290 : 1170);
         DockPanel.SetDock(Actions, stacked ? Dock.Bottom : Dock.Right);
         Actions.HorizontalAlignment = stacked ? HorizontalAlignment.Left : HorizontalAlignment.Right;
         DockPanel.SetDock(HistoryActions, narrow ? Dock.Bottom : Dock.Right);
-        Ranking.Fit(narrow);
+        Ranking.Fit(e.NewSize.Width < CompactWidth + 90);
     }
 }

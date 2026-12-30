@@ -22,10 +22,21 @@ public partial class BenchmarkRunTabView : UserControl
             var side = BenchmarkPreparationLayout.SideMargin(e.NewSize.Width);
             Body.Margin = new Thickness(side, 4, side, 14);
             BenchmarkLaunchFooter.Padding = new Thickness(side, 10, side, 14);
-            BenchmarkPreparationLayout.Fit(e.NewSize.Width, ColumnGap, LibraryWidth, LibraryPanel);
         }
-        if (e.HeightChanged) BenchmarkQueuePanel.FitRows(e.NewSize.Height - 440);
+        if (e.HeightChanged) BenchmarkQueuePanel.FitRows(e.NewSize.Height - 555);
     }
+
+    private void FitSourceHeader(object sender, SizeChangedEventArgs e) =>
+        BenchmarkPreparationLayout.FitHeader(e.NewSize.Width, SourceButtons);
+
+    internal void ShowLibraryDetails(bool expanded)
+    {
+        LibraryDetails.Visibility = Visible(expanded);
+        EditTestsButton.Content = expanded ? "Resumir" : "Editar pruebas";
+    }
+
+    private void EditTests(object sender, RoutedEventArgs e) =>
+        ShowLibraryDetails(LibraryDetails.Visibility != Visibility.Visible);
 
     private void ReturnToTasks(object sender, RoutedEventArgs e) => BenchmarkQueuePanel.SetCustom(false);
 
@@ -54,12 +65,6 @@ public partial class BenchmarkRunTabView : UserControl
     internal event RoutedEventHandler? AddVersusContenderRequested;
     internal event RoutedEventHandler? SweepBaseModelEffortsRequested;
     internal event RoutedEventHandler? ResetVersusSlotsRequested;
-    internal event SelectionChangedEventHandler? SelectBenchmarkTimeoutPresetRequested;
-    internal event RoutedEventHandler? StepBenchmarkRoundsRequested;
-    internal event TextChangedEventHandler? EditBenchmarkRoundsRequested;
-    internal event RoutedEventHandler? CommitBenchmarkRoundsRequested;
-    internal event TextChangedEventHandler? EditBenchmarkTimeoutRequested;
-    internal event RoutedEventHandler? CommitBenchmarkTimeoutRequested;
     internal event RoutedEventHandler? BrowseCustomBaseDirRequested;
     internal event RoutedEventHandler? BrowseCustomEvalDirRequested;
     internal event RoutedEventHandler? CancelBenchmarkAttemptRequested;
@@ -101,12 +106,6 @@ public partial class BenchmarkRunTabView : UserControl
         SweepBaseModelEffortsRequested?.Invoke(sender, e);
     }
     private void ResetVersusSlots(object sender, RoutedEventArgs e) => ResetVersusSlotsRequested?.Invoke(sender, e);
-    private void SelectBenchmarkTimeoutPreset(object sender, SelectionChangedEventArgs e) => SelectBenchmarkTimeoutPresetRequested?.Invoke(sender, e);
-    private void StepBenchmarkRounds(object sender, RoutedEventArgs e) => StepBenchmarkRoundsRequested?.Invoke(sender, e);
-    private void EditBenchmarkRounds(object sender, TextChangedEventArgs e) => EditBenchmarkRoundsRequested?.Invoke(sender, e);
-    private void CommitBenchmarkRounds(object sender, RoutedEventArgs e) => CommitBenchmarkRoundsRequested?.Invoke(sender, e);
-    private void EditBenchmarkTimeout(object sender, TextChangedEventArgs e) => EditBenchmarkTimeoutRequested?.Invoke(sender, e);
-    private void CommitBenchmarkTimeout(object sender, RoutedEventArgs e) => CommitBenchmarkTimeoutRequested?.Invoke(sender, e);
     private void BrowseCustomBaseDir(object sender, RoutedEventArgs e) => BrowseCustomBaseDirRequested?.Invoke(sender, e);
     private void BrowseCustomEvalDir(object sender, RoutedEventArgs e) => BrowseCustomEvalDirRequested?.Invoke(sender, e);
     private void CancelBenchmarkAttempt(object sender, RoutedEventArgs e) => CancelBenchmarkAttemptRequested?.Invoke(sender, e);
